@@ -620,9 +620,13 @@ void Application::AccessibilityKey(unsigned key, bool down, bool repeat)
 
 // High Contrast: the colours, the metrics of the frame and the icon font of
 // a scheme of HKEY_CURRENT_USER\Control Panel\Appearance\Schemes, the
-// structure Display Properties writes there: a version, NONCLIENTMETRICS,
-// the LOGFONT of the icon titles and the colours, which then is the current
-// scheme.
+// structure Display Properties writes there, which then is the current
+// scheme. Its version comes first and says the layout. Version 1, as
+// Display Properties of Windows 95 writes it, is a word followed by
+// NONCLIENTMETRICS, the font of the icon titles as a 16-bit LOGFONT (five
+// words, eight bytes and the face name, 50 bytes) and 25 colours, 492 bytes
+// in all. Windows 98's version 4 is a dword followed by NONCLIENTMETRICS, a
+// LOGFONT of 60 bytes and 29 colours.
 bool Application::ApplyAppearanceScheme(const char *name)
 {
     auto &registry = Registry::System();
@@ -631,23 +635,40 @@ bool Application::ApplyAppearanceScheme(const char *name)
     const Registry::Value *value = nullptr;
     if (!name || !*name ||
         registry.Open(registry.roots[1], "Control Panel\\Appearance\\Schemes", false, key, created) ||
-        registry.Query(key, name, value) || !value || !value->data || value->type != 3 ||
-        value->size < 4 + 340 + 60 + 25 * 4)
+        registry.Query(key, name, value) || !value || !value->data || value->type != 3 || value->size < 2)
         return false;
-    unsigned char scheme[4 + 340 + 60 + 29 * 4] = {};
-    const unsigned bytes = value->size < sizeof scheme ? value->size : unsigned(sizeof scheme);
-    memcpy(scheme, value->data, bytes);
-    const unsigned colours = (bytes - 404) / 4;
+    const unsigned char *data = value->data;
+    const bool words = (data[0] | data[1] << 8) == 1;
+    const unsigned metrics_at = words ? 2 : 4, colours_at = words ? 392 : 404, most = words ? 25 : 29;
+    if (value->size < colours_at + 25 * 4)
+        return false;
+    unsigned char frame[340], font[60] = {};
+    memcpy(frame, data + metrics_at, sizeof frame);
+    if (words)
+    {
+        const unsigned char *small = data + 342;
+        for (unsigned i = 0; i < 5; ++i)
+        {
+            const int number = short(small[i * 2] | small[i * 2 + 1] << 8);
+            memcpy(font + i * 4, &number, 4);
+        }
+        memcpy(font + 20, small + 10, 40);
+    }
+    else
+        memcpy(font, data + 344, sizeof font);
+    unsigned colours = (value->size - colours_at) / 4;
+    if (colours > most)
+        colours = most;
     const unsigned block = Allocate(340 + 60 + colours * 8);
     if (!block)
         return false;
-    Store(block, scheme + 4, 340);
+    Store(block, frame, 340);
     Write32(block, 340);
-    Store(block + 340, scheme + 344, 60);
+    Store(block + 340, font, 60);
     for (unsigned i = 0; i < colours; ++i)
     {
         unsigned colour = 0;
-        memcpy(&colour, scheme + 404 + i * 4, 4);
+        memcpy(&colour, data + colours_at + i * 4, 4);
         Write32(block + 400 + i * 4, i);
         Write32(block + 400 + colours * 4 + i * 4, colour & 0xffffff);
     }
