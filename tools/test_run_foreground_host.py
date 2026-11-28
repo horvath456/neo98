@@ -21,6 +21,7 @@ if __name__ == '__main__':
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -45,7 +46,14 @@ def main():
                     '-fno-builtin', '-nostartfiles', '-nostdlib', '-Wl,-e,_mainCRTStartup', '-mwindows',
                     '-march=pentium', '-mno-sse', '-mno-mmx', '-Wl,--major-subsystem-version,4',
                     '-lkernel32', '-luser32', '-lgdi32', '-o', str(drive / 'RUNFG.EXE')], check=True)
+    # WIN.INI of the session, or setup's when the first logon left it as it
+    # was (the drive holds only what the logon wrote).
     ini = win98_c.path('C:\\WINDOWS\\WIN.INI', drive)
+    if ini is None:
+        folder = win98_c.path('C:\\WINDOWS', drive) or drive / 'WINDOWS'
+        folder.mkdir(parents=True, exist_ok=True)
+        ini = folder / 'WIN.INI'
+        shutil.copyfile(win98_c.path('C:\\WINDOWS\\WIN.INI', win98_c.FOLDER), ini)
     text = ini.read_bytes().decode('latin-1')
     text = re.sub(r'(?im)^run=.*\r?\n', '', text)
     text = re.sub(r'(?i)\[windows\]\r?\n', lambda m: m.group(0) + 'run=C:\\RUNFG.EXE\r\n', text, count=1)
