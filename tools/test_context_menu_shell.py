@@ -13,6 +13,7 @@ from pathlib import Path
 from native_app import ROOT, build_fast
 from app_programs import application
 import first_logon
+import test_support
 import win98_c  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
@@ -170,6 +171,8 @@ def main():
     if not (tree / 'WINDOWS/SYSTEM.INI').is_file():
         raise SystemExit('no Win98 folder; run python3 neo98.py setup --iso ...')
     drive, registry = first_logon.clone(out)
+    # Windows 95's Welcome box stands in front of the desktop's middle.
+    test_support.welcome_off(registry)
 
     shots = {name: out / (name + '.ppm') for name in
              ('before', 'desktop', 'desktop-closed', 'icon', 'icon-closed', 'taskbar', 'taskbar-closed',
@@ -181,9 +184,11 @@ def main():
                   'key 0x1b', 'wait 2000', f'shot {shots[name + "-closed"]}']
     # Left clicks activate menu entries or dismiss the menu outside it.
     # Refresh is the sixth desktop entry, 86 pixels below the initial click.
+    # Windows 95's desktop menu has no Refresh; its second entry, Line up
+    # Icons, 28 pixels below, is the command there.
     # Use movement rather than point, which performs a complete click.
     x, y = DESKTOP
-    item_x, item_y = x + 40, y + 86
+    item_x, item_y = x + 40, y + (86 if win98_c.kernel_version() >= (4, 10) else 28)
     lines += [f'press {x} {y} 2', f'release {x} {y} 2', 'wait 2500', f'shot {shots["command-menu"]}',
               f'move {item_x} {item_y}', 'wait 1200', f'shot {shots["command-hover"]}',
               f'press {item_x} {item_y}', f'release {item_x} {item_y}', 'wait 3000',
@@ -258,8 +263,9 @@ def main():
     if done > menu_open // 10:
         raise SystemExit(f'Menu remains visible after clicking an item: {done}')
     # Refresh executes over four hundred guest calls; Escape and outside
-    # dismissal use fewer than fifty.
-    if command_calls < 200:
+    # dismissal use fewer than fifty. Line up Icons of Windows 95 needs no
+    # more than a dismissal, so there the calls tell nothing.
+    if command_calls < 200 and win98_c.kernel_version() >= (4, 10):
         raise SystemExit(f'entry command did not reach the guest: {command_calls} calls')
     if counts[10] != baseline + 1 or outside_open < 20000:
         raise SystemExit(f'Second menu is missing: {counts}, {outside_open}')
