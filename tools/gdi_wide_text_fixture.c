@@ -21,10 +21,11 @@ void run_gdi_wide_text_test(void){
  struct Point ansi,wide,wide_old;check(GetTextExtentPoint32A(dc,bytes,7,&ansi)&&GetTextExtentPoint32W(dc,unicode,7,&wide)&&GetTextExtentPointW(dc,unicode,7,&wide_old),30003);check(ansi.x==wide.x&&ansi.y==wide.y&&wide.x==wide_old.x&&wide.y==wide_old.y&&wide.x>0,30004);
  clear(bits);check(TextOutA(dc,5,5,bytes,7),30005);save(bits);clear(bits);check(TextOutW(dc,0x10005,0x10005,unicode,7),30006);compare(bits,30007);
  struct Rect clip={4,4,70,30};int dx[7]={9,10,11,8,7,6,5};clear(bits);check(ExtTextOutA(dc,5,5,4,&clip,bytes,7,dx),30008);save(bits);clear(bits);check(ExtTextOutW(dc,5,5,4,&clip,unicode,7,dx),30009);compare(bits,30010);
- // Original DIBENG measures the rightmost glyph/advance edge. Here the
- // last glyph extends two pixels beyond sum(dx): width58, not56.
+ // Original DIBENG measures the rightmost glyph/advance edge. With the
+ // System font of a new DC the last glyph extends three pixels beyond
+ // sum(dx): width 59, not 56; Windows 98 SE, measured, ends at 64,5.
  SetTextAlign(dc,1);MoveToEx(dc,5,5,0);
- check(ExtTextOutA(dc,0,0,0,0,bytes,7,dx)&&GetCurrentPositionEx(dc,&ansi)&&ansi.x==63&&ansi.y==5,30018);
+ check(ExtTextOutA(dc,0,0,0,0,bytes,7,dx)&&GetCurrentPositionEx(dc,&ansi)&&ansi.x==64&&ansi.y==5,30018);
  MoveToEx(dc,5,5,0);check(ExtTextOutW(dc,0,0,0,0,unicode,7,dx)&&GetCurrentPositionEx(dc,&wide)&&wide.x==ansi.x&&wide.y==ansi.y,30011);SetTextAlign(dc,0);
  // Exact first RichEdit operation: no text/dx, ETO_OPAQUE rectangle.
  clear(bits);SetBkColor(dc,0xffffff);struct Rect opaque={0,0,128,13};check(ExtTextOutW(dc,0,0,2,&opaque,0,0,0),30012);for(U y=0;y<64;++y)for(U x=0;x<128;++x)check((bits[y*128+x]&0xffffff)==(y<13?0xffffff:0),30013);
