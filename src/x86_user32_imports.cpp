@@ -214,7 +214,13 @@ unsigned Application::User32ImportApi(ApiName name, const unsigned *a)
         int x = cursor.x, y = cursor.y;
         if (a[0] & MouseMove)
         {
-            if (a[0] & MouseAbsolute) { x = int(a[1]) * 800 / 65536; y = int(a[2]) * 600 / 65536; }
+            // The absolute coordinates 0 to 65535 span the screen, whatever its
+            // size (they were taken for 800 by 600).
+            if (a[0] & MouseAbsolute)
+            {
+                x = int((unsigned long long)(a[1] & 0xffffu) * SystemMetric(0) / 65536);
+                y = int((unsigned long long)(a[2] & 0xffffu) * SystemMetric(1) / 65536);
+            }
             else { x += int(a[1]); y += int(a[2]); }
         }
         unsigned buttons = User::PhysicalMouseButtons();
