@@ -182,6 +182,10 @@ struct Window {
     bool frame_full = false;
     unsigned frame_signature = 0;
     bool frame_message_owed = true;
+    // Uncovered by a change of the windows' places: its frame and erase are
+    // due at the end of that SetWindowPos (TakeSyncPaints); sync_posted while
+    // a WM_SYNCPAINT for it waits in its queue.
+    bool sync_due = false, sync_posted = false;
     bool frame_update_pending = false;
     // RDW_FRAME can mark client-only rectangles too. Keep that area so
     // validation can remove its paint request without losing a partial frame.
@@ -1799,14 +1803,16 @@ static unsigned FrameSignature(HWND h, const Window &w)
     rect(w.client); rect(w.caption); rect(w.menu_bar);
     mix(CaptionActive(h, w)); mix(w.enabled);
     mix(w.icon_small); mix(w.icon_large); mix(w.icon_drag); mix(SystemIconSelected(h));
-    mix(w.pressed_hit); mix(w.pressed_inside); mix(w.button_slots);
+    // A pressed caption button and the selected item of the menu bar are
+    // painted at once where they change (PaintFramePart), not owed.
+    mix(w.button_slots);
     for (unsigned i = 0; i < w.button_slots && i < 4; ++i) { mix(w.button_slot[i].state); rect(w.button_slot[i].cell); }
     for (const char *t = w.title; *t; ++t) mix(unsigned(char(*t)));
     mix(w.menu); mix(w.menu_items);
     if (const auto *m = (w.nonclient_flags & 1) ? FindMenu(w.menu) : nullptr)
         for (unsigned i = 0; i < m->count && i < w.menu_items; ++i)
         {
-            mix(m->items[i].state); mix(m->items[i].type); mix(m->items[i].bitmap); mix(m->items[i].data);
+            mix(m->items[i].state & ~0x80u); mix(m->items[i].type); mix(m->items[i].bitmap); mix(m->items[i].data);
             for (const char *t = MenuText(m->items[i]); *t; ++t) mix(unsigned(char(*t)));
             rect(w.menu_item[i]);
         }
@@ -1861,6 +1867,28 @@ static void DefaultFramePaint(HWND h, unsigned region)
     if (!w || !ThreadFrame(h, *w) || !ShowsTree(h) || rendering || Locked(h)) return;
     PaintVisibleFrame(h, *w, region);
     dirty = true;
+}
+// USER paints a caption button it presses or lets go, and the item of the
+// menu bar it selects, at once with the window's DC in the thread that tracks
+// them, and owes the window no WM_NCPAINT for that (measured in Windows 95
+// and 98: what a program drew into its caption stays). For a window whose
+// thread paints its frame; the composition paints the others' anyway. part
+// is in window coordinates.
+static void PaintFramePart(HWND h, Window &w, const Gdi::RECT &part)
+{
+    if (!ThreadFrame(h, w) || !ShowsTree(h) || rendering || Locked(h)) return;
+    if (part.right <= part.left || part.bottom <= part.top) return;
+    const auto p = Origin(w);
+    const auto region = Gdi::CreateRegionRect(p.x + part.left, p.y + part.top, p.x + part.right, p.y + part.bottom);
+    if (!region) return;
+    PaintVisibleFrame(h, w, region);
+    Gdi::DeleteObject(region);
+    dirty = true;
+}
+static void PaintCaptionButton(HWND h, Window &w, unsigned hit)
+{
+    for (unsigned i = 0; i < w.button_slots && i < 4; ++i)
+        if (w.button_slot[i].hit == hit) PaintFramePart(h, w, w.button_slot[i].cell);
 }
 // Overlapping siblings share pixels if either lacks WS_CLIPSIBLINGS; the last
 // paint wins. A group box is excluded because it leaves its interior
@@ -2312,6 +2340,27 @@ void DestroyLibraryClasses(unsigned instance){const unsigned owner=class_store.C
 void OwnClassMenu(HWND h,HMENU menu){if(auto*w=Find(h))w->class_menu_owned=menu;}
 unsigned NativeClassError(){return class_store.error;}
 unsigned ClassAtomName(unsigned atom,char*out,unsigned capacity){return Win98Atoms::Name(class_store.atoms,atom,(unsigned char*)out,capacity);}
+// The windows uncovered since the last call whose frame and erase are due
+// (SettleGeometry marks them), a parent before its children.
+unsigned TakeSyncPaints(unsigned *out, unsigned capacity)
+{
+    unsigned count = 0;
+    for (unsigned pass = 0; pass < 2; ++pass)
+        for (unsigned i = 0; i < MaxWindows && count < capacity; ++i)
+        {
+            auto &w = windows[i];
+            if (!w.used || !w.sync_due) continue;
+            const auto *parent = Find(w.parent);
+            const bool child_of_due = parent && parent->sync_due && parent->thread == w.thread;
+            if (child_of_due != (pass == 1)) continue;
+            w.sync_due = false;
+            out[count++] = Handle(i);
+        }
+    for (unsigned i = 0; i < MaxWindows; ++i) windows[i].sync_due = false;
+    return count;
+}
+bool SyncPaintPosted(HWND h) { auto *w = Find(h); return w && w->sync_posted; }
+void SetSyncPaintPosted(HWND h, bool posted) { if (auto *w = Find(h)) w->sync_posted = posted; }
 // The atom of a class name ("#32770" is the integer atom 8002h), or 0.
 unsigned FindClassAtom(const char *name){return name&&*name?Win98Atoms::Search(class_store.atoms,(const unsigned char*)name,0):0;}
 const char *ClassMenuName(unsigned token){return token>65535?(const char*)class_store.memory+class_store.StringPointer(token):nullptr;}
@@ -5933,14 +5982,19 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
                                     x - origin.x, y - origin.y);
                 }
             if (tracked->pressed_inside != inside)
-            { tracked->pressed_inside = inside; dirty = true; }
+            {
+                tracked->pressed_inside = inside; dirty = true;
+                PaintCaptionButton(pressed_button_window, *tracked, tracked->pressed_hit);
+            }
             if (up || !(buttons & 1))
             {
                 const HWND owner = pressed_button_window;
+                const unsigned released = tracked->pressed_hit;
                 tracked->pressed_hit = 0;
                 tracked->pressed_inside = false;
                 pressed_button_window = 0;
                 dirty = true;
+                PaintCaptionButton(owner, *tracked, released);
                 if (up && inside && command && IsWindow(owner))
                     PostMessage(owner, 0x112, command,
                                 (unsigned short)x | ((unsigned)(unsigned short)y << 16));
@@ -6029,9 +6083,19 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
                     pressed_button_window = selected;
                     dirty = true;
                     hit_button = true;
+                    PaintCaptionButton(selected, *w, w->pressed_hit);
                 }
             if (hit_button)
+            {
+                // The window gets the press, WM_NCLBUTTONDOWN with the
+                // button's hit code, as on Windows, whose DefWindowProc
+                // tracks the button from there; here the tracking is the
+                // router's, and DefWindowProc leaves the message alone.
+                if (IsWindow(selected))
+                    PostInput(packet, selected, press_message_for(selected, 0x201) - 0x160, route_hit,
+                              (unsigned short)x | (unsigned((unsigned short)y) << 16));
                 return;
+            }
         }
         if ((w->nonclient_flags & 1) && Inside(w->menu_bar, x - p.x, y - p.y) && FindMenu(w->menu))
         {

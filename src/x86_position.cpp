@@ -429,7 +429,33 @@ unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],u
         }
     }
     for (unsigned i = 0; i < count; ++i) if (entries[i].block) Free(entries[i].block);
+    if (state != Failed && state != Exited) SyncPaints();
     return state == Failed ? 0 : result;
+}
+// USER at the end of SetWindowPos (measured in Windows 95 and 98,
+// tools/frame_direct_fixture.c): the windows the change uncovered get their
+// frame and erase at once, WM_NCPAINT with the region and WM_ERASEBKGND,
+// when they belong to the calling thread; a window of another thread is
+// posted WM_SYNCPAINT (88h), once until it has taken it, and its
+// DefWindowProc does the same in that thread. WM_PAINT follows as always.
+// Before, both waited for the window's next BeginPaint.
+void Application::SyncPaints()
+{
+    unsigned due[64];
+    const unsigned found = User::TakeSyncPaints(due, 64);
+    for (unsigned i = 0; i < found && state != Failed && state != Exited; ++i)
+    {
+        const unsigned hwnd = due[i];
+        if (!User::IsWindow(hwnd) || !User::IsVisible(hwnd)) continue;
+        const unsigned owner = User::WindowProcess(hwnd);
+        if (User::WindowThread(hwnd) == ThreadId() && (!owner || owner == process_id))
+            RedrawImmediate(hwnd, 2, 8);
+        else if (!User::SyncPaintPosted(hwnd))
+        {
+            User::SetSyncPaintPosted(hwnd, true);
+            User::PostMessage(hwnd, 0x88, 0, 0);
+        }
+    }
 }
 unsigned Application::PositionApi(ApiName name, const unsigned *a)
 {

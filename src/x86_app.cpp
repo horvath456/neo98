@@ -9065,6 +9065,8 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             found = User::PeekMessage(&message, a[1], a[2], a[3], get || (a[4] & 1), current_thread != InputThread() || !InputPending());
         }
         if (state == Failed || state == Exited) return 0;
+        // A WM_SYNCPAINT taken from the queue may be posted again.
+        if (found && message.message == 0x88 && (get || (a[4] & 1))) User::SetSyncPaintPosted(message.hwnd, false);
         if (!found){
             found = TimerMessage(message, a[1], a[2], a[3], get || (a[4] & 1));
             if(found)Win98MessageMetadata::Posted(threads[current_thread].message_metadata,{message.time,Win98MessageMetadata::Pack(message.x,message.y),0},1);

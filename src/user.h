@@ -40,6 +40,9 @@ unsigned NativeClassError();
 void OwnClassMenu(HWND,HMENU);
 unsigned ClassAtomName(unsigned atom,char *out,unsigned capacity);
 unsigned FindClassAtom(const char *name);
+unsigned TakeSyncPaints(unsigned *out, unsigned capacity);
+bool SyncPaintPosted(HWND);
+void SetSyncPaintPosted(HWND, bool);
 const char *ClassMenuName(unsigned token);
 unsigned ClassAccess(HWND,int index,unsigned value,unsigned flags);
 // Project-owned shared desktop process/task routing. PID0 is standalone native USER.

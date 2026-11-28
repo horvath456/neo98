@@ -235,9 +235,15 @@ unsigned BarCount(){auto*m=BarMenu();auto*w=Find(bar_session.owner);if(!m||!w)re
 // do; PaintMenuBar draws it in the highlight colours. WM_MENUSELECT reports
 // the new selection like the popup's Select.
 void BarHighlight(int index){
- if(auto*m=BarMenu())for(unsigned n=0;n<m->count;++n)m->items[n].state&=~0x80u;
- if(index>=0&&unsigned(index)<BarCount())BarMenu()->items[index].state|=0x80u;
+ // The items whose highlight changes are painted at once (PaintFramePart).
+ unsigned changed[48];unsigned changes=0;
+ if(auto*m=BarMenu())for(unsigned n=0;n<m->count;++n){
+  const bool now=index>=0&&unsigned(index)==n&&n<BarCount();
+  if(bool(m->items[n].state&0x80u)!=now&&changes<48)changed[changes++]=n;
+  m->items[n].state=(m->items[n].state&~0x80u)|(now?0x80u:0u);}
  dirty=true;
+ if(auto*w=Find(bar_session.owner))for(unsigned c=0;c<changes;++c)if(changed[c]<w->menu_items&&changed[c]<48)
+  PaintFramePart(bar_session.owner,*w,w->menu_item[changed[c]]);
  if(index==BarNone||(index==bar_session.notified&&bar_session.notified_menu==bar_session.bar))return;
  bar_session.notified=index;bar_session.notified_menu=bar_session.bar;
  const unsigned mouse=bar_session.keyboard?0:0x8000u;
