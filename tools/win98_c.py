@@ -18,6 +18,7 @@ may be its long name or its 8.3 alias, in any case.
     build/analysis-venv/bin/python tools/win98_c.py # state of the folder
     build/analysis-venv/bin/python tools/win98_c.py --verify # compare with the setup checksums
     build/analysis-venv/bin/python tools/win98_c.py --pristine # the snapshot the tests start from
+    build/analysis-venv/bin/python tools/win98_c.py --snapshot FOLDER # FOLDER as setup's state
 
 Tests never read the live folder: use_pristine gives them the snapshot of
 the state setup produced (see pristine).
@@ -404,6 +405,11 @@ def use_pristine() -> Path:
     """Make this process and its children see the pristine C: (tests)."""
     global FOLDER
     if os.environ.get("NEO98_WIN98_PRISTINE") == "1" and FOLDER.name.endswith(PRISTINE_SUFFIX):
+        # A snapshot given as it is, such as a copy of another installation:
+        # its first use records the manifest, so that a test that wrote into
+        # it is found by the next one.
+        if not (FOLDER / PRISTINE_MANIFEST).is_file():
+            _write_manifest(FOLDER, "given as the snapshot")
         return FOLDER
     live = live_folder()
     target = pristine(live)
@@ -426,7 +432,14 @@ def main(argv=None):
     parser.add_argument("--verify", action="store_true", help="compare every file with the setup checksums")
     parser.add_argument("--pristine", action="store_true",
                         help="check or rebuild the snapshot of setup's state the tests start from")
+    parser.add_argument("--snapshot", type=Path, metavar="FOLDER",
+                        help="take a finished drive C: as setup's state: clone it and its journal "
+                             "into FOLDER.setup with the manifest (a copy of another installation)")
     args = parser.parse_args(argv)
+    if args.snapshot:
+        target = snapshot_pristine(require(args.snapshot))
+        print(f"Snapshot {target} and {journal(target)} with its manifest")
+        return 0
     if args.pristine:
         target = pristine()
         print(f"Pristine copy {target} and {journal(target)} unchanged")

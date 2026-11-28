@@ -84,6 +84,15 @@ Tests that start Windows programs need an installed Windows in
 `build/win98-c` (or the folder in `NEO98_WIN98_ROOT`). They work on a private
 copy of it and keep the sound off.
 
+The copy comes from a snapshot of the state setup left, `win98-c.setup`
+beside the folder, with a manifest of every file that tells when a test
+wrote into it (`tools/win98_c.py`). A drive C: that setup did not make on
+this machine, such as a copy of another installation, gets its snapshot
+with `python3 tools/win98_c.py --snapshot FOLDER`, and `NEO98_WIN98_ROOT=FOLDER`
+then runs the tests against it. A folder whose name ends in `.setup`, given
+with `NEO98_WIN98_PRISTINE=1`, is taken as the snapshot itself; its manifest
+is written when a test first uses it.
+
 A few tests build their Windows or DOS fixtures with the MinGW cross compiler
 (`i686-w64-mingw32-gcc`) or with `nasm`, and skip without them. On macOS:
 `brew install mingw-w64 nasm`; on Ubuntu: `sudo apt install gcc-mingw-w64-i686 nasm`.
