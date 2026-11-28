@@ -10,8 +10,9 @@
 // greyed.
 //
 // What they do here: ShowSounds is the metric SM_SHOWSOUNDS that programs
-// ask; High Contrast puts the colour scheme it names into effect when it is
-// turned on and the scheme before it back when it is turned off; ToggleKeys
+// ask; High Contrast puts the colour scheme of the registry into effect when
+// it is turned on and the scheme before it back when it is turned off;
+// ToggleKeys
 // sounds a high tone when Caps Lock, Num Lock or Scroll Lock turns on and a
 // low one when it turns off. StickyKeys, MouseKeys and FilterKeys act on the
 // keys in Application::RawKey (StickyKey, MouseKey, FilterKey below). The
@@ -69,10 +70,13 @@ const AccessSetting access_settings[] = {
      {{8, "TextEffect", 2}, {12, "TextEffectMSec", 500}, {16, "TextEffectColorBits", 0}, {20, "GrafEffect", 3},
       {24, "GrafEffectMSec", 500}, {28, "GrafEffectColor", 0}, {32, "WindowsEffect", 1},
       {36, "WindowsEffectMSec", 500}, {40, "WindowsEffectDLL", 0, true, ""}, {44, "WindowsEffectOrdinal", 0}}},
+    // lpszDefaultScheme is no text here: USER keeps the pointer the last set
+    // passed and answers it to the next get, none before the first, and
+    // writes no name; the scheme is the registry's (AccessibilityParameters).
     {0x42, 12, "HighContrast", nullptr, 0x5a,
      {{1, "On"}, {2, "Available"}, {4, "HotKeyActive"}, {8, "ConfirmHotKey"}, {0x10, "OnOffFeedback"},
       {0x20, "ShowStatusIndicator"}, {0x40, "HotKeyAvailable"}},
-     {{8, "High Contrast Scheme", 0, true, "High Contrast Black"}}},
+     {}},
 };
 constexpr unsigned AccessCount = sizeof access_settings / sizeof *access_settings;
 constexpr unsigned AccessTexts = 2, AccessText = 128;
@@ -639,7 +643,7 @@ bool Application::ApplyAppearanceScheme(const char *name)
         return false;
     const unsigned char *data = value->data;
     const bool words = (data[0] | data[1] << 8) == 1;
-    const unsigned metrics_at = words ? 2 : 4, colours_at = words ? 392 : 404, most = words ? 25 : 29;
+    const unsigned metrics_at = words ? 2 : 4, colours_at = words ? 392 : 404, most = 29;
     if (value->size < colours_at + 25 * 4)
         return false;
     unsigned char frame[340], font[60] = {};
@@ -682,6 +686,96 @@ bool Application::ApplyAppearanceScheme(const char *name)
     if (!registry.Open(registry.roots[1], "Control Panel\\Appearance", true, appearance, created))
         AccessWrite(appearance, "Current", name);
     return true;
+}
+
+// The helper of High Contrast, as ENABLE3.DLL of Windows 98 SE and 95 OSR2
+// has it (the strings are its resources 384h and 385h). It works only when
+// "Enabled" of the HighContrast key says it has not done so already:
+//
+// - on: the current scheme is "Current" of Control Panel\Appearance, or,
+//   without one, what is on the screen saved as the scheme "Pre-High
+//   Contrast Scheme" (a record of version 1 with 29 colours); its name is
+//   kept as "Pre-HighContrast Scheme". The scheme put into effect is "High
+//   Contrast Black (large)", unless "High Contrast Scheme" of the
+//   HighContrast key names another, unless "Volital HC Scheme" of
+//   Control Panel\Appearance names yet another. Then "Enabled" is 1.
+// - off: the kept scheme comes back; when it was the saved one, that scheme
+//   and "Current" are deleted again. Then "Enabled" is 0.
+//
+// The name in HIGHCONTRAST counts for nothing (measured in both Windows with
+// tools/high_contrast_fixture.c).
+void Application::HighContrastScheme(bool on)
+{
+    auto &registry = Registry::System();
+    const unsigned contrast = AccessOpen("HighContrast", true);
+    unsigned appearance = Registry::Missing, schemes = Registry::Missing;
+    bool created = false;
+    registry.Open(registry.roots[1], "Control Panel\\Appearance", true, appearance, created);
+    char enabled[AccessText] = {};
+    AccessString(contrast, "Enabled", enabled);
+    if (on == (enabled[0] >= '1'))
+        return;
+    static const char Saved[] = "Pre-High Contrast Scheme";
+    if (on)
+    {
+        char current[AccessText] = {};
+        if (!AccessString(appearance, "Current", current) &&
+            !registry.Open(registry.roots[1], "Control Panel\\Appearance\\Schemes", true, schemes, created))
+        {
+            // The screen's appearance as a record of version 1: a word, then
+            // NONCLIENTMETRICS, the icon title font as a 16-bit LOGFONT and
+            // 29 colours.
+            unsigned char record[392 + 29 * 4] = {1, 0};
+            const unsigned block = Allocate(340 + 60);
+            if (block)
+            {
+                Write32(block, 340);
+                const unsigned metrics[] = {0x29, 340, block, 0}, font[] = {0x1f, 60, block + 340, 0};
+                Api("SystemParametersInfoA", metrics);
+                Api("SystemParametersInfoA", font);
+                Read(block, record + 2, 340);
+                unsigned char wide[60] = {};
+                Read(block + 340, wide, 60);
+                for (unsigned i = 0; i < 5; ++i)
+                {
+                    record[342 + i * 2] = wide[i * 4];
+                    record[343 + i * 2] = wide[i * 4 + 1];
+                }
+                memcpy(record + 352, wide + 20, 40);
+                Free(block);
+            }
+            for (unsigned i = 0; i < 29; ++i)
+            {
+                const unsigned index[] = {i};
+                const unsigned colour = Api("GetSysColor", index);
+                memcpy(record + 392 + i * 4, &colour, 4);
+            }
+            registry.Set(schemes, Saved, 3, record, sizeof record);
+            snprintf(current, sizeof current, "%s", Saved);
+        }
+        if (contrast != Registry::Missing)
+            AccessWrite(contrast, "Pre-HighContrast Scheme", current);
+        char scheme[AccessText] = "High Contrast Black (large)";
+        AccessString(contrast, "High Contrast Scheme", scheme);
+        AccessString(appearance, "Volital HC Scheme", scheme);
+        if (ApplyAppearanceScheme(scheme) && contrast != Registry::Missing)
+            AccessWrite(contrast, "Enabled", "1");
+        return;
+    }
+    char kept[AccessText] = {};
+    if (AccessString(contrast, "Pre-HighContrast Scheme", kept))
+    {
+        ApplyAppearanceScheme(kept);
+        if (!strcasecmp(kept, Saved))
+        {
+            if (!registry.Open(registry.roots[1], "Control Panel\\Appearance\\Schemes", false, schemes, created))
+                registry.DeleteValue(schemes, Saved);
+            if (appearance != Registry::Missing)
+                registry.DeleteValue(appearance, "Current");
+        }
+    }
+    if (contrast != Registry::Missing)
+        AccessWrite(contrast, "Enabled", "0");
 }
 
 unsigned Application::AccessibilityParameters(const unsigned *a)
@@ -785,28 +879,12 @@ unsigned Application::AccessibilityParameters(const unsigned *a)
     s.values[index][1] = (s.values[index][1] & ~fixed) | (before & fixed);
     if (a[3] & 1)
         AccessSave(index);
-    // High Contrast turned on puts its scheme into effect and remembers the
-    // scheme before it; turned off, that one comes back.
+    // High Contrast turned on or off: Windows leaves the scheme to its
+    // helper ENABLE3.DLL, HELPER_SETHIGHCONTRAST and HELPER_CLEARHIGHCONTRAST,
+    // which the port does in HighContrastScheme. The helper does it a moment
+    // after SystemParametersInfo has returned; here it is done before the
+    // call returns.
     if (action == 0x43 && ((before ^ s.values[index][1]) & 1))
-    {
-        auto &registry = Registry::System();
-        unsigned appearance = Registry::Missing, contrast = AccessOpen("HighContrast", true);
-        bool created = false;
-        char current[AccessText] = {};
-        if (!registry.Open(registry.roots[1], "Control Panel\\Appearance", false, appearance, created))
-            AccessString(appearance, "Current", current);
-        if (s.values[index][1] & 1)
-        {
-            if (contrast != Registry::Missing && current[0])
-                AccessWrite(contrast, "Pre-High Contrast Scheme", current);
-            ApplyAppearanceScheme(s.texts[index][0]);
-        }
-        else
-        {
-            char previous[AccessText] = "Windows Standard";
-            AccessString(contrast, "Pre-High Contrast Scheme", previous);
-            ApplyAppearanceScheme(previous);
-        }
-    }
+        HighContrastScheme((s.values[index][1] & 1) != 0);
     return changed();
 }

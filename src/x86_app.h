@@ -1299,6 +1299,7 @@ private:
     bool MouseKey(unsigned key, bool extended, bool down, bool repeat);
     bool FilterKey(User::InputPacket &packet, bool down, bool repeat);
     bool ApplyAppearanceScheme(const char *name);
+    void HighContrastScheme(bool on);
     bool WriteSystemProfile(const char *section, const char *key, const char *value);
     // USER HWND_BROADCAST. Mode is the original delivery selector.
     unsigned BroadcastMessage(unsigned mode, unsigned message, unsigned wp, unsigned lp);

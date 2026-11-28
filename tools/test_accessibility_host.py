@@ -13,12 +13,16 @@ tools/accessibility_fixture.c and Accessibility Options, on neo98-kms over one
 private copy of drive C: with the picture of a 1024x768 desktop in memory:
 
   get      every structure answers with SKF_AVAILABLE and the like and the
-           values of the registry Setup left; a wrong cbSize is refused
+           values of the registry Setup left; a wrong cbSize is refused;
+           HIGHCONTRAST answers no scheme before one was set and leaves the
+           caller's buffer alone, as Windows 98 SE and 95 OSR2 do
   set      StickyKeys on sends WM_SETTINGCHANGE with its action; ShowSounds is
            the metric SM_SHOWSOUNDS; High Contrast on makes the window colour
-           that of "High Contrast Black", off brings the colour back; a scheme
-           of version 1, the layout Windows 95 writes, gives its colours,
-           caption height and icon title font (a 16-bit LOGFONT) as well
+           that of "High Contrast Black (large)", the scheme Windows takes
+           while the registry names none, off brings the colour back; a
+           scheme of version 1, the layout Windows 95 writes, named by "High
+           Contrast Scheme", gives its colours, caption height and icon title
+           font (a 16-bit LOGFONT)
   again    a second start reads StickyKeys, ShowSounds and the keyboard
            preference back from the registry
   panel    Accessibility Options offers StickyKeys, FilterKeys and ToggleKeys
@@ -132,8 +136,8 @@ def main():
             all(flags[name] & 2 for name in names if name != 'ACCESSTIMEOUT'),
         f'get: the values Setup left: wait {r[9]}, repeat {r[10]}, time-out {r[11]}, mouse speed {r[12]}':
             (r[9], r[10], r[11], r[12]) == (1000, 500, 300000, 40),
-        f'get: the serial port and the High Contrast scheme are named: {chr(r[13] & 0xff)!r} {chr(r[14] & 0xff)!r}':
-            r[13] == ord('C') and r[14] == ord('H'),
+        f'get: the serial port is named, High Contrast answers no scheme before one was set: '
+        f'{chr(r[13] & 0xff)!r} {r[14]}': r[13] == ord('C') and r[14] == 0,
         f'get: a STICKYKEYS of another cbSize is refused: {r[15]}': r[15] == 0,
         f'get: ShowSounds, SM_SHOWSOUNDS and the keyboard preference are off: {r[16:19]}': r[16:19] == (0, 0, 0),
         f'set: StickyKeys on sends WM_SETTINGCHANGE with SPI_SETSTICKYKEYS: {r[19]} {r[20]:#x}':

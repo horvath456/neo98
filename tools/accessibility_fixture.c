@@ -5,14 +5,16 @@
    cbSize is refused, StickyKeys, ShowSounds, the keyboard preference and
    High Contrast are set with SPIF_UPDATEINIFILE | SPIF_SENDCHANGE, and the
    window of the program counts the WM_SETTINGCHANGE that come. High Contrast
-   on makes the window colour black, off brings the colour before back. With
+   on makes the window colour black (the scheme is the registry's, "High
+   Contrast Black (large)" while it names none; the name in the structure
+   counts for nothing), off brings the colour before back. With
    the argument "again", a second start reads StickyKeys, ShowSounds and the
    keyboard preference back.
 
    Then a scheme of version 1, the layout Display Properties of Windows 95
    writes (a word, NONCLIENTMETRICS, the icon title font as a 16-bit LOGFONT
    and 25 colours), is put under Control Panel\Appearance\Schemes and
-   named by "High Contrast Scheme" and by the structure: High Contrast on
+   named by "High Contrast Scheme" (and by the structure): High Contrast on
    takes its window colours, caption height and icon title font, off brings
    them back.
 
@@ -123,7 +125,9 @@ void mainCRTStartup(void)
     results[11] = (int)timeout.iTimeOutMSec;
     results[12] = (int)mouse.iMaxSpeed;
     results[13] = (int)active[0];
-    results[14] = (int)scheme[0];
+    /* No scheme before High Contrast was ever set: USER answers no pointer
+       and leaves the buffer alone (0); 1 is a pointer, 2 a changed buffer. */
+    results[14] = contrast.lpszDefaultScheme ? 1 : scheme[0] ? 2 : 0;
     /* A STICKYKEYS of the wrong size is refused. */
     sticky.cbSize = sizeof sticky + 4;
     results[15] = SystemParametersInfoA(SPI_GETSTICKYKEYS, sizeof sticky, &sticky, 0);
