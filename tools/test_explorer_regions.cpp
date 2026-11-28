@@ -5,7 +5,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType { bool AbcWidths(const Font &, unsigned, unsigned, int *) { std::abort(); } }
+#endif
 using R = Gdi::RECT;
 static unsigned random_state = 6061;
 static unsigned random_value() { random_state ^= random_state << 13; random_state ^= random_state >> 17; random_state ^= random_state << 5; return random_state; }

@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Read the framebuffer and update debt without a DC/Render/GetUpdateRect
 // call: each of those would settle delayed geometry and hide this bug.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include "../src/user.cpp"
 #include "../src/gdi_truetype.h"
 #include <cstdio>
 #include <cstdlib>
 
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType {
 bool AbcWidths(const Font &, unsigned, unsigned, int *)
 {
@@ -13,6 +19,7 @@ bool AbcWidths(const Font &, unsigned, unsigned, int *)
     std::abort();
 }
 }
+#endif
 
 static unsigned checks, failures;
 static void require(bool okay, const char *name)
@@ -73,6 +80,10 @@ struct Scene
 
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
     {
         Scene s;
         User::ShowWindow(s.first, 0);

@@ -5,24 +5,34 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import runner_windows  # noqa: E402
 out = ROOT / 'build/explorer-performance-native'
 out.mkdir(parents=True, exist_ok=True)
 common = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer']
-for name, sources in [('import_index', []), ('bitmap_provider_edges', ['dibeng','dib_text','win98_rect']), ('explorer_regions', ['gdi','dib_text','dibeng','win98_rect','user_draw','text_edit','win98_dialog','win98_parameters'])]:
+# The import index stands alone. The other two runners include src/gdi.cpp
+# and src/user.cpp and are built against the rest of the runtime as the
+# hosts are; the tables come from setup's drive C: when the runner starts
+# (tools/runner_windows.py).
+for name, included in [('import_index', None), ('bitmap_provider_edges', 'gdi'), ('explorer_regions', 'user')]:
     binary = out / name
     try:
-        command = common + [str(ROOT / 'tools' / ('test_' + name + '.cpp'))] + [str(ROOT / 'src' / (source + '.cpp')) for source in sources] + ['-o',str(binary)]
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
-        (out / (name + '-build.log')).write_text(result.stdout + result.stderr)
-        if result.returncode: print(result.stdout + result.stderr)
-        result.check_returncode()
+        source = ROOT / 'tools' / ('test_' + name + '.cpp')
+        if included:
+            environment, _ = runner_windows.build(out, [source], binary, replaced={included: None})
+        else:
+            result = subprocess.run(common + [str(source), '-o', str(binary)], cwd=ROOT, capture_output=True, text=True)
+            (out / (name + '-build.log')).write_text(result.stdout + result.stderr)
+            if result.returncode: print(result.stdout + result.stderr)
+            result.check_returncode()
+            environment = dict(os.environ, UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1')
         # The bitmap quota at the 128 MiB of the smallest host, not a quarter
         # of this machine's memory, which the edge test fills (gdi_bitmap.inc).
-        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True,
-                                env=dict(os.environ, UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1',
-                                         NEO98_BITMAP_MEMORY='128'))
+        environment = dict(environment, NEO98_BITMAP_MEMORY='128')
+        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, env=environment)
         (out / (name + '.log')).write_text(result.stdout + result.stderr)
         print(result.stdout + result.stderr, end='')
         result.check_returncode()

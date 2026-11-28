@@ -61,3 +61,39 @@ def prepare(out):
     font = Path(out) / 'fixedsys.fnt'
     font.write_bytes(first_font(fon.read_bytes()))
     return {'NEO98_RUNNER_DRIVE': str(drive)}, font
+
+
+def build(out, sources, binary, *, replaced=None, flags=()):
+    """Build a runner of `sources` (a test's own .cpp files) against the
+    runtime compiled as the hosts are, the sanitized shared objects of
+    tools/native_app.py (object_directory(content=True)). replaced: {name of
+    a source of src/: a changed copy of it}, compiled into the runner in
+    place of that object, or None where the runner's own source includes
+    that source. Returns the environment the runner runs in and the
+    file of its system font, as prepare(out). A runner that starts USER
+    itself or makes a DC, before any program, loads the installed fonts
+    first (tools/runner_windows_fonts.h, linked into every runner)."""
+    import os
+    import subprocess
+    import native_app
+    replaced = {name: path and Path(path) for name, path in (replaced or {}).items()}
+    unknown = set(replaced) - set(native_app.runtime_sources())
+    if unknown:
+        raise SystemExit(f'not a runtime source of src/: {", ".join(sorted(unknown))}')
+    environment, font = prepare(out)
+    objects = native_app.object_directory(content=True)
+    names = [native_app.fiber_source().name + '.o'] + [
+        f'{name}.cpp.o' for name in native_app.runtime_sources() if name not in replaced]
+    root = Path(__file__).resolve().parents[1]
+    command = [*native_app.FLAGS, '-fno-omit-frame-pointer', *native_app.engine_flags(), *FLAGS, *flags,
+               '-I' + str(root / 'src'), *map(str, sources), str(root / 'tools/runner_windows_fonts.cpp'),
+               *[str(path) for path in replaced.values() if path],
+               *[str(objects / name) for name in names], *map(str, native_app.engine_link_extra()),
+               *native_app.unicorn_link(native_app.unicorn_library()), '-o', str(binary)]
+    result = subprocess.run(['clang++', *command], capture_output=True, text=True,
+                            env=native_app.neo98.tool_environment())
+    (Path(out) / 'runner-build.log').write_text(result.stdout + result.stderr)
+    if result.returncode:
+        print(result.stdout + result.stderr, end='')
+        raise SystemExit(f'building {binary} failed; see {Path(out) / "runner-build.log"}')
+    return dict(os.environ, UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1', **environment), font

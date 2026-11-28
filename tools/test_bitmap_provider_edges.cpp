@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Isolated provider test. Include the production translation unit to inspect
 // storage accounting without exporting test APIs or changing the original core.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 #include <stdlib.h>
 static int fail_allocation_after=-1;
 static void *ProviderMalloc(size_t bytes)
@@ -50,6 +53,11 @@ struct BitmapProviderSnapshot
 
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of setup's drive C: (tools/runner_windows_data.h).
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+
     Memory m;
     const BitmapProviderSnapshot empty;
     CHECK(!empty.objects && !empty.bytes && !empty.ranges);

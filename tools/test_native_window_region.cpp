@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native window regions: painting, client DCs, hit testing and redraw.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include "gdi.h"
 #include "user.h"
 #include "gdi_truetype.h"
 #include <cstdlib>
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType { bool AbcWidths(const Font &, unsigned, unsigned, int *) { std::abort(); } }
+#endif
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -46,6 +53,11 @@ static unsigned Pixel(int x, int y)
 }
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
+
     assert(User::Initialize());
     assert(User::RegisterClass("RegionWindow", 1, 0, 0));
     const auto window = User::CreateWindow("RegionWindow", "", 0x90000000u, Left, Top,

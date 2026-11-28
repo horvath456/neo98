@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // This fixture uses raster fonts only. An unexpected TrueType request must fail.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include "../src/gdi_truetype.h"
 #include <cstdlib>
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType {
 bool AbcWidths(const Font &, unsigned, unsigned, int *) { std::abort(); }
 }
+#endif
 #include "../src/gdi.h"
 #include "../src/user.h"
 #include <cassert>
@@ -29,6 +36,11 @@ struct Memory final:Gdi::BitmapIO
 };
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
+
     Memory m;assert(!Gdi::LiveObjects());
     unsigned pixels[64*64]={};
     U dc=Gdi::CreateSurfaceDC({reinterpret_cast<unsigned char *>(pixels),64,64,256,32});assert(dc);

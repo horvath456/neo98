@@ -111,7 +111,13 @@ KERNEL32, USER and GDI out of drive C: when it starts and takes Fixedsys
 out of its VGAFIX.FON (`tools/runner_windows.py`,
 `tools/runner_windows_data.h`), so a public checkout builds and runs them
 with only `NEO98_WIN98_ROOT`. A runner whose guest reads the registry also
-reads the drive's hives, as the hosts do.
+reads the drive's hives, as the hosts do. `runner_windows.build` links a
+test's own sources against those objects; a source the test changes or
+includes itself takes the place of its object. Built this way, GDI gives a
+new DC and USER its system font out of the catalogue of installed fonts,
+which an application fills when it starts: a runner that makes a DC or
+starts USER before any program reads the fonts first
+(`tools/runner_windows_fonts.h`).
 
 A few tests build their Windows or DOS fixtures with the MinGW cross compiler
 (`i686-w64-mingw32-gcc`) or with `nasm`, and skip without them. On macOS:
