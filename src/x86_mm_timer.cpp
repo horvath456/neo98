@@ -86,6 +86,12 @@ TimerProcess *ProcessOf(Application *app, bool create)
 // this one. EnsureMultimediaThread is what both entries call.
 void Application::EnsureMultimediaThread()
 {
+    // The DOS process has no processor and so no thread of its own to run
+    // the timer thread's x86 entry. Its only sounds are those of its message
+    // boxes ("Windows cannot shut down this program", the question of
+    // WM_CLOSE), which PlaySound has given to the mixer already; asking for
+    // the thread ended the process before the box showed.
+    if (cpu && !HasProcessor()) return;
     auto *owner = ProcessOf(this, true);
     if (!owner || owner->thread) return;
     const unsigned creation[] = {0, 0, TimerThreadEntry, 0, 0, 0};
