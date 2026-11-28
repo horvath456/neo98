@@ -1417,6 +1417,10 @@ unsigned Application::DefaultWindowMessage(unsigned hwnd, unsigned message, unsi
     // code picks a sizing arrow and the client area the class cursor.
     if (message == 0x20)
         return DefaultSetCursor(hwnd, wp, lp);
+    // USER DefWindowProc WM_NCMOUSEMOVE: over the menu bar its item under
+    // the pointer becomes the hot one.
+    if (message == 0xa0 && wp == 5)
+        User::MenuBarHotTrack(hwnd, (short)(lp & 0xffff), (short)(lp >> 16));
     // USER DefWindowProc WM_NCHITTEST: the complete frame result set.
     if (message == 0x84)
         return User::FrameHitTest(hwnd, (short)(lp & 0xffff), (short)(lp >> 16));

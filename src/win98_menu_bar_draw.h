@@ -27,12 +27,12 @@ struct Settings {
 struct Item {
     U owner_draw = 0;         // item byte 1, bit 0
     U state = 0;              // item byte 2: bit 0 MF_GRAYED, bit 7 MFS_HILITE
-    U state3 = 0;             // item byte 3: bits 1 and 2 mark, bits 1|2 disable
+    U state3 = 0;             // item byte 3: bit 0 hot, bits 1 and 2 mark, bits 1|2 disable
     U bitmap = 0;             // item word 28h
     int x = 0, y = 0, cx = 0, cy = 0;
 };
 struct Menu {
-    U flags4 = 0;             // menu byte 4, bit 0: this is a menu bar
+    U flags4 = 0;             // menu byte 4, bit 0: this is a popup (the record's flags & 1)
     U flags5 = 0;             // menu byte 5, bit 1: draw every item grayed
     U font = 0;               // menu word 24h
     bool owner_modern = true; // owner window byte 2Eh, bit 6
@@ -51,13 +51,16 @@ inline Colors ItemColors(const Settings &s, const Item &item, const Menu &menu, 
 {
     Colors c;
     c.selected = (item.state & 0x80) && !(item.state3 & 6);
-    const bool bar = (menu.flags4 & 1) != 0;
-    if (c.selected && (bar || s.selection_a || s.selection_b)) {
+    // A selected popup item takes the highlight colours; a selected bar
+    // item keeps the menu's and carries a sunken border (ItemEdge), unless
+    // one of the two selection settings is set.
+    const bool popup = (menu.flags4 & 1) != 0;
+    if (c.selected && (popup || s.selection_a || s.selection_b)) {
         c.background = ColorHighlight;
         c.text = ColorHighlightText;
     }
     // An old style bitmap item, or an owner that is not a 4.0 window, keeps
-    // the original's legacy path: no background of its own inside a popup.
+    // the original's legacy path: no background of its own on the bar.
     bool legacy = false;
     if (item.bitmap) {
         if (item.bitmap < 0x0c)
@@ -80,18 +83,18 @@ inline Colors ItemColors(const Settings &s, const Item &item, const Menu &menu, 
             c.text = ColorGrayText;
         }
     }
-    if (legacy && !bar)
+    if (legacy && !popup)
         return c;                      // no background fill at all
     if (!(mode && !menu.font) && !c.selected)
         return c;                      // and
     c.fill = true;
-    c.owner_background = menu.font && c.selected && !bar && !s.selection_a && !s.selection_b;
+    c.owner_background = menu.font && c.selected && !popup && !s.selection_a && !s.selection_b;
     return c;
 }
 
-// A popup item carries its own three dimensional border: pressed while
+// A menu bar item carries its own three dimensional border: pressed while
 // it is selected, raised while it is hot, and erased with the menu background
-// once neither holds. Bit 0 of the item's seventh byte remembers that state, so
+// once neither holds. Popup items have none. Bit 0 of the item's seventh byte remembers that state, so
 // the original erases exactly the border it drew before.
 struct Edge {
     bool draw = false, owner_background = false;

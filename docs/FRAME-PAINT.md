@@ -82,6 +82,18 @@ after the popup the region the popup uncovered in screen coordinates; before
 window that answers `WM_NCPAINT` and `WM_NCACTIVATE` itself has no frame.
 2 of 9 checks with the composition painting every frame, 9 of 9 now.
 
+## The colour of a thin border
+
+`WS_BORDER` is one pixel of `COLOR_WINDOWFRAME`, of a child as of a popup.
+When the window has `WS_EX_CLIENTEDGE` as well, that pixel is
+`COLOR_3DFACE`, outside the sunken client edge; the preview of the
+Appearance page sets both styles in its `WM_NCCREATE` and shows that ring.
+With `WS_EX_STATICEDGE` the static edge lies outside the border. Measured in
+Windows 98 SE and 95 OSR2 under QEMU, both the same, with a colour of its own
+for each system colour a frame could take (`tools/border_colour_fixture.c`,
+`tools/test_border_colour_host.py`, 8 checks). Neo98 drew all of them in a
+fixed grey and the static edge not at all.
+
 ## What it costs
 
 Measured with `NEO98_RENDER_PROFILE=1` over four seconds of a window of 300

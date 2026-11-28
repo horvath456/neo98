@@ -606,6 +606,12 @@ using MenuMeasure=void(*)(void*,unsigned owner,unsigned id,unsigned data,int*cx,
 using MenuDrawItem=void(*)(void*,unsigned owner,const unsigned*fields);
 void SetMenuOwnerCallbacks(void*,MenuMeasure,MenuDrawItem);
 bool MeasureMenuObject(HMENU,HWND owner,int bar_width,int&width,int&height);
+// The hot item of a menu bar (src/user_menu_tracking.inc): DefWindowProc's
+// WM_NCMOUSEMOVE on HTMENU with the point on the screen.
+void MenuBarHotTrack(HWND h,int x,int y);
+void SetMenuBarHot(HWND h,int item);
+HWND MenuBarHotWindow();
+
 unsigned MenuCheckMarkSize(); // packed check-mark width and height
 unsigned TrackPopup(HMENU,unsigned flags,int x,int y,HWND,const Gdi::RECT*exclude=nullptr);
 unsigned FinishPopupTracking(unsigned result, unsigned flags);

@@ -416,8 +416,38 @@ void PrepareSystemMenu(HWND h){
  SetMenuFlags(menu,0xf010,move,false,3);
  SetMenuDefault(menu,chosen,false);
 }
+// The hot item of a menu bar, Windows 98: while no menu is open and hot
+// tracking (bit 7 of the preferences mask, SPI_SETHOTTRACKING) is on, the
+// bar item under the pointer carries the hot bit of its state (100h) and is
+// drawn raised (Win98MenuDraw::ItemEdge), in an inactive window as in the
+// active one; it is flat again once the pointer has left it. DefWindowProc
+// sets it for WM_NCMOUSEMOVE on HTMENU (MenuBarHotTrack); the routing of the
+// pointer clears it (RouteMouse). tools/test_menu_bar_look_host.py
+namespace { HWND bar_hot_window=0; int bar_hot_item=-1; }
+void SetMenuBarHot(HWND h,int item){
+ if(h==bar_hot_window&&item==bar_hot_item)return;
+ auto mark=[](HWND window,int index,bool on){
+  auto*w=Find(window);if(!w||index<0)return;auto*m=FindMenu(w->menu);
+  if(!m||unsigned(index)>=m->count||unsigned(index)>=w->menu_items)return;
+  if(on)m->items[index].state|=0x100u;else m->items[index].state&=~0x100u;};
+ mark(bar_hot_window,bar_hot_item,false);
+ bar_hot_window=item>=0?h:0;bar_hot_item=item>=0?item:-1;
+ mark(bar_hot_window,bar_hot_item,true);
+ dirty=true;
+}
+HWND MenuBarHotWindow(){return bar_hot_window;}
+void MenuBarHotTrack(HWND h,int x,int y){
+ auto*w=Find(h);int item=-1;
+ if(w&&w->menu&&(settings.preferences&0x80)&&!bar_session.active&&!PopupSession()){
+  const auto p=Origin(*w);
+  for(unsigned i=0;i<w->menu_items&&i<48;++i){const auto box=At(w->menu_item[i],p);
+   if(x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom){item=int(i);break;}}
+ }
+ SetMenuBarHot(h,item);
+}
 unsigned RunBarSession(HWND owner,HMENU bar,HMENU system,int index,bool keyboard,bool open,unsigned character){
  if(bar_session.active||PopupSession()||!menu_loop||!User::IsWindow(owner))return 0;
+ SetMenuBarHot(0,-1);
  if(bar&&!FindMenu(bar))bar=0;if(system&&!FindMenu(system))system=0;
  if(!bar&&!system)return 0;
  if(system)PrepareSystemMenu(owner);
