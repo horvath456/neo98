@@ -75,7 +75,10 @@ def main():
                               stdin=subprocess.DEVNULL, timeout=300).returncode
     shutil.rmtree(out / 'drive-c', ignore_errors=True)
     text = log_path.read_text(errors='replace')
-    titles = re.findall(r'^NEO98 HOST seamless item .* title=(moves \d+ wrong \d+)$', text, re.M)
+    # The windows of the seamless view (the macOS host), or else the guest
+    # windows of the host's window menu (Linux, which lists no seamless view).
+    titles = (re.findall(r'^NEO98 HOST seamless item .* title=(moves \d+ wrong \d+)$', text, re.M)
+              or re.findall(r'^NEO98 HOST menu window id=\w+ title=(moves \d+ wrong \d+)$', text, re.M))
     counts = [tuple(int(v) for v in re.findall(r'\d+', t)) for t in titles]
     # Moves that follow each other closely reach A as one (USER keeps only
     # the last WM_MOUSEMOVE in the queue).
