@@ -408,6 +408,11 @@ class Application final : private Pe32::AddressSpace
     // process; this port has none and takes a word per process instead, above
     // 32, not 42 and apart from the low selectors of a 16-bit program.
     static unsigned Win32InstanceStandIn(unsigned process) { return 0xe007u | ((process & 0x1ffu) << 3); }
+    // The 32-bit program whose stand-in that word is, or null; and the
+    // stand-in for a window of another, 32-bit process (0 otherwise), which
+    // the 16-bit GetWindowWord and GetWindowLong answer for GWW_HINSTANCE.
+    static Application *Win32StandInProcess(unsigned word);
+    unsigned Win16ForeignInstance(unsigned hwnd) const;
     unsigned Win16StartError(const char *command);
     // The selector of the task database of a 16-bit program's process, or 0,
     // and the instance of its program.

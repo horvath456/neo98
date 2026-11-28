@@ -22,7 +22,10 @@ QEMU, which answered alike:
   a 32-bit program    an instance (Windows: that of the 16-bit module of
                       the process; this port has none and answers a word of
                       its own, never 42); GetModuleUsage of it is 1 while
-                      the program runs and 0 after
+                      the program runs and 0 after; GWW_HINSTANCE of the
+                      program's window answers it, GWL_HINSTANCE too (high
+                      word 0), and GetModuleFileName of it the program's
+                      short path in capitals
   a missing drive     WinExec 3, LoadModule 3, ShellExecute 2; the same
   or folder           for a missing folder, 2 for a missing file
   OpenFile            -1 and 3 for a missing drive and a missing folder
@@ -111,6 +114,7 @@ def main():
     data = written.read_bytes() if written else b''
     written = win98_c.path('C:\\S16\\RESULT.TXT', drive)
     lines = written.read_text(errors='replace').splitlines() if written else []
+    (out / 'result.txt').write_text('\n'.join(lines) + '\n')
     shutil.rmtree(drive, ignore_errors=True)
     words = struct.unpack(f'<{len(data) // 2}H', data[:len(data) // 2 * 2]) if data else ()
     checks = {'the program wrote its eight words': len(words) == 8}
@@ -130,6 +134,13 @@ def main():
         checks[f'Calculator through {way}: answer {answer:#x}, window {f.get("window")}, GetModuleUsage while it '
                f'runs and after {f.get("usage")} (Windows: an instance, 1,0)'] = (
             answer > 32 and answer != 42 and f.get('window') == '1' and f.get('usage') == '1,0')
+        # The window of the 32-bit program, read by the 16-bit one: the
+        # instance in GWW_HINSTANCE, the same word in GWL_HINSTANCE, and
+        # GetModuleFileName of it names the program.
+        checks[f'Calculator through {way}: GWW_HINSTANCE {f.get("gww")}, GWL_HINSTANCE {f.get("gwl")}, '
+               f'GetModuleFileName {f.get("file")} (Windows: the answer, the answer, 19,C:\\WINDOWS\\CALC.EXE)'] = (
+            f.get('gww') == f'{answer:04x}' and f.get('gwl') == f'0000{answer:04x}' and
+            f.get('file') == '19,C:\\WINDOWS\\CALC.EXE')
     for line in ANSWER_LINES:
         name = line.split('|', 1)[0]
         checks[f'{name}: {got.get(name)} (Windows: {line})'] = got.get(name) == line

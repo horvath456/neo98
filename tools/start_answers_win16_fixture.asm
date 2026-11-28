@@ -8,7 +8,8 @@
 ; started with "k" as its command tail, writes its instance (DI of
 ; InitTask) and its task (GetCurrentTask) into C:\S16\CHILD.BIN and ends;
 ; the parent waits for the file. For Calculator it records the window's
-; task (GetWindowTask), its GWW_HINSTANCE and, when the task is a readable
+; task (GetWindowTask), its GWW_HINSTANCE, GWL_HINSTANCE, GetModuleFileName
+; of the GWW_HINSTANCE and, when the task is a readable
 ; selector, the instance and module words of the task's database (1Ch,
 ; 1Eh) and its signature (FAh, "TD"), and GetModuleUsage of the answer
 ; while the window is there and after it is gone.
@@ -275,6 +276,10 @@ calc_line:
         mov [came], ax
         mov [usage_open], ax
         mov [usage_gone], ax
+        mov [w_long], ax
+        mov [w_long + 2], ax
+        mov [mf_len], ax
+        mov [modname], al
         API 2, 13                       ; GetTickCount
         mov [t0], ax
 .look:  API 1, 29                       ; Yield
@@ -302,6 +307,17 @@ calc_line:
         push word -6                    ; GWW_HINSTANCE
         API 2, 133                      ; GetWindowWord
         mov [w_inst], ax
+        push word [hwnd]
+        push word -6                    ; GWL_HINSTANCE
+        API 2, 135                      ; GetWindowLong
+        mov [w_long], ax
+        mov [w_long + 2], dx
+        push word [w_inst]
+        push ds
+        push word modname
+        push word 80
+        API 1, 49                       ; GetModuleFileName
+        mov [mf_len], ax
         mov ax, [w_task]
         verr ax
         jnz .closed
@@ -347,6 +363,11 @@ calc_line:
         push word [tdb_sig]
         push word [tdb_mod]
         push word [tdb_inst]
+        push ds
+        push word modname
+        push word [mf_len]
+        push word [w_long]
+        push word [w_long + 2]
         push word [w_inst]
         push word [w_task]
         push word [came]
@@ -358,7 +379,7 @@ calc_line:
         push ds
         push word line
         API 2, 420                      ; wsprintf
-        add sp, 30
+        add sp, 40
         mov si, line
         jmp put
 
@@ -506,6 +527,9 @@ w_inst   dw 0
 tdb_inst dw 0
 tdb_mod  dw 0
 tdb_sig  dw 0
+w_long   dw 0, 0
+mf_len   dw 0
+modname  times 82 db 0
 usage_open dw 0
 usage_gone dw 0
 r_we     dw 0
@@ -547,7 +571,7 @@ l_drive  db 'missing-drive', 0
 l_folder db 'missing-folder', 0
 l_file   db 'missing-file', 0
 f_child  db '%s|answer %04x|instance %04x|task %04x', 13, 10, 0
-f_calc   db '%s|answer %04x|window %u|task %04x|gww %04x|tdb %04x,%04x,%04x|usage %u,%u', 13, 10, 0
+f_calc   db '%s|answer %04x|window %u|task %04x|gww %04x|gwl %04x%04x|file %u,%s|tdb %04x,%04x,%04x|usage %u,%u', 13, 10, 0
 f_errors db '%s|WE %u|LM %u|SE %u', 13, 10, 0
 f_openfile db 'openfile|drive %d,%u|folder %d,%u', 13, 10, 0
 f_dos    db 'dos|3D %x,%u|3B %x,%u|4E %x,%u|39 %x,%u|4300 %x,%u|7143 %x,%u|36 %x,%u|47 %x,%u', 13, 10, 0

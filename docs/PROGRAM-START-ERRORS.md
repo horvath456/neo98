@@ -130,7 +130,13 @@ it from the new program's task database). A 32-bit program has no 16-bit
 module here: `WinExec`, `LoadModule` and `ShellExecute` of a 16-bit
 program answer a word of their own for it (above 32, never 42, one per
 process), and `GetModuleUsage` of that word is 1 while the program runs
-and 0 after.
+and 0 after. A 16-bit program reads the same word from the program's
+windows: `GetWindowWord(GWW_HINSTANCE)`, and `GetWindowLong` with the same
+index gives it with a high word of zero, as in Windows 95 and 98;
+`GetModuleFileName` of it names the program's file the way the 16-bit
+module keeps it, the short path in capitals (`C:\WINDOWS\CALC.EXE` for a
+program started as "calc"). Neo98 answered 0 for the word, the program's
+32-bit image base for the long, and no file.
 
 File Manager's Run seemed to start nothing ("cannot find the specified
 file"): its dialog puts the selected file into the Command Line field, and
@@ -143,11 +149,11 @@ SE: the field's text is selected from its first to its last character.
 ## Not the same in Neo98
 
 - A 32-bit program started by a 16-bit one: Windows answers the instance
-  of the program's 16-bit module, which `GetWindowWord(GWW_HINSTANCE)` of
-  its windows answers too; Neo98 answers a word of its own, and
-  `GWW_HINSTANCE` of such a window is 0 for a 16-bit program. A 32-bit
-  program started by a 32-bit one gets that word from `WinExec`, the image
-  base from `ShellExecute`.
+  of the program's 16-bit module; Neo98 answers a word of its own, which
+  `GWW_HINSTANCE` of the program's windows answers too, but which is no
+  module: the task of such a window (`GetWindowTask`) has no task
+  database. A 32-bit program started by a 32-bit one gets that word from
+  `WinExec`, the image base from `ShellExecute`.
 - Values are local to a process: the instance of a 16-bit program another
   one started can be the same number as the starter's own instance.
 
@@ -161,7 +167,8 @@ whose messages the log of the run holds.
 `tools/test_start_win16_host.py` starts Calculator from a 16-bit program by
 its name and by its path through `ShellExecute` and `WinExec`, then runs
 `tools/start_answers_win16_fixture.asm`: the answers of the three ways for
-a 16-bit and a 32-bit program, `GetModuleUsage` of them, the errors for a
+a 16-bit and a 32-bit program, `GetModuleUsage` of them, `GWW_HINSTANCE`,
+`GWL_HINSTANCE` and `GetModuleFileName` for Calculator's window, the errors for a
 missing drive, folder and file, `OpenFile` and the DOS calls on a missing
 drive. `tools/test_winfile_run_host.py` opens File Manager's Run and checks
 the selection of its field and that a typed character replaces the text.
