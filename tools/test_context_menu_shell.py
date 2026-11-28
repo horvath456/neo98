@@ -96,7 +96,8 @@ def caption_menu():
     script = out / 'clicks.txt'
     script.write_text('\n'.join(lines) + '\n')
     runner = build_fast('probe_application.cpp', 'probe-smoke')
-    command = [str(runner), str(ROOT / 'build/programs' / application('notepad')['program']),
+    # The program from the installation itself, as the host starts it.
+    command = [str(runner), str(win98_c.path('C:\\WINDOWS\\' + application('notepad')['program'])),
                str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                '--system-tree', '--drive-c', str(drive),
                '--time-limit', '60', '--click-script', str(script), '--click-deadline', '30000']
@@ -175,7 +176,7 @@ def main():
 
     runner = build_fast('probe_application.cpp', 'probe-smoke')
     entry = application('explorer')
-    command = [str(runner), str(ROOT / 'build/programs' / entry['program']),
+    command = [str(runner), str(win98_c.path('C:\\WINDOWS\\' + entry['program'])),
                str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                '--system-tree', str(tree), '--drive-c', str(drive),
                '--registry', str(registry), '--no-idle-stop',

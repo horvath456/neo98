@@ -117,7 +117,10 @@ includes itself takes the place of its object. Built this way, GDI gives a
 new DC and USER its system font out of the catalogue of installed fonts,
 which an application fills when it starts: a runner that makes a DC or
 starts USER before any program reads the fonts first
-(`tools/runner_windows_fonts.h`).
+(`tools/runner_windows_fonts.h`). The headless probe that tests of programs
+start (`tools/probe_application.cpp`, `native_app.build_fast`) is built the
+same way: it mounts drive C:, reads the tables out of it and starts the
+registry from its hives, as the hosts do.
 
 A few tests build their Windows or DOS fixtures with the MinGW cross compiler
 (`i686-w64-mingw32-gcc`) or with `nasm`, and skip without them. On macOS:
