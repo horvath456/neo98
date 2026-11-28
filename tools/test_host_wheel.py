@@ -14,6 +14,7 @@ import neo98
 from native_app import build_host
 import win98_c
 import first_logon
+import test_support
 win98_c.use_pristine()
 
 
@@ -62,13 +63,23 @@ def main():
     text = (out / 'host.log').read_text(errors='replace')
     assert run.returncode == 0 and 'NEO98 HOST exited code=0 ' in text, text[-4000:]
     print('HOST WHEEL PASS: fractional trackpad, both directions, multi-notch wheel, focused child, parent forwarding, capture ignored, screen coordinates, Ctrl+Shift, filtered retrieval past key packets')
+    if win98_c.kernel_version() < (4, 10):
+        # Windows 95's USER has no WM_MOUSEWHEEL, which came with Windows 98;
+        # its COMCTL32 (4.70) scrolls a list only on IntelliPoint's registered
+        # MSWHEEL_ROLLMSG, which no part of a plain installation sends.
+        print("EXPLORER WHEEL: left out, Windows 95's lists have no wheel without IntelliPoint")
+        return
     explorer = out / 'explorer'
     drive, registry = first_logon.clone(explorer)
+    # Windows 95's Welcome box would stand over the folder.
+    test_support.welcome_off(registry)
     shots = {name: (explorer / (name + '.ppm')).resolve() for name in ('before', 'after', 'restored', 'trackpad')}
     for shot in shots.values():
         shot.unlink(missing_ok=True)
     steps = ['0:wait=Shell_TrayWnd', '1:guestopen=C:\\WINDOWS\\SYSTEM',
-             '2:wait=CabinetWClass', '3:click=120,439', '4:idle=3000',
+             # The link Show Files of the folder's Web view: "Files" begins
+             # its last line, whether "Show" stands before it or above it.
+             '2:wait=CabinetWClass', '3:click=100,443', '4:idle=3000',
              '5:click=400,300', '6:idle=1000', f'7:shot={shots["before"]}',
              '8:wheel=-3', '9:idle=1000', f'10:shot={shots["after"]}',
              '11:wheel=3', '12:idle=1000', f'13:shot={shots["restored"]}', '13.5:move=400,300']
@@ -84,14 +95,25 @@ def main():
         views[name] = [(explorer / f'{name}-{i}.ppm').resolve() for i in range(3)]
         for shot in views[name]:
             shot.unlink(missing_ok=True)
-        steps += [f'{time:.1f}:keydown=12', f'{time + 0.1:.1f}:key=56', f'{time + 0.2:.1f}:keyup=12']
-        steps += [f'{time + 0.6 + 0.4 * i:.1f}:key={key}' for i, key in enumerate(keys.split(','))]
+        # Each key after the menu is there and the guest has taken the one
+        # before, each picture when the guest is quiet: the script's clock
+        # stands while it waits, so a busy machine only makes it slower.
+        steps += [f'{time:.1f}:keydown=12', f'{time + 0.1:.1f}:key=56', f'{time + 0.2:.1f}:keyup=12',
+                  f'{time + 0.3:.1f}:wait=#32768', f'{time + 0.3:.1f}:idle=300']
+        for i, key in enumerate(keys.split(',')):
+            steps += [f'{time + 0.6 + 0.4 * i:.1f}:key={key}', f'{time + 0.6 + 0.4 * i:.1f}:idle=300']
         # The tree of folders is on the left; the pointer goes over it.
-        steps += [f'{time + 3.0:.1f}:move={"150,330" if name == "folders" else "400,300"}', f'{time + 3.5:.1f}:shot={views[name][0]}',
-                  f'{time + 4.0:.1f}:wheel=-3', f'{time + 5.5:.1f}:shot={views[name][1]}',
-                  f'{time + 6.0:.1f}:wheel=3', f'{time + 7.5:.1f}:shot={views[name][2]}']
+        steps += [f'{time + 3.0:.1f}:move={"150,330" if name == "folders" else "400,300"}',
+                  f'{time + 3.5:.1f}:idle=500', f'{time + 3.5:.1f}:shot={views[name][0]}',
+                  f'{time + 4.0:.1f}:wheel=-3', f'{time + 5.5:.1f}:idle=500', f'{time + 5.5:.1f}:shot={views[name][1]}',
+                  f'{time + 6.0:.1f}:wheel=3', f'{time + 7.5:.1f}:idle=500', f'{time + 7.5:.1f}:shot={views[name][2]}']
         time += 8.5
-    env.update(NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_MENU=f'{int(time) + 15}:quit', NEO98_HOST_DEADLINE='180')
+    # The script ends the host after its last picture: its clock stands
+    # while it waits for the shell, which a menu on the host's own clock
+    # (NEO98_HOST_MENU) did not, and on a busy machine that quit came first.
+    steps.append(f'{time + 1:.1f}:menu=quit')
+    env.pop('NEO98_HOST_MENU', None)
+    env.update(NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_DEADLINE='180')
     with (explorer / 'host.log').open('w') as log:
         run = subprocess.run([str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                               '--system-tree', '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--quiet',
