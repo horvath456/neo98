@@ -29,6 +29,11 @@ PIF closes when the program ends. Not compared:
   checked;
 - the scan codes of the second run.
 
+The case "burst" types forty keys at once with keybd_event, as a touch
+keyboard does; the core gives every key of a frame to the keyboard
+controller, whose buffer of 32 bytes dropped what did not fit, and the host
+now gives it a few keys a frame.
+
 The case "alt" pastes as a person does it: Alt+Space opens the system menu,
 E its Edit, P Paste. Before, the release of Alt went to the menu, the DOS
 machine kept Alt down, and only characters typed with AltGr arrived.
@@ -182,6 +187,8 @@ def main():
         got.get('long.count') == '5926' and text == long_text())
     ticks = int(got.get('long.ticks', '999'))
     checks[f'at the pace the program reads it: {ticks} BIOS ticks (Windows: 3)'] = ticks <= 36
+    burst = got.get('burst.text', '')
+    checks[f'forty keys typed at once all arrive: {burst}'] = burst == '"Burst: The Quick Brown Fox, 0123456789~"'
     saved = got['edit.saved']
     checks[f'EDIT gets the text and saves it: {saved[:40]!r}'] = saved.startswith(b'hello edit\r\nsecond line\r\n')
     # The German layout of the host: the same text, other keys.

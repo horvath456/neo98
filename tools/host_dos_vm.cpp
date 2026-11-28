@@ -409,6 +409,9 @@ struct KeyEvent
     unsigned key;
     bool down;
 };
+// Key events given to the machine in one frame (Machine::Loop): with the
+// extended prefix two bytes each, they fit the keyboard controller's buffer.
+constexpr size_t KeyEventsPerFrame = 8;
 struct BootKey
 {
     unsigned long long frame;
@@ -1684,10 +1687,18 @@ class Machine
                 continue;
             }
             parked = false;
+            // A few key events a frame: the core gives every event of a frame
+            // to the keyboard controller at once, whose buffer of 32 bytes
+            // drops what does not fit. Keys that came faster than that (the
+            // keyboard of a touch screen, a macro, a paste of the host) were
+            // lost; the rest waits for the next frame now, as Windows'
+            // keyboard driver keeps the keys of a VM until it takes them.
             std::vector<KeyEvent> pending;
             {
                 std::lock_guard<std::mutex> guard(lock);
-                pending.swap(keys);
+                const size_t take = keys.size() < KeyEventsPerFrame ? keys.size() : KeyEventsPerFrame;
+                pending.assign(keys.begin(), keys.begin() + (long)take);
+                keys.erase(keys.begin(), keys.begin() + (long)take);
             }
             if (state_loading && boot_decoded && boot_cursor < boot_keys.size() &&
                 (boot_cursor < boot_prefix || boot_rebuild) && frames_run >= boot_next_frame &&

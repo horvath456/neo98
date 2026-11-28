@@ -170,6 +170,23 @@ static void type_text(const char *text)
     }
 }
 
+/* The same, all keys at once without a pause, as fast as a program or a
+   touch keyboard sends them. */
+static void type_burst(const char *text)
+{
+    for (; *text; ++text)
+    {
+        const SHORT scan = VkKeyScanA(*text);
+        const BYTE vk = (BYTE)(scan & 0xff), code = (BYTE)MapVirtualKeyA(vk, 0);
+        if (scan & 0x100)
+            keybd_event(VK_SHIFT, 0x2a, 0, 0);
+        keybd_event(vk, code, 0, 0);
+        keybd_event(vk, code, KEYEVENTF_KEYUP, 0);
+        if (scan & 0x100)
+            keybd_event(VK_SHIFT, 0x2a, KEYEVENTF_KEYUP, 0);
+    }
+}
+
 /* Alt and a letter, as for a menu of EDIT. */
 static void alt_key(BYTE vk, BYTE scan)
 {
@@ -527,6 +544,32 @@ void mainCRTStartup(void)
         }
         long_text[k++] = '~';
         dos_case("long", 'K', long_text, k, 240, 0);
+    }
+    /* b: forty keys typed at once, capitals and colons with Shift. */
+    if (WANTED('b'))
+    {
+        static const char burst[] = "Burst: The Quick Brown Fox, 0123456789~";
+        DeleteFileA("C:\\PASTE.OUT");
+        window_before = 0;
+        tty = start_program("burst", "C:\\PASTEDOS.COM K");
+        if (tty)
+        {
+            type_burst(burst);
+            begin("burst.file");
+            addf("%d", read_file("C:\\PASTE.OUT", 30, &size));
+            flush();
+            if (size >= 16)
+            {
+                const int count = got[6] | got[7] << 8;
+                begin("burst.text");
+                add("\"");
+                for (i = 0; i < count && 16 + 2 * i < size; ++i)
+                    character(got[16 + 2 * i]);
+                add("\"");
+                flush();
+            }
+            end_window("burst", tty, 60);
+        }
     }
     /* t: PASTEDOS.COM ended by typed keys, no paste: whether the window
        stays as finished. */
