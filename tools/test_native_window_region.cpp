@@ -130,7 +130,9 @@ int main()
     assert(second);
     check(User::SetWindowRegion(window, second, false) != 0, "SetWindowRgn without redraw");
     check(!User::GetUpdateRect(window, &update), "bRedraw FALSE did not invalidate");
-    check(User::WindowRegion(window) == second, "new region replaced the old handle");
+    // USER keeps the region in the WORD of the original WND (+54h,
+    // src/win98_window_region.h); GDI names the region by that low WORD too.
+    check(User::WindowRegion(window) == (second & 0xffffu), "new region replaced the old handle");
     check(Gdi::GetObjectType(region) == 0, "the replaced region was deleted");
 
     // Removing the region restores the full window.
