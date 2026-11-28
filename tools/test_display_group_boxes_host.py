@@ -42,6 +42,11 @@ WORK = ROOT / 'build/display-group-boxes'
 # Screen area.
 SLIDER, APPLY = (385, 385), (420, 481)
 GROUPS = {'Colors': (89, 357, 262, 422), 'Screen area': (272, 357, 445, 422)}
+# Windows 95's page has the groups Color palette and Desktop area higher,
+# above Font size, its slider at 354,316, and asks whether to keep the
+# setting in a box titled Display Settings.
+SLIDER_95 = (354, 316)
+GROUPS_95 = {'Color palette': (89, 291, 262, 353), 'Desktop area': (272, 291, 443, 353)}
 BLACK = b'\0\0\0'
 
 
@@ -73,10 +78,13 @@ def main():
     before, after = WORK / 'before.png', WORK / 'after.png'
     # Each step waits for a quiet machine; the question whether to keep
     # the setting is waited for by its title.
+    windows95 = win98_c.kernel_version(drive) < (4, 10)
+    slider, groups = (SLIDER_95, GROUPS_95) if windows95 else (SLIDER, GROUPS)
+    keep = 'Display Settings' if windows95 else 'Monitor Settings'
     steps = ['0:wait=#32770|Display Properties', '0:idle=1000', f'0:shot={before}',
-             f'0.5:click={SLIDER[0]},{SLIDER[1]}', '0.5:idle=500', '1:key=25', '1:idle=1000',
+             f'0.5:click={slider[0]},{slider[1]}', '0.5:idle=500', '1:key=25', '1:idle=1000',
              f'1.5:click={APPLY[0]},{APPLY[1]}', '1.5:idle=1500', '2:key=0d',
-             '2:wait=#32770|Monitor Settings', '2:idle=1000', '2.5:key=0d', '2.5:idle=2000', f'2.5:shot={after}',
+             f'2:wait=#32770|{keep}', '2:idle=1000', '2.5:key=0d', '2.5:idle=2000', f'2.5:shot={after}',
              '3:quit=1']
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
                NEO98_HOST_INPUT=';'.join(steps))
@@ -100,7 +108,7 @@ def main():
         'both pictures were taken': all(pictures),
         f'the display changed its mode and back: {len(changes)}': len(changes) >= 2,
     }
-    for name, box in GROUPS.items():
+    for name, box in groups.items():
         counts = [black(picture, box) for picture in pictures] if all(pictures) else [0, -1]
         # The labels are black in both; an inside left black adds thousands.
         checks[f'{name}: the inside of the group is not black after (black pixels {counts[0]} -> {counts[1]})'] = \

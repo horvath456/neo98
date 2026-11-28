@@ -133,9 +133,13 @@ def main():
                        '0.5:wait=#32768', '1:click=40,163', '1:wait=#32770|Run', '1:idle=300',
                        '1:shot={out}/winfile-dialog.png', '1.5:key=1b', '1.5:idle=500',
                        '1.5:shot={out}/winfile-back.png', '2:quit=1'], 120)
-        # File > New without a group asks for the properties of a new one.
+        # File > New without a group asks for the properties of a new one;
+        # Windows 95 has the groups setup made, so it first asks what to
+        # make (Right picks Program Group).
+        first = [] if win98_c.kernel_version(drive) >= (4, 10) else \
+            ['1:wait=#32770|New Program Object', '1:idle=300', '1:key=27', '1:key=0d']
         log += session(args.kms, drive, 'C:\\WINDOWS\\PROGMAN.EXE',
-                       ['0:wait=Progman', '0:idle=500', '0.5:alt=46', '0.5:wait=#32768', '1:type=n',
+                       ['0:wait=Progman', '0:idle=500', '0.5:alt=46', '0.5:wait=#32768', '1:type=n', *first,
                         '1:wait=#32770|Program Group Properties', '1:idle=300', '1.5:type=First', '2:key=0d',
                         '2:idle=500', '2:shot={out}/progman-group.png', '2.5:quit=1'], 120)
         log += session(args.kms, drive, 'C:\\MDICAP.EXE',

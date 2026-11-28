@@ -23,11 +23,16 @@ def main():
     shots = {name: out / (name + '.ppm') for name in ('before', 'indexed', 'restored')}
     for shot in shots.values():
         shot.unlink(missing_ok=True)
+    # Windows 95's page has the list of colours (Color palette) higher, at
+    # 242,316, and its warning says "Apply the settings without restarting?".
+    windows95 = win98_c.kernel_version(drive) < (4, 10)
+    colours, apply = ((242, 316), 'Apply the settings without restarting?') if windows95 else \
+        ((240, 382), 'Apply the new color settings without restarting?')
     steps = ['0:wait=|Display Properties', '1:idle=500', '2:move=700,540', f'2.5:shot={shots["before"]}']
     for name, key, start in (('indexed', '24', 3), ('restored', '23', 13)):
-        steps += [f'{start}:click=240,382', f'{start+1}:key={key}', f'{start+1.2}:key=0d',
+        steps += [f'{start}:click={colours[0]},{colours[1]}', f'{start+1}:key={key}', f'{start+1.2}:key=0d',
                   f'{start+2}:button=Apply', f'{start+3}:wait=|Compatibility Warning',
-                  f'{start+4}:button=Apply the new color settings without restarting?',
+                  f'{start+4}:button={apply}',
                   f'{start+5}:button=OK', f'{start+6}:idle=500',
                   f'{start+7}:move=700,540', f'{start+8}:shot={shots[name]}']
     steps += ['22:menu=quit']
@@ -61,8 +66,9 @@ def main():
             expected = converted, width
         # The screen-area group and the transparent interior below the colour
         # selector must survive the warning dialog and the mode switch.
-        for area, rect in [('screen area', (271, 356, 441, 421)),
-                           ('colour group interior', (100, 400, 245, 410))]:
+        areas = [('desktop area', (273, 300, 442, 352)), ('colour group interior', (100, 327, 245, 332))] \
+            if windows95 else [('screen area', (271, 356, 441, 421)), ('colour group interior', (100, 400, 245, 410))]
+        for area, rect in areas:
             checks[f'{name}: {area}'] = differing(expected, after, rect) == 0
     checks['both changes reached the display driver'] = log.count('DDRAWDRIVER display mode') == 2
     (out / 'results.json').write_text(json.dumps(checks, indent=2) + '\n')

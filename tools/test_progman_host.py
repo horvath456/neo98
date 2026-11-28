@@ -110,8 +110,11 @@ def main():
     def run(command):
         return menu('46', 'r') + dialog('Run') + [f'0:type={command}', '0:key=0d']
 
+    # Program Manager of Windows 98 starts without a group; that of Windows
+    # 95 has the groups setup made, so its first File > New asks too.
+    first = [] if win98_c.kernel_version(drive) >= (4, 10) else dialog('New Program Object') + ['0:key=27', '0:key=0d']
     steps = (['0:wait=Progman', '0:idle=1000'] +
-             menu('46', 'n') + dialog('Program Group Properties') + ['0:type=First', '0:key=0d', '0:idle=1000'] +
+             menu('46', 'n') + first + dialog('Program Group Properties') + ['0:type=First', '0:key=0d', '0:idle=1000'] +
              item('Notepad', 'NOTEPAD.EXE') + item('File Manager', 'WINFILE.EXE') +
              menu('46', 'n') + dialog('New Program Object') + ['0:key=27', '0:key=0d'] +
              dialog('Program Group Properties') + ['0:type=Second', '0:key=0d', '0:idle=1000',
