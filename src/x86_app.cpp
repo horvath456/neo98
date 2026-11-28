@@ -4603,7 +4603,9 @@ void Application::Suspend(State reason)
     // queue. A task that waits there still answers an inter-task send
     // (USER). Kernel object, loader and
     // critical-section waits intentionally do not dispatch them.
-    if(reason==Idle&&(block==0||block==1||block==16||block==7||block==8))ProcessSentMessages();
+    // A foreground activation of another queue waits for a message read
+    // (ProcessSentMessages): the reply wait (8) passes it over.
+    if(reason==Idle&&(block==0||block==1||block==16||block==7||block==8))ProcessSentMessages(block!=8);
 }
 // Win98 gives a runnable thread a quantum of time (VMM, 20 ms by default)
 // and switches when it is used up or the thread waits; an API call that

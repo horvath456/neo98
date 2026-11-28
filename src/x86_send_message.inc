@@ -61,7 +61,9 @@ struct Application::SendState {
   auto*state=Find(*owner,false);auto*record=state?&state->records[ref.slot]:nullptr;
   return record&&record->phase&&record->ticket==ref.ticket?record:nullptr;
  }
- Record*Next(unsigned index){Record*first=nullptr;for(auto&r:records)if(r.phase==1&&r.receiver_index==index&&(!first||r.order<first->order))first=&r;return first;}
+ // activations false: a foreground activation another queue asked for waits
+ // for the thread's next message read (ProcessSentMessages).
+ Record*Next(unsigned index,bool activations=true){Record*first=nullptr;for(auto&r:records)if(r.phase==1&&r.receiver_index==index&&(activations||r.operation!=ForegroundActivation)&&(!first||r.order<first->order))first=&r;return first;}
  struct Completion{Record&r;void Wake(){}void Dispose(){r.phase=3;if(r.sender_done)r=Record{};}void CallbackReply(unsigned){}};
 };
 // These allocations belong to the thread, not to a suspended host stack.
@@ -140,7 +142,7 @@ bool Application::SentMessageReady(unsigned index){
  auto*s=SendState::Find(*this,false);if(!s)return false;
  auto*r=s->waiting[index];
  if(!r||(r->flags&1)||(r->timed&&Now()>=r->deadline))return true;
- if(!r->block_sender&&s->Next(index))return true;
+ if(!r->block_sender&&s->Next(index,false))return true;
  // Wake senders when their target window, receiver process or receiver thread
  // disappears. No reply can arrive afterwards; leaving the sender blocked can
  // stall the desktop.
@@ -176,12 +178,25 @@ unsigned Application::ResumeSentDelivery(unsigned process,unsigned slot,unsigned
  ++t.host_resume_at;
  return FinishSentDelivery(delivery,ResumeInner());
 }
-void Application::ProcessSentMessages(){
+// USER of Windows 95 and 98 posts the activation of a window of another
+// queue into that queue as an event (SetForegroundWindow, the change of the
+// foreground), and the queue's thread carries it out when it reads its
+// messages: GetMessage and PeekMessage scan the events with the input. The
+// wait of a SendMessage receives only sent messages. Here the activation is a
+// record among the sent ones (QueueForegroundActivation); a send wait passes
+// it over (activations false) and leaves it for the next message read. Run in
+// the wait, it activated the window inside the activation that its own
+// thread was carrying out, which waited for WM_NCACTIVATE of the old window
+// in front: when that old window's process asked for the same window
+// meanwhile (a shell that brings a program it started to the front), the
+// window got the whole activation from the request, and the outer activation
+// then sent it WM_ACTIVATE(WA_INACTIVE) while it was in front.
+void Application::ProcessSentMessages(bool activations){
  auto*s=SendState::Find(*this,false);if(!s)return;
  if(auto*r=s->waiting[current_thread];r&&r->block_sender)return;
  auto&t=threads[current_thread];
  while(state!=Failed&&state!=Exited&&!t.done){
-  auto*r=s->Next(current_thread);if(!r)break;
+  auto*r=s->Next(current_thread,activations);if(!r)break;
   auto*delivery=new SendDelivery;if(!delivery){last_error=8;return;}
   delivery->previous=t.sent_delivery;
   delivery->record=SendState::Identify(r);
@@ -221,7 +236,12 @@ unsigned Application::QueueForegroundActivation(unsigned hwnd,unsigned flags){
   if(other->threads[i].id==id&&other->threads[i].fiber&&!other->threads[i].done){target=i;break;}
  if(target==ThreadCapacity)return 0;
  const auto&t=other->threads[target];
- const bool asleep=t.block==2||t.block==5||(t.block==7&&!t.multiwait.message);
+ // A thread that waits for the answer of a SendMessage carries the
+ // activation out only at its next message read (ProcessSentMessages), and
+ // the caller may be the one it waits for: inside its answer to
+ // WM_NCACTIVATE of the activation that thread is running. USER posts the
+ // event and SetForegroundWindow answers TRUE at once; so does this.
+ const bool asleep=t.block==2||t.block==5||(t.block==7&&!t.multiwait.message)||t.block==8;
  if(!asleep&&ThreadId()!=close_program_thread_id)
   return SendCrossProcessRaw(other,hwnd,0,flags,0,0,0,nullptr,true);
  auto*s=SendState::Find(*other,true);if(!s){last_error=8;return 0;}
@@ -444,7 +464,7 @@ unsigned Application::ContinueSentWait(SendWait*wait,bool resumed,bool*completed
   if(!r||!r->sender_alive){lost=true;break;}
   if(auto*mine=SendState::Find(*this,false))mine->waiting[current_thread]=r;
   if((r->flags&1)||state==Failed||state==Exited||t.done)break;
-  ProcessSentMessages();
+  ProcessSentMessages(false);
   r=SendState::Resolve(wait->record);
   if(!r||!r->sender_alive){lost=true;break;}
   if(r->flags&1)break;

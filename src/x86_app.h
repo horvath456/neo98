@@ -3174,7 +3174,7 @@ private:
     bool SentWaitGate() const { return SentWaitGate(pending); }
     unsigned FinishSendTimeout(unsigned output, unsigned result, bool completed);
     unsigned FinishSendCopy(unsigned process, unsigned block, unsigned result, unsigned output = 0, unsigned capacity = 0);
-    void ProcessSentMessages();
+    void ProcessSentMessages(bool activations = true);
     unsigned SendCrossThread(unsigned,unsigned,unsigned,unsigned,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr);
     // SendNotifyMessage to a window of another thread: queued, no wait.
     unsigned SendNotify(unsigned hwnd,unsigned message,unsigned wp,unsigned lp);

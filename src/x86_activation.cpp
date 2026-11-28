@@ -620,8 +620,16 @@ unsigned Application::SetForegroundApi(unsigned hwnd)
     const unsigned current = ThreadId(), target = User::WindowThread(hwnd), foreground = User::ForegroundQueue();
     if (target && target == foreground)
     {
+        // The answer is the activation's, and USER's activation answers FALSE
+        // for the window that is the active one of the queue already
+        // (Windows 95 and 98 measured: SetForegroundWindow of a program on
+        // its own window in front is FALSE). ActivateInQueue answers TRUE
+        // there for its other callers.
         if (current == foreground)
-            return ActivateWindow(hwnd) ? 1 : 0;
+        {
+            const bool active = User::ThreadActivation(current).active == hwnd;
+            return ActivateWindow(hwnd) && !active ? 1 : 0;
+        }
         if (User::ThreadActivation(target).active == hwnd)
             return 1;
         return SwitchForeground(hwnd, 2) ? 1 : 0;
