@@ -51,3 +51,14 @@ active one of its queue already; `SetForegroundWindow` from the queue in
 front hands it on.
 
 Test: `tools/test_foreground_event_host.py`.
+
+## A program started from the Run box
+
+A program that Explorer starts from Start > Run comes to the front, whether
+it shows its window at once or seconds later (measured in Windows 95 OSR2
+and Windows 98 SE with `tools/run_foreground_fixture.c`: the fixture opens
+the box with the taskbar's command, fills its field and presses Enter with
+`keybd_event`; `tools/test_run_foreground_host.py`). Neo98 does the same.
+A report of Notepad opening inactive from the Run box, on a busy machine
+with real keys, is not reproduced this way: in its log Notepad showed its
+window before Explorer had ended the Run box, which these runs do not reach.
