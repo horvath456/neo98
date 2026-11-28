@@ -89,3 +89,25 @@ exceeded") where Windows would run out of stack. A hook that wants such a
 window takes it after the library has (at `HCBT_ACTIVATE`, or at a message
 after `WM_NCCREATE`): P's predecessor is then `AfxWndProc`, and MFC keeps
 `DefWindowProc`.
+
+## MDI children and their MDICREATESTRUCT
+
+A 16-bit program makes an MDI child with `WM_MDICREATE` and a far pointer
+to its `MDICREATESTRUCT` (26 bytes: class and title as far pointers, the
+owner, four coordinates as words, the style and `lParam` as dwords). The
+native MDI client reads the 32-bit shape, so the message widens the record
+into a slot of a small staging ring (`Win16WidenStructure`, eight slots);
+the child's `WM_CREATE` then has to name the caller's own record again in
+`CREATESTRUCT.lpCreateParams`, which the port finds by the address of the
+slot (`Win16FarOf`). Program Manager reads the data of a group there, the
+`lParam` of the record it filled for that group.
+
+The table behind that lookup kept every pair of slot and far pointer it had
+seen and answered the first that matched, so a slot used again for a later
+record still named the record of the earlier child that once lay in it. On
+Windows 95, where Setup leaves Program Manager eleven groups, File > New
+made a group that showed the items of another one, or ended with "Cannot
+open program-group file". A slot now names the far pointer it was given
+last. `tools/test_win16_mdi_create_host.py` makes twelve children, each
+from a record of its own (`tools/mdi_create_win16_fixture.asm`), and checks
+the `lParam` each one reads at `WM_CREATE`.

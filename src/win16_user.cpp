@@ -1081,14 +1081,22 @@ bool Application::Win16StructureIn(unsigned structure, unsigned out, unsigned so
 }
 // Record each caller-supplied far pointer and its flat address in a ring.
 // Reverse conversion looks up the flat address to recover the far pointer.
+// A flat address names the far pointer it was noted with last: a slot of
+// the staging ring holds the widened copy of one structure after the other
+// (tools/test_win16_mdi_create_host.py), and the MDI child made from a later
+// MDICREATESTRUCT must find its own caller's structure, not that of an
+// earlier child whose copy once lay in the same slot.
 void Application::Win16NoteFarAlias(unsigned flat, unsigned far_pointer)
 {
     if (!flat || !far_pointer || !win16.state)
         return;
     auto &machine = *win16.state;
     for (auto &alias : machine.far_aliases)
-        if (alias.flat == flat && alias.far_pointer == far_pointer)
+        if (alias.flat == flat)
+        {
+            alias.far_pointer = far_pointer;
             return;
+        }
     machine.far_aliases[machine.far_alias_next] = {flat, far_pointer};
     machine.far_alias_next = (machine.far_alias_next + 1) % 64;
 }
