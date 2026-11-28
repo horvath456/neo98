@@ -122,7 +122,9 @@ struct Application::ComboBox {
    // becomes the top of the list; LB_SETTOPINDEX cuts it to the last
    // page, so every item that fits stays in view.
    {const unsigned selection=List(0x188,0,0);List(0x197,selection==~0u?0:selection,0);}
-   if(!Alive())return;shown_height=DropHeight();Layout();User::ShowWindow(list,5);if(!(state.flags&0x20))BeginList(false,0);}
+   // USER shows the list topmost (WS_EX_TOPMOST from then on), above every
+   // window, without activating it.
+   if(!Alive())return;shown_height=DropHeight();Layout();{const unsigned a[]={list,0xffffffffu,0,0,0,0,0x53};app.Api("SetWindowPos",a);}if(!Alive())return;if(!(state.flags&0x20))BeginList(false,0);}
   else if(state.flags&0x80)Close(false);
   Invalidate();
  }
@@ -227,13 +229,19 @@ unsigned Application::ComboBoxMessage(unsigned hwnd,unsigned message,unsigned wp
   unsigned style=User::Style(hwnd),instance=0;User::WindowLong(hwnd,-6,instance,false);
   if(s.flags&0x300){unsigned values[]={3,User::ControlID(hwnd),~0u,0,s.height,0},p=Allocate(sizeof values);if(p){Store(p,values,sizeof values);CallWindow(b->Parent(),0x2c,values[1],p);Read(p,values,sizeof values);Free(p);if(values[4]<=255)s.height=values[4];}}
   if(!b->hwnd)return ~0u;s.list_height=r.bottom>int(s.height+6)?r.bottom-s.height-6:0;
-  unsigned ls=Win98ComboBox::ListStyle(style|b->list_scroll_style,s.flags);if(s.flags&2)ls=(ls&~0x50000000u)|0x80000000;
+  unsigned ls=Win98ComboBox::ListStyle(style|b->list_scroll_style,s.flags);if(s.flags&2)ls=(ls&~0x90000000u)|0x40000000;
   // The list of a combo box is a window of the class ComboLBox (USER registers
   // it beside ListBox with the same procedure and CS_SAVEBITS): the open list
   // saves what it covers and puts it back when it closes, so nothing below it
-  // has to paint.
-  b->list=User::CreateWindow("ComboLBox","",ls,0,s.height+6,s.width,s.list_height,hwnd,1000,0,ThreadId(),instance);
+  // has to paint. The list that drops down is a child of the desktop with
+  // WS_EX_TOOLWINDOW, not a popup: GetParent answers the desktop window, it
+  // has no owner, and a press on it activates nothing. MFC tells it from the
+  // rest of the screen this way (WS_CHILD and the desktop as parent) and
+  // otherwise closes the list before the press reaches it (WordPad's font
+  // size, Imaging's zoom). Measured with tools/combo_list_fixture.c.
+  b->list=User::CreateWindow("ComboLBox","",ls,0,s.height+6,s.width,s.list_height,(s.flags&2)?User::GetDesktopWindow():hwnd,1000,0,ThreadId(),instance);
   if(b->list&&!(s.flags&2))User::SetExtendedStyle(b->list,User::ExtendedStyle(b->list)|0x200);
+  if(b->list&&(s.flags&2))User::SetExtendedStyle(b->list,User::ExtendedStyle(b->list)|0x80);
   if(!b->list||!CallWindow(b->list,0x81,0,0)){b->building=false;return ~0u;}CallWindow(b->list,1,0,0);
   if(!b->hwnd)return ~0u;
   if(!(s.flags&0x10)){b->edit=User::CreateWindow("EDIT","",Win98ComboBox::EditStyle(style,s.flags),3,3,s.width>((s.flags&2)?22u:6u)?s.width-((s.flags&2)?22u:6u):0,s.height,hwnd,1001,0,ThreadId(),instance);if(!b->edit){b->building=false;return ~0u;}CallWindow(b->edit,0x81,0,0);CallWindow(b->edit,1,0,0);}
