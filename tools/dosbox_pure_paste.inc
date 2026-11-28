@@ -1,28 +1,99 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Included by the patched libretro adapter. WINOLDAP paste produces keyboard
-// events: programs such as EDIT hook IRQ1 instead of just reading BIOS keys.
+// Included by the patched libretro adapter: Paste of the MS-DOS window.
+//
+// The host queues OEM text in DBP_Neo98.paste_text, CR LF already made one
+// CR (tools/host_dos_vm.cpp); CR is Enter, a lone LF Ctrl+Enter. Two ways of typing it, as
+// Windows' keyboard driver has them (docs/DOS-WINDOW-PASTE.md):
+//
+// - fast pasting, the default of a PIF: the characters go straight into the
+//   BIOS keyboard buffer, the character with the scan code of its key, 0 for
+//   a character without a key, whenever the program asks INT 16h for a key
+//   and at every frame. No keyboard interrupt, no shift key: what the
+//   program reads does not depend on the keys held down, and a program
+//   reads the text as fast as it asks for it;
+// - without fast pasting: make and break events through IRQ1, the shift
+//   keys included, a character a frame, for programs that take the keyboard
+//   from the port in their own interrupt handler.
 extern unsigned KEYBOARD_Neo98Free();
 extern unsigned BIOS_Neo98PasteRoom();
+extern bool BIOS_Neo98BufferEmpty();
+extern bool KEYBOARD_Neo98Empty();
 extern bool BIOS_Neo98CapsLock();
 extern char DBP_DOS_KeyboardLayout_MapChar(char, bool &, bool &);
+
+static bool DBP_Neo98PasteNext(unsigned char &character)
+{
+    const unsigned head = __atomic_load_n(&DBP_Neo98.paste_head, __ATOMIC_RELAXED);
+    if (head == __atomic_load_n(&DBP_Neo98.paste_tail, __ATOMIC_ACQUIRE)) return false;
+    character = (unsigned char)DBP_Neo98.paste_text[head % sizeof(DBP_Neo98.paste_text)];
+    return true;
+}
+static void DBP_Neo98PasteTaken()
+{
+    __atomic_store_n(&DBP_Neo98.paste_head, DBP_Neo98.paste_head + 1, __ATOMIC_RELEASE);
+}
+
+// The scan code Windows gives a pasted character (OemKeyScan of the
+// layout): the key that types it, the letter of a control character
+// (Ctrl+U for 15h), 0 for a character without a key.
+static unsigned DBP_Neo98PasteScan(unsigned char character)
+{
+    // The keys of the first 56 scan codes, unshifted, as MapChar names them.
+    static const char keys[] = " \x1B" "1234567890-=\b\tqwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./";
+    switch (character)
+    {
+    case '\r': case '\n': return 0x1c;
+    case '\t': return 0x0f;
+    case '\b': return 0x0e;
+    case 0x1b: return 0x01;
+    case ' ': return 0x39;
+    }
+    if (character >= 1 && character <= 26) return DBP_Neo98PasteScan((unsigned char)('a' + character - 1));
+    if (character < 0x20) return 0;
+    bool shift = false, altgr = false;
+    const char mapped = DBP_DOS_KeyboardLayout_MapChar((char)character, shift, altgr);
+    if (mapped == ' ') return 0;
+    for (unsigned i = 1; i < sizeof(keys) - 1; ++i)
+        if (keys[i] == mapped && mapped != ' ') return i;
+    return 0;
+}
+
+// Fast pasting: fills the BIOS buffer. Called before INT 16h looks for a key
+// and at every frame.
+void DBP_Neo98PasteFill()
+{
+    if (!DBP_Neo98.active || !DBP_Neo98.paste_fast) return;
+    unsigned char character;
+    for (unsigned room = BIOS_Neo98PasteRoom(); room && DBP_Neo98PasteNext(character); --room)
+    {
+        if (!BIOS_AddKeyToBuffer((Bit16u)(DBP_Neo98PasteScan(character) << 8 | character))) break;
+        DBP_Neo98PasteTaken();
+        DBP_Neo98.paste_waiting = true;
+    }
+}
+
 static bool DBP_Neo98PasteCharacter(unsigned char character)
 {
     bool shift = false, altgr = false;
     unsigned char mapped = (unsigned char)DBP_DOS_KeyboardLayout_MapChar((char)character, shift, altgr);
-    const KBD_KEYS key = character == '\n' || character == '\r' ? KBD_enter :
-        mapped < RETROK_LAST ? (KBD_KEYS)dbp_keymap_retro2dos[mapped] : KBD_NONE;
+    const bool enter = character == '\r' || character == '\n';
+    const KBD_KEYS key = enter ? KBD_enter : mapped < RETROK_LAST ? (KBD_KEYS)dbp_keymap_retro2dos[mapped] : KBD_NONE;
+    if (enter) shift = altgr = false;
+    const bool control = character == '\n';
     if (mapped >= 'a' && mapped <= 'z' && BIOS_Neo98CapsLock()) shift = !shift;
     // Reserve the entire make/break sequence, including modifiers, so a
     // full hardware buffer cannot leave a synthetic modifier held down.
-    const unsigned events = key != KBD_NONE ? 2 + (shift ? 2 : 0) + (altgr ? 4 : 0) : 8;
+    const unsigned events = key != KBD_NONE ? 2 + (shift ? 2 : 0) + (altgr ? 4 : 0) + (control ? 2 : 0) : 8;
     if (KEYBOARD_Neo98Free() < events) return false;
     if (key != KBD_NONE) {
+        if (control) KEYBOARD_AddKey(KBD_leftctrl, true);
         if (shift) KEYBOARD_AddKey(KBD_leftshift, true);
         if (altgr) KEYBOARD_AddKey(KBD_rightalt, true);
         KEYBOARD_AddKey(key, true);
         KEYBOARD_AddKey(key, false);
         if (altgr) KEYBOARD_AddKey(KBD_rightalt, false);
         if (shift) KEYBOARD_AddKey(KBD_leftshift, false);
+        if (control) KEYBOARD_AddKey(KBD_leftctrl, false);
     } else {
         // OEM characters without a key in the current layout use DOS's
         // Alt+numpad entry. These events pass the program's IRQ1 handler too.
@@ -37,4 +108,23 @@ static bool DBP_Neo98PasteCharacter(unsigned char character)
         KEYBOARD_AddKey(KBD_leftalt, false);
     }
     return true;
+}
+
+// At every frame: fast pasting fills the BIOS buffer, the other way types
+// a character through the keyboard controller.
+static void DBP_Neo98PasteFrame()
+{
+    // The paste ends when the program has read the last of its keys.
+    unsigned char next;
+    if (DBP_Neo98.paste_waiting && !DBP_Neo98PasteNext(next) && BIOS_Neo98BufferEmpty() && KEYBOARD_Neo98Empty())
+        DBP_Neo98.paste_waiting = false;
+    if (DBP_Neo98.paste_fast) { DBP_Neo98PasteFill(); return; }
+    const unsigned room = BIOS_Neo98PasteRoom();
+    unsigned char character;
+    for (unsigned n = 0; n < DBP_Neo98.paste_rate && n < room && DBP_Neo98PasteNext(character); n++)
+    {
+        if (!DBP_Neo98PasteCharacter(character)) break;
+        DBP_Neo98PasteTaken();
+        DBP_Neo98.paste_waiting = true;
+    }
 }

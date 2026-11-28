@@ -57,10 +57,28 @@ constexpr unsigned long long VoodooReadWait = 1000, VoodooReadSpan = 1000000;
 // 128x16 in 16 colours, eight pictures of 16x16: Mark, Copy, Paste, Font,
 // Properties, Full screen, Background, and one for the exclusive mode. The
 // strip is 28 pixels high, the buttons 23x22 like a flat toolbar button of
-// COMCTL32, the box 62x21, a gap of 8 between the groups.
-constexpr int ToolbarHeight = 28, ButtonWidth = 23, ButtonHeight = 22, ComboLeft = 4, ComboWidth = 62, ComboHeight = 21,
-              ButtonTop = 3, ButtonsLeft = ComboLeft + ComboWidth + 8, GroupGap = 8;
+// COMCTL32. Where WINOLDAP's toolbar has them, measured in Windows 95 and 98
+// (tools/dos_mark_fixture.c): the box at the left edge, 92 wide and 19 high
+// from y 5, the buttons from x 100 at y 4, a gap of 8 before Full screen,
+// before Properties and before Font.
+constexpr int ToolbarHeight = 28, ButtonWidth = 23, ButtonHeight = 22, ComboLeft = 0, ComboWidth = 92, ComboTop = 5,
+              ComboFieldHeight = 13, ButtonTop = 4, ButtonsLeft = ComboLeft + ComboWidth + 8, GroupGap = 8;
+// A gap before these buttons.
+constexpr bool GapBefore(unsigned i) { return i == 3 || i == 4 || i == 6; }
+// The left edge of button i in the strip.
+constexpr int ButtonLeft(unsigned i)
+{
+    int left = ButtonsLeft;
+    for (unsigned k = 0; k <= i; ++k) left += (GapBefore(k) ? GroupGap : 0) + (k < i ? ButtonWidth : 0);
+    return left;
+}
 struct ToolbarButton { const char *name; unsigned image; };
+// The text of a window: WINOLDAP's text area (its child "ttyGrab") is four
+// pixels wider and higher than the cells, which lie at its top left; the
+// rest is black. Measured with tools/dos_title_fixture.c: 80 x 25 cells of
+// 6 x 8 in an area of 484 x 204 (Windows 95), of 6 x 10 in 484 x 254 and of
+// 5 x 12 in 404 x 304 (Windows 98).
+constexpr int TextMargin = 4;
 constexpr ToolbarButton ToolbarButtons[7] = {{"Mark", 0}, {"Copy", 1}, {"Paste", 2}, {"Full screen", 5},
                                              {"Properties", 4}, {"Background", 6}, {"Font", 3}};
 constexpr unsigned ToolbarImageWidth = 128, ToolbarImageHeight = 16;
@@ -177,10 +195,27 @@ struct Application::DosVmState
     // Copy puts the block on the clipboard. Background: the machine runs
     // while the window is behind another (TSK_BACKGROUND of the PIF).
     bool marking = false, selecting = false, selected = false, background = true, paused = false;
+    // Paste: text of it is still to be typed; the title says "Paste - "
+    // and the strip's Paste button is down meanwhile, as in WINOLDAP.
+    bool pasting = false;
+    // Close of a program that asked for it (INT 2Fh AX=168Fh): the window
+    // asked it ("Closing - " in the title) and waits for its answer; once it
+    // acknowledged, the window goes when the program has ended.
+    bool closing = false, close_acknowledged = false;
+    // Something has been on the screen: text other than blanks, or a
+    // graphics mode. A program that ends without ever having shown anything
+    // closes its window also without "Close on exit", as in Windows 95 and
+    // 98; one that has shown something leaves "Finished - " then.
+    bool screen_written = false;
     // Scroll of the system menu: the keys move the view, not the program,
     // until Escape or Enter.
     bool scrolling = false;
     int sel_x0 = 0, sel_y0 = 0, sel_x1 = 0, sel_y1 = 0; // cells
+    // Mark by the keys: the block cursor, which the arrows move from the
+    // top left cell; with Shift they mark from where it was. A block marked
+    // by the mouse makes the title "Select - " (WINOLDAP's string E006h).
+    int mark_x = 0, mark_y = 0;
+    bool mouse_selection = false;
     unsigned text_columns = 0, text_rows = 0;
     unsigned sound = 0; // the mixer source of the machine's sound
     unsigned long long sound_submitted = 0; // bytes given to it so far
@@ -416,6 +451,14 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         // LOEWE.EXE did not start because LOEWE.PIF names C:\GAMES\LOEWE of
         // the old machine).
         const bool started_pif = EndsWith(path, ".PIF");
+        // Without a working folder in the PIF the program starts in the
+        // current folder of its process, the one CreateProcess gave it: a
+        // program started by WinExec or ShellExecute in that of its caller,
+        // as in Windows 95 and 98 (tools/dos_title_fixture.c). A program the
+        // host starts itself has no caller and starts in its own folder.
+        char started_folder[260] = {};
+        if (parent_process) snprintf(started_folder, sizeof started_folder, "%s", files.current);
+        else if (!started_pif) snprintf(started_folder, sizeof started_folder, "%s", pif_directory);
         bool pif_program_found = !(files.FullPath(relative, full) || files.store.Lookup(full, node));
         if (!started_pif && !(pif_program_found && SameText(full, path)))
         {
@@ -430,7 +473,7 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
                 while (*p == ' ' || *p == '\t') ++p;
                 snprintf(parameters, sizeof parameters, "%s", p);
             }
-            if (!directory[0]) snprintf(directory, sizeof directory, "%s", pif_directory);
+            if (!directory[0]) snprintf(directory, sizeof directory, "%s", started_folder);
         }
         if (!pif_program_found)
         {
@@ -441,10 +484,19 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
             return false;
         }
         snprintf(program, sizeof program, "%s", full);
-        if (!directory[0]) Directory(program, directory);
+        if (!directory[0] && started_folder[0]) snprintf(directory, sizeof directory, "%s", started_folder);
+        else if (!directory[0]) Directory(program, directory);
         else if (!strcmp(directory, ".\\") || !strcmp(directory, ".")) snprintf(directory, sizeof directory, "%s", pif_directory);
-        // A program without a PIF keeps the parameters of its command line.
-        if ((d.pif_flags & Win98PifMgr::PrgInitNoPif) && command && *command)
+        // A program started by its own name keeps the parameters of its
+        // command line: without a PIF, with the line of APPS.INF, and with a
+        // PIF beside it that names the program itself (the PIF's parameters
+        // stay for a start without any).
+        const char *tail = command;
+        if (tail && *tail == '"') { ++tail; while (*tail && *tail != '"') ++tail; if (*tail) ++tail; }
+        else if (tail) while (*tail && *tail != ' ' && *tail != '\t') ++tail;
+        while (tail && (*tail == ' ' || *tail == '\t')) ++tail;
+        if (((d.pif_flags & (Win98PifMgr::PrgInitNoPif | Win98PifMgr::PrgInitInfSettings)) || (!started_pif && tail && *tail)) &&
+            command && *command)
         {
             const char *p = command;
             if (*p == '"') { ++p; while (*p && *p != '"') ++p; if (*p) ++p; }
@@ -660,16 +712,20 @@ void Application::DosVmTitle()
     auto &d = *dos_vm;
     char text[120];
     if (d.finished) snprintf(text, sizeof text, "Finished - %s", d.title);
+    else if (d.closing) snprintf(text, sizeof text, "Closing - %s", d.title);
     else if (d.running[0] && strcmp(d.running, "DOSBOX") && strcmp(d.running, "NEO98END") &&
              (!d.launch.command[0] || !SamePrefix(d.running, Leaf(d.launch.command), strlen(d.running))))
         snprintf(text, sizeof text, "%s - %s", d.title, d.running);
     else snprintf(text, sizeof text, "%s", d.title);
     // Mark and Scroll of the system menu put their name in front, as
-    // WINOLDAP does ("Mark - MS-DOS Prompt", "Scroll - MS-DOS Prompt").
-    if (!d.finished && (d.marking || d.scrolling))
+    // WINOLDAP does ("Mark - MS-DOS Prompt", "Scroll - MS-DOS Prompt"), and
+    // so does a paste while it types ("Paste - MS-DOS Prompt").
+    const bool selecting = (d.marking || d.quickedit) && d.mouse_selection && (d.selected || d.selecting);
+    if (!d.finished && (d.marking || d.scrolling || d.pasting || selecting))
     {
         char mode[sizeof text];
-        snprintf(mode, sizeof mode, "%s - %s", d.scrolling ? "Scroll" : "Mark", text);
+        snprintf(mode, sizeof mode, "%s - %s",
+                 d.scrolling ? "Scroll" : selecting ? "Select" : d.marking ? "Mark" : "Paste", text);
         memcpy(text, mode, sizeof text);
     }
     if (!strcmp(text, d.shown_title) || !d.window) return;
@@ -767,6 +823,32 @@ static bool WoaString(const Win98Ne::Image &image, const unsigned char *module, 
     memcpy(out, p + 1, *p);
     out[*p] = 0;
     return true;
+}
+
+// The question of Close while a program runs: string 260 of WINOA386.MOD,
+// its help text 1284 (0x400 + 260) and the question 2308 (0x800 + 260), a
+// "+" before a string marking that more follows. Windows 95 and 98 show the
+// three (tools/dos_title_fixture.c); without the module, the same English.
+void Application::DosVmCloseQuestion(char *out, unsigned capacity)
+{
+    static const char fallback[] =
+        "Windows cannot shut down this program automatically.  It is recommended that you exit the program with its "
+        "quit or exit command.\n\nIf the program consistently encounters problems, click the Start button, then select "
+        "Help, Troubleshooting, and 'If you have trouble running MS-DOS programs'.\n\nDo you wish to terminate this "
+        "program now and lose any unsaved information in the program?";
+    snprintf(out, capacity, "%s", fallback);
+    unsigned size = 0, error = 0;
+    unsigned char *module = DosVmWoaModule(size);
+    Win98Ne::Image image;
+    if (module && image.Parse(module, size, error))
+    {
+        char part[3][256];
+        if (WoaString(image, module, 260, part[0], sizeof part[0]) && WoaString(image, module, 1284, part[1], sizeof part[1]) &&
+            WoaString(image, module, 2308, part[2], sizeof part[2]))
+            snprintf(out, capacity, "%s%s%s", part[0] + (part[0][0] == '+'), part[1] + (part[1][0] == '+'),
+                     part[2] + (part[2][0] == '+'));
+    }
+    delete[] module;
 }
 
 // The system menu WINOLDAP gives the window when it makes it: "&Close" of
@@ -1191,7 +1273,7 @@ unsigned Application::DosVmAutoCell(const unsigned (*cells)[2], unsigned count, 
     for (unsigned i = 0; i < count; ++i)
     {
         const unsigned w = cells[i][0], h = cells[i][1];
-        if ((int)(columns * w) > room_x || (int)(rows * h) > room_y) continue;
+        if ((int)(columns * w) + TextMargin > room_x || (int)(rows * h) + TextMargin > room_y) continue;
         if (best == count || w > cells[best][0] || (w == cells[best][0] && h > cells[best][1])) best = i;
     }
     return best;
@@ -1371,11 +1453,19 @@ void Application::DosVmScale()
             for (int x = x0; x < x1 && x < (int)width; ++x) { d.pixels[(size_t)y * width + x] ^= 0xffffff; ++inverted; }
         if (log && trace_calls) { char text[120]; snprintf(text, sizeof text, "DOSVM mark inverted=%u rect=%d,%d,%d,%d", inverted, x0, y0, x1, y1); log(text); }
     }
+    else if (d.marking && d.text_columns && d.text_rows)
+    {
+        // Mark without a block: the block cursor, an inverted cell.
+        const int cw = (int)(width / d.text_columns), ch = (int)(height / d.text_rows);
+        for (int y = d.mark_y * ch; y < (d.mark_y + 1) * ch && y < (int)height; ++y)
+            for (int x = d.mark_x * cw; x < (d.mark_x + 1) * cw && x < (int)width; ++x) d.pixels[(size_t)y * width + x] ^= 0xffffff;
+    }
     if (d.window && !d.fullscreen && (width != d.client_width || height != d.client_height))
     {
         d.client_width = width;
         d.client_height = height;
-        Gdi::RECT frame_rect = {0, 0, (int)width, (int)height + d.Strip()}, window = {};
+        const int margin = d.text_picture ? TextMargin : 0;
+        Gdi::RECT frame_rect = {0, 0, (int)width + margin, (int)height + d.Strip() + margin}, window = {};
         User::AdjustWindowRect(&frame_rect, User::Style(d.window), 0, User::ExtendedStyle(d.window));
         User::GetWindowRect(d.window, &window);
         User::MoveWindow(d.window, window.left, window.top, frame_rect.right - frame_rect.left,
@@ -1927,12 +2017,47 @@ bool Application::DosVmService(bool modal)
     char running[9];
     provider->Program(provider->owner, d.session, running, sizeof running);
     if (strcmp(running, d.running)) { snprintf(d.running, sizeof d.running, "%s", running); DosVmTitle(); }
+    if (provider->Pasting) DosVmPasteState();
+    // The answer of a program asked to close: cancelled, the title goes back;
+    // acknowledged, the window goes with the program, also where only the
+    // shell is left.
+    if (d.closing && provider->CloseAnswer)
+    {
+        const unsigned answer = provider->CloseAnswer(provider->owner, d.session);
+        if (answer == 3)
+        {
+            d.closing = d.close_acknowledged = false;
+            if (provider->RequestClose) provider->RequestClose(provider->owner, d.session, false);
+            DosVmTitle();
+        }
+        else if (answer == 2) d.close_acknowledged = true;
+    }
+    if (d.close_acknowledged && (!d.running[0] || !strcmp(d.running, "DOSBOX")))
+    {
+        if (log) log("DOSVM closed after the program acknowledged Close");
+        DosVmExit(0);
+        return false;
+    }
     if (provider->ScreenText)
     {
         static unsigned short cells[80 * 50];
         unsigned columns = 0, rows = 0;
         // Only the geometry is wanted here; a graphics mode answers false.
         if (!provider->ScreenText(provider->owner, d.session, columns, rows, cells, 80 * 50)) columns = rows = 0;
+        if (!d.screen_written)
+        {
+            if (columns && rows)
+            {
+                for (unsigned i = 0; i < columns * rows && !d.screen_written; ++i)
+                {
+                    const unsigned c = cells[i] & 0xff;
+                    d.screen_written = c != 0 && c != ' ' && c != 0xff;
+                }
+            }
+            // A graphics mode: a picture that is not the 640 or 720 x 400 of
+            // a text mode (the first pictures may come before the cells).
+            else if (d.raw && d.raw_height && d.raw_height != 400) d.screen_written = true;
+        }
         if (columns != d.text_columns || rows != d.text_rows)
         {
             // A new text geometry, also the first one: the picture may have
@@ -2032,7 +2157,12 @@ bool Application::DosVmService(bool modal)
             snprintf(error, sizeof error, "%s (DOS exit code %u)", message[0] ? message : "DOS program failed", code);
             ReportDosFailure(d.props_path, error);
         }
-        if (d.launch.close_on_exit || crashed) { DosVmExit(code); return false; }
+        // Without "Close on exit" the window stays as "Finished - " when the
+        // program has shown something; one that never did closes it all the
+        // same, as WINOLDAP does (tools/dos_title_fixture.c: a program of a
+        // PIF of its own with "Close on exit" off that prints a line, or its
+        // batch file that echoes one, stays; one that prints nothing goes).
+        if (d.launch.close_on_exit || crashed || d.closing || !d.screen_written) { DosVmExit(code); return false; }
         // Win98 keeps the window with the last screen and "Finished -";
         // a program that ended in the full screen gives the display back to
         // the desktop, where its window waits.
@@ -2262,7 +2392,7 @@ void Application::DosVmFontBox()
         // CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP | WS_CHILD
         const unsigned klass = String("COMBOBOX"), text = String("");
         if (!klass || !text) { if (klass) Free(klass); if (text) Free(text); return; }
-        const unsigned arguments[] = {0, klass, text, 0x40210213u, (unsigned)ComboLeft, (unsigned)((ToolbarHeight - ComboHeight) / 2),
+        const unsigned arguments[] = {0, klass, text, 0x40210213u, (unsigned)ComboLeft, (unsigned)ComboTop,
                                       (unsigned)ComboWidth, 200, d.window, DosVmFontBoxId, image.Base(), 0};
         d.font_box = CreateWindow(arguments);
         Free(klass);
@@ -2385,15 +2515,16 @@ void Application::DosVmPaintToolbar(unsigned dc, int width)
         int x = ButtonsLeft;
         for (unsigned i = 0; i < 7; ++i)
         {
-            if (i == 3)
+            if (GapBefore(i))
             {
                 line(x + 3, ButtonTop + 2, 1, ButtonHeight - 4, stock[2]);
                 line(x + 4, ButtonTop + 2, 1, ButtonHeight - 4, stock[0]);
                 x += GroupGap;
             }
-            // A pressed button, Mark while marking and Background while on,
-            // shows the sunken frame of a checked flat button.
-            const bool pressed = (i == 0 && d.marking) || (i == 5 && d.background);
+            // A pressed button, Mark while marking, Paste while it types and
+            // Background while on, shows the sunken frame of a checked flat
+            // button.
+            const bool pressed = (i == 0 && d.marking) || (i == 2 && d.pasting) || (i == 5 && d.background);
             if (pressed)
             {
                 line(x, ButtonTop, ButtonWidth, 1, stock[2]); line(x, ButtonTop, 1, ButtonHeight, stock[2]);
@@ -2430,22 +2561,87 @@ bool Application::DosVmClipboardSet(unsigned hwnd, const char *text)
     if (!ok && handle) Api("GlobalFree", &handle);
     return ok;
 }
-bool Application::DosVmClipboardGet(unsigned hwnd, char *out, unsigned capacity)
+// The clipboard's text in the OEM code page, whole: a block of new[] the
+// caller deletes, null without text.
+char *Application::DosVmClipboardGet(unsigned hwnd)
 {
-    out[0] = 0;
     const unsigned open[] = {hwnd};
-    if (!Api("OpenClipboard", open)) return false;
+    if (!Api("OpenClipboard", open)) return nullptr;
     const unsigned format[] = {7}; // USER converts CF_TEXT/Unicode to the OEM code page.
     const unsigned handle = Api("GetClipboardData", format);
+    char *text = nullptr;
     if (handle)
     {
         const unsigned lock[] = {handle};
         const unsigned pointer = Api("GlobalLock", lock);
-        snprintf(out, capacity, "%s", ReadString(pointer ? pointer : handle));
+        const unsigned size = Api("GlobalSize", lock);
+        text = new char[size + 1];
+        unsigned length = 0;
+        if (text && (!size || Read(pointer ? pointer : handle, text, size))) length = size;
+        if (text) text[length] = 0;
         Api("GlobalUnlock", lock);
     }
     Api("CloseClipboard", open);
-    return handle != 0;
+    return text;
+}
+
+// The keys the machine holds down go up: the window loses the keyboard, or
+// its menu takes the keys (Alt+Space: the release of Alt goes to the menu,
+// and the program would keep Alt pressed, so that a later paste or typing
+// came as Alt and a letter).
+void Application::DosVmReleaseKeys()
+{
+    auto &d = *dos_vm;
+    const auto *provider = DosVm::Current();
+    if (!d.session || !provider) return;
+    for (unsigned e = 0; e < 2; ++e)
+        for (unsigned sc = 0; sc < 128; ++sc)
+            if (d.keys_down[e][sc])
+            {
+                provider->Key(provider->owner, d.session, d.keys_down_vk[e][sc], sc, e != 0, false);
+                d.keys_down[e][sc] = 0;
+            }
+}
+
+// Paste of the system menu and the strip: the clipboard's text in the OEM
+// code page goes to the machine, which types it; the title says "Paste - "
+// meanwhile (DosVmService).
+void Application::DosVmPaste()
+{
+    auto &d = *dos_vm;
+    const auto *provider = DosVm::Current();
+    if (!provider || !provider->PasteText || !d.session) return;
+    char *text = DosVmClipboardGet(d.window);
+    if (text && text[0])
+    {
+        DosVmReleaseKeys();
+        provider->PasteText(provider->owner, d.session, text);
+        if (log)
+        {
+            char line[80];
+            snprintf(line, sizeof line, "DOSVM paste characters=%u", (unsigned)strlen(text));
+            log(line);
+        }
+    }
+    delete[] text;
+    DosVmPasteState();
+}
+
+// "Paste - " before the title and the strip's Paste button down while text
+// of a paste is still to be typed.
+void Application::DosVmPasteState()
+{
+    auto &d = *dos_vm;
+    const auto *provider = DosVm::Current();
+    const bool pasting = d.session && provider && provider->Pasting && provider->Pasting(provider->owner, d.session);
+    if (pasting == d.pasting) return;
+    d.pasting = pasting;
+    DosVmTitle();
+    if (d.window && d.Strip())
+    {
+        const Gdi::RECT strip = {0, 0, 0x7fff, ToolbarHeight};
+        User::InvalidateRect(d.window, &strip, false);
+    }
 }
 
 // Copy of the toolbar, and Enter or a right click with QuickEdit: the
@@ -2473,14 +2669,19 @@ void Application::DosVmCopySelection()
                 text[n++] = c ? (char)c : ' ';
             }
             while (n > start && text[n - 1] == ' ') --n;
-            if (row < y1) { text[n++] = '\r'; text[n++] = '\n'; }
+            // Every row ends with CR LF, the last one too, as WINOLDAP copies.
+            text[n++] = '\r';
+            text[n++] = '\n';
         }
         text[n] = 0;
         DosVmClipboardSet(d.window, text);
     }
     d.selected = false;
+    d.selecting = false;
+    d.mouse_selection = false;
     d.marking = false;
     DosVmScale();
+    DosVmTitle();
 }
 
 // The exclusive mouse of the Misc page: the pointer is hidden and held in the
@@ -2530,7 +2731,7 @@ void Application::DosVmToolbarClick(int x, int y)
     int left = ButtonsLeft;
     for (unsigned i = 0; i < 7; ++i)
     {
-        if (i == 3) left += GroupGap;
+        if (GapBefore(i)) left += GroupGap;
         if (x >= left && x < left + ButtonWidth)
         {
             if (log)
@@ -2559,18 +2760,16 @@ void Application::DosVmToolbarCommand(unsigned i, unsigned tail)
                 d.marking = !d.marking;
                 d.selected = false;
                 d.selecting = false;
+                d.mouse_selection = false;
+                d.mark_x = d.mark_y = 0;
+                DosVmScale();
                 break;
             case 1: // Copy
                 DosVmCopySelection();
                 break;
             case 2: // Paste
-            {
-                char text[4096];
-                const auto *provider = DosVm::Current();
-                if (DosVmClipboardGet(d.window, text, sizeof text) && text[0] && provider && provider->PasteText && d.session)
-                    provider->PasteText(provider->owner, d.session, text);
+                DosVmPaste();
                 break;
-            }
             case 3: DosVmFullscreen(true); break;
             case 4: // Properties
             case 6: // Font
@@ -2705,7 +2904,7 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         return DefaultWindowMessage(hwnd,message,wp,lp);
 
     case 0x8000 + 0x98: // Host request for the properties of this DOS window.
-        if (d) { GiveTail(tail); DosVmToolbarClick(ButtonsLeft + 4 * ButtonWidth + GroupGap + 1, ButtonTop + 1); }
+        if (d) { GiveTail(tail); DosVmToolbarClick(ButtonLeft(4) + 1, ButtonTop + 1); }
         return 0;
     case 0x0400 + 0x0292:
         // A page of the property sheet applied a group (PIFMGR posts the
@@ -2760,7 +2959,8 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         unsigned width = 0, height = 0;
         if (d && d->window == hwnd && !d->fullscreen && lp && DosVmPictureSize(true, width, height))
         {
-            Gdi::RECT frame = {0, 0, (int)width, (int)height + d->Strip()};
+            const int margin = d->text_picture ? TextMargin : 0;
+            Gdi::RECT frame = {0, 0, (int)width + margin, (int)height + d->Strip() + margin};
             User::AdjustWindowRect(&frame, User::Style(hwnd), 0, User::ExtendedStyle(hwnd));
             const int size[2] = {frame.right - frame.left, frame.bottom - frame.top};
             Store(lp + 8, size, sizeof size); // ptMaxSize
@@ -2803,7 +3003,26 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         {
             if (message == 0x0100 && wp == 0x1b)
             {
-                d->marking = d->scrolling = d->selecting = d->selected = false;
+                d->marking = d->scrolling = d->selecting = d->selected = d->mouse_selection = false;
+                DosVmScale();
+                DosVmTitle();
+            }
+            else if (message == 0x0100 && d->marking && wp >= 0x25 && wp <= 0x28 && d->text_columns && d->text_rows)
+            {
+                // The arrows move the block cursor; with Shift they mark the
+                // cells from where it stood to where it goes.
+                const unsigned shift[] = {0x10};
+                const bool extend = (Api("GetKeyState", shift) & 0x8000) != 0;
+                if (extend && !d->selected) { d->sel_x0 = d->mark_x; d->sel_y0 = d->mark_y; }
+                if (wp == 0x25 && d->mark_x > 0) --d->mark_x;
+                if (wp == 0x27 && d->mark_x + 1 < (int)d->text_columns) ++d->mark_x;
+                if (wp == 0x26 && d->mark_y > 0) --d->mark_y;
+                if (wp == 0x28 && d->mark_y + 1 < (int)d->text_rows) ++d->mark_y;
+                d->selected = extend;
+                d->selecting = false;
+                d->mouse_selection = false;
+                d->sel_x1 = d->mark_x;
+                d->sel_y1 = d->mark_y;
                 DosVmScale();
                 DosVmTitle();
             }
@@ -2887,7 +3106,10 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             if (cy >= (int)d->text_rows) cy = (int)d->text_rows - 1;
             if (message == 0x0201)
             {
-                d->selecting = true; d->selected = true; d->sel_x0 = d->sel_x1 = cx; d->sel_y0 = d->sel_y1 = cy; DosVmScale();
+                d->selecting = true; d->selected = true; d->mouse_selection = true;
+                d->sel_x0 = d->sel_x1 = cx; d->sel_y0 = d->sel_y1 = cy; d->mark_x = cx; d->mark_y = cy;
+                DosVmScale();
+                DosVmTitle();
                 if (log) { char text[80]; snprintf(text, sizeof text, "DOSVM mark start cell=%d,%d picture=%ux%u", cx, cy, d->width, d->height); log(text); }
             }
             else if (message == 0x0200 && d->selecting) { d->sel_x1 = cx; d->sel_y1 = cy; DosVmScale(); }
@@ -2930,18 +3152,30 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         return 0;
     }
     case 0x0010: // WM_CLOSE
-        // While a program runs, WINOLDAP asks first: strings 276 and 2324 of
-        // WINOA386.MOD, a Yes/No box with the window's title. At the bare
-        // prompt, or after the program has ended, the window just closes.
-        // "Warn if still active" of the Misc page off: no question.
+        // While a program runs, WINOLDAP asks first: strings 260, 1284 and
+        // 2308 of WINOA386.MOD (DosVmCloseQuestion), a Yes/No box with the
+        // window's title. At the bare prompt, or after the program has
+        // ended, the window just closes. "Warn if still active" of the Misc
+        // page off: no question.
+        // A program that asked for Close (INT 2Fh AX=168Fh, as EDIT) is
+        // asked itself: no question of the window, "Closing - " in the title
+        // until it acknowledges or cancels, as in Windows 95 and 98.
+        if (d && d->session && !d->finished && d->running[0] && strcmp(d->running, "DOSBOX"))
+            if (const auto *provider = DosVm::Current())
+                if (provider->CloseAware && provider->RequestClose && provider->CloseAware(provider->owner, d->session))
+                {
+                    d->closing = true;
+                    d->close_acknowledged = false;
+                    provider->RequestClose(provider->owner, d->session, true);
+                    DosVmTitle();
+                    return 0;
+                }
         if (d && d->session && d->warn_close && !d->finished && d->running[0] && strcmp(d->running, "DOSBOX"))
         {
-            char title[120];
+            char title[120], question[700];
             User::GetWindowText(hwnd, title, sizeof title);
-            const unsigned answer = MessageBox(hwnd,
-                "Windows cannot shut down this program automatically.  It is recommended that you exit the program "
-                "with its quit or exit command.\n\nDo you wish to terminate this program now and lose any unsaved "
-                "information in the program?", title, 0x34); // MB_YESNO | MB_ICONEXCLAMATION
+            DosVmCloseQuestion(question, sizeof question);
+            const unsigned answer = MessageBox(hwnd, question, title, 0x34); // MB_YESNO | MB_ICONEXCLAMATION
             if (answer != 6) return 0;
         }
         CbtDestroyWindow(hwnd, false);
@@ -2960,7 +3194,9 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         if (d && lp && Read32(lp + 4) == DosVmFontBoxId) return PifFontDrawItem(lp, true);
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x002c: // WM_MEASUREITEM of the size box
-        if (d && lp && Read32(lp + 4) == DosVmFontBoxId) { Write32(lp + 0x10, 16); return 1; }
+        // The field 13 high, so the box is 19 as WINOLDAP's; the items of
+        // the open list 16.
+        if (d && lp && Read32(lp + 4) == DosVmFontBoxId) { Write32(lp + 0x10, Read32(lp + 8) == 0xffffffffu ? ComboFieldHeight : 16); return 1; }
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x0113: // WM_TIMER: the service turn while the property sheet is open
         if (wp == DosVmServiceTimer)
@@ -2976,15 +3212,11 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         if (d && d->captured) DosVmReleaseMouse();
         // The keys held down go up: their releases reach the window that
         // has the keyboard now, and the machine would keep them pressed.
-        if (d && d->session)
-            if (const auto *provider = DosVm::Current())
-                for (unsigned e = 0; e < 2; ++e)
-                    for (unsigned sc = 0; sc < 128; ++sc)
-                        if (d->keys_down[e][sc])
-                        {
-                            provider->Key(provider->owner, d->session, d->keys_down_vk[e][sc], sc, e != 0, false);
-                            d->keys_down[e][sc] = 0;
-                        }
+        if (d) DosVmReleaseKeys();
+        return DefaultWindowMessage(hwnd, message, wp, lp);
+    case 0x0211: // WM_ENTERMENULOOP: the menu takes the keys from here on,
+                 // the releases of those held down among them.
+        if (d) DosVmReleaseKeys();
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x0002: // WM_DESTROY
         if (d && d->captured) DosVmReleaseMouse();

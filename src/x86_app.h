@@ -1992,7 +1992,11 @@ private:
     void DosVmMachineSettings(Win98PifMgr::Record &record, const unsigned char *prg, const unsigned char *mem,
                               const unsigned char *vid);
     bool DosVmClipboardSet(unsigned hwnd, const char *text);
-    bool DosVmClipboardGet(unsigned hwnd, char *out, unsigned capacity);
+    char *DosVmClipboardGet(unsigned hwnd);
+    void DosVmPasteState();
+    void DosVmReleaseKeys();
+    void DosVmCloseQuestion(char *out, unsigned capacity);
+    void DosVmPaste();
     bool DosVmWindowsPath(const char *dos, char (&out)[260]);
     void DosVmRunWindowsProgram(const char *program, const char *arguments, const char *directory, bool wait);
     void DosVmTitle();

@@ -28,13 +28,18 @@ What the commands do, measured in Windows 95 OSR2 and Windows 98 SE with
   picture, so the window grows or shrinks by the strip's 28 pixels, and the
   item is checked or not. WINOLDAP changes the bit of its settings in memory;
   the PIF stays as it is.
-- Mark puts "Mark - " before the title, and the mouse marks a block of text
-  cells instead of reaching the program; Enter copies the block (Copy) and
-  ends it, Escape ends it.
+- Mark puts "Mark - " before the title and shows a block cursor in the top
+  left cell. The arrows move it, with Shift they mark a block from where it
+  stood; the mouse marks a block of text cells instead of reaching the
+  program, and the title says "Select - " then (WINOLDAP's string E006h).
+  Enter copies the block (Copy) and ends it, Escape ends it; Enter without a
+  block copies nothing. The copied text has every row of the block without
+  its trailing blanks, each followed by CR LF, the last one too.
 - Scroll puts "Scroll - " before the title; the keys move the view instead of
   reaching the program, until Escape or Enter. Neo98's window always shows
   the whole screen, so there is nothing to move.
-- Paste types the clipboard's text into the program.
+- Paste types the clipboard's text into the program, with "Paste - " in
+  the title while it types ([DOS-WINDOW-PASTE.md](DOS-WINDOW-PASTE.md)).
 - Properties opens the window's property sheet ("MS-DOS Prompt Properties").
 
 Alt+Space opens the menu, as the menu key of any window, unless the Misc
@@ -52,8 +57,51 @@ Before, the window had USER's system menu only. Its titles ("Mark - ",
 window's procedure, and a procedure put before the window's own sees each
 new title. Before, Neo98 set the text without the message.
 
+WINOLDAP takes the mouse and the keys of the system, not posted messages: a
+posted click does not mark in Windows. Measured with real input
+(`tools/dos_mark_fixture.c`, keybd_event and mouse_event) the two versions
+answer alike, and `tools/test_dos_mark_host.py` compares Neo98 with them:
+the titles of Mark, Select and Scroll, the text copied by the keys, by the
+mouse and by the toolbar's Mark and Copy buttons, a drag without Mark (with
+QuickEdit off it does nothing). Neo98 still marks with posted clicks.
+
+## The toolbar
+
+WINOLDAP's toolbar is a window of its own ("ToolbarWindow", 28 pixels high)
+with the size box ("ComboBox") at the left edge, 92 wide and 19 high from
+y 5, and the buttons of 23 x 22 pixels from x 100 at y 4: Mark, Copy, Paste,
+a gap of 8, Full screen, a gap, Properties, Background, a gap, Font
+(measured at 640 x 480 in both versions). Neo98 draws the strip in the
+window itself at the same places; before, the box was 62 wide from x 4, the
+buttons began at x 74 at y 3 and only Full screen had a gap before it.
+
+## Close
+
+Close of the window (its button, the menu, WM_CLOSE) while a program runs:
+
+- A program that asked for it through INT 2Fh AX=168Fh (DH=0, DL=1), as
+  EDIT does, is asked: the title says "Closing - " ("Closing - MS-DOS
+  Editor"), no box shows, the program learns of it with DH=1 (AX=0) and
+  acknowledges (DH=2), after which the window goes with the program, or
+  cancels (DH=3), after which the title is as before. EDIT asks whether to
+  save its text.
+- Any other program: a Yes/No box with the window's title and an
+  exclamation mark, the strings 260, 1284 and 2308 of WINOA386.MOD:
+  "Windows cannot shut down this program automatically. ...", the advice to
+  look in the troubleshooter, "Do you wish to terminate this program now
+  ...". No keeps it running.
+
+Measured in both versions with `tools/dos_title_fixture.c`
+(`tools/test_dos_title_host.py`). Before, Neo98 always showed the box, with
+the first and the last string only, and the box ended the DOS process: its
+event sound asked for the multimedia thread, which a process without a
+processor cannot have, so the window vanished and the program was ended
+unasked. The core answers INT 2Fh AX=168Fh now
+(`tools/build_dosbox_pure.py`), the window asks such a program
+(`DosVmWindowMessage`), and the multimedia thread is not asked for in that
+process (`src/x86_mm_timer.cpp`).
+
 `tools/test_dos_system_menu_host.py` compares the menu and the commands with
-Windows. Two things differ there and are not compared: Windows calls the
-window of `C:\WINDOWS\COMMAND.COM` started by WinExec "MS-DOS Prompt" where Neo98
-shows "COMMAND", and after `exit` Windows keeps the window as "Finished -"
-where Neo98 closes it.
+Windows. The window of `C:\WINDOWS\COMMAND.COM` started by WinExec is
+"MS-DOS Prompt" in both, from APPS.INF
+([DOS-WINDOW-START.md](DOS-WINDOW-START.md)).
