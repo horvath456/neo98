@@ -2042,6 +2042,7 @@ void* CallbackContext(void*fallback,HWND h){auto*p=Process(WindowProcess(h));ret
 unsigned ProcessContextCount(){return process_count;}
 void* ProcessContextAt(unsigned index){auto*p=processes;while(p&&index--)p=p->next;return p?p->context:nullptr;}
 void* ProcessContextOf(unsigned pid){auto*p=Process(pid);return p?p->context:nullptr;}
+unsigned ProcessContexts(void**contexts,unsigned capacity){unsigned n=0;for(auto*p=processes;p;p=p->next)if(p->context){if(n<capacity)contexts[n]=p->context;++n;}return n;}
 // a registering process gets flags 5, bit 4 is the one-time
 // permission to take the foreground.
 bool AttachProcess(unsigned pid,void*context)

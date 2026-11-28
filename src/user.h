@@ -47,6 +47,9 @@ unsigned ProcessContextCount();
 void* ProcessContextAt(unsigned index);
 void NoteHostPress(HWND h); // a start from the host counts as the last press, on this window
 void* ProcessContextOf(unsigned pid); // the Application bound to a process id
+// The Applications of every process of the session, at most `capacity`;
+// the answer is how many there are.
+unsigned ProcessContexts(void **contexts, unsigned capacity);
 void BindTask(unsigned pid,unsigned tid);
 void ReleaseProcessWindows(unsigned pid);
 void DestroyProcessWindows(unsigned pid);
@@ -436,6 +439,11 @@ bool BeginScrollTrack(HWND, unsigned vertical, int x, int y);
 // The drawn Win98 cursor. It lies over the published frame; the
 // provider rasters the original USER.EXE AND/XOR masks at the hotspot.
 using CursorDraw = bool (*)(void *, Gdi::HDC, int x, int y, unsigned cursor);
+// A number that changes whenever the picture of a cursor does: the step of
+// an animated cursor, a new pointer scheme. The drawn pointer is drawn again
+// when it changes.
+using CursorToken = unsigned (*)(void *, unsigned cursor);
+void SetCursorTokenProvider(CursorToken);
 void SetCursorProvider(void *, CursorDraw);
 // The cursor a thread of a process last set (SetCursor, DefWindowProc
 // WM_SETCURSOR), ~0u while it has set none. Win98 keeps it in the message

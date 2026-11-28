@@ -3629,6 +3629,9 @@ void Application::BindUserProviders()
     User::SetCursorProvider(this, [](void *p, Gdi::HDC dc, int x, int y, unsigned cursor) {
         return static_cast<Application *>(p)->DrawCursorShape(dc, x, y, cursor);
     });
+    User::SetCursorTokenProvider([](void *p, unsigned cursor) {
+        return static_cast<Application *>(p)->PointerToken(cursor);
+    });
     User::SetQueueCursorProvider([](void *p, unsigned thread) {
         return static_cast<Application *>(p)->QueueCursor(thread);
     });
@@ -4773,6 +4776,7 @@ Application::State Application::Pump(unsigned slices)
     }
     UpdateLaunchFeedback();
     TypematicPulse();
+    if (!parent_process) PointerPulse();
     CaretPulse();
     ScreenSaverTick();
     // MMSOUND.DRV note queues run on the mixer clock. Copy their threshold

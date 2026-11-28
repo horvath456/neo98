@@ -6,6 +6,7 @@
 namespace {
 void *cursor_context = nullptr;
 CursorDraw cursor_draw = nullptr;
+CursorToken cursor_token = nullptr;
 QueueCursor queue_cursor = nullptr;
 // USER keeps the ShowCursor level in the message queue, not in one global
 // word: counts at [queue+3Ah] (and the thread's own tally at
@@ -27,10 +28,11 @@ unsigned cursor_setcursor_window = 0, cursor_setcursor_hit = 0;
 void *cursor_owner_context = nullptr;
 bool pointer_drawn = false;
 int pointer_drawn_x = 0, pointer_drawn_y = 0;
-unsigned pointer_drawn_shape = 0;
+unsigned pointer_drawn_shape = 0, pointer_drawn_token = 0;
 } // namespace
 
 void SetCursorProvider(void *context, CursorDraw draw) { cursor_context = context; cursor_draw = draw; }
+void SetCursorTokenProvider(CursorToken provider) { cursor_token = provider; }
 void SetQueueCursorProvider(QueueCursor provider) { queue_cursor = provider; }
 void ShowPointer(bool on) { if (cursor_composited != on) { cursor_composited = on; MovePointer(); } }
 bool PointerComposited() { return cursor_composited; }
@@ -148,6 +150,11 @@ void PointerBox(int x, int y, int &left, int &top, int &right, int &bottom)
     ClippedPointerBox(x, y, published_width, published_height, left, top, right, bottom);
 }
 void ResetPointerOverlay() { pointer_drawn = false; }
+unsigned PointerShapeToken()
+{
+    if (!cursor_token || !cursor_shape) return 0;
+    return cursor_token(cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context), cursor_shape);
+}
 // Draw the pointer in every mode, including exclusive DirectDraw, unless the
 // application hides it through ShowCursor or SetCursor. Compose it over a
 // patch of the mode surface and scale it with the underlying image. Republish
@@ -162,8 +169,9 @@ void MoveModePointer()
 {
     const bool want = cursor_composited && cursor_draw && PointerVisible();
     if (!pointer_drawn && !want) return;
+    const unsigned token = want ? PointerShapeToken() : 0;
     if (pointer_drawn && want && pointer_drawn_x == mouse_x && pointer_drawn_y == mouse_y &&
-        pointer_drawn_shape == cursor_shape)
+        pointer_drawn_shape == cursor_shape && pointer_drawn_token == token)
         return;
     int left, top, right, bottom;
     if (pointer_drawn)
@@ -190,6 +198,7 @@ void MoveModePointer()
                     pointer_drawn_x = mouse_x;
                     pointer_drawn_y = mouse_y;
                     pointer_drawn_shape = cursor_shape;
+                    pointer_drawn_token = token;
                 }
                 Gdi::DeleteDC(dc);
             }
@@ -215,8 +224,9 @@ void MovePointer()
     }
     const bool want = cursor_composited && cursor_draw && published_dc && PointerVisible();
     if (!pointer_drawn && !want) return;
+    const unsigned token = want ? PointerShapeToken() : 0;
     if (pointer_drawn && want && pointer_drawn_x == mouse_x && pointer_drawn_y == mouse_y &&
-        pointer_drawn_shape == cursor_shape)
+        pointer_drawn_shape == cursor_shape && pointer_drawn_token == token)
         return;
     if (pointer_drawn)
     {
@@ -234,6 +244,7 @@ void MovePointer()
         pointer_drawn_x = mouse_x;
         pointer_drawn_y = mouse_y;
         pointer_drawn_shape = cursor_shape;
+        pointer_drawn_token = token;
     }
     ++frame_serial;
 }

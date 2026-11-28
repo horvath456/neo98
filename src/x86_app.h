@@ -2709,7 +2709,11 @@ private:
         GdiObject *end() { return entries ? entries + capacity : nullptr; }
     } gdi_objects;
     unsigned NewIcon(WinImage::Image *,unsigned resource=0,bool shared=false);
-    struct Icon {WinImage::Image *data=nullptr;unsigned generation=1,resource=0;bool shared=false,cursor=false;unsigned hotspot_x=0,hotspot_y=0;Application *owner=nullptr;};
+    // An animated cursor keeps its frames in `animation`; `data` is a copy
+    // of the frame of its first step, which is what the paths that know no
+    // animation take: GetIconInfo, CopyImage (whose copy is a plain cursor,
+    // as on Windows 98), DrawIcon.
+    struct Icon {WinImage::Image *data=nullptr;unsigned generation=1,resource=0;bool shared=false,cursor=false;unsigned hotspot_x=0,hotspot_y=0;Application *owner=nullptr;WinImage::Animation *animation=nullptr;};
     static Icon *SharedIcons();
     void FreeIcons();
     Icon *FindIcon(unsigned);
@@ -4326,6 +4330,22 @@ private:
     unsigned default_application_icon = 0; // IDI_APPLICATION, USER entry 0
     unsigned SystemCursor(unsigned identifier);
     bool DrawCursorShape(Gdi::HDC, int x, int y, unsigned cursor);
+    // The pointer scheme (src/x86_cursor.cpp): the cursors SPI_SETCURSORS
+    // loads from HKCU\Control Panel\Cursors and SetSystemCursor copies go
+    // into the OEM cursors of every process, and the system icons
+    // SPI_SETICONS loads from Control Panel\Icons into its system icons.
+    struct PointerPicture { const WinImage::Image *image = nullptr; unsigned hot_x = 0, hot_y = 0, token = 0; bool replaced = false; };
+    bool ResolvePointer(unsigned cursor, PointerPicture &picture);
+    unsigned PointerToken(unsigned cursor);
+    bool SetSchemeCursor(unsigned index, unsigned handle);
+    void ApplySchemeCursors();
+    void SchemeCursorsChanged();
+    bool SetSchemeIcon(unsigned index, unsigned handle);
+    void ApplySchemeIcons();
+    void LoadPointerScheme(bool icons);
+    unsigned LoadImageFile(const char *path, bool icon);
+    unsigned SystemIconHandle(unsigned index);
+    void PointerPulse();
     unsigned DefaultSetCursor(unsigned hwnd, unsigned wparam, unsigned lparam);
     // IDC_APPSTARTING feedback: the process we are waiting for and its deadline.
     unsigned feedback_process = 0, feedback_deadline = 0;

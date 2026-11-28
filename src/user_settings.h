@@ -56,6 +56,9 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
     // USER-owned wallpaper, independent of the process applying SPI.
     unsigned wallpaper_bitmap = 0, wallpaper_style = 0;
     bool wallpaper_checked = false;
+    // The pointer scheme (HKCU\Control Panel\Cursors and Icons) is loaded
+    // once a session, by the first process that loads its system images.
+    bool cursor_scheme_checked = false, icon_scheme_checked = false;
     explicit Settings(unsigned version = 0x400) : expected(version)
     {
         metrics[0] = metrics[78] = 800;
