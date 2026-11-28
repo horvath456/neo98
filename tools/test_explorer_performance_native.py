@@ -18,8 +18,11 @@ for name, sources in [('import_index', []), ('bitmap_provider_edges', ['dibeng',
         (out / (name + '-build.log')).write_text(result.stdout + result.stderr)
         if result.returncode: print(result.stdout + result.stderr)
         result.check_returncode()
+        # The bitmap quota at the 128 MiB of the smallest host, not a quarter
+        # of this machine's memory, which the edge test fills (gdi_bitmap.inc).
         result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True,
-                                env=dict(os.environ, UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1'))
+                                env=dict(os.environ, UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1',
+                                         NEO98_BITMAP_MEMORY='128'))
         (out / (name + '.log')).write_text(result.stdout + result.stderr)
         print(result.stdout + result.stderr, end='')
         result.check_returncode()

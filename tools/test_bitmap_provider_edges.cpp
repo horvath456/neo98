@@ -177,15 +177,15 @@ int main()
 
     // Consume the actual backing budget. No giant bitmap transfer is needed;
     // the native quota and its cleanup are the behavior under test here.
-    auto reserve=bitmap_store.GlobalAllocate(0,BitmapStore::Limit-bitmap_store.allocated);
-    CHECK(reserve && bitmap_store.allocated==BitmapStore::Limit);
+    auto reserve=bitmap_store.GlobalAllocate(0,bitmap_store.Limit-bitmap_store.allocated);
+    CHECK(reserve && bitmap_store.allocated==bitmap_store.Limit);
     const BitmapProviderSnapshot quota;
     CHECK(!m.Call("CreateBitmap",8,8,1,1,0) && m.error==87 && BitmapProviderSnapshot()==quota);
     bitmap_store.GlobalFree(reserve);
     CHECK(BitmapProviderSnapshot()==one);
     // The segmented backing fits but its additional linear drawing mirror
     // does not. Attach must free both the DDB and its original global blocks.
-    reserve=bitmap_store.GlobalAllocate(0,BitmapStore::Limit-bitmap_store.allocated-110000);
+    reserve=bitmap_store.GlobalAllocate(0,bitmap_store.Limit-bitmap_store.allocated-110000);
     CHECK(reserve);
     const BitmapProviderSnapshot mirror_quota;
     CHECK(!m.Call("CreateBitmap",240,3000,1,1,0) && m.error==8 && BitmapProviderSnapshot()==mirror_quota);
