@@ -146,3 +146,32 @@ def available_printer_cases(names, printer_names, only=None):
     if not remaining:
         skip(reason)
     return remaining
+
+def pe_exports(path):
+    """The names a PE DLL exports, read from its export directory without
+    pefile, for tests that ask what the installed Windows has."""
+    import struct
+    data = Path(path).read_bytes()
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    if data[pe:pe + 4] != b'PE\0\0':
+        return set()
+    sections, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    export_rva = struct.unpack_from('<I', data, pe + 24 + 96)[0]
+    table = pe + 24 + optional
+
+    def offset(rva):
+        for i in range(sections):
+            size, address, _raw_size, raw = struct.unpack_from('<IIII', data, table + 40 * i + 8)
+            if address <= rva < address + max(size, _raw_size):
+                return rva - address + raw
+        return None
+
+    at = offset(export_rva) if export_rva else None
+    if at is None:
+        return set()
+    count, names = struct.unpack_from('<I', data, at + 24)[0], offset(struct.unpack_from('<I', data, at + 32)[0])
+    found = set()
+    for i in range(count):
+        start = offset(struct.unpack_from('<I', data, names + 4 * i)[0])
+        found.add(data[start:data.index(b'\0', start)].decode('ascii', 'replace'))
+    return found

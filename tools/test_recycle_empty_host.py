@@ -76,6 +76,13 @@ def fixture(out):
 
 
 def main():
+    # SHQueryRecycleBinA, which the fixture imports, and the Web view of the
+    # Recycle Bin came with the shell of Internet Explorer 4: the SHELL32.DLL
+    # of Windows 95 OSR2 exports no such function.
+    import test_support
+    shell = win98_c.path('C:\\WINDOWS\\SYSTEM\\SHELL32.DLL', win98_c.use_pristine())
+    if 'SHQueryRecycleBinA' not in test_support.pe_exports(shell):
+        test_support.skip(f'the SHELL32.DLL of this Windows has no SHQueryRecycleBinA ({shell})')
     out = neo98.output_directory('recycle-empty')
     checks = {}
 
