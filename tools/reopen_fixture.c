@@ -40,12 +40,18 @@ static void save(void)
     WriteFile(file, text, used, &written, 0);
     CloseHandle(file);
 }
-// The selectors of the local descriptor table that name a descriptor.
+// The selectors of the local descriptor table that name a descriptor. The
+// program's own are in the lower half: Neo98 gives out no selector from
+// 8000h on. The upper half of the table the processor loads holds the Linux
+// host's copies of descriptors of the GDT, such as the TEB selector of a
+// thread slot, written the first time a thread runs in that slot; when that
+// happens depends on the order of the threads, and they are nothing a round
+// leaves behind.
 static int descriptors(void)
 {
     int count = 0;
     unsigned index;
-    for (index = 1; index < 8192; ++index)
+    for (index = 1; index < 4096; ++index)
     {
         unsigned selector = index * 8 + 7, rights = 0;
         unsigned char valid = 0;
