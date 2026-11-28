@@ -56,9 +56,12 @@ def main():
     steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer', '6:dblclick=332,265',
              '10:dblclick=257,190']
     steps += [f'{10.3 + i * 0.03:.2f}:shot={out}/f{i:02d}.ppm' for i in range(FRAMES)]
-    steps += [f'14:shot={out}/end.ppm', '15:tops=1']
+    # The script ends the host; the deadline of the clock only guards
+    # against a hang (the script's clock stops while it waits for the shell,
+    # which takes seconds more on a busy machine).
+    steps += [f'14:shot={out}/end.ppm', '15:tops=1', '16:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
-               NEO98_HOST_DEADLINE='25', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
+               NEO98_HOST_DEADLINE='120', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
                NEO98_TEST_CAMERA='none')
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_TRACE_CALLS_FROM', 'NEO98_TRACE_PAINT'):
         env.pop(key, None)
