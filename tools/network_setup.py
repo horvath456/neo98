@@ -149,7 +149,13 @@ def install(inf_name, install_section, hkr):
 
 
 def additions(hive_tree, user_tree=None):
-    """Keys and values to add: [(hive, path, [(name, type, payload)], source)]."""
+    """Keys and values to add: [(hive, path, [(name, type, payload)], source)].
+
+    The network is completed as Windows 98's setup leaves it (Microsoft
+    Family Logon, the client key NetClient\\0000); an installation without
+    them, such as a Windows 95 set up without a network, gets nothing."""
+    if 'enum\\network\\family\\0000' not in hive_tree or (CLASS + '\\NetClient\\0000').lower() not in hive_tree:
+        return []
     grouped = {}
 
     # Registry names are case-insensitive: NDI and Ndi are one key.
