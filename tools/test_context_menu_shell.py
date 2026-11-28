@@ -38,6 +38,20 @@ def differing(a, b):
     return sum(1 for x, y in zip(one, two) if x != y)
 
 
+def changed_area(a, b):
+    """The box (left, top, right, bottom) of the pixels that differ."""
+    first, one = pixels(a)
+    second, two = pixels(b)
+    assert first == second, (first, second)
+    width = int(first.split()[0])
+    xs, ys = [], []
+    for at in range(0, min(len(one), len(two)), 3):
+        if one[at:at + 3] != two[at:at + 3]:
+            xs.append(at // 3 % width)
+            ys.append(at // 3 // width)
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
 def visible_menus(log):
     """Visible menu windows from the final window report."""
     found = []
@@ -87,9 +101,12 @@ def caption_menu():
     lines = ['wait-idle', 'wait 2000', f'shot {shots["before"]}',
              f'press {x} {y} 2', f'release {x} {y} 2', 'wait 2000', f'shot {shots["menu"]}',
              'key 0x1b', 'wait 2000', f'shot {shots["closed"]}',
-             # The same button in the client area must not open a system
-             # menu.
+             # The same button in the client area must not open the system
+             # menu: the edit control opens its own (Undo, Cut, Copy, Paste,
+             # Delete, Select All) at the pointer, as in Windows 98, and
+             # Escape closes it.
              f'press {cx} {cy} 2', f'release {cx} {cy} 2', 'wait 2000', f'shot {shots["client"]}',
+             'key 0x1b', 'wait 2000',
              # Leave the final menu open so the window report includes its
              # position and dimensions.
              f'press {x} {y} 2', f'release {x} {y} 2', 'wait 2000']
@@ -122,11 +139,15 @@ def caption_menu():
         raise SystemExit(f'No menu after right-clicking the title bar: {counts}')
     if closed != baseline:
         raise SystemExit(f'Escape did not dismiss the menu: {counts}')
-    if client != baseline:
-        raise SystemExit(f'Right-clicking the client area unexpectedly opens a menu: {counts}')
+    if client != baseline + 1:
+        raise SystemExit(f"No edit control menu after right-clicking the client area: {counts}")
+    area = changed_area(shots['before'], shots['client'])
+    report['client_menu'] = area
+    if not area or not (cx - 8 <= area[0] <= cx + 8 and cy - 8 <= area[1] <= cy + 8):
+        raise SystemExit(f'the menu of the client area is not the edit control\'s at {(cx, cy)}: {area}')
     if report['changed']['open'] < 3000:
         raise SystemExit(f"No menu visible, only {report['changed']['open']} pixels")
-    if report['changed']['closed'] or report['changed']['client']:
+    if report['changed']['closed']:
         raise SystemExit(f"the image was not restored: {report['changed']}")
     if len(menus) != 1:
         raise SystemExit(f'expected exactly one menu at the end: {menus}')
