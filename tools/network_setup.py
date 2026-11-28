@@ -187,9 +187,12 @@ def additions(hive_tree, user_tree=None):
                         ('Mfg', hardware['Maker']),
                         ('ClassGUID', '{4d36e972-e325-11ce-bfc1-08002be10318}')):
         put('SYSTEM.DAT', enum_card, name, SZ, value.encode('cp1252'), 'device installer, NETAMD.INF')
+    # The flags that key has: ConfigFlags and Capabilities in Windows 98,
+    # ConfigFlags alone in Windows 95.
     for name in ('ConfigFlags', 'Capabilities'):
-        kind, payload = pattern[name]
-        put('SYSTEM.DAT', enum_card, name, kind, payload, 'as Enum\\Root\\Net\\0000')
+        if name in pattern:
+            kind, payload = pattern[name]
+            put('SYSTEM.DAT', enum_card, name, kind, payload, 'as Enum\\Root\\Net\\0000')
     put('SYSTEM.DAT', enum_card + '\\Bindings', 'MSTCP\\0001', SZ, b'', 'binding of the new TCP/IP instance')
 
     # TCP/IP on the card: a second instance written like the first.
