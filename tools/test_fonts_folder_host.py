@@ -24,6 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 import first_logon  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
+import test_support  # noqa: E402
+import win98_c  # noqa: E402
 
 
 def main():
@@ -31,9 +33,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive, registry = first_logon.clone(out / 'session')
-    # Arial is the first icon of the folder's window at 64,55.
+    # Windows 95's Welcome box would stand over the folder.
+    test_support.welcome_off(registry)
+    # Arial is the first icon of the folder's window at 64,55: below the
+    # toolbar in Windows 98, in the first row of the window in Windows 95.
+    arial = '107,195' if win98_c.kernel_version() >= (4, 10) else '107,120'
     steps = ['0:wait=Shell_TrayWnd', '1:guestopen=C:\\WINDOWS\\FONTS', '2:wait=CabinetWClass|Fonts', '10:tops=1',
-             '12:dblclick=107,195', '13:wait=#32770|Arial (TrueType)', '20:tops=1']
+             f'12:dblclick={arial}', '13:wait=#32770|Arial (TrueType)', '20:tops=1']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
                NEO98_HOST_DEADLINE='50', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
     env.pop('NEO98_HOST_ATTACHED', None)

@@ -148,6 +148,10 @@ def fixture_output(path):
 
 
 def main():
+    if sys.platform != 'darwin':
+        # The pasteboard of the Mac (tools/host_pasteboard.mm); the clipboard
+        # of the Linux host is tools/test_linux_clipboard.py.
+        __import__('test_support').skip('the pasteboard of the Mac; on Linux see test_linux_clipboard.py')
     out = neo98.output_directory('host-clipboard')
     for name in ('settings', 'logs', 'tmp', 'prog', 'mac', 'ziel', 'fixture'):
         shutil.rmtree(out / name, ignore_errors=True)
