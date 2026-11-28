@@ -325,6 +325,14 @@ void WriteActivationQueue(const Win98Activation::Queue &);
 // Win98 gives every Win32 thread its own input queue. The queue is named by
 // the thread id; 0 means there is no foreground queue.
 unsigned ForegroundQueue();
+// A request for the foreground (Application::SwitchForeground): queue is the
+// other queue it is posted to, or 0 for one carried out at once. The
+// number tells whether a request is still the latest when its queue reads
+// it; RequestedForeground is the queue of the latest while it waits.
+unsigned BeginForegroundRequest(unsigned queue);
+bool ForegroundRequestCurrent(unsigned request);
+void EndForegroundRequest(unsigned request);
+unsigned RequestedForeground();
 Win98Activation::Globals &ActivationGlobals(); // USER's activation globals, one set per session
 void SetForegroundQueue(unsigned thread);
 Win98Activation::Queue ThreadActivation(unsigned thread);   // the foreground record for the foreground queue

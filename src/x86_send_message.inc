@@ -8,7 +8,7 @@ struct Application::SendState {
  static unsigned long long tickets;
  static constexpr unsigned RecordCount=64;
  enum Operation { WindowMessage, ForegroundActivation };
- struct Record:Win98SendMessage::Record{unsigned phase=0,sender_index=0,receiver_index=0,receiver_id=0,hwnd=0,message=0,wp=0,lp=0,copy=0;Operation operation=WindowMessage;unsigned long long order=0,deadline=0,ticket=0;bool timed=false,block_sender=false,sender_done=false,wait_observed=false,sender_alive=true;Application*sender_app=nullptr,*receiver_app=nullptr;};
+ struct Record:Win98SendMessage::Record{unsigned phase=0,sender_index=0,receiver_index=0,receiver_id=0,hwnd=0,message=0,wp=0,lp=0,copy=0;Operation operation=WindowMessage;unsigned request=0;unsigned long long order=0,deadline=0,ticket=0;bool timed=false,block_sender=false,sender_done=false,wait_observed=false,sender_alive=true;Application*sender_app=nullptr,*receiver_app=nullptr;};
  Record records[RecordCount],*active[ThreadCapacity]={},*waiting[ThreadCapacity]={};unsigned long long order=0;
  // copy: the block in the receiver's memory that holds the copied lParam data
  // of this send (WM_COPYDATA, the strings), once the sender has gone on
@@ -217,8 +217,18 @@ void Application::ProcessSentMessages(bool activations){
   if(r->sender_alive)t.message_metadata.extra=(r->sender_app?r->sender_app:this)->threads[r->sender_index].message_metadata.extra;
   GiveTail(delivery->recorded?(again?TailAgain:TailRecord):TailNone);
   unsigned result=0;
-  if(User::IsWindow(r->hwnd)&&User::WindowThread(r->hwnd)==ThreadId())
-   result=r->operation==SendState::ForegroundActivation?SwitchForeground(r->hwnd,r->wp):Send(r->hwnd,r->message,r->wp,r->lp);
+  // A foreground request a later one overtook is dropped, as USER drops the
+  // activation event of a queue that is no longer the foreground when its
+  // thread reads it (measured in Windows 95 and 98,
+  // tools/foreground_send_fixture.c); the request was answered TRUE.
+  if(r->operation==SendState::ForegroundActivation){
+   const unsigned request=r->request,hwnd=r->hwnd,wp=r->wp;
+   if(request&&!User::ForegroundRequestCurrent(request))result=1;
+   else if(User::IsWindow(hwnd)&&User::WindowThread(hwnd)==ThreadId())result=SwitchForeground(hwnd,wp,request?request:~0u);
+   User::EndForegroundRequest(request);
+  }
+  else if(User::IsWindow(r->hwnd)&&User::WindowThread(r->hwnd)==ThreadId())
+   result=Send(r->hwnd,r->message,r->wp,r->lp);
   GiveTail(TailNone);
   FinishSentDelivery(delivery,result);
   s=SendState::Find(*this,false);if(!s)break;
@@ -227,7 +237,7 @@ void Application::ProcessSentMessages(bool activations){
 unsigned Application::SendCrossThread(unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout,unsigned flags,bool*completed){
  return SendCrossProcessRaw(this,hwnd,message,wp,lp,timeout,flags,completed);
 }
-unsigned Application::QueueForegroundActivation(unsigned hwnd,unsigned flags){
+unsigned Application::QueueForegroundActivation(unsigned hwnd,unsigned flags,unsigned request){
  const unsigned process=User::WindowProcess(hwnd),id=User::WindowThread(hwnd);
  auto*other=process&&process!=process_id?static_cast<Application*>(User::ProcessContextOf(process)):this;
  if(!other||!User::IsWindow(hwnd))return 0;
@@ -242,14 +252,16 @@ unsigned Application::QueueForegroundActivation(unsigned hwnd,unsigned flags){
  // WM_NCACTIVATE of the activation that thread is running. USER posts the
  // event and SetForegroundWindow answers TRUE at once; so does this.
  const bool asleep=t.block==2||t.block==5||(t.block==7&&!t.multiwait.message)||t.block==8;
- if(!asleep&&ThreadId()!=close_program_thread_id)
+ if(!asleep&&ThreadId()!=close_program_thread_id){
+  activation_request=request;
   return SendCrossProcessRaw(other,hwnd,0,flags,0,0,0,nullptr,true);
+ }
  auto*s=SendState::Find(*other,true);if(!s){last_error=8;return 0;}
  SendState::Record*r=nullptr;for(auto&v:s->records)if(!v.phase){r=&v;break;}
  if(!r){last_error=8;return 0;}
  *r=SendState::Record{};
  r->phase=1;r->flags=4;r->receiver_index=target;r->receiver_id=id;r->hwnd=hwnd;r->wp=flags;
- r->operation=SendState::ForegroundActivation;
+ r->operation=SendState::ForegroundActivation;r->request=request;
  r->order=++s->order;r->ticket=++SendState::tickets;r->receiver_app=other;
  r->sender_alive=false;r->sender_done=true;
  return 1;
@@ -429,7 +441,7 @@ unsigned Application::SendCrossProcessRaw(Application*other,unsigned hwnd,unsign
  *r=SendState::Record{};
  r->phase=1;r->sender=ThreadId();r->sender_index=current_thread;r->receiver_index=target;r->receiver_id=id;
  r->hwnd=hwnd;r->message=message;r->wp=wp;r->lp=lp;r->order=++s->order;r->sender_app=this;r->receiver_app=other;
- if(activation)r->operation=SendState::ForegroundActivation;
+ if(activation){r->operation=SendState::ForegroundActivation;r->request=activation_request;activation_request=0;}
  r->ticket=++SendState::tickets;r->timed=completed!=nullptr;
  r->deadline=Now()+static_cast<unsigned long long>(timeout)*1000;r->block_sender=(flags&1)!=0;
  auto&t=threads[current_thread];

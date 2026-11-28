@@ -389,11 +389,15 @@ unsigned Application::ActivateInQueue(unsigned queue, unsigned hwnd, unsigned fl
 // activation works on, so its active window gets WM_NCACTIVATE and
 // WM_ACTIVATE for the change; afterwards the old queue keeps no active
 // window. A refused activation leaves the old foreground in place.
-unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags)
+unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried)
 {
     if (!User::IsWindow(hwnd) || (User::Style(hwnd) & 0xc0000000) == 0x40000000)
         return 0;
     const unsigned target = User::WindowThread(hwnd), old = User::ForegroundQueue();
+    // A new request overtakes every request still waiting in another queue;
+    // one for another queue waits there as the foreground's (the API's
+    // GetForegroundWindow answers that queue's active window meanwhile).
+    const unsigned request = carried ? 0 : User::BeginForegroundRequest(target && target != ThreadId() ? target : 0);
     if (ActivationTrace())
         fprintf(stderr, "FOREGROUND begin process=%u thread=%u hwnd=%u from=%u to=%u flags=%u\n",
                 ProcessId(), ThreadId(), hwnd, old, target, flags);
@@ -406,7 +410,11 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags)
     // An internal queued operation also leaves a sleeping target nonblocking;
     // no private window-message number is exposed to guest procedures.
     if (target != ThreadId())
-        return QueueForegroundActivation(hwnd, flags);
+    {
+        const unsigned queued = QueueForegroundActivation(hwnd, flags, request);
+        if (!queued) User::EndForegroundRequest(request);
+        return queued;
+    }
     if (target == old)
         return ActivateInQueue(target, hwnd, flags);
     const auto parked = User::ThreadActivation(target);

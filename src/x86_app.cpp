@@ -8734,6 +8734,15 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     }
     API(GetForegroundWindow)
     {
+        // While a request for the window of another queue waits in that
+        // queue, that queue is the foreground and its active window the
+        // answer: none for a window it never activated (measured in Windows
+        // 95 and 98, tools/foreground_send_fixture.c).
+        if (const unsigned requested = User::RequestedForeground(); requested && requested != User::ForegroundQueue())
+        {
+            const unsigned active = User::ThreadActivation(requested).active;
+            return active && User::IsWindow(active) && User::WindowThread(active) == requested ? active : 0;
+        }
         const unsigned active = User::ForegroundActiveWindow();
         return User::WindowThread(active) == User::ForegroundQueue() ? active : 0;
     }

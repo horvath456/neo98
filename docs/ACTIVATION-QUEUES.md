@@ -52,6 +52,22 @@ front hands it on.
 
 Test: `tools/test_foreground_event_host.py`.
 
+The queue the request is for is the foreground from the request on, before
+its thread carried the activation out: `GetForegroundWindow` answers that
+queue's active window, none for a window it never activated, and a later
+request overtakes the event, which the thread drops when it reads it then.
+Measured in both Windows with `tools/foreground_send_fixture.c`: B shows its
+window without the activation and sends A's window a message; A answers
+with `SetForegroundWindow` on B's window, gets `TRUE` and reads
+`GetForegroundWindow` as neither window; B's window hears `WM_ACTIVATE`
+after B's `SendMessage` returned and is in front half a second later.
+Neo98 answered A's window until B had carried the activation out, and an
+older request still waiting in another queue won when that queue read it: a
+program that gave Home the front while the shell brought the program back
+stayed behind Home. It keeps the queue of the latest request
+(`User::BeginForegroundRequest`) and drops a request a later one
+overtook. Test: `tools/test_foreground_send_host.py`.
+
 ## A program started from the Run box
 
 A program that Explorer starts from Start > Run comes to the front, whether

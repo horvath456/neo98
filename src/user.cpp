@@ -307,6 +307,14 @@ unsigned process_count=0;
 // (3A98h = 15 s in the data segment of USER 4.10.2222; the registry value
 // ForegroundLockTimeout would override it, this installation has none).
 unsigned foreground_queue=0,last_input_queue=0,last_input_process=0,last_input_time=0;
+// A foreground request for a window of another queue (Application::
+// QueueForegroundActivation): USER of Windows 95 and 98 makes that queue the
+// foreground when the request is made and posts the activation, which the
+// queue's thread carries out at its next message read; a later request
+// overtakes it, and the thread then drops it. requested_foreground is that
+// queue while its request is the latest, foreground_requests counts the
+// requests.
+unsigned requested_foreground=0,foreground_requests=0;
 // The rest of USER's activation globals, among them ds:152h, the queue that
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
@@ -3502,6 +3510,17 @@ void WriteActivationQueue(const Win98Activation::Queue &q)
     dirty = true;
 }
 unsigned ForegroundQueue() { return foreground_queue; }
+unsigned BeginForegroundRequest(unsigned queue)
+{
+    requested_foreground = queue;
+    return ++foreground_requests;
+}
+bool ForegroundRequestCurrent(unsigned request) { return request == foreground_requests; }
+void EndForegroundRequest(unsigned request)
+{
+    if (request == foreground_requests) requested_foreground = 0;
+}
+unsigned RequestedForeground() { return requested_foreground; }
 Win98Activation::Globals &ActivationGlobals() { return activation_globals; }
 static ThreadQueueSlot *QueueSlot(unsigned thread, bool create)
 {
@@ -3541,6 +3560,7 @@ void WriteThreadActivation(unsigned thread, const Win98Activation::Queue &q)
 void ForgetThreadQueue(unsigned thread)
 {
     if (!thread) return;
+    if (thread == requested_foreground) requested_foreground = 0;
     if (thread == foreground_queue)
     {
         foreground_queue = 0;

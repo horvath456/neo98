@@ -376,7 +376,12 @@ class Application final : private Pe32::AddressSpace
     unsigned SendFromNative(unsigned hwnd,unsigned message,unsigned wp,unsigned lp);
     unsigned SendCrossProcess(unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr);
     unsigned SendCrossProcessRaw(Application*other,unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr,bool activation=false);
-    unsigned QueueForegroundActivation(unsigned hwnd, unsigned flags);
+    // request: the number of the foreground request (User::
+    // BeginForegroundRequest) the record carries to the other queue.
+    unsigned QueueForegroundActivation(unsigned hwnd, unsigned flags, unsigned request);
+    // The request a synchronous activation record carries
+    // (SendCrossProcessRaw with activation), set just before the call.
+    unsigned activation_request = 0;
     // SwitchForeground flag of ShowWindow (USER): change the foreground
     // queue without activating another window of that queue yet. Distinct
     // from the activation codes (2, and 3 for a mouse click) passed through.
@@ -2808,7 +2813,9 @@ private:
     unsigned ActivateWindow(unsigned, bool mouse = false);
     bool ForegroundPermission();
     unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags);
-    unsigned SwitchForeground(unsigned hwnd, unsigned flags);
+    // carried: the number of a request another queue posted to this one,
+    // which this call carries out; 0 for a new request.
+    unsigned SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried = 0);
     unsigned SendActivation(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned SetForegroundApi(unsigned hwnd);
     void HandForegroundOn();
