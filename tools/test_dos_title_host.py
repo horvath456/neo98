@@ -11,8 +11,7 @@ folders they start in and whether they close when the program ends; one of
 the programs has a PIF of its own made through SetProperties with "Close on
 exit" off, one with it on. EXPECTED is what Windows 95 OSR2 and Windows 98 SE
 answer, measured with the same program in a virtual machine
-(docs/DOS-WINDOW-START.md), Windows 98 not for the program and the batch
-file that print a line; it also closes the windows of a program that
+(docs/DOS-WINDOW-START.md); it also closes the windows of a program that
 asks for Close (INT 2Fh AX=168Fh, as EDIT does), one that cancels it and one
 that does not know it, and reads where a white screen lies in the window.
 Not compared:
