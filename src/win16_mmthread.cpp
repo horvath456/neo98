@@ -256,6 +256,11 @@ void Application::RunWin16MmThread()
         bool returned = false;
         Win16HostedCall(procedure, push, 2, 0, nullptr, &returned);
     }
+    // The procedure was the thread's 16-bit code. Its 16-bit stack goes back
+    // before mmThreadIsValid says the thread has ended: MCIAVI's close waits
+    // for exactly that, and its caller found the stack of the film's thread
+    // still there or not, depending on when this thread got its next turn.
+    Win16HostedThreadEnded(ThreadId());
     Write32(block + AtState, 0x30);
     while (state != Failed && state != Exited && (int)Read32(block + AtPending) > 0)
     {

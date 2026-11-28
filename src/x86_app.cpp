@@ -5086,6 +5086,15 @@ void Application::RunEnd()
         // DLL_THREAD_DETACH. The port frees all of them after the last
         // notification, so a detaching DLL can still read another one's block.
         EndThreadStaticTls(current_thread);
+        // KERNEL32 takes the 16-bit stack of a thread back when the thread
+        // ends. The slot of an ended thread is reaped only when a later
+        // CreateThread searches that far (ReleaseThread), so the stack and
+        // its selector stayed until then, longer the higher the slot: MCIAVI
+        // starts a thread for every film, and the descriptors of the process
+        // grew by a stack now and then. It goes after the detach notices,
+        // which may still run 16-bit code, and before the thread counts as
+        // ended, so that whoever waits for its handle finds nothing left.
+        Win16HostedThreadEnded(ThreadId());
         threads[current_thread].done = done;
         if(caret.owner&&User::WindowThread(caret.owner)==ThreadId())CaretWindowDestroyed(caret.owner);
         DetachClipboardThread();
@@ -5094,13 +5103,6 @@ void Application::RunEnd()
         User::DropScreenThread(process_id,ThreadId()); // a Lock of the primary ends with its thread
         User::DropPointerLevel(process_id,ThreadId()); // USER,
         RemoveThreadHooks(ThreadId());
-        // KERNEL32 takes the 16-bit stack of a thread back when the thread
-        // ends. The slot of an ended thread is reaped only when a later
-        // CreateThread searches that far (ReleaseThread), so the stack and
-        // its selector stayed until then, longer the higher the slot: MCIAVI
-        // starts a thread for every film, and the descriptors of the process
-        // grew by a stack now and then.
-        Win16HostedThreadEnded(ThreadId());
         // The first thread is the process: its hooks for the session end with it.
         if (!current_thread) RemoveSessionHooks();
     }
