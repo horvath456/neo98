@@ -155,7 +155,9 @@ def main():
         if args.seamless: command.append('--seamless')
         if args.no_seamless: command.append('--no-seamless')
         return run_logged(command)
-    font = str(ROOT / 'build/generated/notepad-fixedsys.fnt')
+    # The system font: the file the import tools make, or else the drive's
+    # VGAFIX.FON by its guest path, as the app names it.
+    font = str(win98_c.SYSTEM_FONT) if win98_c.SYSTEM_FONT.is_file() else 'C:\\WINDOWS\\FONTS\\VGAFIX.FON'
     if args.exe:
         exe = args.exe
         hint = f'Original Win98 program {args.exe} on the native host.'

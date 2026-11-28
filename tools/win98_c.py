@@ -401,8 +401,37 @@ def pristine(folder: Path | None = None) -> Path:
         return _rebuild_pristine(live, target)
 
 
+# The system font the runtime starts with, as the command lines of the tests
+# name it: the first font resource of C:\WINDOWS\FONTS\VGAFIX.FON (Fixedsys).
+SYSTEM_FONT = ROOT / "build/generated/notepad-fixedsys.fnt"
+
+
+def system_font(folder: Path | None = None) -> Path:
+    """SYSTEM_FONT, written out of the drive's VGAFIX.FON when it is missing.
+    The import tools of the private repository make the file; a public
+    checkout takes the same bytes out of the drive, as the app does (Windows
+    95 and 98 have the same Fixedsys)."""
+    if not SYSTEM_FONT.is_file():
+        from runner_windows import first_font
+        fon = path("C:\\WINDOWS\\FONTS\\VGAFIX.FON", folder)
+        if fon is None:
+            raise SystemExit(f"No C:\\WINDOWS\\FONTS\\VGAFIX.FON on {FOLDER if folder is None else folder}")
+        SYSTEM_FONT.parent.mkdir(parents=True, exist_ok=True)
+        temporary = SYSTEM_FONT.with_name(f".{SYSTEM_FONT.name}.{os.getpid()}")
+        temporary.write_bytes(first_font(fon.read_bytes()))
+        os.replace(temporary, SYSTEM_FONT)
+    return SYSTEM_FONT
+
+
 def use_pristine() -> Path:
-    """Make this process and its children see the pristine C: (tests)."""
+    """Make this process and its children see the pristine C: (tests), and
+    give them the system font (system_font)."""
+    target = _use_pristine()
+    system_font(target)
+    return target
+
+
+def _use_pristine() -> Path:
     global FOLDER
     if os.environ.get("NEO98_WIN98_PRISTINE") == "1" and FOLDER.name.endswith(PRISTINE_SUFFIX):
         # A snapshot given as it is, such as a copy of another installation:
