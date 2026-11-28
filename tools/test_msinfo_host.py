@@ -44,8 +44,9 @@ CATEGORIES = 'Shared Tools\\MSInfo\\Categories'
 def main():
     pristine = win98_c.use_pristine()
     if win98_c.path(PROGRAM, pristine) is None:
-        print('skip: MSINFO32.EXE is not in', pristine)
-        return 0
+        # Windows 95 has no System Information.
+        print('SKIP: MSINFO32.EXE is not in', pristine, flush=True)
+        return 77
     out = neo98.output_directory('msinfo-host')
     out.mkdir(parents=True, exist_ok=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()

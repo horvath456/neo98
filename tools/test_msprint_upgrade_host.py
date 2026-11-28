@@ -38,6 +38,13 @@ win98_c.use_pristine()  # tests start from setup's C:, never the user's
 def main():
     out = neo98.output_directory('msprint-upgrade')
     checks = {}
+    # Active Setup's step is Windows 98's: MSPRINT.DLL of Windows 95 exports
+    # no RUNDLL_FINISHUPGRADE.
+    from flat_thunk_targets import Module
+    library = win98_c.path('C:\\WINDOWS\\SYSTEM\\MSPRINT.DLL')
+    if library is None or 'RUNDLL_FINISHUPGRADE' not in Module(library).names.values():
+        print(f'SKIP: MSPRINT.DLL of this Windows has no RUNDLL_FinishUpgrade ({library})', flush=True)
+        return 77
 
     def check(name, condition):
         checks[name] = bool(condition)

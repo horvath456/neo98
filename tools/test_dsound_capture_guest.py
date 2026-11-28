@@ -74,6 +74,17 @@ env['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
 FLAGS = ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
          *runner_windows.FLAGS]
 windows, font = runner_windows.prepare(OUT)
+import pefile  # noqa: E402
+import win98_c  # noqa: E402
+sound_dll = win98_c.path(r'C:\WINDOWS\SYSTEM\DSOUND.DLL')
+# DirectSoundCapture came with DirectX 5: the DSOUND.DLL of Windows 95
+# (4.03.00.1096, DirectX 3) exports no DirectSoundCaptureCreate.
+_dsound = pefile.PE(str(sound_dll), fast_load=True)
+_dsound.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXPORT']])
+_exports = getattr(_dsound, 'DIRECTORY_ENTRY_EXPORT', None)
+if not any(e.name == b'DirectSoundCaptureCreate' for e in (_exports.symbols if _exports else ())):
+    print(f'SKIP: the DSOUND.DLL of this Windows has no DirectSoundCaptureCreate ({sound_dll})', flush=True)
+    sys.exit(77)
 env.update(windows)
 
 
@@ -115,10 +126,6 @@ for name in (['sound_microphone', 'x86_dsound_vxd', 'x86_mm_timer'] if args.rebu
 library = ROOT / 'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib'
 binary = OUT / 'test-dsound-capture'
 run('guest-link', ['clang++', *FLAGS, RUN / 'tools/test_dsound_capture_guest.cpp', *objects, *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', binary])
-import pefile
-import win98_c
-win98_c.use_pristine()
-sound_dll = win98_c.path(r'C:\WINDOWS\SYSTEM\DSOUND.DLL')
 info = pefile.PE(str(sound_dll)).VS_FIXEDFILEINFO[0]
 version = (info.FileVersionMS >> 16, info.FileVersionMS & 65535,
            info.FileVersionLS >> 16, info.FileVersionLS & 65535)
