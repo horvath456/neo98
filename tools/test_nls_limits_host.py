@@ -34,10 +34,10 @@ GetDateFormatA and CompareStringA. What it measured:
                          Neo98 keeps no such heap and answers as Windows in
                          a session with room left.
   compressions, pages    Danish and Norwegian ("aa") and traditional Spanish
-                         ("ch", "ll") sort pairs of letters as one, which
-                         Neo98 does not have, nor the weights of code pages
-                         other than 1252: the fixture does not compare in
-                         such locales ("-").
+                         ("ch", "ll") sort pairs of letters as one; the
+                         fixture does not compare in such locales nor in
+                         those of code pages other than 1252 ("-"):
+                         tools/test_compare_locale_host.py does.
   GetCPInfoExA           Windows 98: for every page IsValidCodePage takes,
                          the name of KERNEL32's resource of the type CODEPAGE
                          ("1252  (ANSI - Latin I)"), the default character

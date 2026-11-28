@@ -127,8 +127,8 @@ static int with_compressions(DWORD lcid)
 }
 
 /* 1 or 0, or -1 for a comparison this program leaves out: in a locale with
- * compressions or of an ANSI code page other than 1252 (Neo98 compares in
- * neither). */
+ * compressions or of an ANSI code page other than 1252 (those are the
+ * subject of tools/compare_locale_fixture.c). */
 static int ask(DWORD lcid, char kind)
 {
     char text[300];

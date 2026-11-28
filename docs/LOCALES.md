@@ -82,10 +82,21 @@ locale, or lists the names of the installed locales as Regional Settings
 does, does not. Neo98 keeps no such heap and does not reproduce the
 limit: it answers as Windows does in a session with room left.
 
-Neo98 compares by the weights of such a record. It does not have the
-compressions, nor the weights of code pages other than 1252: in a locale
-with compressions or of another ANSI code page `CompareStringA` stops the
-program as not ported (see below).
+Neo98 compares as KERNEL32 does, with the weights of the locale's own code
+page and record, measured case by case in Windows 98 SE
+(`tools/compare_locale_fixture.c`). A locale with pairs skips no equal
+beginning of the two strings ("aa" sorts after "ab" in Danish). At each
+letter whose weight carries the mark of a pair in its two high bits (80h;
+C0h for triples too), KERNEL32 looks at the next letter, takes the pair's
+weight and moves past both; "aA" is no pair, and a count that ends after
+the first letter keeps it single. The flags apply to the pair's weight as
+to a letter's. In a record whose DWORD 2 is set (Hungarian), a letter
+followed by the same letter, with the same weight and accent, takes the
+weight of the pair that next letter begins and stays one letter: "ccs"
+sorts as "cs" "cs". The triples ("dzs") follow the pairs in the file, but
+KERNEL32 looks for them at the record's start plus eight bytes per pair,
+among the weights, where no letters stand, so none ever matches and
+"dzs" sorts as "dz" and "s"; Neo98 looks where KERNEL32 looks.
 
 ## Code pages
 
@@ -179,11 +190,6 @@ For German (Austrian), with a currency symbol `US$` set before:
 - A value written into the registry by a program is answered at once (see
   above).
 - The tables of the sort orders have no limit (see "Sort orders").
-- `CompareStringA` in a locale with compressions (Danish, Norwegian,
-  traditional Spanish; in Windows 95 also Mexican Spanish) or of an ANSI
-  code page other than 1252 (Russian, Greek and the others Windows 98
-  installs) is not ported: Neo98 stops the program with a crash report
-  where Windows compares.
 
 ## Tests
 
@@ -199,6 +205,11 @@ of Windows: each way of asking over all locales in one process and in a new
 process per locale, the locales of a sort order of their own validated in
 both orders and compared in, Swedish and its neighbours, another process
 holding locales, and `GetCPInfoExA` for a set of code pages.
+
+`tools/test_compare_locale_host.py` runs `tools/compare_locale_fixture.c`,
+84 comparisons in locales of an order of their own and of code pages 1250,
+1251, 1253, 1254 and 1257, against the answers of Windows 95 OSR2 and
+Windows 98 SE.
 
 `tools/test_regional_locale_host.py` runs `tools/regional_locale_fixture.c`
 in three sessions: the enumeration against the registry, the texts of
