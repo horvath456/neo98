@@ -73,7 +73,12 @@ def main():
     if args.patch:
         subprocess.run(['git','init','-q'],cwd=directory,check=True)
         subprocess.run(['git','apply','-p2',str(args.patch.resolve())],cwd=directory,check=True)
+    # The runner beside the copy of src/ it includes, with the headers of
+    # tools/ that read the runtime's data (tools/runner_windows_data.h) and
+    # include that copy in turn.
     for f in ('test_environment_native.cpp','environment_family_fixture.c'):shutil.copy2(ROOT/'tools'/f,directory/'tools'/f)
+    for header in (ROOT/'tools').glob('*.h'):
+        if not (directory/'tools'/header.name).exists():shutil.copy2(header,directory/'tools'/header.name)
     from environment_components import KERNEL_IMPORTS
     imports={name:stack//4 for name,stack in KERNEL_IMPORTS.items()}
     adapter=directory/'src/x86_environment.cpp'

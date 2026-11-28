@@ -73,6 +73,11 @@ def main():
         subprocess.run(['git','init','-q'],cwd=directory,check=True)
         subprocess.run(['git','apply','-p2',str(args.patch.resolve())],cwd=directory,check=True)
     for f in ('test_time_native.cpp','time_family_fixture.c'):shutil.copy2(ROOT/'tools'/f,directory/'tools'/f)
+    # The headers of tools/ that read the runtime's data
+    # (tools/runner_windows_data.h) beside the runner, so that they
+    # include this copy of src/ as it does.
+    for header in (ROOT/'tools').glob('*.h'):
+        if not (directory/'tools'/header.name).exists():shutil.copy2(header,directory/'tools'/header.name)
     imports={'SystemTimeToFileTime':2,'FileTimeToSystemTime':2,'CompareFileTime':2,'DosDateTimeToFileTime':3,
              'FileTimeToDosDateTime':3,'FileTimeToLocalFileTime':2,'LocalFileTimeToFileTime':2,
              'SetLastError':1,'GetLastError':0,'VirtualAlloc':4,'VirtualFree':3,'VirtualProtect':4,'ExitProcess':1}

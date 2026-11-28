@@ -75,6 +75,11 @@ def main():
         subprocess.run(['git','init','-q'],cwd=directory,check=True)
         subprocess.run(['git','apply','-p2',str(args.patch.resolve())],cwd=directory,check=True)
     for f in ('test_thread_control_native.cpp','thread_control_fixture.c'):shutil.copy2(ROOT/'tools'/f,directory/'tools'/f)
+    # The headers of tools/ that read the runtime's data
+    # (tools/runner_windows_data.h) beside the runner, so that they
+    # include this copy of src/ as it does.
+    for header in (ROOT/'tools').glob('*.h'):
+        if not (directory/'tools'/header.name).exists():shutil.copy2(header,directory/'tools'/header.name)
     # Keep transitive host-provider headers together in the isolated tree.
     for header in (ROOT/'tools').glob('*.h'):shutil.copy2(header,directory/'tools'/header.name)
     imports={'CreateThread':6,'GetCurrentThread':0,'GetCurrentProcess':0,'SuspendThread':1,'ResumeThread':1,

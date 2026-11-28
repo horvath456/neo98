@@ -2,11 +2,12 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
-#define private public
-#include "../src/x86_app.h"
 #ifdef NEO98_RUNTIME_CONTENT
+// Before the define below: its standard headers do not take it.
 #include "runner_windows_data.h"
 #endif
+#define private public
+#include "../src/x86_app.h"
 #undef private
 static std::vector<unsigned char> load(const char *path)
 {
