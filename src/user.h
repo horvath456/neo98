@@ -39,6 +39,7 @@ void ProtectStockBrush(unsigned handle,bool on);
 unsigned NativeClassError();
 void OwnClassMenu(HWND,HMENU);
 unsigned ClassAtomName(unsigned atom,char *out,unsigned capacity);
+unsigned FindClassAtom(const char *name);
 const char *ClassMenuName(unsigned token);
 unsigned ClassAccess(HWND,int index,unsigned value,unsigned flags);
 // Project-owned shared desktop process/task routing. PID0 is standalone native USER.
@@ -157,6 +158,7 @@ unsigned Procedure(HWND);
 unsigned SetProcedure(HWND, unsigned);
 unsigned Style(HWND);
 unsigned SetStyle(HWND, unsigned);
+void SetCreationStyle(HWND, unsigned);
 // SetWindowLong stores GWL_STYLE/GWL_EXSTYLE without recalculating geometry.
 // SetWindowPos with SWP_FRAMECHANGED triggers RelayoutFrame.
 unsigned SetStyleWords(HWND, unsigned style, bool extended);

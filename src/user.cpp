@@ -2286,6 +2286,8 @@ void DestroyLibraryClasses(unsigned instance){const unsigned owner=class_store.C
 void OwnClassMenu(HWND h,HMENU menu){if(auto*w=Find(h))w->class_menu_owned=menu;}
 unsigned NativeClassError(){return class_store.error;}
 unsigned ClassAtomName(unsigned atom,char*out,unsigned capacity){return Win98Atoms::Name(class_store.atoms,atom,(unsigned char*)out,capacity);}
+// The atom of a class name ("#32770" is the integer atom 8002h), or 0.
+unsigned FindClassAtom(const char *name){return name&&*name?Win98Atoms::Search(class_store.atoms,(const unsigned char*)name,0):0;}
 const char *ClassMenuName(unsigned token){return token>65535?(const char*)class_store.memory+class_store.StringPointer(token):nullptr;}
 unsigned ClassAccess(HWND h,int index,unsigned value,unsigned flags) {
  auto*w=Find(h);if(!w||!w->class_record)return 0;
@@ -2784,6 +2786,13 @@ unsigned Style(HWND h)
 {
     auto *w = Find(h);
     return w ? (w->style & ~0x18000000u) | (w->visible ? 0x10000000 : 0) | (w->enabled ? 0 : 0x08000000) : 0;
+}
+// The style word alone, for the time the CBT hook of a new window runs
+// (Application::CreateWindow): nothing is laid out or drawn anew.
+void SetCreationStyle(HWND h, unsigned style)
+{
+    if (auto *w = Find(h))
+        w->style = style;
 }
 unsigned SetStyle(HWND h, unsigned style)
 {

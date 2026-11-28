@@ -6380,7 +6380,11 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
     if (User::IsLabel(hwnd) && ((a[3] & 0x1000) || (a[3] & 0x1f) == 0x10 || (a[3] & 0x1f) == 0x11))
         User::SetExtendedStyle(hwnd, a[0] | 0x20000);
     unsigned create_values[] = {a[11], a[10], a[9], a[8], a[7], a[6], a[5], a[4], a[3], a[2], a[1], a[0]};
-    create_values[8] = User::Style(hwnd) | (a[3] & 0x10000000u);
+    // USER adds WS_CLIPSIBLINGS to a window of the top level, and WS_CAPTION
+    // to an overlapped one, only after the CBT hook: the hook finds neither,
+    // in lpcs->style nor in GetWindowLong (measured in Windows 95 and 98).
+    const unsigned late = User::Style(hwnd) & ~a[3] & 0x04c00000u;
+    create_values[8] = (User::Style(hwnd) & ~late) | (a[3] & 0x10000000u);
     const bool edge = (a[0] & 1) || (!(a[0] & 0x20000u) && (a[3] & 0x00440000u));
     create_values[11] = (a[0] & ~0x100u) | (edge ? 0x100u : 0u);
     for (unsigned i = 4; i <= 7; ++i)
@@ -6400,7 +6404,10 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
         Store(create_values[0], mdi, sizeof mdi);
     }
     Store(create, create_values, sizeof create_values);
-    if(!CbtCreate(hwnd,create))
+    if (late) User::SetCreationStyle(hwnd, User::Style(hwnd) & ~late);
+    const bool hooked = CbtCreate(hwnd, create);
+    if (late && User::IsWindow(hwnd)) User::SetCreationStyle(hwnd, User::Style(hwnd) | late);
+    if(!hooked)
     {
         // USER -> 1E1A sends WM_NCDESTROY after creation veto,
         // without a second HCBT_DESTROYWND or WM_DESTROY notification.

@@ -3034,6 +3034,7 @@ private:
     unsigned DialogCode(unsigned hwnd, User::Message &);                 // WM_GETDLGCODE with the MSG
     void DialogSetFocus(unsigned hwnd);                                  //
     bool EditDialogKey(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    void DialogRemoveDefault(unsigned dialog, unsigned from);
     void DialogDefaultButton(unsigned dialog, unsigned old, unsigned now); //
     unsigned DialogFindMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //
     unsigned DialogGotoMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //

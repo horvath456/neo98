@@ -84,9 +84,11 @@ lines as the box measured them.
 Neo98 made the buttons only and painted icon and text into the box itself:
 `EnumChildWindows` found no STATIC, `GetDlgItemText(box, 0xFFFF)` nothing,
 and a `WH_CBT` hook saw no control for the text (`src/x86_message_box.cpp`).
-The hook still sees two things differently: Windows' dialog manager hands it
-the class as an atom and Neo98 by name, and Neo98 adds `WS_CLIPSIBLINGS` to
-a popup before the hook and Windows after.
+The hook gets the classes as atoms, as from any template, and the box's
+style without the `WS_CLIPSIBLINGS` USER adds after it
+([WINDOW-CREATION.md](WINDOW-CREATION.md)). The box's one `MB_OK` button
+becomes `IDCANCEL`, its default id stays `IDOK`, and the button shows the
+default frame only while the box is active.
 
 A dialog's modal loop, the message box's among them, dispatches what it
 takes from the queue: a `WM_TIMER` with a procedure (SetTimer's `TIMERPROC`)
