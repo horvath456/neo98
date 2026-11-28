@@ -109,7 +109,12 @@ come back, or a program that plays films all day runs out:
   for it and is freed when that module is unloaded, as KRNL386 does
   (GlobalFreeAll from the last FreeLibrary). AVIFILE.DLL relies on it.
 - The 16-bit stack every thread gets that reaches 16-bit code goes back
-  when the thread ends.
+  when the thread ends, after its DLL_THREAD_DETACH notices, as KERNEL32
+  takes it back. It used to go back with the slot of the thread, and an
+  ended thread's slot is taken again only when a later CreateThread
+  searches that far: MCIAVI starts a thread for every film, and depending
+  on which slots the threads of a round had taken, the stacks of one or
+  two ended threads stayed, a step of two descriptors at some round.
 
 A thread identity is a word. After 65535 threads of a session the count
 starts again and passes over the identities still in use; it used to stop
@@ -118,7 +123,12 @@ there, and with it every CreateThread.
 `tools/test_reopen_host.py` opens and closes a film, a sound and a 16-bit
 program fifty times each in one process and starts 70000 threads, and
 compares the descriptors (counted with LAR by the program itself) and the
-memory of the host after the second round and after the last.
+memory of the host after the second round and after the last. Its mode
+`thread16` plays the film on a thread of its own fifty times, with another
+thread waiting meanwhile in every other round so that the threads of the
+film take other slots, and requires the same descriptors after every round
+from the second on: 31 on Windows 98 SE, where the stacks that stayed made
+it 33 and 34 by turns.
 
 ## Device bitmaps
 

@@ -170,7 +170,16 @@ void Application::Win16HostedThreadEnded(unsigned thread)
         if (record.thread == thread)
         {
             if (record.stack)
+            {
                 Win16GlobalFree(record.stack);
+                if (log)
+                {
+                    char text[120];
+                    snprintf(text, sizeof text, "WIN16 hosted stack freed thread=%u selector=%04x", thread,
+                             record.stack);
+                    log(text);
+                }
+            }
             record = {};
         }
 }
