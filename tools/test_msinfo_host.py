@@ -74,7 +74,10 @@ def main():
           any(path.lower().endswith(CATEGORIES.lower()) and result == '0' for path, result in opened))
     branches = {match.lower() for match in re.findall(r'MSInfo\\Categories\\(\w+)', text, re.I)}
     check('with the branches Resources, Components and Software', {'resources', 'components', 'software'} <= branches)
-    resources = re.search(r'WIN16 USER\.284 .*\n(?:.*\n)?FLATTHUNK hosted gate \w+:\w+ words=1 result=0000(\w+)', text)
+    # The answer is the next gate of one word after the call; the other
+    # thread of MSINFO32 may log lines between the two.
+    resources = re.search(r'WIN16 USER\.284 .*\n(?:(?!FLATTHUNK hosted gate).*\n)*?'
+                          r'FLATTHUNK hosted gate \w+:\w+ words=1 result=0000(\w+)', text)
     check('QT_Thunk reaches GetFreeSystemResources of USER through its gate',
           resources and 0 < int(resources[1], 16) <= 100)
     check('a selector the control made itself is called (DPMI 0300h, INT 21h AX=3305h)',
