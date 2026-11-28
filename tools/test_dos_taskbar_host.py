@@ -17,8 +17,19 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import first_logon
+from test_support import welcome_off
 import win98_c
 from win98_folder import journal_record
+
+# A point of My Computer's caption, double-clicked to maximize the window
+# (Windows 95 opens it 274 pixels wide at 64,55, where 300,66 is its Maximize
+# button); where the two task buttons are looked at, Explorer's and the
+# MS-DOS window's; and where the click on the MS-DOS window's button goes:
+# Windows 98's taskbar has the Quick Launch toolbar before them, Windows 95's
+# starts them after the Start button (Explorer 59-217, MS-DOS 222-380 on
+# the 800 pixel wide screen).
+PLACES_98 = {'caption': '300,66', 'explorer': 180, 'dos': 370, 'dos click': '400,585'}
+PLACES_95 = {'caption': '170,66', 'explorer': 140, 'dos': 300, 'dos click': '300,585'}
 
 
 # Win98 SE draws captions as a gradient (COLOR_ACTIVECAPTION #000080 to
@@ -41,6 +52,10 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     drive, registry = first_logon.clone(out / 'session')
+    # The clone holds only what the first logon wrote; KERNEL32 is in the
+    # system tree of setup's folder.
+    welcome_off(registry)
+    places = PLACES_98 if win98_c.kernel_version() >= (4, 10) else PLACES_95
     # Mounted host CDs must not launch unrelated autorun windows in this test.
     policy = r'HKEY_USERS\.Default\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
     registry.write_bytes(registry.read_bytes() + journal_record(3, policy, 'NoDriveTypeAutoRun')
@@ -51,10 +66,10 @@ def main():
     def shot(t, name):
         return [f'{t}:shot={out}/{name}.ppm', f'{t}:tops=1']
     steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '2:wait=CabinetWClass|My Computer',
-             '3:dblclick=300,66', r'5:guestopen=C:\WINDOWS\COMMAND.COM', '6:wait=tty',
+             f'3:dblclick={places["caption"]}', r'5:guestopen=C:\WINDOWS\COMMAND.COM', '6:wait=tty',
              *shot(8, 'dos'), '9:click=740,500', *shot(11, 'explorer'),
              '12:keydown=12', '12:key=46', '12:keyup=12', '12:wait=#32768', '13:key=1b',
-             '14:click=400,585', *shot(16, 'dos-back'),
+             f'14:click={places["dos click"]}', *shot(16, 'dos-back'),
              '17:click=740,500', *shot(19, 'explorer-again'), '21:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_DEADLINE='60',
@@ -80,8 +95,8 @@ def main():
             pixel = pixels(path)
             dos = name.startswith('dos')
             checks[f'{name}: active title bar'] = active_caption(pixel(350, 62 if dos else 8))
-            checks[f'{name}: Explorer task button'] = (pixel(180, 576)[0] < 128) == (not dos)
-            checks[f'{name}: DOS task button'] = (pixel(370, 576)[0] < 128) == dos
+            checks[f'{name}: Explorer task button'] = (pixel(places['explorer'], 576)[0] < 128) == (not dos)
+            checks[f'{name}: DOS task button'] = (pixel(places['dos'], 576)[0] < 128) == dos
             section = text.split(f'screenshot {path}', 1)[-1].split('NEO98 HOST input ', 1)[0]
             state = re.search(r'tops foreground=([0-9a-f]+) focus=([0-9a-f]+)', section)
             cls = 'tty' if dos else 'CabinetWClass'

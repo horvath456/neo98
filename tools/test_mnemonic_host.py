@@ -106,7 +106,11 @@ def main():
                # Help, About: the bar item is no longer selected meanwhile.
                *alt(7, '48'), '7:wait=#32768', '7:idle=500', '7:type=a', '7:wait=#32770|About Notepad',
                '7:idle=1500', f'7:shot={shots["about"]}', '7:key=0d', '7:idle=1000', '8:menu=quit']
-    sysedit = ['0:wait=|System Configuration Editor', '0:idle=3000', *alt(1, '46'), '1:wait=#32768',
+    # Without C:\AUTOEXEC.BAT (a drive of Windows 95 has none) SYSEDIT opens
+    # its window empty and says "Cannot open this file." first.
+    missing = [] if win98_c.path('C:\\AUTOEXEC.BAT', drive_c) else [
+        '0:wait=#32770|System Configuration Editor', '0:idle=500', '0:key=0d']
+    sysedit = ['0:wait=|System Configuration Editor', *missing, '0:idle=3000', *alt(1, '46'), '1:wait=#32768',
                '1:idle=800', f'1:shot={shots["mdi"]}', '1:key=1b', '1:key=1b', '1:idle=800', '2:menu=quit']
     code_notepad, text, log_notepad = run(out, 'C:\\WINDOWS\\NOTEPAD.EXE', notepad, drive_c, registry, binary)
     code_sysedit, text_sysedit, _ = run(out, 'C:\\WINDOWS\\SYSTEM\\SYSEDIT.EXE', sysedit, drive_c, registry,
