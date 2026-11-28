@@ -73,6 +73,13 @@ arrived ("\>" of "C:\>echo abc" on a German keyboard). The window now lets go
 of the keys it holds when its menu opens (`WM_ENTERMENULOOP`) and before a
 paste, as it did when it loses the keyboard.
 
+Keys typed into the window go the same way at their own pace: the core
+gives every key event of a frame to the keyboard controller, whose buffer
+of 32 bytes dropped what did not fit, so keys that came faster than the
+frames (a touch keyboard, keybd_event, a macro) were lost. The host gives
+the machine at most eight key events a frame and keeps the rest
+(`KeyEventsPerFrame` in `tools/host_dos_vm.cpp`).
+
 `tools/test_dos_paste_host.py` compares the cases with Windows (with the US
 layout of the measuring machine), the long text, the pace, EDIT, and the
-text with the German layout.
+text with the German layout, and forty keys typed at once.
