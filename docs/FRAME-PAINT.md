@@ -128,7 +128,11 @@ as often, now in the edit's thread.
   box's own paint covers it there too); a button or static loses the
   program's border when its text changes; the list box gets no
   `WM_NCPAINT` for `RDW_FRAME` (its border stays). Windows 95 OSR2 gave
-  other numbers in a run whose screen was disturbed; not used.
+  other numbers in a run whose screen was disturbed; not used. The owed
+  `WM_NCPAINT` goes out once per paint of the control: a list box painted
+  before its first composition, as Task Manager's, owed its whole frame
+  again at each new start of the paint and got the message without end
+  (`tools/test_taskman_host.py`).
 - USER of Windows paints the scroll bars at once, in the calling thread,
   without `WM_NCPAINT`; here they owe the window a `WM_NCPAINT` for its whole
   frame, painted when its thread next paints.

@@ -6575,7 +6575,7 @@ void PaintControlSurface(HWND h)
     w->painted_generation = generation;
     w->needs_paint = false;
     if(w->width<=0||w->height<=0)return;
-    const auto dc = Acquire(h, *w, true);
+    auto dc = Acquire(h, *w, true);
     if (!dc) return;
     USER_TRACE("PAINT control hwnd=%u thread=%u generation=%u\n", h, w->thread, generation);
     // Send WM_NCPAINT before WM_ERASEBKGND and WM_PAINT. Include the frame on
@@ -6584,7 +6584,11 @@ void PaintControlSurface(HWND h)
     if (!w->drawn) w->frame_owed = true;
     // A control whose thread paints its frame (SubclassedControl) gets the
     // WM_NCPAINT it is owed through its window procedure first, as BeginPaint
-    // sends it; this paint leaves its frame alone.
+    // sends it; this paint leaves its frame alone and goes on with the client.
+    // Once per paint: a control not drawn before owes its whole frame at the
+    // start of every paint, and this one must not start again (a subclassed
+    // LISTBOX painted before its first composition, Task Manager's, got
+    // WM_NCPAINT without end).
     if (ThreadFrame(h, *w))
     {
         if (!w->drawn && w->frame_owed) OweFrame(*w, true);
@@ -6595,11 +6599,14 @@ void PaintControlSurface(HWND h)
             guest_frame(CallbackContext(guest_frame_context, h), h);
             w = Find(h);
             if (!w) return;
-            // Once only: a frame still owed waits for the next paint.
+            // A frame still owed waits for the next paint.
             if (w->frame_message_owed) w->frame_update_pending = false;
+            w->frame_owed = false;
             w->painted_generation = generation;
-            PaintControlSurface(h);
-            return;
+            w->needs_paint = false;
+            if (w->width <= 0 || w->height <= 0) return;
+            dc = Acquire(h, *w, true);
+            if (!dc) return;
         }
     }
     // This paint covers the whole window, with or without a frame.
