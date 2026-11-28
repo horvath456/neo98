@@ -29,6 +29,7 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
     };
     FontCell caption_cell = {13, 7, 0, 0, 11}, small_cell, menu_cell;
     unsigned mouse_speed = 10;
+    unsigned mouse_trails = 0; // SPI_SETMOUSETRAILS, src/user_cursor.inc
     // DS:D8h: the typematic word of the keyboard, the speed in the low five
     // bits (31 the fastest) and the delay in bits 5 and 6. USER starts with
     // 15 and leaves the keyboard alone when no speed is stored; `typematic`

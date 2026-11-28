@@ -83,9 +83,38 @@ chosen on the Pointers page did nothing, `LoadImage` refused animated
 cursors, and `SetSystemCursor` changed the cursor of the calling process
 only.
 
+### Pointer trails
+
+"Show pointer trails" on the Motion page is greyed unless
+`SPI_GETMOUSETRAILS` answers `TRUE`, and USER answers `TRUE` when the
+display driver draws trails; the driver of Windows 98 in QEMU does, and so
+does Neo98 now. `SPI_SETMOUSETRAILS` gives the driver the count, one byte,
+and with `SPIF_UPDATEINIFILE` stores it as `MouseTrails`, a `REG_SZ` of the
+number, in `HKEY_CURRENT_CONFIG\Display\Settings`, where USER reads it at its
+start; with `SPIF_SENDCHANGE` it broadcasts `WM_SETTINGCHANGE` after the
+write. `SPI_GETMOUSETRAILS` answers the count. A count of 0 or 1 is no
+trail. The page sets the count of its slider at once when the box is
+ticked, 0 when it is cleared, and stores it with OK; with none stored its
+slider stands at 7.
+
+How the driver draws them, measured frame by frame in QEMU: at every move
+of the pointer the picture where it was stays behind, up to the count less
+one; at every tick of the PC timer, 55 ms, that finds the pointer where it
+was at the tick before, the oldest picture goes. A pointer moving quickly
+draws the whole trail, a slow one a shorter one, and a resting pointer is
+alone again after a few ticks. Neo98 draws the trail the same way over the
+picture of the desktop (`src/user_cursor.inc`), with the pointer's own
+picture at each place, including animated cursors and those of a scheme.
+In a DirectDraw mode of another size and in the seamless view, where the
+host's own pointer shows the cursor, there is no trail.
+
+Before, `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS` answered `FALSE`
+and the trail could not be switched on.
+
 ## Tests
 
 | Test | What it holds |
 | --- | --- |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
+| `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest; the Motion page switching the trail off and on |
 | `tools/test_animated_cursor.py` | the chunks, frames, sequence and rates of an animated cursor file, the step shown at a time, the files USER refuses |

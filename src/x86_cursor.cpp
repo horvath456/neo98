@@ -310,6 +310,7 @@ void Application::ApplySchemeIcons()
 void Application::PointerPulse()
 {
     if (pointer_animated) User::MovePointer();
+    User::PointerTrailTick(unsigned(Now() / 1000));
 }
 // The compositor's top layer. The image carries the original AND and XOR
 // planes; Draw's mode 3 applies them in that order, which is what USER's own
@@ -477,6 +478,7 @@ void Application::UpdateLaunchFeedback()
 // heir's arrow until the next WM_SETCURSOR asks the window under the pointer.
 void Application::HandOffPointer()
 {
+    User::ForgetPointerTrail(this);
     if (User::PointerOwner() != this) return;
     auto *heir = static_cast<Application *>(User::PointerHeir(this));
     if (!heir) { User::ForgetPointerOwner(this); return; }

@@ -4343,6 +4343,8 @@ private:
     bool SetSchemeIcon(unsigned index, unsigned handle);
     void ApplySchemeIcons();
     void LoadPointerScheme(bool icons);
+    bool ConfigText(const char *name, char *text, unsigned capacity);
+    bool StoreConfigText(const char *name, const char *text);
     unsigned LoadImageFile(const char *path, bool icon);
     unsigned SystemIconHandle(unsigned index);
     void PointerPulse();

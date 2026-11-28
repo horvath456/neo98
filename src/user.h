@@ -469,6 +469,13 @@ bool PointerVisible();
 // driver moves it over the screen: it restores the pixels the old position
 // covered and draws the shape at the new one. No composition, no guest thread.
 void MovePointer();
+// Mouse trails: n pictures of the pointer, the pointer itself among them
+// (SPI_SETMOUSETRAILS); fewer than two is none. PointerTrailTick takes the
+// guest's time once a turn and lets the trail of a resting pointer go.
+void SetPointerTrails(unsigned length);
+unsigned PointerTrails();
+void PointerTrailTick(unsigned now);
+void ForgetPointerTrail(void *leaving);
 // A move the clip forces is routed at once, or with moved_x/moved_y given,
 // handed back to the caller to queue as input.
 bool ClipPointer(const Gdi::RECT *, int *moved_x = nullptr, int *moved_y = nullptr);
