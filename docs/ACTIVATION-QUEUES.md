@@ -1,4 +1,4 @@
-# Activation
+# Activation between queues
 
 Each thread of a program has an input queue with its active window and its
 focus; one of the queues is the foreground. `SetForegroundWindow`,

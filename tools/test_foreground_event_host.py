@@ -20,7 +20,7 @@ on with the active window it read again, B's window, and sent it
 WM_ACTIVATE(WA_INACTIVE) while it was the foreground window.
 
 Measured in Windows 95 OSR2 and Windows 98 SE under QEMU with the same
-program (docs/ACTIVATION.md, "An activation another queue asks for").
+program (docs/ACTIVATION-QUEUES.md, "An activation another queue asks for").
 
     build/analysis-venv/bin/python tools/test_foreground_event_host.py [--no-build]
 """

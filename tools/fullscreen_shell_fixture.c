@@ -45,7 +45,7 @@ void mainCRTStartup(void)
     U window = CreateWindowExA(0, klass.name, "Game", 0x90000000, 20, 20, 300, 200, 0, 0, instance, 0);
     ShowWindow(window, 1);
     /* ShowWindow made the window the active one in front already; Windows'
-       SetForegroundWindow answers FALSE for it then (docs/ACTIVATION.md). */
+       SetForegroundWindow answers FALSE for it then (docs/ACTIVATION-QUEUES.md). */
     SetForegroundWindow(window);
     check(GetForegroundWindow() == window, 3);
     drain();
