@@ -134,7 +134,18 @@ def main():
         applets = {'Add New Hardware': (182, 118), 'Modems': (332, 193), 'Network': (182, 268)} if windows95 \
             else {'Add New Hardware': (332, 188), 'Modems': (332, 338), 'Network': (257, 413)}
         counts = {name: colours(*place) for name, place in applets.items()}
-        checks['16-bit applet icons ' + json.dumps(counts)] = all(n > 20 for n in counts.values())
+        if windows95:
+            # Windows 95's icons of these applets have sixteen colours, as
+            # many as the generic one nearly: three different pictures tell
+            # them apart, the generic icon would be the same three times.
+            def picture(cx, cy):
+                return b''.join(body[(y * width + cx - 16) * 3:(y * width + cx + 16) * 3]
+                                for y in range(cy - 16, cy + 16))
+            different = len({picture(*place) for place in applets.values()})
+            checks[f'16-bit applet icons, {different} different pictures ' + json.dumps(counts)] = \
+                different == len(applets) and all(n > 6 for n in counts.values())
+        else:
+            checks['16-bit applet icons ' + json.dumps(counts)] = all(n > 20 for n in counts.values())
     check('host ended', result.returncode == 0)
     report = {'log': str(log_path), 'exit_code': result.returncode, 'steps': steps,
               'answers': answers, 'checks': checks}
