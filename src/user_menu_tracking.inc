@@ -185,13 +185,26 @@ void OpenPopupChild(PopupView&opener,bool keyboard){PopupView*parent=&opener;aut
  item=m->items[parent->popup.selected];
  if(!item.submenu||!User::IsMenu(item.submenu)||!User::IsWindow(parent->popup.owner))return;
  auto*p=popup_environment.CreatePopup(item.submenu,parent->popup.owner,{0,0},false);if(!p)return;auto*v=PopupForCore(*p);v->parent=parent->popup.window;p->parent=parent->popup.window;p->flags=parent->popup.flags&~0x200u;p->flags|=8;
- const auto parent_outer=parent->geometry.outer;const MG::S parent_client_y=parent->geometry.client_y;const unsigned child_window=v->popup.window;
+ const auto parent_outer=parent->geometry.outer;const MG::S parent_client_x=parent->geometry.client_x,parent_client_y=parent->geometry.client_y;const unsigned child_window=v->popup.window;
  MeasurePopup(*v);
  // WM_MEASUREITEM is a second return into the guest; the child view and the
  // parent geometry above are taken from the snapshot, the view from the table.
  v=PopupForWindow(child_window);if(!v)return;p=&v->popup;
- MT::Rect avoid{parent_outer.left,MT::S(parent_client_y+item.y),parent_outer.right,MT::S(parent_client_y+item.y+item.height)};MT::Point at{parent_outer.right,avoid.top};MT::W animation=0x400;
- at=Win98MenuPlacement::Place({0,0,short(settings.metrics[0]),short(settings.metrics[1])},at,v->width+4,v->height+4,&avoid,0x40,animation);p->animation=animation;PlacePopup(*v,at,v->width+4,v->height+4);if(keyboard)if(auto*sub=FindMenu(p->menu))popup_environment.Select(*p,MG::Next(*sub,-1,1,0));
+ // USER opens the submenu with its client against the parent's client and its
+ // first item level with the item: x = parent right - 2 frames, y = item top
+ // - frame. Without room on the right it goes left of the parent (right edge
+ // = parent left + frame), without room below it ends level with the item's
+ // bottom. Measured in Windows 98 with tools/menu_place_fixture.c
+ // (docs/MENU-LOOP.md); the frame is the parent's, its client offset.
+ const int frame=parent_client_x-parent_outer.left,width=v->width+2*frame,height=v->height+2*frame;
+ const int screen_width=short(settings.metrics[0]),screen_height=short(settings.metrics[1]);
+ const int top=parent_client_y+item.y,bottom=top+item.height;
+ int x=parent_outer.right-2*frame,y=top-frame;MT::W animation=0x400;
+ if(x+width>screen_width){x=parent_outer.left+frame-width;animation=0x800;if(x<0)x=screen_width-width;}
+ if(x<0)x=0;
+ if(y+height>screen_height){y=bottom+frame-height;if(y<0)y=0;}
+ const MT::Point at{MT::S(x),MT::S(y)};
+ p->animation=animation;PlacePopup(*v,at,width,height);if(keyboard)if(auto*sub=FindMenu(p->menu))popup_environment.Select(*p,MG::Next(*sub,-1,1,0));
 }
 
 void ClosePopupParent(PopupView&v){if(!v.parent){MT::End(popup_environment);return;}auto*parent=PopupForWindow(v.parent);if(auto*s=PopupSession())popup_environment.CloseSubmenus(*s,parent?parent->popup:v.popup);if(parent)dirty=true;}
@@ -686,7 +699,11 @@ Gdi::SelectObject(dc,MetricFont(0x501));
   else{
    const char*source=MenuText(i);const char*tab=source;while(*tab&&*tab!='\t')++tab;
    const unsigned count=unsigned(tab-source);
-   if(*tab){char accelerator[96];MenuLabel(tab+1,accelerator);Label(dc,v.geometry.client_x+i.layout22,y+2,accelerator,color);}
+   // USER draws the text after the tab right of the column's origin, in the
+   // room FinishColumn keeps for it: 9 empty pixels after the widest text
+   // before a tab in Notepad's Search and Edit menus of Windows 98, 5 more
+   // than the origin, one less than the menu font's average width of 6.
+   if(*tab){char accelerator[96];MenuLabel(tab+1,accelerator);Label(dc,v.geometry.client_x+i.layout22+settings.menu_cell.average-1,y+2,accelerator,color);}
    PrefixLabel(dc,text_x,y+2,source,count,color); // underlined mnemonic
    if(i.state&0x1000)PrefixLabel(dc,text_x+1,y+2,source,count,color); // bold stand-in for the default item
   }

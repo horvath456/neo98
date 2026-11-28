@@ -4,7 +4,9 @@
  * menu (tools/test_menu_place_host.py). A popup menu with a submenu is
  * tracked near the right edge of the screen, then near the right and the
  * bottom edge; the keys Down, Down and Right open the submenu, and a timer inside
- * the menu loop records the rectangles of the menu windows (#32768).
+ * the menu loop records the rectangles of the menu windows (#32768). Last,
+ * Notepad's Search menu stays open for six seconds for a picture of the
+ * text after its tab.
  * C:\MENUPLAC.TXT (and COM1, when it opens) gets name=value lines.
  */
 #include <windows.h>
@@ -37,6 +39,28 @@ static void key(BYTE vk)
 {
     keybd_event(vk, (BYTE)MapVirtualKeyA(vk, 0), 0, 0);
     keybd_event(vk, (BYTE)MapVirtualKeyA(vk, 0), KEYEVENTF_KEYUP, 0);
+}
+/* The menu of Notepad's Search: open for a while, so that the test can take
+   a picture of it (C:\MENUOPEN.TXT says it is up). */
+static void CALLBACK hold(HWND w, UINT m, UINT_PTR id, DWORD t)
+{
+    (void)w; (void)m; (void)id; (void)t;
+    ++step;
+    if (step == 3)
+    {
+        HANDLE f = CreateFileA("C:\\MENUOPEN.TXT", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+        count = 0;
+        EnumWindows(menus, 0);
+        put("menus", count);
+        if (count)
+        {
+            put("menu0.left", found[0].left); put("menu0.top", found[0].top);
+            put("menu0.right", found[0].right); put("menu0.bottom", found[0].bottom);
+        }
+        CloseHandle(f);
+    }
+    if (step == 40)
+        EndMenu();
 }
 static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t)
 {
@@ -100,6 +124,17 @@ void mainCRTStartup(void)
     track("right", width - 120, 60);
     track("corner", width - 120, height - 80);
     track("middle", width / 3, height / 3);
+    {
+        HMENU popup = CreatePopupMenu();
+        AppendMenuA(popup, MF_STRING, 1, "&Find...");
+        AppendMenuA(popup, MF_STRING, 2, "Find &Next\tF3");
+        prefix = "accel";
+        step = 0;
+        SetTimer(frame, 1, 150, hold);
+        TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON, 100, 100, 0, frame, 0);
+        KillTimer(frame, 1);
+        DestroyMenu(popup);
+    }
     prefix = "end";
     put("done", 1);
     if (com != INVALID_HANDLE_VALUE)
