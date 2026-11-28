@@ -129,7 +129,10 @@ def main():
         def colours(cx, cy):
             return len({body[(y * width + x) * 3:(y * width + x) * 3 + 3]
                         for y in range(cy - 16, cy + 16) for x in range(cx - 16, cx + 16)})
-        applets = {'Add New Hardware': (332, 188), 'Modems': (332, 338), 'Network': (257, 413)}
+        # Windows 95 opens the folder in a smaller window at the same place,
+        # five icons to a row.
+        applets = {'Add New Hardware': (182, 118), 'Modems': (332, 193), 'Network': (182, 268)} if windows95 \
+            else {'Add New Hardware': (332, 188), 'Modems': (332, 338), 'Network': (257, 413)}
         counts = {name: colours(*place) for name, place in applets.items()}
         checks['16-bit applet icons ' + json.dumps(counts)] = all(n > 20 for n in counts.values())
     check('host ended', result.returncode == 0)

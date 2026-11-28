@@ -3,7 +3,8 @@
 """The selected item of an Explorer folder keeps its highlight when the window is activated again.
 
 My Computer opens in the web view; a click selects Printers, and the label
-shows white on navy because the list view has the focus. Two ways used to
+shows white on navy because the list view has the focus. (Windows 95 has no
+web view; its My Computer opens in a small window, and the same holds.) Two ways used to
 take that focus away for good:
 
 1. A click on the caption of the active folder window. USER activates a
@@ -46,13 +47,22 @@ from test_support import welcome_off  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 
-def navy_behind_label(path):
-    """Navy pixels in the label box of "Printers" (x 305..361, y 208..223)."""
+# Windows 98: Printers at 333,190 of the folder, its label in x 305..361,
+# y 208..223, the caption at y 67. Windows 95 opens My Computer in a small
+# window at the top left: Printers at 107,193, its label in x 80..135,
+# y 211..226, the caption at 150,67.
+PLACES = {'98': {'item': (333, 190), 'label': (305, 362, 208, 224), 'caption': (300, 67)},
+          '95': {'item': (107, 193), 'label': (80, 136, 211, 227), 'caption': (150, 67)}}
+
+
+def navy_behind_label(path, box):
+    """Navy pixels in the label box of "Printers" (x0, x1, y0, y1)."""
     data = Path(path).read_bytes()
     magic, size, depth, body = data.split(b'\n', 3)
     width = int(size.split()[0])
+    x0, x1, y0, y1 = box
     return sum(body[(y * width + x) * 3:(y * width + x) * 3 + 3] == b'\x00\x00\x80'
-               for y in range(208, 224) for x in range(305, 362))
+               for y in range(y0, y1) for x in range(x0, x1))
 
 
 def main():
@@ -77,11 +87,13 @@ def main():
         binary = build_host()
     # My Computer on the desktop at 37,20; the folder window opens with its
     # caption at y 67 and Printers at 333,190; 700,350 is empty desktop.
+    places = PLACES['95' if win98_c.kernel_version() < (4, 10) else '98']
+    item, caption = '%d,%d' % places['item'], '%d,%d' % places['caption']
     steps = ['0:wait=Shell_TrayWnd', '0:idle=2000', '1:dblclick=37,20', '1:wait=CabinetWClass',
-             '1:idle=3000', '2:click=333,190', '2:idle=1500', f'3:shot={shots["selected"]}',
-             '4:click=300,67', '4:idle=1500', f'5:shot={shots["caption"]}',
+             '1:idle=3000', f'2:click={item}', '2:idle=1500', f'3:shot={shots["selected"]}',
+             f'4:click={caption}', '4:idle=1500', f'5:shot={shots["caption"]}',
              '6:click=700,350', '6:idle=1500', f'7:shot={shots["desktop"]}',
-             '8:click=300,67', '8:idle=1500', f'9:shot={shots["back"]}', '10:menu=quit']
+             f'8:click={caption}', '8:idle=1500', f'9:shot={shots["back"]}', '10:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU'):
@@ -96,7 +108,7 @@ def main():
                                 stdin=subprocess.DEVNULL, timeout=600)
     present = all(path.exists() for path in shots.values())
     check('screenshots written', present)
-    counts = {name: navy_behind_label(path) for name, path in shots.items() if path.exists()}
+    counts = {name: navy_behind_label(path, places['label']) for name, path in shots.items() if path.exists()}
     if present:
         check('Printers selected with the highlight', counts['selected'] > 200)
         check('highlight stays after a click on the caption', counts['caption'] > 200)

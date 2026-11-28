@@ -52,12 +52,8 @@ def main():
     # Next on the welcome page reaches the manufacturers, which need the index.
     steps = Steps('#32770|Add Printer Wizard', 3.0)
     steps.add('click=360,352', 2.0).add('tops=1')
-    # The command of the Printers folder's Add Printer in Windows 98; the
-    # SHELL32 of Windows 95 takes other numbers there, and its help shortcut
-    # AddPrinter opens the same wizard.
-    command = ('RUNDLL32.EXE SHELL32,SHHelpShortcuts_RunDLL AddPrinter' if win98_c.kernel_version(pristine) < (4, 10)
-               else 'RUNDLL32.EXE SHELL32,PrintersGetCommand_RunDLL 0,18,0,WinUtils_NewObject')
-    code, text, run = host(binary, out, 'rebuild', 'C:\\WINDOWS\\RUNDLL32.EXE', command,
+    code, text, run = host(binary, out, 'rebuild', 'C:\\WINDOWS\\RUNDLL32.EXE',
+                           'RUNDLL32.EXE SHELL32,PrintersGetCommand_RunDLL 0,18,0,WinUtils_NewObject',
                            steps.steps, int(steps.time) + 240, pristine, journal, prepare=prepare, keep=True)
     inf = run / 'c' / 'WINDOWS' / 'INF'
     after = {name: (inf / name).stat().st_size for name in before}
