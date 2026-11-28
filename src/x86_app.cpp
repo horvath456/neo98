@@ -7029,12 +7029,13 @@ unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigne
         return Win16Process()?Win16ProcedurePointer(answer):answer;
     }
     if(message==0xc5||message==0xd0||message==0xd5)return User::EditMessage(hwnd,message,wp,lp);
+    // EM_FMTLINES (and the 16-bit WM_USER+24): CR CR LF into the text of a
+    // multi-line EDIT at its soft line breaks, or out of it
+    // (User::SetEditFormatLines). The Notepad of Windows 98 sends TRUE in
+    // WM_CREATE when Word Wrap is stored. The answer is the argument for a multi-line
+    // EDIT and 0 for a single-line one (measured in Windows 95 and 98).
     if (message == 0xc8)
-    {
-        if (wp)
-            Fail("Unsupported EDIT line-format or limit option");
-        return 0;
-    }
+        return User::SetEditFormatLines(hwnd, wp != 0) && wp ? 1 : 0;
     // In USER.EXE, an EDIT that gains or loses the focus
     // tells its parent with EN_SETFOCUS (100h) and EN_KILLFOCUS (200h), after its own caret and selection work. A ComboBox
     // runs its focus helper on EN_SETFOCUS.

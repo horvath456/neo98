@@ -72,6 +72,60 @@ void TextEdit::Remember()
     old_length = length; old_cursor = cursor; old_anchor = anchor; can_undo = true;
     old_affinity = trailing_affinity;
 }
+bool TextEdit::FormatLines(bool on)
+{
+    if (!text) return false;
+    auto shift = [&](unsigned at, int by, unsigned &position) {
+        if (position > at || (by > 0 && position == at && at != 0)) position = unsigned(int(position) + by);
+    };
+    if (!on)
+    {
+        unsigned out = 0;
+        bool changed = false;
+        for (unsigned i = 0; i < length; ++i)
+        {
+            if (text[i] == '\r' && i + 1 < length && text[i + 1] == '\n')
+            {
+                // The two characters go; positions after them move back.
+                if (cursor > out) cursor = cursor >= out + 2 ? cursor - 2 : out;
+                if (anchor > out) anchor = anchor >= out + 2 ? anchor - 2 : out;
+                ++i;
+                changed = true;
+                continue;
+            }
+            text[out++] = text[i];
+        }
+        if (!changed) return false;
+        length = out;
+        text[length] = 0;
+    }
+    else
+    {
+        // A soft break: the next line starts where this one ends, with no LF
+        // between them. From the back, so the starts before stay right.
+        unsigned count = 0;
+        for (unsigned i = 0; i + 1 < line_count; ++i)
+            if (lines[i].start + lines[i].length == lines[i + 1].start) ++count;
+        if (!count || !Reserve(length + 2 * count)) return false;
+        for (unsigned i = line_count - 1; i-- > 0;)
+        {
+            if (lines[i].start + lines[i].length != lines[i + 1].start) continue;
+            const unsigned at = lines[i + 1].start;
+            __builtin_memmove(text + at + 2, text + at, length - at);
+            text[at] = '\r';
+            text[at + 1] = '\n';
+            length += 2;
+            shift(at, 2, cursor);
+            shift(at, 2, anchor);
+        }
+        text[length] = 0;
+    }
+    ++generation;
+    preferred_x = -1;
+    Layout();
+    Reveal();
+    return true;
+}
 bool TextEdit::Insert(const char *input, unsigned count)
 {
     const unsigned a = SelectionStart(), b = SelectionEnd();
@@ -153,7 +207,18 @@ void TextEdit::Layout()
         unsigned end = start, last_space = start;
         int width = 0, break_width = 0;
         while (end < length && text[end] != '\n') {
+            // The CR of a CR CR LF of EM_FMTLINES ends the line unseen.
+            if (text[end] == '\r' && end + 1 < length && text[end + 1] == '\n') break;
             const int next = width + Advance((unsigned char)text[end], width);
+            // A space stays at the end of its line even where it passes the
+            // edge (Windows 95 and 98 put "alpha beta gamma delta " on one
+            // line 156 pixels wide, tools/fmtlines_fixture.c); the word after
+            // it goes to the next line.
+            if (next > wrap_width && end > start && text[end] == ' ' && !word_break) {
+                width = next; ++end;
+                last_space = end; break_width = width;
+                continue;
+            }
             if (next > wrap_width && end > start) {
                 if (!word_break && last_space > start) { end = last_space; width = break_width; }
                 break;
@@ -174,7 +239,7 @@ void TextEdit::Layout()
         }
         lines[line_count++] = {start, end - start, width};
         if (end == length) break;
-        start = end + (text[end] == '\n' ? 1 : 0);
+        start = end + (text[end] == '\n' ? 1 : text[end] == '\r' && text[end + 1] == '\n' ? 2 : 0);
     } while (line_count < line_capacity);
     Scroll(0);
 }

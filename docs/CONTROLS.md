@@ -141,6 +141,52 @@ Windows', at 96 and at 144 dots per inch. One thing is left out: the outer
 pixel of an edit with both `WS_BORDER` and `WS_EX_CLIENTEDGE`, which
 `DefWindowProc` paints c0c0c0h in Windows and Neo98 808080h.
 
+## Soft line breaks in the text of an edit
+
+`EM_FMTLINES` (C8h; `WM_USER+24` from a 16-bit program) puts the line
+breaks a multi-line edit makes when it wraps into its text, or takes them
+out. The Notepad of Windows 98 sends `EM_FMTLINES(TRUE)` to its edit in
+`WM_CREATE` when it starts with Word Wrap stored. Measured in Windows 95
+OSR2 and Windows 98 SE, which answer alike, with
+`tools/fmtlines_fixture.c`:
+
+- **TRUE** puts CR CR LF into the text at each soft break as the edit has
+  laid the text out then, and answers 1. They are characters of the text:
+  `GetWindowTextLength` and `GetWindowText` count and give them, and the
+  next line starts behind them (`EM_LINEINDEX`). A hard break stays CR LF.
+- **No lasting mode.** Text typed or set afterwards gets no CR CR LF, and
+  neither does the text of an edit that got `EM_FMTLINES(TRUE)` while it was
+  empty. An edit made wider keeps the breaks it has, and still ends a line
+  at each.
+- **FALSE** takes every CR CR LF out of the text, also one the program put
+  into it with `WM_SETTEXT`, and answers 0. A caret behind a removed break
+  moves back with the text.
+- **A single-line edit** answers 0 and keeps its text.
+
+The same measurement showed how an edit wraps a line at a space: a space
+stays at the end of its line even where it passes the edge, and the word
+after it goes to the next line ("alpha beta gamma delta " in the System
+font is one line of the fixture's edit, 160 pixels wide with `WS_BORDER`,
+whose rectangle is 156 wide).
+
+Neo98 failed the program on `EM_FMTLINES(TRUE)`: Notepad started with Word
+Wrap stored stopped in `WM_CREATE` behind the box of the fault, and so did a
+16-bit program. It now keeps a soft break as CR LF in its own text, where a
+hard break is a lone LF that goes out as CR LF, so the program sees
+CR CR LF (`src/text_edit.cpp`, `TextEdit::FormatLines`; `src/user.cpp`,
+`SetEditFormatLines`). A single-line edit answers 0 to `EM_LINEINDEX` for
+any line, as in Windows.
+
+`tools/test_fmtlines_host.py` compares all lines of the fixture with
+Windows', and runs `tools/fmtlines_win16_fixture.asm`, which sends
+`WM_USER+24` from a 16-bit program: Windows 95 and 98 have one edit control
+for both kinds of program, so its records are those of the 32-bit lines.
+`tools/test_notepad_wrap_host.py` starts Notepad twice with Word Wrap stored
+and switches Word Wrap through its menu (`tools/notepad_wrap_fixture.c`,
+measured in both Windows). The Notepad of Windows 98 reads Word Wrap from
+the registry (`fWrap` under `HKEY_CURRENT_USER\Software\Microsoft\Notepad`);
+the Notepad of Windows 95 does not, and starts without it.
+
 ## The entries of a directory listing
 
 `LB_DIR` (and `CB_DIR`, `DlgDirList`) puts each file and directory into the

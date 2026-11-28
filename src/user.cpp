@@ -3362,6 +3362,17 @@ unsigned GetWindowText(HWND h, char *out, unsigned capacity)
     Copy(out, w->edit ? w->edit->Data() : w->title, capacity); return Length(out);
 }
 unsigned TextLength(HWND h) { auto *w = Find(h); return !w ? 0 : w->edit ? w->edit->Length() : Length(w->title); }
+// EM_FMTLINES of a multi-line EDIT: CR CR LF put into the text at each soft
+// line break it has now, or every CR CR LF taken out (TextEdit::FormatLines).
+// Measured in Windows 95 and 98: they are characters of the text from then
+// on, which text typed or set later and a new width do not get.
+bool SetEditFormatLines(HWND h, bool on)
+{
+    auto *w = Find(h);
+    if (!w || !w->edit || !(w->style & 4u)) return false;
+    if (w->edit->FormatLines(on)) { Metrics(*w); dirty = true; InvalidateRect(h, nullptr, true); }
+    return true;
+}
 unsigned CaptionLength(HWND h){auto*w=Find(h);return w?Length(w->title):0;}
 unsigned CaptionText(HWND h,char*out,unsigned capacity){auto*w=Find(h);if(!w||!out||!capacity)return 0;Copy(out,w->title,capacity);return Length(out);}
 bool SetCaptionText(HWND h,const char*text){auto*w=Find(h);if(!w||!text)return false;Copy(w->title,text,sizeof w->title);if(w->shell_announced)NotifyShell(6,h);dirty=true;return true;}
@@ -5258,6 +5269,8 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
     case 0xba:return e.LineCount();
     case 0xbb:
     {
+        // A single-line EDIT answers 0 for any line (measured).
+        if (!(w->style & 4u)) return 0;
         unsigned line = wp == ~0u ? e.CursorLine() : wp;
         return line < e.LineCount() ? e.GetLine(line).start : ~0u;
     }
