@@ -7,10 +7,18 @@
 #include <cstdio>
 #include <vector>
 #include <cstring>
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 static void log(const char*p){puts(p);}
 static std::vector<unsigned char>load(const char*path){FILE*f=fopen(path,"rb");assert(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);std::vector<unsigned char>b(n);assert(fread(b.data(),1,n,f)==size_t(n));fclose(f);return b;}
 static void pump(X86::Application&a){for(unsigned i=0;i<24&&a.Status()!=X86::Application::Failed&&a.Status()!=X86::Application::Exited;++i)a.Pump(8);if(a.Status()==X86::Application::Failed||(a.Status()==X86::Application::Exited&&a.ExitCode())){fprintf(stderr,"FAIL code=%u %s\n",a.ExitCode(),a.Error());assert(false);}}
-int main(int argc,char**argv){assert(argc==3);auto exe=load(argv[1]),font=load(argv[2]);X86::Application a(log);assert(FixtureModules::KeepNative(a));assert(a.Start(exe.data(),exe.size(),font.data(),font.size(),"TOOLBARINPUT.EXE"));pump(a);unsigned parent=a.MainWindow(),bar=User::GetDlgItem(parent,77);assert(bar);Gdi::POINT at{0,0};User::ScreenToClient(bar,&at);at.x=-at.x;at.y=-at.y;
+int main(int argc,char**argv){
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of src/ out of setup's drive C:, which is mounted as well.
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+assert(argc==3);auto exe=load(argv[1]),font=load(argv[2]);X86::Application a(log);assert(FixtureModules::KeepNative(a));assert(a.Start(exe.data(),exe.size(),font.data(),font.size(),"TOOLBARINPUT.EXE"));pump(a);unsigned parent=a.MainWindow(),bar=User::GetDlgItem(parent,77);assert(bar);Gdi::POINT at{0,0};User::ScreenToClient(bar,&at);at.x=-at.x;at.y=-at.y;
  auto stage=[&](unsigned n){assert(User::PostMessage(parent,0x401,n,0));pump(a);if(n!=14){char text[32],want[32];User::GetWindowText(parent,text,32);snprintf(want,sizeof want,"stage%02u",n);assert(!strcmp(text,want));}};
  auto mouse=[&](int x,int y,unsigned buttons){a.MouseButtons(at.x+x,at.y+y,buttons);pump(a);};
  auto hash=[&](){unsigned value=0;const auto*p=reinterpret_cast<const unsigned*>(User::Pixels());for(int y=2;y<50;++y)for(int x=0;x<60;++x)value=value*33+p[(at.y+y)*800+at.x+x];return value;};

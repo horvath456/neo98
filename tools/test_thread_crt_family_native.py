@@ -30,6 +30,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'build/thread-crt/family/native'
 
@@ -72,15 +92,15 @@ def main():
     package=Path(unicorn.__file__).resolve().parent
     library=package/'lib'/('libunicorn.2.dylib' if sys.platform=='darwin' else 'libunicorn.so.2')
     binary=OUT/'test-thread-crt-family-native'
-    execute(['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),'-fno-omit-frame-pointer',
+    execute(['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,'-fno-omit-frame-pointer',
              source/'tools/test_thread_crt_family_native.cpp',source/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S'),
              *[source/'src'/f'{name}.cpp'for name in sources],*_engine_link_extra(), *_native_app().unicorn_link(library),
              '-o',binary],'native-build.log')
     fiber=OUT/'test-fiber-alloc'
-    execute(['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),'-fno-omit-frame-pointer',
+    execute(['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,'-fno-omit-frame-pointer',
              source/'tools/test_fiber_alloc.cpp',source/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S'),'-o',fiber],'fiber-build.log')
     print(execute([fiber],'fiber-test.log'),end='')
-    result=execute([binary,executable,ROOT/'build/generated/notepad-fixedsys.fnt'],'native-test.log')
+    result=execute([binary,executable,_runner_font()],'native-test.log')
     print(result,end='');assert 'THREAD CRT FAMILY NATIVE PASS' in result
     (OUT/'results.json').write_text(json.dumps({'ASan_UBSan':'PASS','guest':'THREAD-FAMILY.EXE',
         'checks':['legacy cdecl workers and automatic handle closure','legacy worker using EndEx keeps its handle',

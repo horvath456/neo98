@@ -26,9 +26,17 @@ static void image_free(void*p){if(p){assert(image_live);--image_live;free(p);}}
 #undef calloc
 #undef free
 #include "../build/image-resource/fixture-images.h"
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 static std::vector<unsigned char> load(const char*p){FILE*f=fopen(p,"rb");assert(f);fseek(f,0,SEEK_END);auto n=ftell(f);rewind(f);std::vector<unsigned char>b(n);assert(fread(b.data(),1,n,f)==size_t(n));fclose(f);return b;}
 static unsigned image_count(const X86::Application&a){unsigned n=0;for(unsigned slot=0;slot<1023;++slot){const auto&i=X86::Application::SharedIcons()[slot];n+=i.data&&i.owner==&a;}return n;}
-int main(int argc,char**argv){assert(argc==4);auto exe=load(argv[1]),font=load(argv[2]),dll=load(argv[3]);
+int main(int argc,char**argv){
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of src/ out of setup's drive C:, which is mounted as well.
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+assert(argc==4);auto exe=load(argv[1]),font=load(argv[2]),dll=load(argv[3]);
  {
  auto app_storage=std::make_unique<X86::Application>(nullptr);
         auto &app=*app_storage;assert(app.Start(exe.data(),exe.size(),font.data(),font.size(),"IMAGES.EXE"));assert(!app.files.store.Seed("C:\\IMAGERES.DLL",dll.data(),dll.size()));assert(!app.files.store.Seed("C:\\IMAGE.ICO",image_ico,sizeof image_ico));assert(!app.files.store.Seed("C:\\IMAGE.CUR",image_cur,sizeof image_cur));assert(!app.files.store.Seed("C:\\IMAGE.BMP",image_bmp,sizeof image_bmp));

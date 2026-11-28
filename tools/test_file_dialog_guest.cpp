@@ -8,8 +8,16 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 static std::vector<unsigned char>load(const char*p){FILE*f=fopen(p,"rb");assert(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);std::vector<unsigned char>b(n);assert(fread(b.data(),1,n,f)==size_t(n));fclose(f);return b;}
-int main(int argc,char**argv){assert(argc==3||argc==5);if(argc==5){auto common=load(argv[3]);Files::System().MakeDirectory("C:\\WINDOWS");Files::System().MakeDirectory("C:\\WINDOWS\\SYSTEM");assert(!Files::System().Seed("C:\\WINDOWS\\SYSTEM\\COMDLG32.DLL",common.data(),common.size()));}auto exe=load(argv[1]),font=load(argv[2]);if(argc==5){auto sans=load(argv[4]);assert(GdiFonts::InstallFontFile("SSERIFE.FON",sans.data(),sans.size())==6);assert(GdiFonts::InstallFnt("FIXEDSYS",font.data(),font.size(),true));GdiFonts::SetRole(GdiFonts::FixedRole,"FIXEDSYS");Gdi::SetDefaultFont(DibText::OriginalFont(0).data,DibText::OriginalFont(0).length);}X86::Application app(nullptr);assert(FixtureModules::KeepNative(app));assert(app.Start(exe.data(),exe.size(),font.data(),font.size(),"FILEDLG.EXE"));unsigned previous=0,actions=0,total=0;
+int main(int argc,char**argv){
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of src/ out of setup's drive C:, which is mounted as well.
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+assert(argc==3||argc==5);if(argc==5){auto common=load(argv[3]);Files::System().MakeDirectory("C:\\WINDOWS");Files::System().MakeDirectory("C:\\WINDOWS\\SYSTEM");assert(!Files::System().Seed("C:\\WINDOWS\\SYSTEM\\COMDLG32.DLL",common.data(),common.size()));}auto exe=load(argv[1]),font=load(argv[2]);if(argc==5){auto sans=load(argv[4]);assert(GdiFonts::InstallFontFile("SSERIFE.FON",sans.data(),sans.size())==6);assert(GdiFonts::InstallFnt("FIXEDSYS",font.data(),font.size(),true));GdiFonts::SetRole(GdiFonts::FixedRole,"FIXEDSYS");Gdi::SetDefaultFont(DibText::OriginalFont(0).data,DibText::OriginalFont(0).length);}X86::Application app(nullptr);assert(FixtureModules::KeepNative(app));assert(app.Start(exe.data(),exe.size(),font.data(),font.size(),"FILEDLG.EXE"));unsigned previous=0,actions=0,total=0;
  for(unsigned turn=0;turn<3000&&app.Status()!=X86::Application::Exited&&app.Status()!=X86::Application::Failed;++turn){app.Pump(32);if(!app.WaitingForInput())continue;
   unsigned windows[192],count=0;User::WindowSnapshot(0,windows,192,count);unsigned dialog=0;char caption[128]{};
   for(unsigned i=0;i<count;++i){char text[128]{};User::GetWindowText(windows[i],text,sizeof text);if(!strncmp(text,"File family ",12)&&User::IsVisible(windows[i])){dialog=windows[i];memcpy(caption,text,128);break;}}

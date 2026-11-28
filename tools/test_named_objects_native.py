@@ -24,6 +24,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 SOURCE=Path(__file__).resolve().parents[1];ROOT=Path(__file__).resolve().parents[4] if 'runtime' in str(Path(__file__).parent) else SOURCE;OUT=ROOT/'build/named-objects'
 IMPORTS={'KERNEL32':{'CreateEventA':16,'OpenEventA':12,'SetEvent':4,'ResetEvent':4,'CreateMutexA':12,'OpenMutexA':12,'ReleaseMutex':4,'CreateSemaphoreA':16,'OpenSemaphoreA':12,'ReleaseSemaphore':12,'CreateFileMappingA':24,'OpenFileMappingA':12,'MapViewOfFile':20,'UnmapViewOfFile':4,'FlushViewOfFile':8,'WaitForSingleObject':8,'WaitForMultipleObjects':16,'CloseHandle':4,'GetLastError':0,'SetLastError':4,'CreateProcessA':40,'GetExitCodeProcess':8,'ExitProcess':4,'GetCommandLineA':0,'Sleep':4,'GetCurrentProcessId':0}}
 def test(source_root=SOURCE):
@@ -37,12 +57,12 @@ def test(source_root=SOURCE):
  tree=ast.parse((source_root/'tools/native_app.py').read_text());sources=next(_native_app().runtime_names(ast.literal_eval(n.value))for n in ast.walk(tree)if isinstance(n,ast.Assign)and any(isinstance(t,ast.Name)and t.id=='sources'for t in n.targets))
  package=Path(subprocess.check_output([str(neo98.analysis_python()),'-c','import unicorn;print(unicorn.__file__)'],text=True).strip()).parent
  library=package/'lib'/('libunicorn.2.dylib' if sys.platform=='darwin' else 'libunicorn.so.2');binary=OUT/'test-named-objects-native'
- command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),str(folder/'test_named_objects_native.cpp'),str(source_root/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),*[str(source_root/'src'/f'{s}.cpp')for s in sources],*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',str(binary)]
+ command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,str(folder/'test_named_objects_native.cpp'),str(source_root/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),*[str(source_root/'src'/f'{s}.cpp')for s in sources],*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',str(binary)]
  inputs=[source_root/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S'),folder/'test_named_objects_native.cpp',folder/'named_objects_fixture.c',source_root/'tools/native_app.py',*list((source_root/'src').glob('*.h')),*list((source_root/'src').glob('*.inc')),*[source_root/'src'/f'{s}.cpp'for s in sources],*list((source_root/'build/generated').glob('*.h')),source_root/'build/crt-locale/crt_locale_data.h',source_root/'build/image-resource/system_assets.h',*list((source_root/'third_party/unicorn/include').rglob('*.h'))]
  def hashes():return {str(p.relative_to(source_root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(set(inputs))}
  assert all(not p.is_symlink() for p in inputs);before=hashes()
  build=subprocess.run(command,env=env,capture_output=True,text=True);(OUT/'fixture-build.log').write_text(build.stdout+build.stderr);build.check_returncode();assert before==hashes()
- run=subprocess.run([str(binary),str(exe),str(ROOT/'build/generated/notepad-fixedsys.fnt')],env=env,capture_output=True,text=True)
+ run=subprocess.run([str(binary),str(exe),str(_runner_font())],env=env,capture_output=True,text=True)
  (OUT/'fixture-native.log').write_text(run.stdout+run.stderr);print(run.stdout[-4000:]+run.stderr,end='');run.check_returncode()
  report={'status':'PASS','sanitizers':['address','undefined'],'guest_sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'checks':[
   'one namespace for events, mutexes, semaphores and file mappings; a foreign type is ERROR_INVALID_HANDLE',

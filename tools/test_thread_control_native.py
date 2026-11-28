@@ -33,6 +33,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'build/thread-control/native'
 sys.path.insert(0,str(ROOT))
@@ -72,12 +92,12 @@ def main():
     assignment=next(n for n in ast.walk(tree) if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='sources' for t in n.targets))
     sources=list(dict.fromkeys(_native_app().runtime_names(ast.literal_eval(assignment.value))))
     pkg=Path(unicorn.__file__).resolve().parent;lib=pkg/'lib'/('libunicorn.2.dylib' if sys.platform=='darwin' else 'libunicorn.so.2')
-    command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),'-fno-sanitize-recover=all',str(directory/'tools/test_thread_control_native.cpp'),str(directory/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),*[str(directory/'src'/f'{name}.cpp') for name in sources],*_engine_link_extra(), *_native_app().unicorn_link(lib),'-o',str(OUT/'test-thread-control-native')]
+    command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,'-fno-sanitize-recover=all',str(directory/'tools/test_thread_control_native.cpp'),str(directory/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),*[str(directory/'src'/f'{name}.cpp') for name in sources],*_engine_link_extra(), *_native_app().unicorn_link(lib),'-o',str(OUT/'test-thread-control-native')]
     run=compile_native(command,capture_output=True,text=True);(OUT/'build.log').write_text(run.stdout+run.stderr)
     if run.returncode:print(run.stdout+run.stderr)
     run.check_returncode()
     env=os.environ.copy();env['UBSAN_OPTIONS']='halt_on_error=1'
-    run=subprocess.run([str(OUT/'test-thread-control-native'),str(OUT/'THREADCTL.EXE'),str(ROOT/'build/generated/notepad-fixedsys.fnt')],capture_output=True,text=True,env=env)
+    run=subprocess.run([str(OUT/'test-thread-control-native'),str(OUT/'THREADCTL.EXE'),str(_runner_font())],capture_output=True,text=True,env=env)
     (OUT/'test.log').write_text(run.stdout+run.stderr);print(run.stdout+run.stderr,end='');run.check_returncode()
     (OUT/'results.json').write_text(json.dumps({'asan_ubsan':'pass','guest_fixture':'thread_control_fixture.c','guest_sha256':hashlib.sha256((OUT/'THREADCTL.EXE').read_bytes()).hexdigest(),'shared_generators':False},indent=2)+'\n')
 if __name__=='__main__':main()

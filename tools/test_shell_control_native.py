@@ -24,6 +24,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 SOURCE=Path(__file__).resolve().parents[1];ROOT=next(p for p in Path(__file__).resolve().parents if(p/'neo98.py').exists());OUT=ROOT/'build/shell-control'
 IMPORTS={'KERNEL32':{'ExitProcess':4,'GetModuleHandleA':4,'LoadLibraryA':4,'GetProcAddress':8,'FreeLibrary':4},'USER32':{'RegisterClassA':4,'CreateWindowExA':48,'DefWindowProcA':16,'DestroyWindow':4,'SendMessageA':16},'SHELL32':{'Control_RunDLL':16,'Control_RunDLLA':16}}
 def guests(source_root=SOURCE):
@@ -47,8 +67,8 @@ def test(source_root=SOURCE,object_dir=None,app_object=None):
  inputs=[*objects,source_root/'tools/test_shell_control_native.cpp',source_root/'src/x86_app.h'];before={str(p):digest(p)for p in inputs}
  sys.path.insert(0,str(ROOT));import neo98
  package=Path(subprocess.check_output([str(neo98.analysis_python()),'-c','import unicorn;print(unicorn.__file__)'],text=True).strip()).parent;library=package/'lib'/('libunicorn.2.dylib'if sys.platform=='darwin'else'libunicorn.so.2');binary=OUT/'test-shell-control-native'
- command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),str(source_root/'tools/test_shell_control_native.cpp'),*map(str,objects),*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',str(binary)]
+ command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,str(source_root/'tools/test_shell_control_native.cpp'),*map(str,objects),*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',str(binary)]
  result=subprocess.run(command,env=env,capture_output=True,text=True);(OUT/'fixture-link.log').write_text(result.stdout+result.stderr);result.check_returncode();assert before=={str(p):digest(p)for p in inputs}
- run=subprocess.run([str(binary),str(OUT/'CPLTEST.EXE'),str(OUT/'FIXTURE.CPL'),str(ROOT/'build/generated/notepad-fixedsys.fnt')],env=env,capture_output=True,text=True);(OUT/'fixture-native.log').write_text(run.stdout+run.stderr);print(run.stdout+run.stderr,end='');run.check_returncode();report={'status':'PASS','sanitizers':['address','undefined'],'inputs_unchanged':True,'objects':len(objects),'guest_sha256':digest(OUT/'CPLTEST.EXE'),'applet_sha256':digest(OUT/'FIXTURE.CPL'),'checks':['real CPL DLL and CPlApplet callbacks','nested launch reuses cache and balances references','name/@index/default selection','STARTWPARMSA and DBLCLK fallback','INIT rejection and STOP/EXIT order','caller command unchanged','visible owner and original owner notification','final window/module cleanup']};(OUT/'fixture-results.json').write_text(json.dumps(report,indent=2)+'\n');(OUT/'linked-inputs.json').write_text(json.dumps(before,indent=2)+'\n');return report
+ run=subprocess.run([str(binary),str(OUT/'CPLTEST.EXE'),str(OUT/'FIXTURE.CPL'),str(_runner_font())],env=env,capture_output=True,text=True);(OUT/'fixture-native.log').write_text(run.stdout+run.stderr);print(run.stdout+run.stderr,end='');run.check_returncode();report={'status':'PASS','sanitizers':['address','undefined'],'inputs_unchanged':True,'objects':len(objects),'guest_sha256':digest(OUT/'CPLTEST.EXE'),'applet_sha256':digest(OUT/'FIXTURE.CPL'),'checks':['real CPL DLL and CPlApplet callbacks','nested launch reuses cache and balances references','name/@index/default selection','STARTWPARMSA and DBLCLK fallback','INIT rejection and STOP/EXIT order','caller command unchanged','visible owner and original owner notification','final window/module cleanup']};(OUT/'fixture-results.json').write_text(json.dumps(report,indent=2)+'\n');(OUT/'linked-inputs.json').write_text(json.dumps(before,indent=2)+'\n');return report
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('--source-root',type=Path,default=SOURCE);p.add_argument('--object-dir',type=Path);p.add_argument('--app-object',type=Path);a=p.parse_args();print(test(a.source_root,a.object_dir,a.app_object))

@@ -24,6 +24,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 SOURCE = Path(__file__).resolve().parents[1]
 ROOT = SOURCE
 OUT = ROOT / 'build/session-arena'
@@ -130,14 +150,14 @@ def test(source_root=SOURCE):
     import native_app
     fex_extra = native_app.engine_link_extra()
     folder = source_root / 'tools'
-    command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
+    command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,
                str(folder / 'test_session_arena_native.cpp'), str(source_root / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                *[str(source_root / 'src' / f'{s}.cpp') for s in sources], *map(str, fex_extra), *_native_app().unicorn_link(library), '-o', str(binary)]
     build = subprocess.run(command, env=env, capture_output=True, text=True)
     (OUT / 'build.log').write_text(build.stdout + build.stderr)
     build.check_returncode()
     run = subprocess.run([str(binary), str(exe), str(dll), str(foreign), str(collision),
-                          str(ROOT / 'build/generated/notepad-fixedsys.fnt')],
+                          str(_runner_font())],
                          env=env, capture_output=True, text=True)
     (OUT / 'native.log').write_text(run.stdout + run.stderr)
     print(run.stdout[-4000:] + run.stderr, end='')

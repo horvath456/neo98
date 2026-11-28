@@ -25,9 +25,9 @@ def _native_app():
     return _native_app
 
 
-P=Path(__file__).resolve();ROOT=next(p for p in P.parents if(p/'neo98.py').exists()and(p/'build/analysis-venv').exists());sys.path.insert(0,str(ROOT));import neo98
-parser=argparse.ArgumentParser();parser.add_argument('--source-root',type=Path,default=P.parents[1]);parser.add_argument('--out',type=Path,required=True);parser.add_argument('--objects',type=Path);parser.add_argument('--rebuild-affected',action='store_true');args=parser.parse_args();RUN=args.source_root.resolve();OUT=args.out.resolve();OUT.mkdir(parents=True,exist_ok=True);OBJECTS=args.objects.resolve() if args.objects else None
-sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();env=neo98.tool_environment();env['UBSAN_OPTIONS']='halt_on_error=1:print_stacktrace=1';FLAGS=['-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags()];GUEST=OUT;GUEST.mkdir(exist_ok=True)
+P=Path(__file__).resolve();ROOT=next(p for p in P.parents if(p/'neo98.py').exists()and(p/'build/analysis-venv').exists());sys.path.insert(0,str(ROOT));import neo98;sys.path.insert(0,str(P.parent));import runner_windows
+parser=argparse.ArgumentParser();parser.add_argument('--source-root',type=Path,default=P.parents[1]);parser.add_argument('--out',type=Path,required=True);parser.add_argument('--objects',type=Path);parser.add_argument('--rebuild-affected',action='store_true');args=parser.parse_args();RUN=args.source_root.resolve();OUT=args.out.resolve();OUT.mkdir(parents=True,exist_ok=True);OBJECTS=args.objects.resolve() if args.objects else Path(_native_app().object_directory(content=True))
+sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();env=neo98.tool_environment();env['UBSAN_OPTIONS']='halt_on_error=1:print_stacktrace=1';FLAGS=['-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*runner_windows.FLAGS];GUEST=OUT;GUEST.mkdir(exist_ok=True);windows,font=runner_windows.prepare(OUT);env.update(windows)
 def run(name,args):
  p=subprocess.run(list(map(str,args)),env=env,capture_output=True,text=True);(GUEST/(name+'.log')).write_text(p.stdout+p.stderr)
  if p.returncode:print(p.stdout+p.stderr)
@@ -46,5 +46,5 @@ if args.rebuild_affected:
  for name in ['x86_app']:
   target=local_objects/(name+'.cpp.o');run(name,['clang++',*FLAGS,'-I'+str(ROOT/'src'),'-c',RUN/'src'/(name+'.cpp'),'-o',target]);objects[objects.index(OBJECTS/(name+'.cpp.o'))]=target
 
-library=ROOT/'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib';binary=GUEST/'test-shell-threads';run('guest-link',['clang++',*FLAGS,RUN/'tools/test_shell_threads_guest.cpp',*objects,*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',binary]);font=ROOT/'build/generated/notepad-fixedsys.fnt';result=run('guest',[binary,exe,font]);print(result)
+library=ROOT/'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib';binary=GUEST/'test-shell-threads';run('guest-link',['clang++',*FLAGS,RUN/'tools/test_shell_threads_guest.cpp',*objects,*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',binary]);result=run('guest',[binary,exe,font]);print(result)
 (GUEST/'results.json').write_text(json.dumps({'status':'PASS','result':result,'runner_sha256':sha(binary),'guest_sha256':sha(exe),'font_sha256':sha(font),'runtime_sha256':{str(p.relative_to(RUN)):sha(p)for p in sorted((RUN/'src').iterdir())if p.name!='win98_class_public.h' and p.suffix in('.h','.cpp','.inc','.S')}},indent=2)+'\n')

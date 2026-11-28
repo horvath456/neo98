@@ -2,6 +2,9 @@
 #include <cassert>
 #include <cstdio>
 #include "../src/user.cpp"
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 
 namespace {
 unsigned victim, replacement, shell_callbacks;
@@ -33,6 +36,11 @@ unsigned Make()
 
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of src/ out of setup's drive C:, which is mounted as well.
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+
     assert(User::Initialize());
 
     User::SetShellEvents(nullptr, Shell);

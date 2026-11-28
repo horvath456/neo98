@@ -32,6 +32,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'build/time-family/native'
 sys.path.insert(0,str(ROOT))
@@ -66,7 +86,7 @@ def main():
     pkg=Path(unicorn.__file__).resolve().parent;lib=pkg/'lib'/('libunicorn.2.dylib' if sys.platform=='darwin' else 'libunicorn.so.2')
     # Compile separately so clang does not create a large dSYM at link time.
     from native_build import compile_objects
-    flags=['-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),'-fno-sanitize-recover=all']
+    flags=['-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,'-fno-sanitize-recover=all']
     paths=[directory/'tools/test_time_native.cpp',directory/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S'),
            *[directory/'src'/f'{name}.cpp' for name in sources]]
     objects=compile_objects(directory,paths,flags,environment,OUT/'object-cache')
@@ -75,7 +95,7 @@ def main():
     if run.returncode:print(run.stdout+run.stderr)
     run.check_returncode()
     env=os.environ.copy();env['UBSAN_OPTIONS']='halt_on_error=1'
-    run=subprocess.run([str(OUT/'test-time-native'),str(OUT/'TIME.EXE'),str(ROOT/'build/generated/notepad-fixedsys.fnt')],capture_output=True,text=True,env=env)
+    run=subprocess.run([str(OUT/'test-time-native'),str(OUT/'TIME.EXE'),str(_runner_font())],capture_output=True,text=True,env=env)
     (OUT/'test.log').write_text(run.stdout+run.stderr);print(run.stdout+run.stderr,end='');run.check_returncode()
     (OUT/'results.json').write_text(json.dumps({'asan_ubsan':'pass','configured_bias_profiles':[0,60,-330],'guest_fixture':'time_family_fixture.c','guest_sha256':hashlib.sha256((OUT/'TIME.EXE').read_bytes()).hexdigest(),'shared_generators':False},indent=2)+'\n')
 if __name__=='__main__':main()

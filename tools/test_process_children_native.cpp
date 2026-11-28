@@ -5,10 +5,18 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 static void log(const char*p){puts(p);}
 static std::vector<unsigned char>load(const char*path){FILE*f=fopen(path,"rb");assert(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);std::vector<unsigned char>b(n);assert(fread(b.data(),1,n,f)==size_t(n));fclose(f);return b;}
 static void pump(X86::Application&a){for(unsigned i=0;i<500&&a.Status()!=X86::Application::Failed&&a.Status()!=X86::Application::Exited;++i)a.Pump(4);if(a.Status()!=X86::Application::Exited||a.ExitCode()){fprintf(stderr,"FAIL pid=%u status=%u code=%u %s children=%u\n",a.ProcessId(),a.Status(),a.ExitCode(),a.Error(),X86::Application::LiveChildren());assert(false);}}
-int main(int argc,char**argv){assert(argc==3);auto exe=load(argv[1]),font=load(argv[2]);auto&files=Files::System();assert(!files.MakeDirectory("C:\\CHILD DIR"));assert(!files.Seed("C:\\CHILD DIR\\CHILD.EXE",exe.data(),exe.size()));
+int main(int argc,char**argv){
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of src/ out of setup's drive C:, which is mounted as well.
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+assert(argc==3);auto exe=load(argv[1]),font=load(argv[2]);auto&files=Files::System();assert(!files.MakeDirectory("C:\\CHILD DIR"));assert(!files.Seed("C:\\CHILD DIR\\CHILD.EXE",exe.data(),exe.size()));
  auto*a=new X86::Application(log);assert(a->Start(exe.data(),exe.size(),font.data(),font.size(),"PARENT.EXE","PARENT"));pump(*a);unsigned calls=a->ApiCalls();delete a;assert(!X86::Application::LiveChildren()&&!X86::Application::ChildRecords());
  assert(!files.Seed("C:\\CHILD DIR\\CHILD.EXE",exe.data(),exe.size()));a=new X86::Application(log);assert(a->Start(exe.data(),exe.size(),font.data(),font.size(),"ORPHAN.EXE","ORPHAN"));
  // A single low-budget parent pump publishes the child and exits before it
