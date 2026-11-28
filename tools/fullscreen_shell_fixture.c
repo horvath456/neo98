@@ -44,7 +44,10 @@ void mainCRTStartup(void)
     check(listener && message && RegisterShellHook(0, 4) && RegisterShellHook(listener, 1), 2);
     U window = CreateWindowExA(0, klass.name, "Game", 0x90000000, 20, 20, 300, 200, 0, 0, instance, 0);
     ShowWindow(window, 1);
-    check(SetForegroundWindow(window), 3);
+    /* ShowWindow made the window the active one in front already; Windows'
+       SetForegroundWindow answers FALSE for it then (docs/ACTIVATION.md). */
+    SetForegroundWindow(window);
+    check(GetForegroundWindow() == window, 3);
     drain();
     int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
     check(SetWindowPos(window, 0, 0, 0, width, height, 0x20), 4);
@@ -56,7 +59,8 @@ void mainCRTStartup(void)
     // An owned dialog must not bring the taskbar over its fullscreen owner.
     U dialog = CreateWindowExA(0, klass.name, "Dialog", 0x90000000, 40, 40, 100, 100, window, 0, instance, 0);
     ShowWindow(dialog, 1);
-    check(SetForegroundWindow(dialog), 13);
+    SetForegroundWindow(dialog);
+    check(GetForegroundWindow() == dialog, 13);
     U owned_message[7];
     while (PeekMessageA(owned_message, listener, message, message, 1))
         check(owned_message[2] != 4, 14);
@@ -65,7 +69,8 @@ void mainCRTStartup(void)
     // the popup and its still-visible fullscreen owner (Half-Life WAV test).
     while (PeekMessageA(owned_message, listener, message, message, 1))
         check(owned_message[2] != 4, 16);
-    check(SetForegroundWindow(window), 15);
+    SetForegroundWindow(window);
+    check(GetForegroundWindow() == window, 15);
     drain();
     check(SetWindowPos(window, 0, 20, 20, 300, 200, 0x20), 6);
     expect(4, window, 20);
@@ -75,7 +80,8 @@ void mainCRTStartup(void)
     empty(22);
     U other = CreateWindowExA(0, klass.name, "Other", 0x90000000, 20, 20, 100, 100, 0, 0, instance, 0);
     ShowWindow(other, 1);
-    check(SetForegroundWindow(other), 8);
+    SetForegroundWindow(other);
+    check(GetForegroundWindow() == other, 8);
     drain();
     // Resizing a background game must not lower the foreground's taskbar.
     check(SetWindowPos(window, 0, 0, 0, width, height, 0x30), 9);
