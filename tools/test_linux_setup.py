@@ -44,6 +44,10 @@ def main():
             except RuntimeError: pass
             else: raise AssertionError('Existing destination overwritten')
     binary = ROOT / 'build/Neo98.AppDir/AppRun'
+    if not binary.is_file():
+        # The first launch is the one of the package (python3 tools/linux_app.py).
+        print('import, ZIP containment and overwrite checks PASS')
+        __import__('test_support').skip(f'the first launch needs the package {binary} (python3 tools/linux_app.py)')
     root = win98_c.use_pristine()
     config = out / ('settings-' + str(os.getpid())); config.mkdir()
     env = dict(os.environ, NEO98_SETTINGS_DIR=str(config), NEO98_LINUX_SETUP_SOURCE=str(root),
