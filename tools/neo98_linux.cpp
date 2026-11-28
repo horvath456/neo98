@@ -596,7 +596,7 @@ int main(int argc, char **argv)
     });
     LinuxHost::native_input = [&](const std::string &action,const std::string &value) { return seamless.Input(action,value); };
     User::ShowPointer(true);
-    const bool german = !(getenv("NEO98_KEYMAP") && !strcmp(getenv("NEO98_KEYMAP"), "US"));
+    const bool german = HostKeymap::German();
     HostMenu::State menu;
     LinuxScroll::Wheel host_wheel;
     LinuxHost::scroll_input = [&](bool trackpad, double up, double right, bool first, bool momentum) {
