@@ -6407,6 +6407,9 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
     if (late) User::SetCreationStyle(hwnd, User::Style(hwnd) & ~late);
     const bool hooked = CbtCreate(hwnd, create);
     if (late && User::IsWindow(hwnd)) User::SetCreationStyle(hwnd, User::Style(hwnd) | late);
+    // The EDIT takes a WS_BORDER without WS_EX_CLIENTEDGE out of its style
+    // after the hook, at its WM_NCCREATE (User::EditTakeBorder).
+    if (hooked && User::IsWindow(hwnd)) User::EditTakeBorder(hwnd);
     if(!hooked)
     {
         // USER -> 1E1A sends WM_NCDESTROY after creation veto,
@@ -6984,11 +6987,14 @@ unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigne
     }
     if (message == 0xb3 || message == 0xb4)
     {
+        // EM_SETRECT and EM_SETRECTNP answer 1 for a multi-line EDIT, 0 for a
+        // single-line one, which keeps its rectangle; with no rectangle a
+        // multi-line EDIT takes the one of its client area again (measured
+        // in Windows 95 and 98, tools/test_edit_rect_host.py).
         Gdi::RECT rect{};
-        // Win98 SE ignores a NULL rectangle: the formatting rectangle stays
-        // as it was (edit_default_rect contract).
-        if (lp && Read(lp, &rect, sizeof rect)) User::SetEditFormat(hwnd, rect, message == 0xb3);
-        return 0;
+        if (!lp) return User::DefaultEditFormat(hwnd, message == 0xb3) ? 1 : 0;
+        if (!Read(lp, &rect, sizeof rect)) return 0;
+        return User::SetEditFormat(hwnd, rect, message == 0xb3) ? 1 : 0;
     }
     if (message == 0xc2)
     {

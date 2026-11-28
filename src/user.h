@@ -187,6 +187,8 @@ bool EditInDialog(HWND,bool mark=false);
 bool GetEditFormat(HWND,Gdi::RECT&);
 bool SetEditFormat(HWND,const Gdi::RECT&,bool repaint);
 bool ResetEditFormat(HWND,bool repaint);
+bool DefaultEditFormat(HWND,bool repaint);
+void EditTakeBorder(HWND);
 bool SetEditTabStops(HWND,const int*,unsigned count);
 bool EditCaretInfo(HWND,Gdi::POINT&,unsigned&,bool&);
 bool IsButton(HWND);

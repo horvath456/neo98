@@ -131,6 +131,9 @@ struct Window {
     // asked WM_GETDLGCODE with a MSG and so stands in a dialog.
     bool edit_in_dialog = false;
     Gdi::RECT edit_format = {}; bool edit_format_set = false;
+    // WS_BORDER without WS_EX_CLIENTEDGE: the EDIT took the bit out of the
+    // style and draws the border in its client area (EditTakeBorder).
+    bool edit_border = false;
     Gdi::HFONT font = 0;
     Gdi::HDC text_dc = 0;
     // USER: the EDIT asks its parent for brush and text colour with
@@ -681,19 +684,32 @@ Gdi::POINT Origin(const Window &w, unsigned depth)
     }
     return p;
 }
-// The Win98 EDIT formatting area depends on the border, font height and
-// margins. Multiline controls keep at least one complete line, even when
-// their client is shorter. The Wine edit tests exercise each border style.
-int EditInset(const Window &w){return (w.extended&0x200)||(w.style&0xc00000)==0xc00000?1:(w.style&0x800000)?2:0;}
-Gdi::RECT EditFormat(const Window &w){
-    if(w.edit_format_set)return w.edit_format;
+// The formatting rectangle of the EDIT, measured in Windows 95 and 98 at 96
+// and 144 dots per inch (tools/edit_rect_fixture.c): the client area inset by
+// the border, 2 for the border the EDIT draws itself (edit_border), 1 for
+// WS_EX_CLIENTEDGE, and by the margins at the sides; it starts at the inset
+// when the client holds a line and both insets, else at the top. A
+// multi-line control cuts it to whole lines and keeps the rectangle it had
+// (none at first) while that is less than a line; a single-line one is a
+// line high, or what the client has below its top.
+int EditInset(const Window &w){return (w.extended&0x200)||(w.style&0xc00000)==0xc00000?1:(w.edit_border||(w.style&0x800000))?2:0;}
+static bool EditDefaultFormat(const Window &w,Gdi::RECT &out){
     const auto r=Client(w);const int inset=EditInset(w);
     const int line=w.edit?w.edit->LineHeight():16;
     const int top=r.bottom>=line+2*inset?inset:0;
     int height=r.bottom-2*top;
-    if(w.style&4){height=height/line*line;if(height<line)height=line;}
+    if(w.style&4){
+        if(line<=0||height<line)return false;
+        height=height/line*line;
+    }
     else if(height>line)height=line;
-    return {inset+int(w.edit_left_margin),top,r.right-inset-int(w.edit_right_margin),top+height};
+    out={inset+int(w.edit_left_margin),top,r.right-inset-int(w.edit_right_margin),top+height};
+    return true;
+}
+Gdi::RECT EditFormat(const Window &w){
+    if(w.edit_format_set)return w.edit_format;
+    Gdi::RECT r{};
+    return EditDefaultFormat(w,r)?r:Gdi::RECT{};
 }
 void EditVerticalBar(Window &w)
 {
@@ -1625,12 +1641,22 @@ void PaintNativeClient(HWND h, Window &w, Gdi::POINT p, Gdi::RECT client, Gdi::R
     struct CaretBack { HWND h; bool on; ~CaretBack() { if (on) ShowCaretFor(h); } } caret_back{h, caret_off};
     if (w.edit) {
         const auto cp = Gdi::POINT{p.x + ClientLeft(w), p.y + ClientTop(w)};
-        const auto format=EditFormat(w);const int vertical_clip=w.edit_format_set?format.top:(EditInset(w)>1?3:0);
+        const auto format=EditFormat(w);const int vertical_clip=w.edit_format_set?format.top:w.edit_border?1:0;
         {
             Gdi::RECT area = {cp.x, cp.y, cp.x + client.right, cp.y + client.bottom};
             if (w.edit_color_known && w.edit_brush && Gdi::GetObjectType(w.edit_brush) == 2)
                 Gdi::FillRect(screen, &area, w.edit_brush);
             else Fill(area, w.edit_color_known ? w.edit_fill : 0xffffff);
+            // The border the EDIT draws itself (EditTakeBorder), one pixel of
+            // COLOR_WINDOWFRAME around the client area.
+            if (w.edit_border && client.right > 0 && client.bottom > 0)
+            {
+                const unsigned frame = Win98Frame::SystemColors()[6];
+                Fill({area.left, area.top, area.right, area.top + 1}, frame);
+                Fill({area.left, area.bottom - 1, area.right, area.bottom}, frame);
+                Fill({area.left, area.top, area.left + 1, area.bottom}, frame);
+                Fill({area.right - 1, area.top, area.right, area.bottom}, frame);
+            }
         }
         const unsigned edit_text_color = w.edit_color_known ? w.edit_text : 0;
         if(!SystemClipRect(screen,cp.x+format.left,cp.y+vertical_clip,cp.x+format.right,cp.y+(w.edit_format_set?format.bottom:client.bottom-vertical_clip)))
@@ -2772,7 +2798,31 @@ void ClickButton(HWND h) {
 bool IsEdit(HWND h) { auto *w = Find(h); return w && w->edit; }
 bool EditInDialog(HWND h,bool mark){auto*w=Find(h);if(!w||!w->edit)return false;if(mark)w->edit_in_dialog=true;return w->edit_in_dialog;}
 bool GetEditFormat(HWND h,Gdi::RECT&r){auto*w=Find(h);if(!w||!w->edit)return false;r=EditFormat(*w);return true;}
-bool SetEditFormat(HWND h,const Gdi::RECT&r,bool repaint){auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0||r.right<r.left||r.bottom<r.top)return false;w->edit_format=r;w->edit_format_set=true;Metrics(*w);if(repaint){dirty=true;InvalidateRect(h,nullptr,true);}return true;}
+// EM_SETRECT and EM_SETRECTNP of a multi-line EDIT: the rectangle inset by
+// the border as the client is, cut to whole lines; one lower than a line
+// changes nothing. A single-line EDIT keeps its rectangle (measured in
+// Windows 95 and 98).
+bool SetEditFormat(HWND h,const Gdi::RECT&given,bool repaint){
+    auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0)return false;
+    const int inset=EditInset(*w),line=w->edit->LineHeight();
+    Gdi::RECT r{given.left+inset,given.top+inset,given.right-inset,given.bottom-inset};
+    if(r.right<r.left||line<=0||r.bottom-r.top<line)return true;
+    r.bottom=r.top+(r.bottom-r.top)/line*line;
+    w->edit_format=r;w->edit_format_set=true;Metrics(*w);if(repaint){dirty=true;InvalidateRect(h,nullptr,true);}return true;}
+// EM_SETRECT with no rectangle: the rectangle of the client area again, when
+// it holds a line.
+bool DefaultEditFormat(HWND h,bool repaint){
+    auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0)return false;
+    Gdi::RECT r{};if(!EditDefaultFormat(*w,r))return true;
+    w->edit_format=r;w->edit_format_set=true;Metrics(*w);if(repaint){dirty=true;InvalidateRect(h,nullptr,true);}return true;}
+// The EDIT takes WS_BORDER out of its style when it has no WS_EX_CLIENTEDGE
+// and draws the border in its client area, which is the whole window then
+// (measured in Windows 95 and 98: GetWindowLong shows no WS_BORDER after the
+// creation, the client area is as large as the window, its outer pixels
+// COLOR_WINDOWFRAME). With WS_EX_CLIENTEDGE the bit stays.
+void EditTakeBorder(HWND h){
+    auto*w=Find(h);if(!w||!w->edit||(w->style&0xc00000u)!=0x800000u||(w->extended&0x200u))return;
+    w->style&=~0x800000u;w->edit_border=true;Layout(h);Metrics(*w);dirty=true;}
 bool ResetEditFormat(HWND h,bool repaint){auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0)return false;w->edit_format_set=false;Metrics(*w);if(repaint){dirty=true;InvalidateRect(h,nullptr,true);}return true;}
 bool SetEditTabStops(HWND h,const int*stops,unsigned count){auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0||count>32)return false;int pixels[32];Gdi::SIZE size{};Gdi::SaveDC(screen);Gdi::SelectObject(screen,w->font?w->font:w->edit_default_font);Gdi::GetTextExtentPoint32A(screen,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",52,&size);Gdi::RestoreDC(screen,-1);const int base=(size.cx/26+1)/2;for(unsigned i=0;i<count;++i)pixels[i]=stops[i]*base/4;return w->edit->SetTabStops(pixels,count);}
 bool EditCaretInfo(HWND h,Gdi::POINT&p,unsigned&height,bool&selected){

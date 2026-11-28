@@ -102,6 +102,45 @@ CBT hook and, from such a timer, `EnumChildWindows`, `GetDlgItem` and
 every line with the same program in Windows 98 SE (Windows 95 OSR2 answers
 the same).
 
+## The formatting rectangle of an edit
+
+The formatting rectangle is the part of an edit control its text goes in
+(`EM_GETRECT`, `EM_SETRECT`, `EM_SETRECTNP`). Measured in Windows 95 OSR2
+and Windows 98 SE, which answer alike, at 96 and 144 dots per inch with
+`tools/edit_rect_fixture.c`:
+
+- **WS_BORDER.** An edit with `WS_BORDER` and without `WS_EX_CLIENTEDGE`
+  takes the bit out of its style when it is made (`GetWindowLong` shows
+  none) and draws the border itself, one pixel of `COLOR_WINDOWFRAME` at the
+  edge of its client area, which is the whole window. With
+  `WS_EX_CLIENTEDGE` the bit stays and `DefWindowProc` draws it outside the
+  edge.
+- **The rectangle.** The client area inset by 2 for that border, by 1 for
+  `WS_EX_CLIENTEDGE`, and by the margins at the sides; it starts at the
+  inset when the client area holds a line and both insets, otherwise at the
+  top. A single-line edit's is one line high, or what the client area has.
+  A multi-line edit cuts it to whole lines; while its client area holds less
+  than a line it keeps the rectangle it had, none at first (`EM_GETRECT`
+  answers 0,0,0,0 and no text shows).
+- **EM_SETRECT, EM_SETRECTNP.** A multi-line edit insets the rectangle it is
+  given by the border the same way, cuts it to whole lines, changes nothing
+  for one lower than a line, and answers 1; without a rectangle it takes the
+  client area's again. The margins are not added to a rectangle given this
+  way, but `EM_SETMARGINS` moves the sides of the rectangle by the change of
+  the margins. A single-line edit keeps its rectangle and answers 0.
+
+Neo98 gave `WS_BORDER` a pixel of frame on each side, so the rectangle was
+two pixels narrower than Windows' and the text a pixel to the right; it gave
+a multi-line edit lower than a line a rectangle of one line, took
+`EM_SETRECT`'s rectangle as it came, answered 0 and ignored `EM_SETRECT`
+without a rectangle (`src/user.cpp`, `EditFormat`, `SetEditFormat`,
+`EditTakeBorder`).
+
+`tools/test_edit_rect_host.py` compares all 104 lines of the fixture with
+Windows', at 96 and at 144 dots per inch. One thing is left out: the outer
+pixel of an edit with both `WS_BORDER` and `WS_EX_CLIENTEDGE`, which
+`DefWindowProc` paints c0c0c0h in Windows and Neo98 808080h.
+
 ## The entries of a directory listing
 
 `LB_DIR` (and `CB_DIR`, `DlgDirList`) puts each file and directory into the
