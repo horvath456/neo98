@@ -174,6 +174,16 @@ inline bool loadKernelNames(Reader &kernel) {
         const Bytes name = kernel.peResource(10, id, language);
         OriginalCountryNames.push_back({id, keep(text(name, 0, name.size() / 2))});
     }
+    // The names of the code pages GetCPInfoExA answers, the resources of the
+    // type CODEPAGE by the page's number ("1252  (ANSI - Latin I)"). The
+    // KERNEL32 of Windows 95 has none, and no GetCPInfoExA either.
+    if (const unsigned type = kernel.peNamedType("CODEPAGE")) {
+        for (unsigned id : kernel.peResourceIds(type)) {
+            unsigned language = 0x409;
+            const Bytes name = kernel.peResource(type, id, language);
+            OriginalCodePageNames.push_back({id, keep(text(name, 0, name.size() / 2))});
+        }
+    }
     return kernel.ok;
 }
 template <class Page> inline bool loadLocale(const Bytes &data, const Bytes &crt, Page page) {

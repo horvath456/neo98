@@ -145,13 +145,19 @@ unsigned Application::NlsExtendedApi(ApiName name,const unsigned *a){
         return 0;
     }
     API_CASE("GetCPInfoExA"){
+        // Measured in Windows 98: a page IsValidCodePage refuses is 87; UTF-7
+        // and UTF-8 (65000, 65001) answer 0 and leave the last error as it
+        // was, whatever the flags; any other page with flags is 1004. The
+        // name is that of KERNEL32's resource of the page (type CODEPAGE),
+        // which every page IsValidCodePage takes has.
         const unsigned page=a[0]==0?system_locale.ansi:a[0]==1?system_locale.oem:a[0];
         if(!valid_page(page)||!virtual_memory.Access(a[2],284,true))return bad(87);
-        if(page<60000&&a[1])return bad(1004);
+        if(page==65000||page==65001)return 0;
+        if(a[1])return bad(1004);
         const unsigned query[]={page,a[2]};if(!NlsApi(318,query))return 0;
         unsigned short replacement=0x3f;Store(a[2]+18,&replacement,2);Write32(a[2]+20,page);
-        for(const auto &entry:KernelCodepageNames)if(entry.id==page){Store(a[2]+24,entry.text,strlen(entry.text)+1);return 1;}
-        return bad(1814); // Original CODEPAGE resources have no UTF-7/UTF-8 name.
+        for(const auto &entry:OriginalCodePageNames)if(entry.id==page){Store(a[2]+24,entry.text,strlen(entry.text)+1);return 1;}
+        return bad(1814);
     }
     API_CASE("EnumSystemLocalesA"){
         // KERNEL32 reads the locales out of the registry, not out of
