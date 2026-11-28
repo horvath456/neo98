@@ -3220,6 +3220,12 @@ private:
         Win98Critical::Mutex &data;
         Critical *next = nullptr;
         unsigned waiters[16] = {}, waiting = 0;
+        // The process list of KERNEL32's record: the processes that made the
+        // section (InitializeCriticalSection) or joined it
+        // (ReinitializeCriticalSection), by session process identity.
+        // UninitializeCriticalSection takes the caller out and deletes the
+        // section when none is left.
+        unsigned members[16] = {}, member_count = 0;
         explicit Critical(Win98Critical::Mutex *record = nullptr) : data(record ? *record : own) {}
         Critical(const Critical &) = delete;
         Critical &operator=(const Critical &) = delete;
@@ -3260,6 +3266,8 @@ private:
     unsigned ThunkLockCount();
     void ThunkLockCount(unsigned);
     void PromoteCritical(unsigned);
+    void JoinCritical(unsigned id);
+    bool LeaveCritical(Critical *record, unsigned process);
     Critical *FindCritical(unsigned);
     bool CriticalReady(unsigned, unsigned);
     bool HoldsCriticalSection();

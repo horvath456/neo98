@@ -105,6 +105,31 @@ void Application::PromoteCritical(unsigned id)
     record->next = global;
     global = record;
 }
+// The process list of a section (Critical::members). A process is in it
+// once; a list that is full takes no more, as KERNEL32's list would run out of
+// memory first.
+void Application::JoinCritical(unsigned id)
+{
+    auto *p = FindCritical(id);
+    if (!p || !process_id) return;
+    for (unsigned i = 0; i < p->member_count; ++i)
+        if (p->members[i] == process_id) return;
+    if (p->member_count < sizeof p->members / sizeof *p->members)
+        p->members[p->member_count++] = process_id;
+}
+// Takes a process out of the list; true while another process is still in it.
+bool Application::LeaveCritical(Critical *p, unsigned process)
+{
+    if (!p) return false;
+    for (unsigned i = 0; i < p->member_count; ++i)
+        if (p->members[i] == process)
+        {
+            p->members[i] = p->members[--p->member_count];
+            p->members[p->member_count] = 0;
+            break;
+        }
+    return p->member_count != 0;
+}
 Application::Critical *Application::FindCritical(unsigned id)
 {
     if (id == SystemMutex)
@@ -289,6 +314,12 @@ void Application::WakeCritical(unsigned id)
 
 void Application::FreeCritical()
 {
+    // A section of the session outlives the process that made it; the
+    // process only leaves its list, and the last UninitializeCriticalSection
+    // deletes it.
+    for (auto *head : global_critical_buckets)
+        for (auto *p = head; p; p = p->next)
+            LeaveCritical(p, process_id);
     for (auto &head : critical_buckets)
         while (head)
         {
@@ -412,7 +443,15 @@ unsigned Application::CriticalApi(ApiName name, const unsigned *a)
 {
     CriticalEnvironment e(*this);
     if (API_IS(name,"InitializeCriticalSection") || API_IS(name,"InitializeCriticalSectionAndSpinCount"))
+    {
+        // KERNEL32 gives the new record a process list with the caller in it.
         Win98Critical::Initialize(e, a[0]);
+        if (auto *p = FindCritical(Read32(a[0] + 4)))
+        {
+            p->member_count = 0;
+            JoinCritical(p->id);
+        }
+    }
     else if (API_IS(name,"MakeCriticalSectionGlobal"))
     {
         // The original detaches process lifetime; the ARM provider moves that
@@ -420,16 +459,33 @@ unsigned Application::CriticalApi(ApiName name, const unsigned *a)
         const unsigned id = Read32(a[0] + 4);
         Win98Critical::MakeGlobal(e, a[0]);
         if (state != Failed && state != Exited) PromoteCritical(id);
+        // KERNEL32 removes the process list: no process holds it any more.
+        if (auto *p = FindCritical(id)) p->member_count = 0;
     }
     else if (API_IS(name,"ReinitializeCriticalSection"))
     {
-        // KERNEL32 : when the section is already registered the
-        // original only resets its waiting event and returns; otherwise it
-        // calls InitializeCriticalSection. NEO98 keeps no
-        // separate event object per section, so the registered case is a
-        // no-op. Blocked waiters and spin state are not reset.
+        // KERNEL32: a section that is registered already gets the caller into
+        // its process list, if it is not there yet; anything else is made
+        // anew by InitializeCriticalSection. A DLL that keeps a section in
+        // shared data calls it as each process attaches (COMDLG32 of Windows
+        // 95), so every process that uses the section is in the list.
         if (!FindCritical(Read32(a[0] + 4)))
+        {
             Win98Critical::Initialize(e, a[0]);
+            if (auto *p = FindCritical(Read32(a[0] + 4))) p->member_count = 0;
+        }
+        JoinCritical(Read32(a[0] + 4));
+    }
+    else if (API_IS(name,"UninitializeCriticalSection"))
+    {
+        // KERNEL32: the fault of DeleteCriticalSection for a record that is
+        // no section; otherwise the caller leaves the process list, and the
+        // section is deleted only when no process is left in it. The
+        // counterpart of ReinitializeCriticalSection, called as each process
+        // detaches; deleting at once took the section from the processes
+        // still using it, and the next one to detach met a dead section.
+        if ((e.ReadClient(a[0]).tag & 255) != 4 || !LeaveCritical(FindCritical(Read32(a[0] + 4)), process_id))
+            Win98Critical::Delete(e, a[0]);
     }
     else if (API_IS(name,"DeleteCriticalSection"))
         Win98Critical::Delete(e, a[0]);
