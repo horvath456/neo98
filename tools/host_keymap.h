@@ -6,7 +6,7 @@
 // (src/usb_keys.h), so a key types what its cap shows when the map is the
 // layout of the keyboard in front of the host. This header decides the map
 // from what it is given; tools/host_keymap_machine.h asks SDL, the system
-// and the registry of Windows. docs/KEYBOARD-LAYOUT.md.
+// and the registry of Windows. docs/KEYBOARD-MAP.md.
 #pragma once
 #include <cctype>
 #include <cstdio>

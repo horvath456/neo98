@@ -59,7 +59,7 @@ programs always use Unicorn.
 The keys type what the layout of your keyboard says: Neo98 takes German or
 US English from your desktop session, or from the system's keyboard
 settings, and `NEO98_KEYMAP=DE` or `NEO98_KEYMAP=US` chooses one of the two
-yourself. [KEYBOARD-LAYOUT.md](KEYBOARD-LAYOUT.md) explains the details.
+yourself. [KEYBOARD-MAP.md](KEYBOARD-MAP.md) explains the details.
 
 Programs that write to drive C: really change it. When you experiment, point
 `--drive-c` at a copy.

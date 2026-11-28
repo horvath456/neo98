@@ -9,7 +9,7 @@ of L, and Return. With German and Austrian the program gets z, sharp s and o
 umlaut, Windows names the layout 00000407 and HKCU\\Keyboard Layout\\Preload\\1
 says the same; with US English y, minus and semicolon and 00000409. The
 drive is setup's English installation, whose registry says 00000409.
-NEO98_KEYMAP=US still overrides a German session. docs/KEYBOARD-LAYOUT.md.
+NEO98_KEYMAP=US still overrides a German session. docs/KEYBOARD-MAP.md.
 
     xvfb-run -a python3 tools/test_keyboard_map_host.py
 """

@@ -4,7 +4,7 @@
 // has installed. Machine() decides once, after HostRegistry::Start and with
 // SDL's video started where the host has a window; every place of the host
 // that turns keys into Windows keys asks German() afterwards, so they all use
-// the one map. docs/KEYBOARD-LAYOUT.md.
+// the one map. docs/KEYBOARD-MAP.md.
 #pragma once
 #include "host_keymap.h"
 #include "../src/registry.h"

@@ -6,7 +6,7 @@ tools/test_host_keymap.cpp checks tools/host_keymap.h without a machine: the
 names NEO98_KEYMAP takes, the XKB and console layouts of the system's files
 (/etc/default/keyboard, localectl's xorg.conf.d file, /etc/vconsole.conf),
 the layout names of Windows, the keys of a session's layout, and the order
-in which the host decides. docs/KEYBOARD-LAYOUT.md.
+in which the host decides. docs/KEYBOARD-MAP.md.
 
     python3 tools/test_host_keymap.py
 """
