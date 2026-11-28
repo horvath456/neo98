@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import programs_drive
+import test_support
 from native_app import ROOT, build_fast
 import win98_c  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
@@ -206,7 +207,9 @@ def my_computer(runner, tree, program, out, check):
 
 def main():
     if not programs_drive.available():
-        raise SystemExit(f'no program collection at {programs_drive.COLLECTION}')
+        # An input of the user's own (NEO98_COLLECTION), like the files of
+        # require_file.
+        test_support.skip(f'no program collection at {programs_drive.COLLECTION}')
     out = ROOT / 'build/programs-drive'
     out.mkdir(parents=True, exist_ok=True)
     tree = win98_c.FOLDER
