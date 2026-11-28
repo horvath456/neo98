@@ -3,14 +3,19 @@ typedef unsigned U;typedef unsigned short W;
 #define API __declspec(dllimport) __stdcall
 API void ExitProcess(U);API U GetLastError(void);API void SetLastError(U);
 API U GetDateFormatA(U,U,const void*,const char*,char*,U);API U GetTimeFormatA(U,U,const void*,const char*,char*,U);
-API U EnumDateFormatsA(void*,U,U);API U EnumTimeFormatsA(void*,U,U);API void GetLocalTime(void*);
+API U EnumDateFormatsA(void*,U,U);API U EnumTimeFormatsA(void*,U,U);API void GetLocalTime(void*);API U GetVersion(void);
+/* Windows 95 (4.0) has no DATE_YEARMONTH (8), which came with Windows 98:
+   EnumDateFormatsA answers 0 and error 1004 there (measured). */
+static int windows95(void){return (GetVersion()&0xffff)==4;}
 static void check(int yes,U n){if(!yes)ExitProcess(n);}
 static int same(const char*a,const char*b){while(*a&&*a==*b){++a;++b;}return *a==*b;}
 static U date_count,time_count,nested_count,stop_count;
 static const char*times[]={"h:mm:ss tt","hh:mm:ss tt","H:mm:ss","HH:mm:ss"};
 static const char*dates[]={"M/d/yy","M/d/yyyy","MM/dd/yy","MM/dd/yyyy","yy/MM/dd","yyyy-MM-dd","dd-MMM-yy"};
+/* Windows 95 OSR2, measured: the same without yyyy-MM-dd. */
+static const char*dates95[]={"M/d/yy","M/d/yyyy","MM/dd/yy","MM/dd/yyyy","yy/MM/dd","dd-MMM-yy"};
 static U __stdcall nested(char*s){check(same(s,"MMMM, yyyy"),20730);++nested_count;return 1;}
-static U __stdcall date_cb(char*s){check(date_count<7&&same(s,dates[date_count]),20731);if(!date_count){check(EnumDateFormatsA(nested,0x409,8),20732);check(same(s,dates[date_count]),20733);}++date_count;return 1;}
+static U __stdcall date_cb(char*s){const char**list=windows95()?dates95:dates;check(date_count<(windows95()?6u:7u)&&same(s,list[date_count]),20731);if(!date_count){if(windows95())check(!EnumDateFormatsA(nested,0x409,8)&&GetLastError()==1004,20732);else{check(EnumDateFormatsA(nested,0x409,8),20732);check(same(s,dates[date_count]),20733);}}++date_count;return 1;}
 static U __stdcall time_cb(char*s){W t[8]={1998,6,0,25,13,4,5,6};char out[64];check(time_count<4&&same(s,times[time_count]),20734);check(GetTimeFormatA(0x409,0,t,s,out,64),20735);check(same(s,times[time_count]),20736);++time_count;return 1;}
 static U __stdcall stop_cb(char*s){check(same(s,times[0]),20737);++stop_count;return 2;}
 void run_datetime_format_test(void){
@@ -30,7 +35,7 @@ void run_datetime_format_test(void){
  t[3]=0;check(GetDateFormatA(0x409,0,t,"dddd d",out,128)&&same(out,"Sunday 0"),20711);t[3]=25;
  t[4]=99;check(GetDateFormatA(0x409,0,t,0,out,128)==8,20712);check(!GetTimeFormatA(0x409,0,t,0,out,128)&&GetLastError()==87,20713);t[4]=13;
  t[1]=99;check(GetTimeFormatA(0x409,0,t,0,out,128)==11,20714);t[1]=6;
- check(EnumDateFormatsA(date_cb,0x409,1)&&date_count==7&&nested_count==1,20715);
+ check(EnumDateFormatsA(date_cb,0x409,1)&&date_count==(windows95()?6u:7u)&&nested_count==(windows95()?0u:1u),20715);
  check(EnumTimeFormatsA(time_cb,0x409,0)&&time_count==4,20716);
  check(EnumTimeFormatsA(stop_cb,0x409,0)&&stop_count==1,20717);
  check(!EnumDateFormatsA(date_cb,0x409,0)&&GetLastError()==1004,20718);
