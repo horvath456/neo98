@@ -32,6 +32,8 @@ import neo98  # noqa: E402
 import first_logon  # noqa: E402
 from win98_folder import journal_record  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
+import test_support  # noqa: E402
+import win98_c  # noqa: E402
 
 # The first taskbar button, a row of its top edge: dark when pressed, white
 # when raised, on the 800 by 600 canvas.
@@ -55,10 +57,15 @@ def main():
     registry.write_bytes(registry.read_bytes() + journal_record(3, policy, 'NoDriveTypeAutoRun')
                          + struct.pack('<III', 4, 4, 255))
     # My Computer at 38,22 on the desktop; its window at 64,55..576,512 with
-    # the Minimize button at 530,66; the taskbar button at 220,585.
+    # the Minimize button at 530,66; the taskbar button at 220,585. Windows 95
+    # opens the window 210 pixels wide (Minimize at 226,67) and starts its
+    # task buttons after the Start button (the first at 59..217); its Welcome
+    # box, which would take the first button, is turned off.
+    test_support.welcome_off(registry)
+    minimize, task = ('530,66', '220,585') if win98_c.kernel_version() >= (4, 10) else ('226,67', '140,585')
     steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer',
-             f'6:shot={out}/open.ppm', '7:click=530,66', f'9:shot={out}/min.ppm', '10:click=220,585',
-             f'13:shot={out}/back.ppm', '14:click=530,66', '16:dblclick=38,22', '21:tops=1']
+             f'6:shot={out}/open.ppm', f'7:click={minimize}', f'9:shot={out}/min.ppm', f'10:click={task}',
+             f'13:shot={out}/back.ppm', f'14:click={minimize}', '16:dblclick=38,22', '21:tops=1']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
                NEO98_HOST_DEADLINE='50', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_TRACE_CALLS_FROM'):
