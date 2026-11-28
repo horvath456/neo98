@@ -166,6 +166,10 @@ def main():
     subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(win98_c.FOLDER.resolve()), str(drive_c)], check=True)
     registry = out / 'session.registry'
     shutil.copyfile(win98_c.journal(win98_c.FOLDER), registry)
+    if win98_c.kernel_version() < (4, 10):
+        # The Save As of Windows 95 (COMDLG32 4.00) has "Save as type" six
+        # pixels higher and one to the left; Find is the same.
+        EXPECTED['combo'] = [[155, 327, 366, 342]]
     names = ('combo', 'edit', 'check', 'next', 'cancel', 'radio', 'after')
     shots = {name: out / f'{name}.ppm' for name in names}
     for shot in shots.values():
