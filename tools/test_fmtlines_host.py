@@ -15,8 +15,13 @@ Windows 95 OSR2; Windows 98 SE answers every line the same.
   that got EM_FMTLINES(TRUE) while empty, gets no CR CR LF, and an edit made
   wider keeps the ones it has.
 - EM_FMTLINES(FALSE) takes every CR CR LF out of the text, also one the
-  program set itself, and answers 0; a caret behind a removed break moves
-  back with the text.
+  program set itself, and answers 0.
+- The selection keeps its numbers both ways, also where the text moved
+  under it: EM_GETSEL answers what it answered before. Neo98 moved it with
+  the text.
+- EM_SETSEL and EM_GETSEL of a long text: Neo98 counted the line breaks in
+  the first 4095 characters only, so a selection behind them came back
+  wrong.
 - A single-line edit answers 0 and keeps its text.
 
 Neo98 failed the program on EM_FMTLINES (Notepad with Word Wrap on sends it
@@ -61,9 +66,14 @@ settext=answer 0|length 35,35|lines 2|line1 23,12|sel 0,0|text alpha beta gamma 
 off=answer 0|length 35,35|lines 2|line1 23,12|sel 0,0|text alpha beta gamma delta epsilon zeta
 created=answer 1|length 27,27|lines 2|line1 14,13|sel 0,0|text one two three four five six
 single=answer 0|length 27,27|lines 1|line1 0,27|sel 0,0|text one two three four five six
-removed=answer 0|length 40,40|lines 3|line1 14,13|sel 37,37|text one two three four five six\r\nseven eight
+removed=answer 0|length 40,40|lines 3|line1 14,13|sel 40,40|text one two three four five six\r\nseven eight
 given=answer 0|length 16,16|lines 3|line1 6,3|sel 0,0|text one\r\r\ntwo\r\nthree
 given.off=answer 0|length 13,13|lines 2|line1 8,5|sel 0,0|text onetwo\r\nthree
+removed.range=answer 0|length 40,40|lines 3|line1 14,13|sel 20,25|text one two three four five six\r\nseven eight
+removed.inside=answer 0|length 40,40|lines 3|line1 14,13|sel 15,15|text one two three four five six\r\nseven eight
+inserted.range=answer 1|length 43,43|lines 3|line1 17,13|sel 20,25|text one two three \r\r\nfour five six\r\nseven eight
+inserted.end=answer 1|length 43,43|lines 3|line1 17,13|sel 40,40|text one two three \r\r\nfour five six\r\nseven eight
+long=length 5000|sel 4990,4995
 done=1
 '''
 

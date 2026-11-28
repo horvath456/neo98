@@ -159,8 +159,10 @@ OSR2 and Windows 98 SE, which answer alike, with
   empty. An edit made wider keeps the breaks it has, and still ends a line
   at each.
 - **FALSE** takes every CR CR LF out of the text, also one the program put
-  into it with `WM_SETTEXT`, and answers 0. A caret behind a removed break
-  moves back with the text.
+  into it with `WM_SETTEXT`, and answers 0.
+- **The selection** keeps its numbers both ways, also where the text moved
+  under it: `EM_GETSEL` answers after `EM_FMTLINES` what it answered before,
+  so a caret behind a break stands three characters further on, or back.
 - **A single-line edit** answers 0 and keeps its text.
 
 The same measurement showed how an edit wraps a line at a space: a space
@@ -174,8 +176,11 @@ Wrap stored stopped in `WM_CREATE` behind the box of the fault, and so did a
 16-bit program. It now keeps a soft break as CR LF in its own text, where a
 hard break is a lone LF that goes out as CR LF, so the program sees
 CR CR LF (`src/text_edit.cpp`, `TextEdit::FormatLines`; `src/user.cpp`,
-`SetEditFormatLines`). A single-line edit answers 0 to `EM_LINEINDEX` for
-any line, as in Windows.
+`SetEditFormatLines`; `src/x86_app.cpp`, which puts the selection back at
+its numbers). A single-line edit answers 0 to `EM_LINEINDEX` for any line,
+as in Windows. `EM_GETSEL` and `EM_SETSEL` counted the CR of each line break
+only in the first 4095 characters of the text; they count it in the whole
+text now.
 
 `tools/test_fmtlines_host.py` compares all lines of the fixture with
 Windows', and runs `tools/fmtlines_win16_fixture.asm`, which sends

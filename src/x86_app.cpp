@@ -6738,6 +6738,48 @@ bool Application::EditDialogKey(unsigned hwnd, unsigned message, unsigned wp, un
     }
     return false;
 }
+namespace {
+// USER keeps a line break of an EDIT as a lone LF; the program counts CR LF.
+// The text of the EDIT, to turn a place in USER's text into the index the
+// program sees (Wire) and back (Native; an index past the end is the end).
+struct EditWireText
+{
+    char *text = nullptr;
+    explicit EditWireText(unsigned hwnd)
+    {
+        const unsigned size = User::TextLength(hwnd) + 1;
+        text = new char[size];
+        if (text)
+        {
+            text[0] = 0;
+            User::GetWindowText(hwnd, text, size);
+        }
+    }
+    ~EditWireText() { delete[] text; }
+    EditWireText(const EditWireText &) = delete;
+    EditWireText &operator=(const EditWireText &) = delete;
+    unsigned Wire(unsigned native) const
+    {
+        unsigned wire = native;
+        for (unsigned i = 0; text && i < native && text[i]; ++i)
+            if (text[i] == '\n')
+                ++wire;
+        return wire;
+    }
+    unsigned Native(unsigned value) const
+    {
+        if (value == ~0u)
+            return value;
+        unsigned wire = 0, native = 0;
+        while (text && text[native] && wire < value)
+        {
+            wire += text[native] == '\n' ? 2 : 1;
+            ++native;
+        }
+        return native;
+    }
+};
+}
 unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
 {
     // A superclass reaches the native edit procedure through CallWindowProc.
@@ -6937,39 +6979,20 @@ unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigne
     }
     if (message == 0xb0 || message == 0xb1)
     {
+        // The whole text: the indices go past the first 4095 characters too.
         unsigned start = 0, end = 0;
-        char text[4096];
-        User::GetWindowText(hwnd, text, sizeof text);
+        const EditWireText text(hwnd);
         User::EditSelection(hwnd, &start, &end);
         if (message == 0xb0)
         {
-            unsigned a = start, b = end;
-            for (unsigned i = 0; text[i]; ++i)
-                if (text[i] == '\n')
-                {
-                    if (i < start)
-                        ++a;
-                    if (i < end)
-                        ++b;
-                }
+            const unsigned a = text.Wire(start), b = text.Wire(end);
             if (wp)
                 Write32(wp, a);
             if (lp)
                 Write32(lp, b);
             return b << 16 | (a & 65535);
         }
-        auto index = [&](unsigned value) {
-            if (value == 0xffffffff)
-                return value;
-            unsigned wire = 0, native = 0;
-            while (text[native] && wire < value)
-            {
-                wire += text[native] == '\n' ? 2 : 1;
-                ++native;
-            }
-            return native;
-        };
-        bool changed = User::SetEditSelection(hwnd, index(wp), index(lp));
+        bool changed = User::SetEditSelection(hwnd, text.Native(wp), text.Native(lp));
         if (changed && log)
         {
             unsigned first = 0, last = 0;
@@ -7034,8 +7057,26 @@ unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigne
     // (User::SetEditFormatLines). The Notepad of Windows 98 sends TRUE in
     // WM_CREATE when Word Wrap is stored. The answer is the argument for a multi-line
     // EDIT and 0 for a single-line one (measured in Windows 95 and 98).
+    // The selection keeps its numbers as the program counts them, also where
+    // the text moved under it (measured): EM_GETSEL answers the same after.
     if (message == 0xc8)
-        return User::SetEditFormatLines(hwnd, wp != 0) && wp ? 1 : 0;
+    {
+        unsigned start = 0, end = 0;
+        User::EditSelection(hwnd, &start, &end);
+        unsigned a, b;
+        {
+            const EditWireText before(hwnd);
+            a = before.Wire(start);
+            b = before.Wire(end);
+        }
+        const bool multiline = User::SetEditFormatLines(hwnd, wp != 0);
+        if (multiline)
+        {
+            const EditWireText after(hwnd);
+            User::SetEditSelection(hwnd, after.Native(a), after.Native(b));
+        }
+        return multiline && wp ? 1 : 0;
+    }
     // In USER.EXE, an EDIT that gains or loses the focus
     // tells its parent with EN_SETFOCUS (100h) and EN_KILLFOCUS (200h), after its own caret and selection work. A ComboBox
     // runs its focus helper on EN_SETFOCUS.

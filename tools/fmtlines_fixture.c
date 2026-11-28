@@ -20,6 +20,13 @@
  *                     text's last soft break
  *   given             WM_SETTEXT of a text with CR CR LF in it
  *   given.off         and EM_FMTLINES(FALSE) after it
+ *   removed.range     EM_FMTLINES(TRUE) and FALSE, characters 20 to 25
+ *                     selected
+ *   removed.inside    the same with the caret between the CRs of the break
+ *   inserted.range    EM_FMTLINES(TRUE) with characters 20 to 25 selected
+ *   inserted.end      EM_FMTLINES(TRUE) with the caret at the end
+ *   long              EM_SETSEL and EM_GETSEL at 4990 of a text of 5000
+ *                     characters with a CR LF every 50
  *
  * C:\FMTL\RESULT.TXT and COM1 get the lines, the last on COM1
  * "MEASURE_DONE": the same program measures the real Windows under QEMU.
@@ -129,6 +136,42 @@ void mainCRTStartup(void)
     state("given", e, 0);
     answer = (int)SendMessageA(e, EM_FMTLINES, FALSE, 0);
     state("given.off", e, answer);
+    /* Where the selection goes when the breaks go: a range behind the soft
+       break, and a caret inside it. */
+    SetWindowTextA(e, "one two three four five six\r\nseven eight");
+    SendMessageA(e, EM_FMTLINES, TRUE, 0);
+    SendMessageA(e, EM_SETSEL, 20, 25);
+    answer = (int)SendMessageA(e, EM_FMTLINES, FALSE, 0);
+    state("removed.range", e, answer);
+    SetWindowTextA(e, "one two three four five six\r\nseven eight");
+    SendMessageA(e, EM_FMTLINES, TRUE, 0);
+    SendMessageA(e, EM_SETSEL, 15, 15);
+    answer = (int)SendMessageA(e, EM_FMTLINES, FALSE, 0);
+    state("removed.inside", e, answer);
+    /* The same on the way in: a range behind the place of the break, and the
+       caret at the end. */
+    SetWindowTextA(e, "one two three four five six\r\nseven eight");
+    SendMessageA(e, EM_SETSEL, 20, 25);
+    answer = (int)SendMessageA(e, EM_FMTLINES, TRUE, 0);
+    state("inserted.range", e, answer);
+    SendMessageA(e, EM_FMTLINES, FALSE, 0);
+    SendMessageA(e, EM_SETSEL, 40, 40);
+    answer = (int)SendMessageA(e, EM_FMTLINES, TRUE, 0);
+    state("inserted.end", e, answer);
+    /* A selection far into a long text with line breaks. */
+    {
+        static char big[5001];
+        DWORD a = 0, b = 0;
+        int i;
+        for (i = 0; i < 5000; ++i)
+            big[i] = (char)(i % 50 == 48 ? '\r' : i % 50 == 49 ? '\n' : 'a' + i % 26);
+        big[5000] = 0;
+        SetWindowTextA(e, big);
+        SendMessageA(e, EM_SETSEL, 4990, 4995);
+        SendMessageA(e, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+        addf("long=length %d|sel %d,%d", GetWindowTextLengthA(e), (int)a, (int)b);
+        flush();
+    }
     lstrcpyA(line, "done=1");
     flush();
     if (com != INVALID_HANDLE_VALUE)
