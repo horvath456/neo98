@@ -5,7 +5,8 @@
 Explorer starts on the pristine C:. A click on Start opens the Start menu (a
 BaseBar of the tray thread, which holds the mouse). A click on the empty
 desktop must close it, and a click on "My Documents" must select the icon:
-its label shows white on navy, as it does without the Start menu.
+its label shows white on navy, as it does without the Start menu. On Windows
+95 the Start menu is a popup menu of USER (#32768) and the icon is Inbox.
 
 Two faults stood in the way:
 
@@ -64,6 +65,11 @@ def count(path, box, colour):
 NAVY, TEAL = b'\x00\x00\x80', b'\x00\x80\x80'
 LABEL = (0, 113, 76, 127)      # the label "My Documents" under its icon at 36,95
 MENU = (30, 300, 170, 560)     # where the open Start menu stands
+# Windows 95: the icon at 36,95 is Inbox, the Start menu (a popup menu of
+# USER) is lower, and the Welcome box of the first logon stands in the
+# middle of the screen, so the click on the empty desktop goes to its right.
+MENU_95 = (30, 345, 160, 570)
+DESKTOP, DESKTOP_95 = (400, 300), (720, 480)
 
 
 def main():
@@ -86,8 +92,12 @@ def main():
         binary = build_host()
     # The Start button is at 25,587; 400,300 is empty desktop; My Documents
     # is the icon at 36,95.
-    steps = ['0:wait=Shell_TrayWnd', '0:idle=3000', '1:click=25,587', '1:wait=BaseBar', '1:idle=2000',
-             f'2:shot={shots["menu"]}', '3:click=400,300', '3:idle=1500', f'4:shot={shots["closed"]}',
+    windows95 = win98_c.kernel_version() < (4, 10)
+    menu, area = win98_c.start_menu_class(), MENU_95 if windows95 else MENU
+    desktop = DESKTOP_95 if windows95 else DESKTOP
+    steps = ['0:wait=Shell_TrayWnd', '0:idle=3000', '1:click=25,587', f'1:wait={menu}', '1:idle=2000',
+             f'2:shot={shots["menu"]}', f'3:click={desktop[0]},{desktop[1]}', '3:idle=1500',
+             f'4:shot={shots["closed"]}',
              '5:click=36,95', '5:idle=1500', f'6:shot={shots["selected"]}', '7:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
@@ -105,19 +115,19 @@ def main():
     shutil.rmtree(out / 'session', ignore_errors=True)
     text = log_path.read_text(errors='replace')
     present = all(shot.exists() for shot in shots.values())
-    menu_area = MENU[2] - MENU[0]
-    menu_area *= MENU[3] - MENU[1]
+    menu_area = area[2] - area[0]
+    menu_area *= area[3] - area[1]
     figures = {}
     if present:
-        figures = {'teal_in_menu_area_open': count(shots['menu'], MENU, TEAL),
-                   'teal_in_menu_area_after_click': count(shots['closed'], MENU, TEAL),
+        figures = {'teal_in_menu_area_open': count(shots['menu'], area, TEAL),
+                   'teal_in_menu_area_after_click': count(shots['closed'], area, TEAL),
                    'navy_in_label': count(shots['selected'], LABEL, NAVY)}
     checks = {
-        'Start menu open': 'input wait=BaseBar reached' in text and present and
+        'Start menu open': f'input wait={menu} reached' in text and present and
                            figures['teal_in_menu_area_open'] < menu_area // 10,
         'click on the desktop closes the Start menu': present and
                            figures['teal_in_menu_area_after_click'] > menu_area * 9 // 10,
-        'click on My Documents selects it': present and figures['navy_in_label'] > 200,
+        f'click on {"Inbox" if windows95 else "My Documents"} selects it': present and figures['navy_in_label'] > 200,
         'host ended': result.returncode == 0,
     }
     (out / 'results.json').write_text(json.dumps({'steps': steps, 'figures': figures, 'checks': checks},

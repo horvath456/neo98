@@ -69,7 +69,10 @@ static U __stdcall Procedure(U window, U message, U wparam, U lparam)
     {
         const U tray = FindWindowA("Shell_TrayWnd", 0);
         const U bar = tray ? FindWindowExA(tray, 0, "ReBarWindow32", 0) : 0;
-        const U tasks = bar ? FindWindowExA(bar, 0, "MSTaskSwWClass", 0) : 0;
+        /* Windows 95's taskbar has no rebar: its task switcher is a child of
+           the tray itself. */
+        const U tasks = bar ? FindWindowExA(bar, 0, "MSTaskSwWClass", 0)
+                            : tray ? FindWindowExA(tray, 0, "MSTaskSwWClass", 0) : 0;
         idle_seen = 1;
         Rect("menu", lparam);
         Rect("band", tasks ? FindWindowExA(tasks, 0, "SysTabControl32", 0) : 0);

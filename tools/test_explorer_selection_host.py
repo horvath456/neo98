@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import welcome_off  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 
@@ -67,6 +68,7 @@ def main():
     subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(win98_c.FOLDER.resolve()), str(drive_c)], check=True)
     registry = out / 'session.registry'
     shutil.copyfile(win98_c.journal(win98_c.FOLDER), registry)
+    welcome_off(registry)
     shots = {name: out / f'{name}.ppm' for name in ('selected', 'caption', 'desktop', 'back')}
     for path in shots.values():
         path.unlink(missing_ok=True)

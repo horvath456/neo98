@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
-from test_support import active_caption_pair  # noqa: E402
+from test_support import active_caption_pair, welcome_off  # noqa: E402
 import win98_c  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
@@ -70,6 +70,7 @@ def main():
     subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(win98_c.FOLDER.resolve()), str(drive_c)], check=True)
     shot = out / 'folder.ppm'
     shot.unlink(missing_ok=True)
+    windows95 = win98_c.kernel_version() < (4, 10)
     binary = ROOT / 'build/native-app/neo98-host'
     if '--no-build' not in sys.argv:
         binary = build_host()
@@ -85,9 +86,16 @@ def main():
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))
     env.pop('NEO98_HOST_ATTACHED', None)
+    registry = ['--no-registry-file']
+    if windows95:
+        # Setup's journal of Windows 95 (its network and time zone) and the
+        # Welcome box off, which would cover the folder.
+        shutil.copyfile(win98_c.journal(win98_c.FOLDER), out / 'session.registry')
+        welcome_off(out / 'session.registry')
+        registry = ['--registry', str(out / 'session.registry')]
     command = [str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                '--system-tree', '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--quiet',
-               '--drive-c', str(drive_c), '--no-registry-file',
+               '--drive-c', str(drive_c), *registry,
                '--crash-report-dir', str(out / 'reports')]
     log_path = out / 'host.log'
     with log_path.open('w') as log:
@@ -95,8 +103,11 @@ def main():
                                 stdin=subprocess.DEVNULL, timeout=300)
     text = log_path.read_text(errors='replace')
     answers = re.findall(r'DDEML frame execute command=\[ViewFolder\(.*?answer=([0-9a-f]+)', text)
-    check('ViewFolder sent over DDE', answers)
-    check('ViewFolder answered with DDE_FACK', answers and all(int(a, 16) & 0x8000 for a in answers))
+    if not windows95:
+        # Windows 95 has no SHDOC401: its Explorer opens the folder in its
+        # own process, without DDE.
+        check('ViewFolder sent over DDE', answers)
+        check('ViewFolder answered with DDE_FACK', answers and all(int(a, 16) & 0x8000 for a in answers))
     check('folder window created', 'CreateWindow class=CabinetWClass' in text)
     # the network client of tools/network_setup.py names no provider
     # whose DLL is missing; MPRSERV would say so in a box at the start.

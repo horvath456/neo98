@@ -128,6 +128,12 @@ def kernel_version(folder: Path | None = None) -> tuple[int, int]:
     return (high >> 16, high & 0xffff)
 
 
+def start_menu_class(folder: Path | None = None) -> str:
+    """The class of the Start menu's window: a BaseBar of the shell's menu
+    band in Windows 98, a popup menu of USER (#32768) in Windows 95."""
+    return "#32768" if kernel_version(folder) < (4, 10) else "BaseBar"
+
+
 def path(guest: str, folder: Path | None = None) -> Path | None:
     """The host path of one entry of the folder, or None when it is missing.
 

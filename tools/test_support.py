@@ -39,6 +39,24 @@ def write_plain_desktop_registry(path):
 
 
 
+def welcome_off(registry, folder=None):
+    """Append to a session's journal what a user who unticked "Show this
+    Welcome Screen next time" has: Explorer of Windows 95 starts WELCOME.EXE
+    at every logon unless HKCU\\...\\Explorer\\Tips\\Show is 0, and its box
+    covers the middle of the screen and takes the first button of the
+    taskbar. Windows 98's setup has taken its Welcome out of the Run key, so
+    nothing is written there."""
+    import struct
+    import win98_c
+    from win98_folder import JOURNAL_SIGNATURE, journal_record
+    if win98_c.kernel_version(folder) >= (4, 10):
+        return
+    registry = Path(registry)
+    data = registry.read_bytes() if registry.is_file() and registry.stat().st_size else JOURNAL_SIGNATURE
+    key = r'HKEY_USERS\.Default\Software\Microsoft\Windows\CurrentVersion\Explorer\Tips'
+    registry.write_bytes(data + journal_record(3, key, 'Show') + struct.pack('<II', 3, 4) + bytes(4))
+
+
 def other_hosts_command():
     """The command that lists other running hosts, for tests that need the
     machine to themselves. Only macOS needs that: Hypervisor.framework gives
