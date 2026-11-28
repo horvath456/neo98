@@ -1428,7 +1428,7 @@ private:
     // EnumDisplaySettings walks and the change ChangeDisplaySettings applies.
     //
     void InstallScreenLease();
-    bool DisplayModeOf(unsigned devmode, int &width, int &height, int &depth);
+    bool DisplayModeOf(unsigned devmode, int &width, int &height, int &depth, bool test);
     unsigned ApplyDisplayMode(int width, int height, int depth, unsigned flags);
     // USER: the flags CDS_TEST, CDS_UPDATEREGISTRY and CDS_NORESET
     // around the change, and a null DEVMODE for the registry mode.
@@ -1436,6 +1436,8 @@ private:
     // HKCC\Display\Settings, "Resolution" and "BitsPerPixel" (USER
     // writes them, Windows 98 reads them). Without usable values: 800x600x32.
     void RegistryDisplayMode(int &width, int &height, int &depth);
+    void AskedRegistryDisplayMode(int &width, int &height, int &depth, bool test);
+    void GuestRegistryWrite(unsigned key, const char *name);
     void StoredDisplayMode(int &width, int &height, int &depth);
     bool WriteRegistryDisplayMode(int width, int height, int depth);
     // The display comes up in the registry mode once per desktop session.
