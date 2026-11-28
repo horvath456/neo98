@@ -32,7 +32,8 @@ def main():
     args=p.parse_args()
     relative=Path('Program Files/MadOnion.com/3DMark2000')
     if not (args.source_drive/relative/'3DMark2000.exe').is_file():
-        raise SystemExit(f'No Windows 98 installation at {args.source_drive} with 3DMark 2000 installed')
+        # An input of the user's own, like the files of require_file.
+        __import__('test_support').skip(f'3DMark 2000 is not installed in {args.source_drive}')
     if args.host is None:
         # The host of this checkout. 3DMark needs Direct3D, which the Linux
         # host has through its Vulkan backend (tools/host_gpu.h).

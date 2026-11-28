@@ -29,6 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 import first_logon  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
+import test_support  # noqa: E402
+import win98_c  # noqa: E402
 
 FRAMES = 60
 # The dialog at 64,55: the top edge of the etched static's box at y 275, the
@@ -47,6 +49,10 @@ def pixel(path, point):
 
 
 def main():
+    # Web Folders came with Internet Explorer 5; Windows 95 OSR2 has neither
+    # the folder nor its wizard.
+    if not win98_c.path('C:\\WINDOWS\\MSOWS409.DLL', win98_c.use_pristine()):
+        test_support.skip('this Windows has no Web Folders (no C:\\WINDOWS\\MSOWS409.DLL)')
     out = neo98.output_directory('add-web-folder-host')
     out.mkdir(parents=True, exist_ok=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
