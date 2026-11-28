@@ -18,8 +18,10 @@ NEO98_AUDIO_TAP:
 - `start-none`: the same with the default value of the scheme's `.Current`
   key explicitly removed from the private registry. Nothing sounds.
 - `exit`: a program alone (no Windows start, so no startup sound) calls
-  ExitWindowsEx(EWX_SHUTDOWN) with `LOGOFF.WAV` for SystemExit. The whole
-  file is played before the host ends.
+  ExitWindowsEx(EWX_SHUTDOWN) with `LOGOFF.WAV` for SystemExit (the startup
+  sound on a Windows 95 without that file). The whole file is played before
+  the host ends. The files are read as they are: Windows 98's are 16-bit
+  stereo, the startup sound of Windows 95 is 8-bit mono.
 - `exit-empty`: the same with an empty value. Nothing sounds.
 
     build/analysis-venv/bin/python tools/test_startup_sound_host.py [--no-build | --binary HOST] [--only start,exit,...]
@@ -50,6 +52,8 @@ from native_app import build_host  # noqa: E402
 SCHEME = 'HKEY_USERS\\.Default\\AppEvents\\Schemes\\Apps\\.Default\\%s\\.Current'
 START_WAV = 'C:\\WINDOWS\\media\\The Microsoft Sound.wav'
 EXIT_WAV = 'C:\\WINDOWS\\media\\LOGOFF.WAV'
+# Windows 95 set up on a machine without a sound card has no sounds in
+# MEDIA but the startup sound: the exit case plays that one there.
 RATE = 44100
 
 EXIT_SOURCE = r'''
@@ -86,14 +90,20 @@ def wave(guest_path):
     # cases apart has C:\WINDOWS\MEDIA, not media.
     host = win98_c.path(guest_path)
     data = host.read_bytes()
-    at, rate, channels, samples = 12, 0, 0, None
+    at, rate, channels, bits, samples = 12, 0, 0, 16, None
     while at + 8 <= len(data):
         chunk, size = data[at:at + 4], struct.unpack_from('<I', data, at + 4)[0]
         if chunk == b'fmt ':
             _, channels, rate = struct.unpack_from('<HHI', data, at + 8)
+            bits = struct.unpack_from('<H', data, at + 22)[0]
         elif chunk == b'data':
-            samples = array.array('h')
-            samples.frombytes(data[at + 8:at + 8 + size])
+            if bits == 8:
+                # Unsigned bytes (the startup sound of Windows 95), at the
+                # scale of the 16-bit samples the device plays.
+                samples = array.array('h', ((b - 128) << 8 for b in data[at + 8:at + 8 + size]))
+            else:
+                samples = array.array('h')
+                samples.frombytes(data[at + 8:at + 8 + size - size % 2])
         at += 8 + size + (size & 1)
     return samples[0::channels], rate
 
@@ -210,10 +220,11 @@ def main():
     else:
         binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     program = exit_program(out, env) if any(name.startswith('exit') for name in only) else None
+    exit_wav = EXIT_WAV if win98_c.path(EXIT_WAV) else START_WAV
     cases = {
         'start': (True, [set_value(SCHEME % 'SystemStart', '', START_WAV)], START_WAV),
         'start-none': (True, [journal_record(4, SCHEME % 'SystemStart', '')], None),
-        'exit': (False, [set_value(SCHEME % 'SystemExit', '', EXIT_WAV)], EXIT_WAV),
+        'exit': (False, [set_value(SCHEME % 'SystemExit', '', exit_wav)], exit_wav),
         'exit-empty': (False, [set_value(SCHEME % 'SystemExit', '', '')], None),
     }
     results, failed = {}, False

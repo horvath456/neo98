@@ -30,7 +30,9 @@ pixels high. Twice:
   among them and 560 pixels wide when chosen, drawn with Courier New
 
 and both times Auto is the largest raster size whose window fits the work
-area, in the one of the screen and in the smaller one.
+area, in the one of the screen and in the smaller one. Windows 95 as
+installed is the second case (its SYSTEM.INI keeps the cells it measured
+with Courier New), and the test runs it once there.
 
     build/analysis-venv/bin/python tools/test_dos_font_host.py [--no-build] [--keep] [--kms KMS]
 """
@@ -153,23 +155,37 @@ def main():
             cell = cache.get(height, ((height * 3 + 2) // 5, height))
             if cell not in cells:
                 cells.append(cell)
-        checks[f'Windows 98 keeps sixteen TrueType heights in SYSTEM.INI, 9 x 15 among their cells: {cells}'] = \
-            len(heights) == 16 and (9, 15) in cells
-        checks.update(checks_of('Windows 98', *session('windows 98'), cells, 'Lucida Console', (9, 15)))
-        # As a Windows 95 without Plus! has it.
-        for extension in ('C:\\WINDOWS\\SYSTEM\\COOL.DLL', 'C:\\WINDOWS\\COOL.DLL'):
-            found = win98_c.path(extension, drive)
-            if found:
-                found.unlink()
-        text = re.sub(r'(?im)^TTInitialSizes=.*\r?\n', '', text)
-        text = re.sub(r'(?ims)^\[TTFontDimenCache\]\s*$.*?(?=^\[|\Z)', '', text)
-        text += '\r\n[TTFontDimenCache]\r\n' + ''.join(f'0 {h}={w} {high}\r\n' for h, (w, high) in COURIER.items())
-        system_ini.write_bytes(text.encode('latin-1'))
-        cells = []
-        for cell in COURIER.values():
-            if cell not in cells:
-                cells.append(cell)
-        checks.update(checks_of('without the extension', *session('no extension'), cells, 'Courier New', (7, 15)))
+        if win98_c.kernel_version(drive) < (4, 10):
+            # Windows 95 as installed is the case without the extension: no
+            # COOL.DLL, no TTInitialSizes, and in [TTFontDimenCache] the cells
+            # it measured with Courier New for PIFMGR's eight heights.
+            extension = [name for name in ('C:\\WINDOWS\\SYSTEM\\COOL.DLL', 'C:\\WINDOWS\\COOL.DLL')
+                         if win98_c.path(name, drive)]
+            checks[f'Windows 95 has no COOL.DLL and no TrueType heights in SYSTEM.INI, and keeps the cells of '
+                   f'Courier New: {cache}'] = not extension and not heights and cache == COURIER
+            courier = []
+            for cell in COURIER.values():
+                if cell not in courier:
+                    courier.append(cell)
+            checks.update(checks_of('Windows 95', *session('windows 95'), courier, 'Courier New', (7, 15)))
+        else:
+            checks[f'Windows 98 keeps sixteen TrueType heights in SYSTEM.INI, 9 x 15 among their cells: {cells}'] = \
+                len(heights) == 16 and (9, 15) in cells
+            checks.update(checks_of('Windows 98', *session('windows 98'), cells, 'Lucida Console', (9, 15)))
+            # As a Windows 95 without Plus! has it.
+            for extension in ('C:\\WINDOWS\\SYSTEM\\COOL.DLL', 'C:\\WINDOWS\\COOL.DLL'):
+                found = win98_c.path(extension, drive)
+                if found:
+                    found.unlink()
+            text = re.sub(r'(?im)^TTInitialSizes=.*\r?\n', '', text)
+            text = re.sub(r'(?ims)^\[TTFontDimenCache\]\s*$.*?(?=^\[|\Z)', '', text)
+            text += '\r\n[TTFontDimenCache]\r\n' + ''.join(f'0 {h}={w} {high}\r\n' for h, (w, high) in COURIER.items())
+            system_ini.write_bytes(text.encode('latin-1'))
+            cells = []
+            for cell in COURIER.values():
+                if cell not in cells:
+                    cells.append(cell)
+            checks.update(checks_of('without the extension', *session('no extension'), cells, 'Courier New', (7, 15)))
     finally:
         (WORK / 'log.txt').write_text('\n'.join(logs))
         if not args.keep:

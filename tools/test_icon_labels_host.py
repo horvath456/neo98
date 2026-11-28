@@ -16,6 +16,11 @@ Explorer starts as the shell and My Computer opens in its large icons:
                "Printers" one, and the focus rectangle of drive C: has dotted
                edges above and below its name
 
+and over Windows 95 the labels of its own icons, as the real Windows 95
+shows them: "Set Up The Microsoft Network" in three lines, "Online
+Services" and "Dial-Up Networking" in two, "Inbox", "Recycle Bin",
+"Control Panel" and "Printers" in one.
+
     build/analysis-venv/bin/python tools/test_icon_labels_host.py [--no-build] [--kms KMS]
 """
 import sys as _sys
@@ -51,6 +56,16 @@ MY_COMPUTER = {'Printers': ((350, 212, 396, 245), 1), 'Dial-Up Networking': ((49
 CONNECT = (10, 575)
 # The focus rectangle around "Neo98 (C:)", the first icon of My Computer.
 DRIVE_C = (272, 320, 213, 227)
+# Windows 95 has other icons, and its COMCTL32 gives a label as many lines
+# as it takes: the real Windows 95 shows "Set Up The Microsoft Network" in
+# three lines and "Online Services" in two, as here. My Computer opens in a
+# small window at the top left.
+DESKTOP_95 = {'Inbox': ((0, 112, 76, 128), 1), 'Recycle Bin': ((0, 187, 76, 205), 1),
+              'Online Services': ((0, 412, 76, 441), 2), 'Set Up The Microsoft Network': ((0, 487, 76, 530), 3)}
+MY_COMPUTER_95 = {'Control Panel': ((145, 136, 220, 152), 1), 'Printers': ((80, 211, 140, 241), 1),
+                  'Dial-Up Networking': ((145, 211, 220, 241), 2)}
+CONNECT_95 = (2, 520)
+DRIVE_C_95 = (80, 135, 137, 151)
 
 
 def pixel(picture, x, y):
@@ -94,11 +109,15 @@ def main():
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     desktop, folder = WORK / 'desktop.png', WORK / 'my-computer.png'
+    if win98_c.kernel_version(drive) < (4, 10):
+        labels, items, last, drive_c, version = DESKTOP_95, MY_COMPUTER_95, CONNECT_95, DRIVE_C_95, 'Windows 95'
+    else:
+        labels, items, last, drive_c, version = DESKTOP, MY_COMPUTER, CONNECT, DRIVE_C, 'Windows 98'
     # Each picture once its window is complete and the machine quiet, not
     # at a time: the desktop adds Connect to the Internet, its last icon,
     # after a pause, so the first picture also waits for the teal of its
     # label.
-    steps = ['0:wait=Shell_TrayWnd', f'0:wait={CONNECT[0]},{CONNECT[1]},008080', '0:idle=500', f'0:shot={desktop}',
+    steps = ['0:wait=Shell_TrayWnd', f'0:wait={last[0]},{last[1]},008080', '0:idle=500', f'0:shot={desktop}',
              '0.5:dblclick=30,20', '0.5:wait=CabinetWClass', '0.5:idle=500', f'0.5:shot={folder}', '1:quit=1']
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
                NEO98_HOST_INPUT=';'.join(steps))
@@ -118,13 +137,13 @@ def main():
     pictures = [read_png(shot) if shot.is_file() else None for shot in (desktop, folder)]
     checks['the desktop and My Computer show'] = all(pictures)
     if all(pictures):
-        for name, (box, expected) in DESKTOP.items():
+        for name, (box, expected) in labels.items():
             found = lines(pictures[0], box, WHITE)
-            checks[f'desktop: "{name}" takes {expected} line(s): {found}'] = found == expected
-        for name, (box, expected) in MY_COMPUTER.items():
+            checks[f'{version} desktop: "{name}" takes {expected} line(s): {found}'] = found == expected
+        for name, (box, expected) in items.items():
             found = lines(pictures[1], box, BLACK)
-            checks[f'my computer: "{name}" takes {expected} line(s): {found}'] = found == expected
-        left, right, top, bottom = DRIVE_C
+            checks[f'{version} my computer: "{name}" takes {expected} line(s): {found}'] = found == expected
+        left, right, top, bottom = drive_c
         checks['my computer: the focus rectangle of drive C: is dotted above and below its name'] = (
             dotted(pictures[1], left, right, top) and dotted(pictures[1], left, right, bottom)
             and lines(pictures[1], (left, top + 1, right, bottom), BLACK) == 1)

@@ -124,7 +124,13 @@ def main():
                     '-lwinmm', '-o', str(drive / 'EVSND.EXE')], check=True)
     win16_fixture.assemble(ROOT / 'tools/box_sound_win16_fixture.asm', drive / 'BOX16.EXE', 'BOX16',
                            neo98.tool_environment())
-    with wave.open(str(win98_c.path(MEDIA + 'CHIMES.WAV', drive))) as chimes:
+    # Windows 95 set up on a machine without a sound card has no sounds in
+    # MEDIA but the startup sound: the events get that one there.
+    present = {name: name if win98_c.path(MEDIA + name, drive) else 'The Microsoft Sound.wav'
+               for name in ('CHIMES.WAV', 'DING.WAV')}
+    assigned = {event: present.get(file, file) for event, file in ASSIGNED.items()}
+    later = {event: present.get(file, file) for event, file in LATER.items()}
+    with wave.open(str(win98_c.path(MEDIA + assigned['SystemAsterisk'], drive))) as chimes:
         chimes_seconds = chimes.getnframes() / chimes.getframerate()
     logs, count = [], [0]
 
@@ -166,7 +172,7 @@ def main():
         return text.strip()
 
     try:
-        for event, file in ASSIGNED.items():
+        for event, file in assigned.items():
             session(f'assign {event} {MEDIA + file if file else ""}'.rstrip())
         asterisk, asterisk_log = session('beep 64')
         question, question_log = session('beep 32')
@@ -185,7 +191,7 @@ def main():
         _, window_log = session('window', steps)
         # Message boxes, Beep and the fault box.
         empty_beep, empty_beep_log = session('kbeep')
-        for event, file in LATER.items():
+        for event, file in later.items():
             session(f'assign {event} {MEDIA + file}')
         box_asterisk, box_asterisk_log = session('box a 64', CLOSE_BOX)
         box_quiet, box_quiet_log = session('box a 64 quiet', CLOSE_BOX)
