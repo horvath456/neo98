@@ -44,7 +44,18 @@ STEPS = ['1:ctrl=9', '2:keydown=10', '2.2:ctrl=9', '2.4:keyup=10', '3.5:ctrl=22'
 PAGES = [0, 1, 0, 1, 0, 2, 0]
 
 
-def run(binary, pristine, out, name, argument, log_name):
+def held(at, vk):
+    """The key with CONTROL held while the program reads it."""
+    return [f'{at}:keydown=11', f'{at + 0.1:.1f}:key={vk}', f'{at + 0.2:.1f}:keyup=11']
+
+
+# The sheet of Windows 95's COMCTL32 asks GetAsyncKeyState for CONTROL,
+# which ctrl= has let go again by then: the same keys with CONTROL held.
+STEPS_95 = [*held(1, 9), '2:keydown=10', *held(2.1, 9), '2.4:keyup=10', *held(3.5, 22), *held(4.5, 21),
+            *held(5.5, 21), *held(6.5, 9), '7.5:key=9', '8.5:key=1b', '11:menu=quit']
+
+
+def run(binary, pristine, out, name, argument, log_name, steps=STEPS):
     folder = out / name
     folder.mkdir(parents=True)
     drive = folder / 'c'
@@ -53,7 +64,7 @@ def run(binary, pristine, out, name, argument, log_name):
     (drive / win98_c.PRISTINE_MANIFEST).unlink(missing_ok=True)
     shutil.copyfile(out / 'SHEETKEY.EXE', drive / 'SHEETKEY.EXE')
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US',
-               NEO98_HOST_DEADLINE='30', NEO98_HOST_INPUT=';'.join(['0:wait=|Sheet keys', *STEPS]),
+               NEO98_HOST_DEADLINE='30', NEO98_HOST_INPUT=';'.join(['0:wait=|Sheet keys', *steps]),
                NEO98_SETTINGS_DIR=str(folder / 'settings'), NEO98_LOG_DIR=str(folder / 'logs'))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU'):
         env.pop(key, None)
@@ -80,7 +91,8 @@ def main():
                     '-o', str(out / 'SHEETKEY.EXE')], env=neo98.tool_environment(), check=True)
     checks, logs = {}, {}
     for name, argument, log_name in (('modal', '', 'SHEETKEY.TXT'), ('modeless', 'm', 'SHEETMOD.TXT')):
-        lines = run(binary, pristine, out, name, argument, log_name)
+        lines = run(binary, pristine, out, name, argument, log_name,
+                    STEPS_95 if win98_c.kernel_version(pristine) < (4, 10) else STEPS)
         logs[name] = lines
         pages = [int(line.split()[1]) for line in lines if line.startswith('page')]
         after = lines[lines.index('page 0', len(lines) - 4):] if lines.count('page 0') else []
