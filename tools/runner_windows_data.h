@@ -63,7 +63,8 @@ inline bool Load()
         drive = SystemTreeHost::DefaultRoot();
     if (!drive || !*drive || !SystemTreeHost::Ready(drive))
     {
-        fprintf(stderr, "NEO98_RUNNER_DRIVE names no drive C: with Windows 98\n");
+        fprintf(stderr, "No Windows 98 installation at %s (NEO98_RUNNER_DRIVE, NEO98_WIN98_ROOT)\n",
+                drive && *drive ? drive : "-");
         return false;
     }
     std::string error;
