@@ -58,6 +58,7 @@ if __name__ == '__main__':
         _sys.exit(77)
 import argparse
 import array
+import math
 import os
 import re
 import shutil
@@ -125,9 +126,18 @@ def main():
     win16_fixture.assemble(ROOT / 'tools/box_sound_win16_fixture.asm', drive / 'BOX16.EXE', 'BOX16',
                            neo98.tool_environment())
     # Windows 95 set up on a machine without a sound card has no sounds in
-    # MEDIA but the startup sound: the events get that one there.
-    present = {name: name if win98_c.path(MEDIA + name, drive) else 'The Microsoft Sound.wav'
-               for name in ('CHIMES.WAV', 'DING.WAV')}
+    # MEDIA but the startup sound, which lasts longer than a session waits:
+    # the events get a tone of 0.6 s of this test's own there.
+    present = {name: name for name in ('CHIMES.WAV', 'DING.WAV') if win98_c.path(MEDIA + name, drive)}
+    if len(present) < 2:
+        media = win98_c.path(MEDIA, drive)
+        with wave.open(str(media / 'TONE.WAV'), 'wb') as tone:
+            tone.setnchannels(1)
+            tone.setsampwidth(2)
+            tone.setframerate(22050)
+            tone.writeframes(b''.join(int(12000 * math.sin(i * 2 * math.pi * 440 / 22050)).to_bytes(2, 'little', signed=True)
+                                      for i in range(int(22050 * 0.6))))
+        present = {name: present.get(name, 'TONE.WAV') for name in ('CHIMES.WAV', 'DING.WAV')}
     assigned = {event: present.get(file, file) for event, file in ASSIGNED.items()}
     later = {event: present.get(file, file) for event, file in LATER.items()}
     with wave.open(str(win98_c.path(MEDIA + assigned['SystemAsterisk'], drive))) as chimes:
