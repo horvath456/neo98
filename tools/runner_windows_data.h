@@ -53,12 +53,15 @@ inline bool Read(const std::filesystem::path &drive, const char *guest, HostWind
     return true;
 }
 
-// Loads the tables from the drive NEO98_RUNNER_DRIVE names and mounts it as
-// drive C:; false, with the reason on stderr, without one.
+// Loads the tables from the drive NEO98_RUNNER_DRIVE names, or else the one
+// SystemTreeHost::Mount takes (NEO98_WIN98_ROOT, build/win98-c), and mounts
+// it as drive C:; false, with the reason on stderr, without one.
 inline bool Load()
 {
     const char *drive = getenv("NEO98_RUNNER_DRIVE");
     if (!drive || !*drive)
+        drive = SystemTreeHost::DefaultRoot();
+    if (!drive || !*drive || !SystemTreeHost::Ready(drive))
     {
         fprintf(stderr, "NEO98_RUNNER_DRIVE names no drive C: with Windows 98\n");
         return false;

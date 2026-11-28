@@ -93,6 +93,15 @@ then runs the tests against it. A folder whose name ends in `.setup`, given
 with `NEO98_WIN98_PRISTINE=1`, is taken as the snapshot itself; its manifest
 is written when a test first uses it.
 
+The native tests compile the sources of `src/` into a runner of their own,
+or link the sanitized runtime objects of `tools/native_app.py`, as the
+hosts are built (`NEO98_RUNTIME_CONTENT`): the runner reads the tables of
+KERNEL32, USER and GDI out of drive C: when it starts and takes Fixedsys
+out of its VGAFIX.FON (`tools/runner_windows.py`,
+`tools/runner_windows_data.h`), so a public checkout builds and runs them
+with only `NEO98_WIN98_ROOT`. A runner whose guest reads the registry also
+reads the drive's hives, as the hosts do.
+
 A few tests build their Windows or DOS fixtures with the MinGW cross compiler
 (`i686-w64-mingw32-gcc`) or with `nasm`, and skip without them. On macOS:
 `brew install mingw-w64 nasm`; on Ubuntu: `sudo apt install gcc-mingw-w64-i686 nasm`.

@@ -398,9 +398,14 @@ def object_directory(content=False):
     directory.mkdir(parents=True, exist_ok=True)
     for name, artifact in zip([fiber_source().name + '.o'] + [f'{s}.cpp.o' for s in runtime_sources()], objects):
         link = directory / name
-        if link.is_symlink() or link.exists():
-            link.unlink()
-        link.symlink_to(artifact)
+        if link.is_symlink() and os.readlink(link) == str(artifact):
+            continue
+        # Several tests at once ask for the directory: each link is replaced
+        # in one step, so none of them sees a name missing.
+        temporary = directory / f'.{name}.{os.getpid()}'
+        temporary.unlink(missing_ok=True)
+        temporary.symlink_to(artifact)
+        os.replace(temporary, link)
     return directory
 
 
