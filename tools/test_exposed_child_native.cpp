@@ -137,7 +137,11 @@ int main()
         const auto cover = s.cover();
         User::DestroyWindow(cover);
         check(debt(s.child, 110, 110), "WS_CLIPCHILDREN still exposes the child");
-        check(!debt(s.parent, 110, 110) && !debt(s.root, 110, 110), "WS_CLIPCHILDREN stops ancestor painting under the child");
+        // Windows 98 SE, measured with tools/exposed_update_fixture.c: the
+        // style keeps the child's area out of the parent's update region
+        // only; the root, which has no WS_CLIPCHILDREN, keeps it in its own.
+        check(!debt(s.parent, 110, 110), "WS_CLIPCHILDREN stops the parent painting under the child");
+        check(debt(s.root, 110, 110), "the root without WS_CLIPCHILDREN still paints under it");
     }
     {
         Scene s;
