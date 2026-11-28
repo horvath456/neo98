@@ -19,6 +19,9 @@ import win98_c
 
 
 def main():
+    # The seamless host shows its windows through SDL's X11 driver on Linux.
+    if sys.platform != 'darwin' and not os.environ.get('DISPLAY'):
+        __import__('test_support').skip('needs an X display for the seamless host (xvfb-run)')
     out = ROOT / 'build/dos-settings-host-test'
     out.mkdir(parents=True, exist_ok=True)
     fixture = out / 'FIXTURE.EXE'
