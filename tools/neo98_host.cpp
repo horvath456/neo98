@@ -5879,9 +5879,13 @@ int main(int real_argc, char **real_argv)
                     // latest warp instead of reporting that old position as a jump.
                     // The hand's distance is in mickeys, independent of the
                     // display mode and of the size of the host window.
+                    // The guest owns the motion: accelerated as Windows 98
+                    // does; DirectInput keeps the mickeys as they are.
                     Gdi::POINT at{};
                     User::CursorPosition(&at);
-                    mx = at.x + motion.x; my = at.y + motion.y;
+                    int dx = motion.x, dy = motion.y;
+                    User::AccelerateMouse(dx, dy);
+                    mx = at.x + dx; my = at.y + dy;
                     User::ConfinePointer(mx, my);
                     gx = mx; gy = my;
                     GuestToCanvas(gx, gy);

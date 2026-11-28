@@ -111,6 +111,41 @@ host's own pointer shows the cursor, there is no trail.
 Before, `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS` answered `FALSE`
 and the trail could not be switched on.
 
+### Pointer speed and acceleration
+
+The Motion page's "Pointer speed" sets `MouseSensitivity` with
+`SPI_SETMOUSESPEED` (1 to 20, 10 without a value), and the thresholds and
+the speed of the acceleration are `MouseThreshold1`, `MouseThreshold2` and
+`MouseSpeed` (`SPI_SETMOUSE`), all under `HKCU\Control Panel\Mouse`.
+Measured in Windows 98 SE under QEMU with `mouse_event` and a relative
+movement, Windows applies them so, each axis on its own:
+
+1. a movement larger than the first threshold is doubled when the speed is
+   1 or 2, one larger than the second threshold doubled again when the
+   speed is 2; both compared with the mickeys before any doubling;
+2. the pointer speed scales the result: 1/32 at 1, 1/16 at 2, 1/8 at 3 and
+   an eighth more for each step up to 1 at 10, then a quarter more for each
+   step up to 3 1/2 at 20;
+3. what is left below a pixel stays for the next movement of that axis, and
+   the pixels are rounded towards minus infinity.
+
+A movement of more than 127 pixels after the scale wraps around in
+Windows 98, whose driver keeps it in a byte; Neo98 moves the whole way.
+Windows 95 has the doubling alone and answers `FALSE` for
+`SPI_GETMOUSESPEED`.
+
+Neo98 applies this where the guest owns the motion: `mouse_event` without
+`MOUSEEVENTF_ABSOLUTE`, and the relative mode of the Linux and the macOS
+host, which a program gets that puts the pointer back to the middle again
+and again or that holds DirectInput's mouse exclusively: the pointer then
+moves by the hand's distance accelerated, while DirectInput's own data keep
+the mickeys as they came (`src/win98_mouse_acceleration.h`). Everywhere
+else the pointer is the host's and absolute: it stands where the host's
+pointer stands, accelerated already by the host's own settings, and
+Neo98 does not move it a second time, so the two never drift apart. The
+settings are still kept and answered there, and a program that asks for
+them gets them.
+
 ## Display, Effects
 
 "Animate windows, menus and lists" stands for four switches at once:
@@ -150,5 +185,6 @@ both, in Neo98 as on Windows.
 | --- | --- |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
 | `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest; the Motion page switching the trail off and on |
+| `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |
 | `tools/test_animation_host.py` | `DrawAnimatedRects` with "MinAnimate" on and off: the answers, the time, the caption's path sampled from a second thread; a popup menu sliding in and opening at once |
 | `tools/test_animated_cursor.py` | the chunks, frames, sequence and rates of an animated cursor file, the step shown at a time, the files USER refuses |

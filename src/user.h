@@ -540,6 +540,9 @@ unsigned GetAsyncKeyState(unsigned);
 // USER.186 SwapMouseButton : exchanges the swap flag of the input data
 // and SM_SWAPBUTTON, answers the previous flag.
 unsigned SwapMouseButtons(unsigned value);
+// The pixels of a relative movement of the mouse in mickeys, accelerated as
+// Windows 98 does (src/win98_mouse_acceleration.h).
+void AccelerateMouse(int &dx, int &dy);
 unsigned KeyboardState(unsigned char *buffer, bool set);
 unsigned EditMessage(HWND, unsigned message, unsigned wparam, unsigned lparam);
 void AskEditColors(HWND);

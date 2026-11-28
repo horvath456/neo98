@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win98_draw_text_gdi.h"
 #include "user.h"
+#include "win98_mouse_acceleration.h"
 #include <new>
 #include "gdi_truetype.h"
 #include "../sdk/lib/neo98_touch_abi.h"
@@ -4952,6 +4953,19 @@ unsigned GetAsyncKeyState(unsigned key) { return input.Async(key); }
 // WORD it was given with it and stores the same WORD as SM_SWAPBUTTON (DS:30Ch
 // of USER's data); nothing normalizes it to 0 or 1.
 static unsigned short mouse_swap;
+// The acceleration of a relative movement of the mouse, where the guest owns
+// the motion: mouse_event without MOUSEEVENTF_ABSOLUTE, and the hosts'
+// relative mode for a program that recentres the pointer or holds
+// DirectInput's mouse exclusively (src/win98_mouse_acceleration.h). The
+// thresholds and the speed of SPI_SETMOUSE, the pointer speed of
+// SPI_SETMOUSESPEED, and what is left below a pixel on each axis.
+void AccelerateMouse(int &dx, int &dy)
+{
+    static int remainder_x = 0, remainder_y = 0;
+    const int t1 = settings.mouse[0], t2 = settings.mouse[1], speed = settings.mouse[2];
+    dx = Win98MouseAcceleration::Axis(dx, t1, t2, speed, settings.mouse_speed, remainder_x);
+    dy = Win98MouseAcceleration::Axis(dy, t1, t2, speed, settings.mouse_speed, remainder_y);
+}
 unsigned SwapMouseButtons(unsigned value)
 {
     const unsigned short previous = mouse_swap;
