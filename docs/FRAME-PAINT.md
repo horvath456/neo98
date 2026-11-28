@@ -115,13 +115,20 @@ as often, now in the edit's thread.
 
 ## What is left
 
-- The port's other controls (see above) get no `WM_NCPAINT` for the frame
-  the composition paints; a program that subclasses a list box, a combo box,
-  a button or an edit with scroll bars to draw its border keeps it only until
-  the next composition. The list box paints its frame on its thread as well
-  (`PaintControlSurface`) and needs both paths to give way; the scroll bars
-  of an edit would need the paint served inside the loop that tracks their
-  thumb.
+- A list box, a button and a static with a frame of their own, whose
+  window procedure a program put in front of the port's, now paint their
+  frame in their thread as the subclassed edit does (`SubclassedControl`):
+  measured in Windows 98 SE with `tools/control_frame_fixture.c` (each
+  control framed in red by its subclass), Windows sends them `WM_NCPAINT`
+  for the first paint, a part that comes into view and `RDW_FRAME`, none for
+  new content or the focus, and the red border stays;
+  `tools/test_control_frame_host.py`. Left: the combo box, the scroll bar
+  control and an edit with scroll bars keep their frame from the
+  composition (Windows keeps the red border of the latter two; the combo
+  box's own paint covers it there too); a button or static loses the
+  program's border when its text changes; the list box gets no
+  `WM_NCPAINT` for `RDW_FRAME` (its border stays). Windows 95 OSR2 gave
+  other numbers in a run whose screen was disturbed; not used.
 - USER of Windows paints the scroll bars at once, in the calling thread,
   without `WM_NCPAINT`; here they owe the window a `WM_NCPAINT` for its whole
   frame, painted when its thread next paints.

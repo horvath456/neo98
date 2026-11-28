@@ -616,9 +616,21 @@ bool GuestProcedure(const Window &w) { return w.procedure && (w.procedure & 0xff
 // with scroll bars keeps its frame from the composition: its thumb moves
 // while the thread may be in a tracking loop that serves no paint.
 static bool SubclassedEdit(const Window &w) { return w.edit && GuestProcedure(w) && !(w.style & 0x00300000u); }
+// The same for a list box, a button and a static with a frame of their own
+// (WS_BORDER, a dialog frame, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE or
+// WS_EX_DLGMODALFRAME) and no scroll bar: Windows 95 and 98 send them
+// WM_NCPAINT for their first paint, a part that comes into view and
+// RDW_FRAME, none for new content or the focus, and what the program drew
+// over the frame stays (tools/control_frame_fixture.c).
+static bool SubclassedControl(const Window &w)
+{
+    if (SubclassedEdit(w)) return true;
+    const bool framed = (w.style & 0x00c00000u) || (w.extended & 0x20201u);
+    return framed && GuestProcedure(w) && !(w.style & 0x00300000u) && (w.button || w.label || w.common == 4);
+}
 static bool ThreadFrame(HWND h, const Window &w)
 {
-    return h != 0xff && w.thread && (Custom(w) || SubclassedEdit(w)) && !(w.style & 0x20000000u);
+    return h != 0xff && w.thread && (Custom(w) || SubclassedControl(w)) && !(w.style & 0x20000000u);
 }
 // Whether the caption shows active. A frame its thread paints follows the
 // frame-on bit, which DefWindowProc of WM_NCACTIVATE sets before it paints,
@@ -6557,6 +6569,26 @@ void PaintControlSurface(HWND h)
     // the first paint even if Render has not yet seen the control, so etched
     // separators appear immediately.
     if (!w->drawn) w->frame_owed = true;
+    // A control whose thread paints its frame (SubclassedControl) gets the
+    // WM_NCPAINT it is owed through its window procedure first, as BeginPaint
+    // sends it; this paint leaves its frame alone.
+    if (ThreadFrame(h, *w))
+    {
+        if (!w->drawn && w->frame_owed) OweFrame(*w, true);
+        w->frame_owed = false;
+        if (guest_frame && w->frame_message_owed && w->frame_update_pending)
+        {
+            Release(*w, dc, true);
+            guest_frame(CallbackContext(guest_frame_context, h), h);
+            w = Find(h);
+            if (!w) return;
+            // Once only: a frame still owed waits for the next paint.
+            if (w->frame_message_owed) w->frame_update_pending = false;
+            w->painted_generation = generation;
+            PaintControlSurface(h);
+            return;
+        }
+    }
     // This paint covers the whole window, with or without a frame.
     const bool whole = w->frame_owed ||
         (w->client.left == 0 && w->client.top == 0 && w->client.right == w->width && w->client.bottom == w->height);
@@ -6755,7 +6787,7 @@ unsigned ServeControlPaints()
         }
         // The WM_NCPAINT a subclassed EDIT is owed (ThreadFrame), on its
         // thread and through its window procedure.
-        if (w && SubclassedEdit(*w) && guest_frame && w->frame_message_owed && w->frame_update_pending &&
+        if (w && SubclassedControl(*w) && guest_frame && w->frame_message_owed && w->frame_update_pending &&
             (!active_thread || w->thread == active_thread) && (!active_process || w->process == active_process) &&
             ThreadFrame(h, *w) && IsVisible(h) && !Locked(h) && RedrawChain(h))
         {
