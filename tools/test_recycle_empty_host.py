@@ -131,9 +131,9 @@ def main():
     if shot.exists():
         image = pixels(shot)
         # "Confirm File Delete" over the folder window: its caption row at
-        # y 209..222 runs from x 192 to 607.
+        # y 209..222 runs from x 192 to 607, its title to about x 302.
         check('confirmation of Empty Recycle Bin shown',
-              active_caption_pair(at(image, 250, 215), at(image, 550, 215)))
+              active_caption_pair(at(image, 400, 215), at(image, 550, 215)))
     check('host ended', result.returncode == 0)
     report = {'checks': checks, 'delete_result': result_text.strip(), 'exit_code': result.returncode}
     (out / 'results.json').write_text(json.dumps(report, indent=2) + '\n')
