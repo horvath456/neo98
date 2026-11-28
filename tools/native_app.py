@@ -822,13 +822,16 @@ def wayland_protocols():
     return out, server, client
 
 
-def build_kms_host(*, vulkan=True, host_media=None):
+def build_kms_host(*, vulkan=None, host_media=None):
     """neo98-kms, the Linux host without X11 or GTK: DRM/KMS, libinput and
     SDL for sound only (tools/neo98_kms.cpp).
 
-    host_media: build host media in (with_host_media), as build_host does."""
+    host_media: build host media in (with_host_media), as build_host does.
+    vulkan: as build_host, Vulkan unless NEO98_WITH_VULKAN=0."""
     if not native_x64():
         raise RuntimeError('neo98-kms is built for Linux x64')
+    if vulkan is None:
+        vulkan = os.environ.get('NEO98_WITH_VULKAN', '1') == '1'
     from build_host_devices import build as build_hardware_manager
     from native_build import compile_objects
     build_hardware_manager()
