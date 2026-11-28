@@ -111,10 +111,44 @@ host's own pointer shows the cursor, there is no trail.
 Before, `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS` answered `FALSE`
 and the trail could not be switched on.
 
+## Display, Effects
+
+"Animate windows, menus and lists" stands for four switches at once:
+`MinAnimate` of `HKCU\Control Panel\Desktop\WindowMetrics`
+(`SPI_SETANIMATION`) and bits 1, 2 and 3 of `UserPreferencemask`, the menu,
+the combo box and the list box (`SPI_SETMENUANIMATION`,
+`SPI_SETCOMBOBOXANIMATION`, `SPI_SETLISTBOXSMOOTHSCROLLING`); the box shows
+greyed when they differ. Without a stored `MinAnimate` USER starts with 1,
+the animation on, as Windows 98 SE does on a display that is not slow; the
+port started with 0.
+
+What each one does, measured in Windows 98 SE under QEMU frame by frame,
+and what Neo98 does:
+
+| Switch | Windows 98 SE | Neo98 |
+| --- | --- | --- |
+| `MinAnimate` | `DrawAnimatedRects` with `IDANI_CAPTION` draws the window's caption (active, icon, text, the gradient when the captions have one), one pixel lower than `SM_CYCAPTION`, over a saved piece of the screen and moves it for 250 ms in a straight line from the first rectangle to the second, its left, its top and its width by the time gone by; a rectangle taller than a caption stands for a window and its caption begins inside the border. It answers `TRUE`; `IDANI_OPEN` and `IDANI_CLOSE` answer `TRUE` and draw nothing. A minimize lets the caption fly to the window's button on the taskbar (`HSHELL_GETMINRECT`) before the window goes, a restore out of the minimized state from the button before it comes. Without the switch `DrawAnimatedRects` answers `FALSE` and nothing flies | the same (`src/x86_animation.cpp`); without a taskbar that answers `HSHELL_GETMINRECT` nothing flies on a minimize |
+| menu | a popup slides in for 175 ms from the side the placement chose, the far edge first: the menu is printed into a bitmap and a growing part of it blitted, width and height by the time gone by. A menu wider than 300 pixels or with an owner-drawn item opens at once | the same (`src/user_menu_tracking.inc`) |
+| combo box | the drop-down list slides down (or up, when it opens above the box) for 175 ms, as `AnimateWindow` with `AW_SLIDE` does | not done: the list opens at once |
+| list box | scrolling goes in steps over about 200 ms (`ScrollWindowEx` with `SW_SMOOTHSCROLL`, a tenth of the distance a step) | not done: the list scrolls at once |
+
+USER also skips these animations within two seconds of a moment it notes
+(a busy system); Neo98 does not.
+
+"Smooth edges of screen fonts" stores `FontSmoothing` and calls
+`SPI_SETFONTSMOOTHING`; Windows 98 then draws TrueType text in grey levels
+at the sizes the font's `gasp` table allows (Arial at 8 pixels and from 18
+on, not between). Neo98 keeps and answers the setting but draws no grey
+levels. "Use large icons" stores `Shell Icon Size` and sets the icon
+spacing (`SPI_ICONHORIZONTALSPACING`, `SPI_ICONVERTICALSPACING`), "Show
+icons using all possible colors" stores `Shell Icon BPP`; Explorer reads
+both, in Neo98 as on Windows.
+
 ## Tests
 
 | Test | What it holds |
 | --- | --- |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
 | `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest; the Motion page switching the trail off and on |
+| `tools/test_animation_host.py` | `DrawAnimatedRects` with "MinAnimate" on and off: the answers, the time, the caption's path sampled from a second thread; a popup menu sliding in and opening at once |
 | `tools/test_animated_cursor.py` | the chunks, frames, sequence and rates of an animated cursor file, the step shown at a time, the files USER refuses |

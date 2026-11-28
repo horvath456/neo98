@@ -45,7 +45,7 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
     // module at DS:264h as well), DS:1A6h, whether minimizing is animated,
     // and DS:1B6h, the switches of "UserPreferencemask": bit n is the pair
     // of actions 1000h + 2n (get) and 1001h + 2n (set).
-    unsigned short drag_full = 0, min_animate = 0;
+    unsigned short drag_full = 0, min_animate = 1;
     unsigned preferences = 0;
     bool gradient_captions = true;
     // DS:264h, the COOL.DLL module USER loads at start.

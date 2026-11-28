@@ -7837,6 +7837,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         return result;
     }
     API(DrawCaption) return DrawCaptionApi(name,a);
+    API(DrawAnimatedRects) return DrawAnimatedRectsApi(a);
     API(DrawCaptionTempA) return DrawCaptionApi(name,a);
     API(DrawTextA) return DrawTextApi(name,a);
     API(DrawTextExA) return DrawTextApi(name,a);
@@ -8945,13 +8946,6 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     }
     API(wsprintfA) return Printf(a[0], a[1], Register(Reg::Esp) + 12);
     API(wvsprintfA) return Printf(a[0], a[1], a[2]);
-    API(DrawAnimatedRects)
-    {
-        last_error = 120;
-        if (log)
-            log("DrawAnimatedRects unavailable; returned FALSE");
-        return 0;
-    }
     API(CreateCaret) return CaretApi(name,a);
     API(DestroyCaret) return CaretApi(name,a);
     API(ShowCaret) return CaretApi(name,a);

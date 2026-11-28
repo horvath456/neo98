@@ -3,6 +3,7 @@
 #include "win98_focus.h"
 #include "win98_cbt_hooks.h"
 #include "x86_app.h"
+#include "user_settings.h"
 #include "win16_machine.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -950,6 +951,19 @@ unsigned Application::ShowTransition(unsigned hwnd, unsigned command, unsigned b
                 after = User::MinimizeInsertAfter(hwnd);
                 if (!after) flags |= 4;
             }
+            // With "MinAnimate" the caption flies to the window's button on
+            // the taskbar while the window is still there
+            // (src/x86_animation.cpp). Without a taskbar that answers
+            // HSHELL_GETMINRECT nothing flies.
+            if (visible && (before & 0xc0000000) != 0x40000000 && User::SystemSettings().min_animate)
+            {
+                Gdi::RECT from = {}, to = {};
+                User::GetWindowRect(hwnd, &from);
+                const bool button = ShellMinRect(hwnd, to) && (to.left != to.right || to.top != to.bottom);
+                if (!User::IsWindow(hwnd)) return visible;
+                if (button) AnimateCaption(hwnd, from, to);
+                if (state == Failed || state == Exited || !User::IsWindow(hwnd)) return visible;
+            }
             ActivationEnvironment e(*this);
             if (Win98Activation::Root(e, WindowQueueFocus(hwnd)) == hwnd || WindowQueueFocus(hwnd) == hwnd)
                 SetFocus((before & 0xc0000000) == 0x40000000 ? User::Parent(hwnd) : 0);
@@ -980,6 +994,16 @@ unsigned Application::ShowTransition(unsigned hwnd, unsigned command, unsigned b
         flags |= 0x20;
         if (!User::SetShowState(hwnd, maximize ? 3 : 1, target)) return visible;
         if (maximize) target = maximized;
+        // Out of the minimized state the caption flies from the window's
+        // button, or its icon, to the place it opens to.
+        if (minimized && visible && (before & 0xc0000000) != 0x40000000 && User::SystemSettings().min_animate)
+        {
+            Gdi::RECT from = {};
+            if (ShellMinRect(hwnd, from) && (from.left != from.right || from.top != from.bottom) &&
+                User::IsWindow(hwnd))
+                AnimateCaption(hwnd, from, target);
+            if (state == Failed || state == Exited || !User::IsWindow(hwnd)) return visible;
+        }
         // USER: a visible top-level window restored from an
         // iconic/zoomed state can take the foreground directly. Hidden
         // restoration instead uses the ordinary queue activation below.

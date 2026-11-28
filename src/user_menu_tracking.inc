@@ -2,7 +2,10 @@
 // Native window, drawing and queue providers for the implemented USER menu code.
 namespace {
 namespace MT=Win98MenuTracking;namespace MG=Win98MenuGeometry;
-struct PopupView {bool used=false;MT::Session*session=nullptr;MT::Popup popup;MG::Window geometry;unsigned parent=0,bar_menu=0,bar_index=0;int width=0,height=0;unsigned char*pixels=nullptr;int pixel_width=0,pixel_height=0;unsigned painted_generation=0;bool painting=false;};
+struct PopupView {bool used=false;MT::Session*session=nullptr;MT::Popup popup;MG::Window geometry;unsigned parent=0,bar_menu=0,bar_index=0;int width=0,height=0;unsigned char*pixels=nullptr;int pixel_width=0,pixel_height=0;unsigned painted_generation=0;bool painting=false;
+ // The slide of a popup that opens (PaintPopupMenus): its directions and
+ // the time it began; asked once, when its first picture is there.
+ bool slide_checked=false;unsigned short slide=0;unsigned slide_start=0;};
 PopupView popup_views[16];MT::Session popup_sessions[8];unsigned popup_depth=0;
 struct PopupInputNode {InputPacket packet;PopupInputNode*next=nullptr;};
 struct PopupInputQueue {PopupInputNode*head=nullptr,*tail=nullptr;};
@@ -627,6 +630,24 @@ bool PendingPopupPaint(){
   if(v.painted_generation!=dirty.generation)return true;
  }return false;
 }
+// "Animate windows, menus and lists" (bit 1 of the preferences mask,
+// SPI_SETMENUANIMATION): Windows 98 lets a popup slide in. It prints the
+// menu into a bitmap and, for 175 ms, blits a growing part of it, width and
+// height by the time gone by, in the directions the placement chose: from
+// the left (or the right with 800h), from the top (or the bottom with 2000h),
+// the far edge of the menu first. A menu wider than 300 pixels, or one with
+// an owner-drawn item, opens at once, and so does every menu with the switch
+// off. Measured in Windows 98 SE under QEMU, frame by frame; Windows 95 has
+// no menu animation.
+constexpr unsigned PopupSlideTime=175;
+void StartPopupSlide(PopupView&v){
+ v.slide=0;
+ if(!(settings.preferences&2)||!(v.popup.animation&0x3c00))return;
+ const auto&r=v.geometry.outer;if(r.right-r.left>300)return;
+ const auto*m=FindMenu(v.popup.menu);if(!m)return;
+ for(unsigned n=0;n<m->count;++n)if(m->items[n].type&0x100)return;
+ v.slide=v.popup.animation&0x3c00;v.slide_start=MessageClock();
+}
 unsigned ServePopupPaints(){
  unsigned painted=0;
  for(auto&v:popup_views){auto*w=v.used?Find(v.popup.window):nullptr;
@@ -721,6 +742,7 @@ Gdi::SelectObject(dc,MetricFont(0x501));
       v.geometry.outer.right==r.right&&v.geometry.outer.bottom==r.bottom){
     ReleasePopupPixels(v);v.pixels=pixels;pixels=nullptr;
     v.pixel_width=width;v.pixel_height=height;
+    if(!v.slide_checked){v.slide_checked=true;StartPopupSlide(v);}
     const bool changed=dirty.generation!=generation;
     dirty.Mark();v.painted_generation=changed?generation:dirty.generation;++painted;
    }
@@ -729,19 +751,34 @@ Gdi::SelectObject(dc,MetricFont(0x501));
  }return painted;
 }
 void PaintPopupMenus(){
- for(const auto&v:popup_views)if(v.used&&v.pixels&&User::IsVisible(v.popup.window)){
+ bool sliding=false;
+ for(auto&v:popup_views)if(v.used&&v.pixels&&User::IsVisible(v.popup.window)){
   const auto previous=screen;if(host_window_surfaces)screen=HostFrameDC(v.popup.window);
   const auto r=v.geometry.outer;const int saved=Gdi::SaveDC(screen);if(!saved){screen=previous;continue;}
   Gdi::IntersectClipRect(screen,r.left,r.top,r.right,r.bottom);
-  Gdi::CopySurface(screen,r.left,r.top,{v.pixels,v.pixel_width,v.pixel_height,v.pixel_width*4,32});
+  const int width=v.pixel_width,height=v.pixel_height;
+  const unsigned elapsed=v.slide?MessageClock()-v.slide_start:PopupSlideTime;
+  if(elapsed>=PopupSlideTime){v.slide=0;Gdi::CopySurface(screen,r.left,r.top,{v.pixels,width,height,width*4,32});}
+  else{
+   const int shown_x=(v.slide&0xc00)?int((long long)width*elapsed/PopupSlideTime):width;
+   const int shown_y=(v.slide&0x3000)?int((long long)height*elapsed/PopupSlideTime):height;
+   const int source_x=(v.slide&0x800)?0:width-shown_x,target_x=(v.slide&0x800)?width-shown_x:0;
+   const int source_y=(v.slide&0x2000)?0:height-shown_y,target_y=(v.slide&0x2000)?height-shown_y:0;
+   if(shown_x>0&&shown_y>0)
+    Gdi::CopySurface(screen,r.left+target_x,r.top+target_y,
+                     {v.pixels+(size_t(source_y)*width+source_x)*4,shown_x,shown_y,width*4,32});
+   sliding=true;
+  }
   Gdi::RestoreDC(screen,saved);
   screen=previous;
  }
+ // The next frame goes on with the slide.
+ if(sliding)dirty=true;
 }
 
 namespace {
 struct PopupBarInformation : Win98MenuBarInfo::Environment {
- bool GetWindow(unsigned h,Win98MenuBarInfo::Window&out)override{auto*w=Find(h);if(!w)return false;auto p=Origin(*w);out={};out.outer={MT::S(p.x),MT::S(p.y),MT::S(p.x+w->width),MT::S(p.y+w->height)};out.client={MT::S(p.x+ClientLeft(*w)),MT::S(p.y+ClientTop(*w)),MT::S(p.x+w->client.right),MT::S(p.y+w->client.bottom)};out.menu=w->menu;out.system=GetSubMenu(w->system_menu,0);out.child=w->style&0x40000000;out.system_style=w->style&0x80000;out.system_button=out.system_style&&(w->style&0xc00000);out.frame_x=p.x+w->caption.left;out.frame_y=p.y+w->caption.top;out.caption_height=w->caption.bottom-w->caption.top;out.button_width=out.button_height=out.caption_height;if(auto*v=PopupForWindow(h)){out.popup_menu=v->popup.menu;out.client={v->geometry.client_x,v->geometry.client_y,MT::S(v->geometry.outer.right-2),MT::S(v->geometry.outer.bottom-2)};}return true;}
+ bool GetWindow(unsigned h,Win98MenuBarInfo::Window&out)override{auto*w=Find(h);if(!w)return false;auto p=Origin(*w);out={};out.outer={MT::S(p.x),MT::S(p.y),MT::S(p.x+w->width),MT::S(p.y+w->height)};out.client={MT::S(p.x+ClientLeft(*w)),MT::S(p.y+ClientTop(*w)),MT::S(p.x+w->client.right),MT::S(p.y+w->client.bottom)};out.menu=w->menu;out.system=GetSubMenu(w->system_menu,0);out.child=w->style&0x40000000;out.system_style=w->style&0x80000;out.system_button=out.system_style&&(w->style&0xc00000);out.frame_x=p.x+w->caption.left;out.frame_y=p.y+w->caption.top;out.caption_height=w->caption.bottom-w->caption.top;out.button_width=out.button_height=out.caption_height;if(auto*v=PopupForWindow(h)){out.popup_menu=v->popup.menu;out.client={v->geometry.client_x,v->geometry.client_y,MT::S(v->geometry.outer.right-PopupFrame),MT::S(v->geometry.outer.bottom-PopupFrame)};}return true;}
  Win98Menu::Menu*Menu(unsigned h)override{return FindMenu(h);}
  Win98MenuBarInfo::Focus Tracking(unsigned h,bool popup)override{Win98MenuBarInfo::Focus f;auto*s=PopupSession();if(!s||!s->current)return f;f.valid=true;if(popup){auto*v=PopupForWindow(h);if(!v)return f;f.popup_matches=v->popup.owner==s->current->owner;f.selected=v->popup.selected;for(auto&child:popup_views)if(child.used&&child.parent==h)f.child=child.popup.window;}else{auto&p=*s->current;f.menu_bar=(p.flags&2)&&p.owner==h;f.system=p.flags&4;f.selected=p.selected;for(auto&child:popup_views)if(child.used&&child.parent==p.window)f.child=child.popup.window;}return f;}
 } popup_bar_information;

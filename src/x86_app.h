@@ -2755,6 +2755,11 @@ private:
     void ReleaseCrtThreadData(unsigned index);
     void FreeThreadCrt();
     unsigned SystemMetric(unsigned);
+    // src/x86_animation.cpp: the caption that flies (DrawAnimatedRects,
+    // minimize and restore with "MinAnimate").
+    int CaptionInset(unsigned style, unsigned extended);
+    bool AnimateCaption(unsigned hwnd, const Gdi::RECT &from, const Gdi::RECT &to);
+    unsigned DrawAnimatedRectsApi(const unsigned *a);
     struct CrtLocale;
     CrtLocale *crt_locale = nullptr;
     unsigned LocaleApi(ApiName, const unsigned *);
