@@ -24,7 +24,7 @@ def main():
   shutil.copytree(games/'GAMES/ALTEPC/Spiele/Moorhuhn21',run/'c/MH2')
  code,text,run=host((ROOT/'build/native-app/neo98-host').resolve(),out,'handoff','C:\\FOCUS.EXE','C:\\FOCUS.EXE',
   ['18:tops=2','19:shot={out}/before.ppm','25:tops=2','34:tops=2','35:shot={out}/after.ppm','40:menu=quit'],
-  65,ROOT/'build/win98-c',ROOT/'build/win98-c.registry',drives=[f'D={games}'],prepare=prepare,keep=True,
+  65,__import__('win98_c').use_pristine(),__import__('win98_c').journal(__import__('win98_c').use_pristine()),drives=[f'D={games}'],prepare=prepare,keep=True,
   environment={'NEO98_HOST_SCREEN':'1024x768'})
  result={'code':code}
  try:

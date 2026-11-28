@@ -25,7 +25,7 @@ def main():
     # 3DMark is installed in the live drive C:, not in the pristine snapshot
     # (or the per-run copy of it) that NEO98_WIN98_ROOT names during a suite.
     p.add_argument('--source-drive',type=Path,default=win98_c.live_folder())
-    p.add_argument('--source-registry',type=Path,default=ROOT/'build/win98-c.registry')
+    p.add_argument('--source-registry',type=Path,default=win98_c.journal(win98_c.live_folder()))
     p.add_argument('--host',type=Path)
     p.add_argument('--close-only',action='store_true')
     p.add_argument('--no-build',action='store_true')

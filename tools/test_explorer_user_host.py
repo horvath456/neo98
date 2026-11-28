@@ -30,7 +30,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--host', type=Path, default=ROOT/'build/native-app/neo98-host')
     p.add_argument('--source', type=Path, default=__import__('pathlib').Path(__import__('os').environ.get('NEO98_WIN98_ROOT') or ROOT / 'build/win98-c'))
-    p.add_argument('--registry', type=Path, default=ROOT/'build/win98-c.registry')
+    p.add_argument('--registry', type=Path, help='the journal of --source (default: the one beside it)')
     p.add_argument('--settings', type=Path, default=Path.home()/'Library/Application Support/Neo98/settings.ini')
     p.add_argument('--drive-d', type=Path, default=external_path('NEO98_COLLECTION'))
     p.add_argument('--out', type=Path, default=ROOT/'build/explorer-user-host')
@@ -39,7 +39,8 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     assert shutil.disk_usage(ROOT).free >= 8*1024**3, 'Need at least 8 GiB free'
-    source, registry, settings = args.source.resolve(), args.registry.resolve(), args.settings.resolve()
+    source, settings = args.source.resolve(), args.settings.resolve()
+    registry = (args.registry or source.parent / (source.name + '.registry')).resolve()
     for path in (source, registry, settings, args.drive_d):
         require_file(path)
     inputs = [registry, settings, source/'WINDOWS/ShellIconCache']
