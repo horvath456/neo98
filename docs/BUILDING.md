@@ -93,6 +93,17 @@ then runs the tests against it. A folder whose name ends in `.setup`, given
 with `NEO98_WIN98_PRISTINE=1`, is taken as the snapshot itself; its manifest
 is written when a test first uses it.
 
+The tests also run over a drive of Windows 95 OSR2, which shares most of
+its programs and DLLs with Windows 98. Where the two differ, a test reads
+the version of the drive's KERNEL32.DLL (`win98_c.kernel_version`) and
+expects that version's content, as measured in it or read from its files:
+Windows 95's Start menu is a popup menu of USER (`win98_c.start_menu_class`),
+its desktop has other icons, its SYSTEM.INI the cells of Courier New for
+MS-DOS windows, its Explorer starts the Welcome box at every logon unless
+the user turned it off (`test_support.welcome_off`). A test whose subject
+Windows 95 does not have (System Information, Lucida Console,
+DirectSoundCapture, the upgrade step of MSPRINT.DLL) skips and says why.
+
 The native tests compile the sources of `src/` into a runner of their own,
 or link the sanitized runtime objects of `tools/native_app.py`, as the
 hosts are built (`NEO98_RUNTIME_CONTENT`): the runner reads the tables of
