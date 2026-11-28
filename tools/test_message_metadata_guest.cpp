@@ -7,7 +7,7 @@
 #include <thread>
 #include <vector>
 #ifdef NEO98_RUNTIME_CONTENT
-#include "runner_windows_data.h"
+#include "runner_windows_fonts.h"
 #endif
 static std::vector<unsigned char>load(const char*p){FILE*f=fopen(p,"rb");assert(f);fseek(f,0,SEEK_END);auto n=ftell(f);rewind(f);std::vector<unsigned char>b(n);assert(fread(b.data(),1,n,f)==size_t(n));fclose(f);return b;}
 static User::MetadataTask tasks[2];static unsigned selected,clock_value;
@@ -26,8 +26,9 @@ static void native(){using namespace User;assert(Initialize());SetMetadataProvid
  CaptureOperation(2);DestroyWindow(h);Shutdown();assert(!Gdi::LiveObjects());puts("Message metadata native PASS posted/hardware ordering, packet timestamps, zero-time fallback, PM_NOREMOVE, signed position, ExtraInfo and two task contexts");}
 int main(int argc,char**argv){
 #ifdef NEO98_RUNTIME_CONTENT
-    // The tables of src/ out of setup's drive C:, which is mounted as well.
-    if (!RunnerWindowsData::Load()) return 1;
+    // The tables of src/ out of setup's drive C:, which is mounted as well,
+    // and its fonts: the native part starts USER before any program.
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
 #endif
 assert(argc==3);native();auto exe=load(argv[1]),font=load(argv[2]);for(unsigned round=0;round<3;++round){unsigned before=Gdi::LiveObjects();{X86::Application app(nullptr);assert(app.Start(exe.data(),exe.size(),font.data(),font.size(),"MSGMETA.EXE"));unsigned stage=0,h=0;for(unsigned n=0;n<20000&&app.Status()!=X86::Application::Failed&&app.Status()!=X86::Application::Exited;++n){app.Pump(32);if(!stage&&(h=User::FindWindow("MessageMetadata98","metadata input ready"))){stage=1;app.RawKey('A','a',true);app.RawKey('A',0,false);app.MouseButtons(100,150,0);app.MouseButtons(100,150,1);app.MouseButtons(100,150,0);}if(stage==1&&User::FindWindow("MessageMetadata98","metadata input passed")){stage=2;User::PostMessage(h,0x8010,0,0);}if(app.Status()==X86::Application::Idle)std::this_thread::sleep_for(std::chrono::milliseconds(1));}
  if(app.Status()!=X86::Application::Exited||app.ExitCode())fprintf(stderr,"METADATA status=%u code=%u stage=%u error=%s\n",app.Status(),app.ExitCode(),stage,app.Error());assert(app.Status()==X86::Application::Exited&&!app.ExitCode()&&stage==2);printf("Message metadata guest PASS round=%u calls=%u callbacks=%u\n",round,app.ApiCalls(),app.Callbacks());}assert(Gdi::LiveObjects()==before);}return 0;}
