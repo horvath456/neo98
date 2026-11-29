@@ -58,6 +58,17 @@ RUN = args.source_root.resolve()
 OUT = (args.out or neo98.output_directory('dsound-capture')).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(RUN / 'tools'))
+import pefile  # noqa: E402
+import win98_c  # noqa: E402
+win98_c.use_pristine()
+sound_dll = win98_c.path(r'C:\WINDOWS\SYSTEM\DSOUND.DLL')
+# DirectSoundCapture came with DirectX 5. The DSOUND.DLL of DirectX 3, the one
+# Windows 95 OSR2 installs (4.03.00.1096), exports only DirectSoundCreate,
+# the two enumerations and the COM entries; a tree with it has nothing this
+# test could record through.
+if b'DirectSoundCaptureCreate' not in {e.name for e in pefile.PE(str(sound_dll)).DIRECTORY_ENTRY_EXPORT.symbols}:
+    from test_support import skip  # noqa: E402
+    skip(f'{sound_dll.name} of this Windows has no DirectSoundCaptureCreate (DirectSoundCapture came with DirectX 5)')
 import runner_windows  # noqa: E402
 # The runtime is compiled as the hosts are: the tables of src/ come from
 # setup's drive C: when the runner starts (tools/runner_windows.py), and the
@@ -115,10 +126,6 @@ for name in (['sound_microphone', 'x86_dsound_vxd', 'x86_mm_timer'] if args.rebu
 library = ROOT / 'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib'
 binary = OUT / 'test-dsound-capture'
 run('guest-link', ['clang++', *FLAGS, RUN / 'tools/test_dsound_capture_guest.cpp', *objects, *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', binary])
-import pefile
-import win98_c
-win98_c.use_pristine()
-sound_dll = win98_c.path(r'C:\WINDOWS\SYSTEM\DSOUND.DLL')
 info = pefile.PE(str(sound_dll)).VS_FIXEDFILEINFO[0]
 version = (info.FileVersionMS >> 16, info.FileVersionMS & 65535,
            info.FileVersionLS >> 16, info.FileVersionLS & 65535)

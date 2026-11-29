@@ -88,14 +88,24 @@ def main():
             values = dict(rows)
             failures = [row for row in rows if row[0] < 10000 and row[1]]
             assert values[10003] == 192, values[10003]
-            if args.baseline:
+            if not values[10006]:
+                # The DSOUND.DLL of DirectX 3 (4.03, Windows 95 OSR2) has no
+                # DirectSoundCapture and does not speak this port's DSOUND.VXD:
+                # it plays through its own emulation on the wave device, as on
+                # a card without a DirectSound driver, with no hardware voices
+                # (DSCAPS_EMULDRIVER) and its 20-byte DSBUFFERDESC.
+                assert not failures, failures[:10]
+                assert values[10000] == values[10001] == 0, (values[10000], values[10001])
+                assert values[10004] & 0x20 and values[10005] == 20, (hex(values[10004]), values[10005])
+            elif args.baseline:
                 assert values[10000] > 63 and any(1000 <= n < 1256 for n, v in failures), failures[:5]
             else:
                 assert not failures, failures[:10]
                 assert values[10000] == values[10001] == 63, (values[10000], values[10001])
             summary['engines'][f'{iteration + 1}:{cpu}'] = {'rows': len(rows), 'failures': len(failures),
                                        'first_failures': failures[:5], 'advertised_voices': values[10000], 'public_buffers': values[10003]}
-            print('PASS', iteration + 1, cpu, 'advertised voices exceed playback capacity' if args.baseline else
+            print('PASS', iteration + 1, cpu, 'DirectX 3 emulates: no hardware voices; 192 public buffers succeed'
+                  if not values[10006] else 'advertised voices exceed playback capacity' if args.baseline else
                   '63 hardware voices play together; 192 public buffers succeed', flush=True)
         finally:
             if process is None or process.poll() is not None:

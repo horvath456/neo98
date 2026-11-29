@@ -1,0 +1,55 @@
+# The DirectX of the installed Windows
+
+The user-mode parts of DirectX (`DDRAW.DLL`, `DSOUND.DLL` and the rest) are
+the installation's own files and run as x86 code; the port has only what
+lies below them (the display driver with its DCI and DirectDraw entries,
+`DDRAW16.DLL`, the DirectSound VxD). Which DirectX a program meets is the one
+of the drive:
+
+| Windows | DirectX | `DDRAW.DLL`, `DSOUND.DLL` |
+| --- | --- | --- |
+| Windows 98 SE as setup installs it | 6.1 | 4.06.03.0518 |
+| Windows 98 SE with DirectX 9.0c | 9.0c | 4.09.00.0904 |
+| Windows 95 OSR2 | 3 | 4.03.00.1096 |
+
+The tests that start the original DLLs run against any of these drives. What
+they have to know of the oldest one (`DDRAW.DLL` and `DSOUND.DLL`
+4.03.00.1096) is read out of its code and was measured twice: in Windows 95
+OSR2 under QEMU, which has a Cirrus display with its DirectDraw driver and no
+sound card, and with the same DLLs on this port.
+
+- **`DDCAPS`.** `IDirectDraw::GetCaps` of DirectX 3 takes only the size of
+  its own structure, 316 bytes, or that of DirectX 1, 172 (DDRAW 0x3c09 and
+  0x3c3f), and answers `DDERR_INVALIDPARAMS` (80070057h) for the 380 bytes a
+  later SDK declares. Measured: 380 bytes 80070057h, 316 bytes `DD_OK`.
+  `tools/ddraw_video_memory_fixture.c` asks again with `DDCAPS_DX3`.
+- **`DSBUFFERDESC`.** `IDirectSound::CreateSoundBuffer` of DirectX 3 takes
+  only its 20-byte descriptor (DSOUND 0x4a2c) and answers
+  `DSERR_INVALIDPARAM` (80070057h) for the 36 bytes of a later SDK; its
+  flags may be `DSBCAPS_PRIMARYBUFFER`, `STATIC`, `LOCHARDWARE`, `LOCSOFTWARE`, the three
+  controls, `STICKYFOCUS` and `GETCURRENTPOSITION2` (the mask at 0x4a4c).
+  `tools/dsound_voice_capacity_fixture.c` falls back to `DSBUFFERDESC1`.
+- **DirectSoundCapture** came with DirectX 5. `DSOUND.DLL` 4.03 exports
+  `DirectSoundCreate`, the two enumerations and the COM entries, nothing
+  else; `tools/test_dsound_capture_guest.py` skips on such a drive.
+- **The DirectSound driver.** `DSOUND.DLL` 4.03 opens `\\.\DSOUND.VXD` and
+  speaks to a driver through the codes 1 to 1Bh, without the mixer in the VxD
+  (22h to 36h) and without the version handshake (3Fh) of 4.06 and later. The
+  port's DirectSound driver serves the later interface only, so DirectX 3
+  plays through its own emulation on the wave device, as on a card without a
+  DirectSound driver: `GetCaps` answers `DSCAPS_EMULDRIVER` with the four
+  primary formats (2Fh) and no hardware voices, a buffer asked for in
+  hardware is `DSERR_INVALIDCALL`, buffers in software work.
+  `tools/test_dsound_voice_capacity_host.py` checks exactly that there.
+
+## The pitch of a display mode
+
+`IDirectDraw::GetDisplayMode` answers the `lPitch` of the mode table, and
+without a DirectDraw driver of the display that table is DirectDraw's own:
+it builds it from `EnumDisplaySettingsA` and writes the width in pixels into
+the pitch field (DDRAW 4.09 at 0x489bd; DirectX 3 answers the same). So on
+this port's display, which has no DirectDraw driver without a GPU backend,
+the pitch of 800 x 600 x 32 is 800; a locked primary surface has the real
+one, 3200. A display driver with a DirectDraw HAL hands in its own table:
+Windows 95 OSR2 with the Cirrus driver under QEMU answers 1280 for
+640 x 480 x 16 and 1920 for 24 bits, the locked primary the same.

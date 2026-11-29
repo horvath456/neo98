@@ -20,8 +20,15 @@ void mainCRTStartup(void){
  DWORD available=caps.dwFreeHwMixingAllBuffers;record(10000,available);record(10001,caps.dwMaxHwMixingAllBuffers);
  check(4,available<256&&available<=caps.dwMaxHwMixingAllBuffers);if(available>=256)available=0;
  record(10004,caps.dwFlags);
+ // DirectSoundCapture came with DirectX 5: without it this is the DSOUND of DirectX 3.
+ record(10006,GetProcAddress(dll,"DirectSoundCaptureCreate")!=0);
  WAVEFORMATEX wave={WAVE_FORMAT_PCM,1,22050,44100,2,16,0};
  DSBUFFERDESC desc={0};desc.dwSize=sizeof desc;desc.dwFlags=DSBCAPS_STATIC|DSBCAPS_LOCHARDWARE|DSBCAPS_CTRLPAN|DSBCAPS_CTRLVOLUME|DSBCAPS_CTRLFREQUENCY|DSBCAPS_GETCURRENTPOSITION2;desc.dwBufferBytes=4096;desc.lpwfxFormat=&wave;
+ // DSOUND of DirectX 3 (Windows 95 OSR2) takes only the 20 bytes of its own
+ // DSBUFFERDESC and answers DSERR_INVALIDPARAM for the larger one of a later SDK.
+ {IDirectSoundBuffer *probe=0;desc.dwFlags=(desc.dwFlags&~DSBCAPS_LOCHARDWARE)|DSBCAPS_LOCSOFTWARE;hr=IDirectSound_CreateSoundBuffer(ds,&desc,&probe,0);
+  if(hr==DSERR_INVALIDPARAM){desc.dwSize=sizeof(DSBUFFERDESC1);hr=IDirectSound_CreateSoundBuffer(ds,&desc,&probe,0);}
+  record(10005,desc.dwSize);check(10,SUCCEEDED(hr));if(probe)IDirectSoundBuffer_Release(probe);desc.dwFlags=(desc.dwFlags&~DSBCAPS_LOCSOFTWARE)|DSBCAPS_LOCHARDWARE;}
  for(DWORD i=0;i<available;i++){
   hr=IDirectSound_CreateSoundBuffer(ds,&desc,&buffers[i],0);record(11000+i,(DWORD)hr);check(100+i,SUCCEEDED(hr));
   if(buffers[i]){
