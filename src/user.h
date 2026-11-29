@@ -180,6 +180,9 @@ void RelayoutFrame(HWND);
 // Window flag for modules targeting Windows 4.0 or later. USER uses it to
 // enable WM_STYLECHANGING, among other behavior.
 bool ModernWindow(HWND);
+// An extended style with WS_EX_WINDOWEDGE as USER sets it for the window's
+// style and version (Win98Nonclient::HasWindowEdge), as SetWindowLong does.
+unsigned WithWindowEdge(HWND, unsigned extended);
 // GWL_HWNDPARENT selects the parent for WS_CHILD and the owner otherwise.
 // Children require sibling-chain updates, so return false and let the caller
 // use SetParent.

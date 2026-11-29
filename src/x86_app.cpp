@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native Windows ABI adapter. New infrastructure, with native USER behavior.
 #include "x86_app.h"
+#include "win98_nonclient.h"
 #include "linux_shared_memory.h"
 #include "pc_vga.h"
 #include "arm64_cpu.h"
@@ -6425,7 +6426,12 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
     // in lpcs->style nor in GetWindowLong (measured in Windows 95 and 98).
     const unsigned late = User::Style(hwnd) & ~a[3] & 0x04c00000u;
     create_values[8] = (User::Style(hwnd) & ~late) | (a[3] & 0x10000000u);
-    const bool edge = (a[0] & 1) || (!(a[0] & 0x20000u) && (a[3] & 0x00440000u));
+    // USER sets WS_EX_WINDOWEDGE by the style the caller gave before the
+    // hook: always with WS_EX_DLGMODALFRAME, never with WS_EX_STATICEDGE,
+    // for a sizing frame or a dialog frame, and for a caption only in a
+    // window of a module for 4.0 (Win98Nonclient::HasWindowEdge, measured in
+    // Windows 95 and 98 with tools/dialog_edge_fixture.c).
+    const bool edge = Win98Nonclient::HasWindowEdge(a[3], a[0], User::ModernWindow(hwnd));
     create_values[11] = (a[0] & ~0x100u) | (edge ? 0x100u : 0u);
     for (unsigned i = 4; i <= 7; ++i)
         if (create_values[i] != 0x80000000u) create_values[i] = unsigned(short(create_values[i]));
@@ -6491,8 +6497,12 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
             User::RemoveMenu(menu, 0xf060, false, false);
         }
     }
-    // Win98 retains WINDOWEDGE on captioned windows even with STATICEDGE.
-    if ((a[3] & 0xc00000u) == 0xc00000u)
+    // USER gives an overlapped window of a module for 4.0 WS_EX_WINDOWEDGE
+    // after the hook, also with WS_EX_STATICEDGE; a pop-up keeps what the
+    // rule above gave it, and an overlapped window of a module for 3.x too:
+    // Phone Dialer's window (a 16-bit program for 3.10 in Windows 98) has
+    // none.
+    if (!(a[3] & 0xc0000000u) && User::ModernWindow(hwnd))
         User::SetStyleWords(hwnd, User::ExtendedStyle(hwnd) | 0x100u, true);
     // The CBT hook sees the normalized window style. Creation messages
     // retain the caller's style, except when that hook explicitly changed it.
@@ -8644,11 +8654,17 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             // jumps over the SendMessage for every other one, so no Win16
             // window sees them. COMCTL32 keeps its cached style current from
             // exactly that message, which is why a modern window still gets it.
+            // GWL_EXSTYLE gets WS_EX_WINDOWEDGE again by the rule of the
+            // creation (Win98Nonclient::HasWindowEdge, with the window's
+            // style and its version): SetWindowLong(GWL_EXSTYLE, 0) on an
+            // overlapped window answers WS_EX_WINDOWEDGE at once in Windows 95
+            // and 98, and Phone Dialer's WS_EX_APPWINDOW, which it adds to
+            // what GetWindowLong gave, brings no edge (tools/dialog_edge_fixture.c).
             const bool extended = (int)a[1] == -20;
             const unsigned old = extended ? User::ExtendedStyle(a[0]) : User::Style(a[0]);
             if (!User::ModernWindow(a[0]))
             {
-                User::SetStyleWords(a[0], a[2], extended);
+                User::SetStyleWords(a[0], extended ? User::WithWindowEdge(a[0], a[2]) : a[2], extended);
                 return old;
             }
             unsigned structure[2] = {old, a[2]};
@@ -8657,7 +8673,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             Store(block, structure, 8);
             Send(a[0], 0x7c, a[1], block);
             Read(block, structure, 8);
-            User::SetStyleWords(a[0], structure[1], extended);
+            User::SetStyleWords(a[0], extended ? User::WithWindowEdge(a[0], structure[1]) : structure[1], extended);
             structure[1] = extended ? User::ExtendedStyle(a[0]) : User::Style(a[0]);
             Store(block, structure, 8);
             Send(a[0], 0x7d, a[1], block);

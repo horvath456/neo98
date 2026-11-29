@@ -37,6 +37,33 @@ and a hook sees both, by the class's atom ([COMBO-BOX.md](COMBO-BOX.md));
 Neo98's combo box calls the hook for them. Neo98 made the field past the
 hook.
 
+## The window edge and the context help button
+
+USER gives `WS_EX_WINDOWEDGE` by the style the caller asks for
+(`Win98Nonclient::HasWindowEdge`): always with `WS_EX_DLGMODALFRAME`, never
+with `WS_EX_STATICEDGE`, for a sizing frame or a dialog frame without a
+border, and for a caption only in a window of a module that expects 4.0
+(the version of the instance, `GetExpWinVer`). This is what the `WH_CBT`
+hook sees; an overlapped window of a module for 4.0 gets the edge
+afterwards in any case, also with `WS_EX_STATICEDGE`. `SetWindowLong` with
+`GWL_EXSTYLE` sets the edge again by the same rule (0 on a window with a
+sizing frame answers `WS_EX_WINDOWEDGE`).
+
+The dialog manager gives `DS_CONTEXTHELP` `WS_EX_CONTEXTHELP`, and
+`DS_CENTER` its place, only for a dialog of a module for 4.0, again by the
+dialog's instance, not by the program.
+
+Measured in Windows 98 SE and 95 OSR2 with `tools/dialog_edge_fixture.c`,
+the same dialogs and windows with the program's instance and with that of a
+library for 3.10. Phone Dialer of Windows 98 is a 16-bit program for 3.10
+whose Location Information box is a dialog of TAPIUI.DLL, a library for
+4.0: the box has `WS_EX_CONTEXTHELP` (00010501h), the program's window,
+an overlapped dialog, no edge (00050000h); Windows 95's Phone Dialer
+expects 4.0, and its window has the edge. Neo98 asked the program's version
+for `DS_CONTEXTHELP`, gave every captioned window the edge after the hook,
+and left the edge alone in `SetWindowLong`. Tests:
+`tools/test_dialog_edge_host.py`, `tools/test_taskbar_button_host.py`.
+
 ## The default button of an inactive dialog
 
 A dialog that loses the activation saves the control with the focus and

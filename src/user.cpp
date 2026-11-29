@@ -3152,6 +3152,13 @@ void RelayoutFrame(HWND h)
     dirty = true;
 }
 bool ModernWindow(HWND h) { auto *w = Find(h); return w && (w->nonclient_flags & 0x00400000) != 0; }
+unsigned WithWindowEdge(HWND h, unsigned extended)
+{
+    auto *w = Find(h);
+    if (!w) return extended;
+    return Win98Nonclient::HasWindowEdge(w->style, extended, bool(w->nonclient_flags & 0x00400000)) ? extended | 0x100u
+                                                                                                  : extended & ~0x100u;
+}
 unsigned FrameParts(HWND h) { auto *w = Find(h); return w ? w->nonclient_flags & 15u : 0; }
 void ShiftSavedPlacement(HWND h, int dx, int dy)
 {

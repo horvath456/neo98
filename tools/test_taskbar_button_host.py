@@ -26,6 +26,14 @@ control selects the button it selected while Owner was active, not
 First's); Neo98 told the shell nothing for an owned window, and First's
 button stayed pressed.
 
+The extended styles of the two windows: Windows 98 SE gives the Location
+Information box (TAPIUI.DLL, a library for 4.0) WS_EX_CONTEXTHELP from its
+DS_CONTEXTHELP, 00010501h, and Phone Dialer's window (an overlapped dialog
+of a 16-bit program for 3.10) no WS_EX_WINDOWEDGE, 00050000h; Windows 95
+OSR2's Phone Dialer expects 4.0 and its window has the edge, 00050100h, and
+its box is 00010101h (tools/test_dialog_edge_host.py has the rules). Neo98
+gave the box no WS_EX_CONTEXTHELP and the window of 3.10 the edge.
+
     build/analysis-venv/bin/python tools/test_taskbar_button_host.py [--no-build]
 """
 from __future__ import annotations
@@ -47,6 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import shell_fixture  # noqa: E402
+import win98_c  # noqa: E402
 
 
 def main():
@@ -73,8 +82,13 @@ def main():
             return False
         selected = {name: v[5] for name, v in values.items()}
         return selected['own.box'] == selected['own.owner'] != selected['own.first']
+    windows95 = win98_c.kernel_version(win98_c.use_pristine()) < (4, 10)
+    box_style, dialer_style = ('00010101', '00050100') if windows95 else ('00010501', '00050000')
     checks = {
         f'the box is owned by Phone Dialer\'s window: {lines.get("box")}': lines.get('box', '').startswith('1,DialerClass,'),
+        f'the box\'s extended style is {box_style}: {lines.get("box")}': lines.get('box', '').endswith(',' + box_style),
+        f'Phone Dialer\'s window\'s extended style is {dialer_style}: {lines.get("dialer")}':
+            lines.get('dialer', '').endswith(',' + dialer_style),
         f'Phone Dialer\'s window is owned by its hidden window: {lines.get("dialer")}':
             lines.get('dialer', '').startswith('1,DialerDummyClass,'),
         f'the box is gone and Phone Dialer is in front: {lines.get("closed")}': lines.get('closed') == '1,1',
