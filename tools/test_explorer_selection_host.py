@@ -42,7 +42,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
-import first_logon  # noqa: E402
 from test_support import window_frame  # noqa: E402
 
 FOLDER = 'CabinetWClass|My Computer'
@@ -66,11 +65,12 @@ def main():
     def check(name, condition):
         checks[name] = bool(condition)
 
-    # The drive after its first logon (tools/first_logon.py), as the other
-    # tests under Explorer use it: on setup's drive itself Explorer first runs
-    # the jobs Setup left for the first start, whose windows lie over the
-    # folder.
-    drive_c, registry = first_logon.clone(out / 'session')
+    drive_c = out / 'drive-c'
+    shutil.rmtree(drive_c, ignore_errors=True)
+    Path(str(drive_c) + '.registry').unlink(missing_ok=True)
+    subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(win98_c.FOLDER.resolve()), str(drive_c)], check=True)
+    registry = out / 'session.registry'
+    shutil.copyfile(win98_c.journal(win98_c.FOLDER), registry)
     shots = {name: out / f'{name}.ppm' for name in ('selected', 'caption', 'desktop', 'back')}
     for path in shots.values():
         path.unlink(missing_ok=True)
@@ -108,7 +108,7 @@ def main():
         check('highlight stays after a click on the caption', counts['caption'] > 200)
         check('highlight back after the desktop and the caption', counts['back'] > 200)
     check('host ended', result.returncode == 0)
-    shutil.rmtree(out / 'session', ignore_errors=True)
+    shutil.rmtree(drive_c, ignore_errors=True)
     report = {'log': str(log_path), 'exit_code': result.returncode, 'steps': steps,
               'navy_pixels': counts, 'checks': checks}
     (out / 'results.json').write_text(json.dumps(report, indent=2) + '\n')
