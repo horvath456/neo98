@@ -62,7 +62,16 @@ unsigned Application::RunMenuLoop(){
   MessageHook(3,0,1,message);if(state==Failed||state==Exited)break;
   if(message.message==0x113&&message.wparam==MenuShowTimer&&User::PopupHoverOpen(message.hwnd)){const unsigned t[]={message.hwnd,MenuShowTimer};TimerApi("KillTimer",t);continue;}
   if(message.message==0x12){User::PostMessage(0,0x12,message.wparam,0);User::EndMenu();break;}
-  if(!User::PopupInputMessage(message)){User::TranslateMessage(&message);GiveTail(kept?TailRecord:TailNone);Send(message.hwnd,message.message,message.wparam,message.lparam);}
+  // USER's menu loop dispatches the message, as the modal dialog loop does
+  // (src/x86_dialog.cpp): a timer with a procedure (SetTimer's TIMERPROC,
+  // USER's own for a flashing caption and the mouse hover) calls it instead
+  // of the window. Sent to the window, the ticks of a program's timer
+  // callbacks stopped while a menu was open.
+  if(!User::PopupInputMessage(message)){User::TranslateMessage(&message);GiveTail(kept?TailRecord:TailNone);
+   if(message.message==0x118&&message.lparam==User::MouseHoverTimerProcedure)User::DispatchMouseHoverTimer(message.hwnd,message.wparam);
+   else if(message.message==0x113&&message.lparam==FlashTimerProcedure)FlashTick(message.hwnd);
+   else if(message.message==0x113&&message.lparam){unsigned args[]={message.hwnd,message.message,message.wparam,TickCount()};Call(message.lparam,args,4);}
+   else Send(message.hwnd,message.message,message.wparam,message.lparam);}
   finish_turn();
  }
  if(User::PopupActive())User::EndMenu();if(kept)PopHostFrame();return User::PopupCommand();

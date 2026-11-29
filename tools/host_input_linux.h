@@ -154,7 +154,7 @@ class Script
     void Pump(Session &session, SDL_Window *window = nullptr)
     {
         auto &app = *session.app;
-        const bool german = !(getenv("NEO98_KEYMAP") && !strcmp(getenv("NEO98_KEYMAP"),"US"));
+        const bool german = HostKeymap::German();
         const auto now = std::chrono::steady_clock::now();
         if (app.SystemRunnable()) busy_at = now;
         const double real = std::chrono::duration<double>(now - start).count();

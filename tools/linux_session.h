@@ -9,6 +9,7 @@
 #include "crash_report_files.h"
 #include "host_volume.h"
 #include "host_registry.h"
+#include "host_keymap_machine.h"
 #include "../src/win98_wininit.h"
 #include "../src/profile_files.h"
 #include "registry_file.h"
@@ -347,7 +348,8 @@ class Session
         // The layout of the keyboard is the machine's before it runs: once
         // the processor exists, ConfigureKeyboardLayout refuses (as the Mac
         // host calls it right after making the application).
-        app->ConfigureKeyboardLayout(getenv("NEO98_KEYMAP") && !strcmp(getenv("NEO98_KEYMAP"), "US") ? "US" : "DE");
+        // The map follows the keyboard of the host (tools/host_keymap_machine.h).
+        app->ConfigureKeyboardLayout(HostKeymap::Machine().map);
         for (const auto &name : options.native_modules)
             if (!app->AddNativeModule(name.c_str())) { fprintf(stderr, "Cannot override %s\n", name.c_str()); return false; }
         if (before_start) { const int result = before_start(*app, fields); if (result) return result > 0; }

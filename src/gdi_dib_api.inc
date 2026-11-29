@@ -778,11 +778,31 @@ unsigned TransferDib(BitmapIO &io, unsigned dc, unsigned bitmap, unsigned start,
       format.Write32(0x100 + format.palette + i * 4,
           i < table.colors ? table.Read32(0x100 + table.palette + i * 4) & 0xffffff : 0);
   }
+  // A table GDI makes up leaves biClrUsed zero, also for 1 bit (measured
+  // with tools/dib_depth_fixture.c).
   if (get && format.depth == 1 && !same_indexed) {
     format.colors = 2;
-    format.Write32(0x120, 2);
+    format.Write32(0x120, 0);
     format.Write32(0x100 + format.palette, 0);
     format.Write32(0x104 + format.palette, 0xffffff);
+  }
+  // 8 and 4 bits out of a bitmap of more than eight bits: the cube or the VGA
+  // colours (Win98DibRaster::CubeIndex, VgaIndex). Out of a DIB section of
+  // fewer bits, the section's own table and its indices; out of one of more
+  // bits, the VGA colours and each entry's nearest (VgaNearest).
+  const bool indexed_source = object->dib && !object->dib->colours_only && object->bitmap.depth <= 8;
+  const bool made_up = get && (format.depth == 4 || format.depth == 8) && !same_indexed &&
+                       (object->bitmap.depth > 8 || indexed_source);
+  const bool widened = made_up && indexed_source && unsigned(object->bitmap.depth) < format.depth;
+  if (made_up) {
+    format.colors = 1u << format.depth;
+    format.Write32(0x120, 0);
+    const auto &own = object->dib ? object->dib->format : format;
+    for (unsigned i = 0; i < format.colors; ++i) {
+      const unsigned c = widened ? (i < own.colors ? own.Read32(0x100 + own.palette + i * 4) & 0xffffff : 0)
+                         : format.depth == 8 ? Win98DibRaster::CubeColor(i) : Win98DibRaster::VgaColor(i);
+      format.Write32(0x100 + format.palette + i * 4, c);
+    }
   }
   start &= 65535;
   count &= 65535;
@@ -821,7 +841,7 @@ unsigned TransferDib(BitmapIO &io, unsigned dc, unsigned bitmap, unsigned start,
                                (object->bitmap.depth == 1 || object->bitmap.depth == 4 || object->bitmap.depth == 8);
   const bool indexed_get = get && indexed_section && format.depth == unsigned(object->bitmap.depth);
   const bool palette_get = device_get || indexed_get;
-  if ((get && (format.depth == 4 || format.depth == 8) && !palette_get) ||
+  if ((get && (format.depth == 4 || format.depth == 8) && !palette_get && !made_up) ||
       (!get && (object->bitmap.depth == 4 || object->bitmap.depth == 8) && !device && !indexed_section)) {
     io.Error(50);
     return 0;
@@ -865,6 +885,26 @@ unsigned TransferDib(BitmapIO &io, unsigned dc, unsigned bitmap, unsigned start,
     for (unsigned row = 0; row < count; ++row)
       for (unsigned x = 0; x < format.width; ++x)
         DibEng::WritePixel(transfer, int(x), int(row), DibEng::ReadPixel(object->bitmap, int(x), y + int(row)));
+    if (!io.Write(bits, buffer.data, bytes)) {
+      io.Error(87);
+      return 0;
+    }
+    if (size != 12 && !io.Write(info, format.info, format.palette + format.colors * 4))
+      return 0;
+  } else if (made_up) {
+    const bool source565 = object->dib && object->dib->format.rgb565;
+    const unsigned depth = unsigned(object->bitmap.depth), mask = depth == 1 ? 1u : depth == 4 ? 15u : 255u;
+    for (unsigned row = 0; row < count; ++row)
+      for (unsigned x = 0; x < format.width; ++x) {
+        const unsigned pixel = DibEng::ReadPixel(object->bitmap, int(x), y + int(row));
+        if (widened) { DibEng::WritePixel(transfer, int(x), int(row), pixel & mask); continue; }
+        const unsigned value = depth <= 8
+            ? object->dib->format.Read32(0x100 + object->dib->format.palette + (pixel & mask) * 4) & 0xffffff
+            : Win98DibRaster::To32(pixel, depth, source565);
+        DibEng::WritePixel(transfer, int(x), int(row),
+                           depth <= 8 ? Win98DibRaster::VgaNearest(value)
+                           : format.depth == 8 ? Win98DibRaster::CubeIndex(value) : Win98DibRaster::VgaIndex(value));
+      }
     if (!io.Write(bits, buffer.data, bytes)) {
       io.Error(87);
       return 0;

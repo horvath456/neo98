@@ -28,8 +28,41 @@ Text typed into the field selects no item of the list: USER sends
 the text), and `CB_GETCURSEL` answers `CB_ERR` until an item is chosen
 again.
 
+## The list that drops down
+
+The list of a `CBS_DROPDOWN` or `CBS_DROPDOWNLIST` box is not a popup. USER
+makes it a window with `WS_CHILD` whose parent is the desktop (`GetParent`
+answers `GetDesktopWindow()`, `GetWindow(GW_OWNER)` answers 0) and
+`WS_EX_TOOLWINDOW`; style 44800000h in the high word while it is closed.
+When it drops, it becomes topmost (`WS_EX_TOPMOST`, 88h together) and the
+first window of the screen, and the frame of the box stays the active
+window. Being a child, the list is never activated by a press. The list of
+a `CBS_SIMPLE` box is a child of the box itself (54000000h,
+`WS_EX_CLIENTEDGE`). `FindWindowA("ComboLBox", NULL)` finds the open list:
+`FindWindowA` is `FindWindowExA` from the desktop's first child, children
+with `WS_CHILD` included (`User::FindWindow`, `src/user.cpp`).
+
+MFC depends on this. Before it dispatches a press, `AfxCancelModes` closes
+the drop-down of the combo box that has the focus unless the window pressed
+is the box itself or a window with `WS_CHILD` whose parent is the desktop.
+Neo98 had made the list a popup owned by the top-level window: in WordPad
+(the size of the font in the format bar) and in Imaging (the zoom) the list
+closed when the button went down, nothing was chosen, the press then fell
+to the plain list box, which took the focus, and the program lost the
+activation to its own hidden list.
+
+Measured with `tools/combo_list_fixture.c` in Windows 98 SE: the style and
+relations of both lists, the open list, and a press with the mouse on an
+item while the fixture runs MFC's test before every message it dispatches.
+Neo98 agrees in every value but one: `WM_MOUSEACTIVATE` sent to the list
+directly answers 0 where Windows 98 answers 1 (`MA_ACTIVATE`), because the
+port's list box keeps that message from `DefWindowProc`; a real press never
+sends it, the box holds the capture while its list is open.
+
 ## Tests
 
 - `tools/test_combo_enable_host.py`: enabled, disabled and enabled again.
 - `tools/test_combo_typed_host.py`: the selection after typed text.
 - `tools/test_combo_savebits_host.py`: the open list saves what it covers.
+- `tools/test_combo_list_host.py`: the list that drops down, and a press on it
+  with MFC's test.
