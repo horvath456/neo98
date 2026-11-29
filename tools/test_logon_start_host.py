@@ -47,19 +47,27 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/logon-start'
-# The Start button on 1024x768, and in Passwords Properties at its first
-# place the label of the second tab (User Profiles beside Change Passwords)
-# and of the button Change Windows Password.
+# The Start button on 1024x768, and in Passwords Properties, relative to
+# the sheet, the label of the second tab (User Profiles beside Change
+# Passwords) and of the button Change Windows Password. The sheet opens where
+# USER places the window that asks for the default place.
 START = (25, 755)
-SECOND_TAB, CHANGE = (182, 88, 246, 102), (210, 187, 366, 202)
+SECOND_TAB, CHANGE = (118, 33, 182, 47), (146, 132, 302, 147)
 
 
 def dark(picture, box):
-    width, _, data = picture
-    left, top, right, bottom = box
+    """Black pixels in the box, relative to the active window of the picture
+    (its caption inside a dialog frame of 3)."""
+    width, height, data = picture
+    origin = active_window_origin(lambda x, y: tuple(data[(y * width + x) * 3:(y * width + x) * 3 + 3]),
+                                  width, height, frame=3)
+    if not origin:
+        return 0
+    left, top, right, bottom = box[0] + origin[0], box[1] + origin[1], box[2] + origin[0], box[3] + origin[1]
     return sum(data[(y * width + x) * 3:(y * width + x) * 3 + 3] == b'\0\0\0'
                for y in range(top, bottom) for x in range(left, right))
 
