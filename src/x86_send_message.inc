@@ -227,8 +227,14 @@ void Application::ProcessSentMessages(bool activations){
    else if(User::IsWindow(hwnd)&&User::WindowThread(hwnd)==ThreadId())result=SwitchForeground(hwnd,wp,request?request:~0u);
    User::EndForegroundRequest(request);
   }
-  else if(User::IsWindow(r->hwnd)&&User::WindowThread(r->hwnd)==ThreadId())
+  else if(User::IsWindow(r->hwnd)&&User::WindowThread(r->hwnd)==ThreadId()){
+   // The hooks of the sending thread saw this message (SendHooks); the
+   // window procedure hooks of this thread stay out, as for a dispatched one.
+   const bool outer=dispatching_posted;
+   dispatching_posted=true;
    result=Send(r->hwnd,r->message,r->wp,r->lp);
+   dispatching_posted=outer;
+  }
   GiveTail(TailNone);
   FinishSentDelivery(delivery,result);
   s=SendState::Find(*this,false);if(!s)break;

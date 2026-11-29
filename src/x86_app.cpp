@@ -3668,6 +3668,9 @@ void Application::BindUserProviders()
     User::SetShellEvents(this, [](void *p, unsigned code, unsigned hwnd, unsigned parameter) {
         static_cast<Application *>(p)->ShellEvent(code, hwnd, parameter);
     });
+    User::SetShellHooks([](void *p, unsigned code, unsigned hwnd, unsigned parameter) {
+        static_cast<Application *>(p)->ShellHook(code, hwnd, parameter);
+    });
     User::SetCommonDraw(this,[](void *p,unsigned h,unsigned dc,const Gdi::RECT &r){static_cast<Application*>(p)->DrawCommon(h,dc,r);});
     User::SetControlCallbacks(
         this,
@@ -5549,8 +5552,24 @@ unsigned Application::CallWindow(unsigned hwnd, unsigned message, unsigned wp, u
         return DefaultWindowMessage(hwnd, message, wp, lp);
     }
     RelayTooltipInput(hwnd,message,wp,lp);
+    bool sent = false;
     if (dispatching_posted) dispatching_posted = false; // only the dispatched call itself, not what it sends
-    else { CallWndProcHook(hwnd, message, wp, lp); if (state == Failed || state == Exited) return 0; }
+    else { sent = true; CallWndProcHook(hwnd, message, wp, lp, 0); if (state == Failed || state == Exited) return 0; }
+    // WH_CALLWNDPROCRET runs when the procedure of a sent message has
+    // returned, so with such a hook the procedure is no tail of the gate.
+    if (sent && CallWndProcReturnHooked())
+    {
+        const unsigned result = CallWindowProcedure(hwnd, message, wp, lp, 0);
+        if (state == Failed || state == Exited) return 0;
+        CallWndProcReturnHook(hwnd, message, wp, lp, result, 0);
+        return result;
+    }
+    return CallWindowProcedure(hwnd, message, wp, lp, tail);
+}
+// The procedure of the window, once the hooks before it have run: the
+// window's own, a control of USER, a dialog's default procedure.
+unsigned Application::CallWindowProcedure(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned tail)
+{
     unsigned procedure = User::Procedure(hwnd), arguments[] = {hwnd, message, wp, lp};
     if((procedure>=0x71000001&&procedure<=0x71000004)||procedure==0x71000006||procedure==0x7100000a)return CommonMessage(hwnd,message,wp,lp,procedure);
     auto *dialog = FindDialog(hwnd);
@@ -5958,8 +5977,24 @@ unsigned Application::SendDispatch(unsigned hwnd, unsigned message, unsigned wp,
     // The tail position goes on to the procedure of the window, and only
     // on the straight way there.
     const unsigned tail = TakeTail();
-    if(User::WindowProcess(hwnd)&&User::WindowProcess(hwnd)!=process_id){GiveTail(tail);return SendCrossProcess(hwnd,message,wp,lp);}
-    if(User::IsWindow(hwnd)&&User::WindowThread(hwnd)&&Win98SendMessage::CrossTask(User::WindowThread(hwnd),ThreadId())){GiveTail(tail);return SendCrossThread(hwnd,message,wp,lp);}
+    const bool cross_process = User::WindowProcess(hwnd) && User::WindowProcess(hwnd) != process_id;
+    if (cross_process || (User::IsWindow(hwnd) && User::WindowThread(hwnd) &&
+                          Win98SendMessage::CrossTask(User::WindowThread(hwnd), ThreadId())))
+    {
+        // A message for a window of another thread passes the hooks of the
+        // sending thread, with wParam 1 (SendHooks); the receiver's hooks stay
+        // out (ProcessSentMessages).
+        if (!SendHooks(hwnd, message, wp, lp))
+        {
+            GiveTail(tail);
+            return cross_process ? SendCrossProcess(hwnd, message, wp, lp) : SendCrossThread(hwnd, message, wp, lp);
+        }
+        if (state == Failed || state == Exited) return 0;
+        const unsigned result =
+            cross_process ? SendCrossProcess(hwnd, message, wp, lp) : SendCrossThread(hwnd, message, wp, lp);
+        if (state != Failed && state != Exited) CallWndProcReturnHook(hwnd, message, wp, lp, result, 1);
+        return result;
+    }
     if(message==0xc||message==0xd||message==0xe){GiveTail(tail);return CallWindow(hwnd,message,wp,lp);}
     if(User::CommonControl(hwnd)==6||User::Procedure(hwnd)==0x71000189){GiveTail(tail);return CallWindow(hwnd,message,wp,lp);}
     // An EDIT superclass or subclass owns its window procedure just like

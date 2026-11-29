@@ -487,7 +487,11 @@ private:
     unsigned MessageHook(int type, int code, unsigned wp, unsigned message);
     unsigned MessageHook(int type, int code, unsigned wp, User::Message &);
     bool InputHook(const User::Message &, bool removed);
-    void CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    void CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned other_thread);
+    bool CallWndProcReturnHooked();
+    void CallWndProcReturnHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned result,
+                               unsigned other_thread);
+    bool SendHooks(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     bool dispatching_posted = false;
     bool FilterMessage(User::Message &, int code);
     void RemoveThreadHooks(unsigned thread);
@@ -1042,6 +1046,7 @@ private:
     void StartPasswordList();
     unsigned RegisterShell(unsigned hwnd, unsigned flags);
     void ShellEvent(unsigned code, unsigned hwnd, unsigned parameter);
+    void ShellHook(unsigned code, unsigned hwnd, unsigned parameter);
     bool ShellMinRect(unsigned hwnd, Gdi::RECT &rect);
     struct AtomTable;
     AtomTable *atoms = nullptr;
@@ -2184,6 +2189,11 @@ private:
     bool Win16CommonControlModule();
     // DPA_Create to DPA_Search of COMMCTRL, 328 to 339 (src/win16_dpa.inc).
     bool Win16DpaCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // The entries of SHELL, USER and KEYBOARD that Windows 98's own 16-bit
+    // programs reach (src/win16_windows_entries.inc).
+    bool Win16DropCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    bool Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &, unsigned &result,
+                           unsigned &words);
     unsigned Win16DpaAlloc(unsigned bytes);
     bool Win16DpaFree(unsigned far_pointer);
     unsigned Win16DpaReAlloc(unsigned far_pointer, unsigned bytes);
@@ -2839,6 +2849,7 @@ private:
     int EditWordBreak(unsigned procedure, const char *, unsigned current, unsigned length, unsigned code);
     int Win16WordBreakCallback(unsigned procedure, const char *, unsigned current, unsigned length, unsigned code);
     unsigned CallWindow(unsigned, unsigned, unsigned = 0, unsigned = 0);
+    unsigned CallWindowProcedure(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned tail);
     unsigned LoadMenu(unsigned id, unsigned module = 0, bool shared = true);
     // A menu resource named by a string, as LoadMenuA and a dialog template
     // name it. src/x86_app.cpp.

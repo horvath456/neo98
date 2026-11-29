@@ -1,0 +1,106 @@
+# Hook types
+
+`SetWindowsHookEx` of Windows 98 SE takes thirteen types. Neo98 calls the
+hooks of each type where USER calls them (`src/x86_hooks.cpp`,
+`src/win98_hooks.h`); what that is was measured in Windows 98 SE under QEMU
+with `tools/hook_types_fixture.c` (`tools/test_hook_types_host.py`).
+
+## What SetWindowsHookEx answers
+
+| Type | For a thread | For all threads (a DLL, or the program's own module) |
+| --- | --- | --- |
+| -1 `WH_MSGFILTER`, 2 `WH_KEYBOARD`, 3 `WH_GETMESSAGE`, 4 `WH_CALLWNDPROC`, 5 `WH_CBT`, 7 `WH_MOUSE`, 8 `WH_HARDWARE`, 9 `WH_DEBUG`, 10 `WH_SHELL`, 11 `WH_FOREGROUNDIDLE`, 12 `WH_CALLWNDPROCRET` | set | set (measured for 10 and 12) |
+| 0 `WH_JOURNALRECORD`, 1 `WH_JOURNALPLAYBACK` | 0 | set (Neo98: 0) |
+| 6 `WH_SYSMSGFILTER` | 0 | set (not measured) |
+| -2, 13 to 15, 100 | 0 | 0 |
+
+A refusal leaves the last error as it was: Windows 98 sets none, also for a
+type it does not know. Neo98 set error 120 for the types it had no
+producer for and 1426 for an unknown type, and refused `WH_SYSMSGFILTER`,
+`WH_HARDWARE`, `WH_DEBUG`, `WH_SHELL`, `WH_FOREGROUNDIDLE` and
+`WH_CALLWNDPROCRET`.
+
+## Before and after the window procedure
+
+`WH_CALLWNDPROC` runs before the procedure of a sent message with a
+`CWPSTRUCT` (lParam, wParam, message, hwnd), `WH_CALLWNDPROCRET` after it
+with a `CWPRETSTRUCT` (lResult, lParam, wParam, message, hwnd). Both are
+the hooks of the **sending** thread, as in the 16-bit USER underneath:
+
+- a message to a window of the thread: wParam 0, the order hook, procedure,
+  return hook;
+- a message to a window of another thread or process: the sender's hooks
+  with wParam 1 around the wait; the receiving thread's own hooks are not
+  called;
+- the return hook sees what the procedure answered; an lResult it writes
+  into the structure does not reach the sender;
+- a message dispatched from the queue and one called with `CallWindowProc`
+  pass neither hook; the messages `CreateWindowEx` sends (`WM_NCCREATE`,
+  `WM_NCCALCSIZE`, `WM_CREATE`, `WM_SIZE`, `WM_MOVE`, `WM_PARENTNOTIFY`)
+  and a dialog's `WM_INITDIALOG` pass both.
+
+The control of Windows Media Player (MSDXM.OCX) sets a return hook for its
+thread before it opens a property frame and gives the frame its caption at
+`WM_INITDIALOG`.
+
+Neo98 called the receiving thread's `WH_CALLWNDPROC` with wParam 1 for
+every sent message and had no return hook. A window procedure with a return
+hook waiting is no tail of its gate, so a saved state waits until it has
+returned (`CallWindowProcedure`, `SendDispatch` in the state frame lists).
+
+## WH_SHELL
+
+The shell hook hears what SHELL's own hook hears (`User::NotifyShell`), in
+the thread that causes it, the thread's chain before the one for all
+threads:
+
+| Event | Code | wParam |
+| --- | --- | --- |
+| a window of the taskbar's kind shows (also one made visible) | 1 `HSHELL_WINDOWCREATED`, then 4 `HSHELL_WINDOWACTIVATED` | the window |
+| its caption changes | 6 `HSHELL_REDRAW` | the window |
+| it is hidden (destroying it later says nothing more) | 2 `HSHELL_WINDOWDESTROYED` | the window |
+| a tool window shows | 4 only | 0 |
+| an owned window | nothing | |
+
+lParam of `HSHELL_WINDOWACTIVATED` is 0, nonzero for a window that covers
+the screen. Which windows count is the taskbar's rule (`ShellVisibility`).
+Before, Neo98 refused the hook. `HSHELL_LANGUAGE` is not sent, as no
+keyboard layout switch is.
+
+## Journal hooks
+
+Not in Neo98: `SetWindowsHookEx` refuses `WH_JOURNALRECORD` and
+`WH_JOURNALPLAYBACK`, with the error left alone. What Windows 98 SE does,
+measured with the program in front and its edit control focused:
+
+- **Record.** For each event taken from the system queue the hook gets
+  `HC_ACTION` and an `EVENTMSG`: a key as its message (100h, 101h),
+  paramL the virtual key in the low byte and the scan code in the high byte,
+  paramH 1, a time and no window; a mouse movement as 200h. A message
+  posted to a window is no event.
+- **Playback.** The real devices are off while the hook is set. The system
+  asks for an event with `HC_GETNEXT` (twice for the first event, then once
+  each) and takes it with `HC_SKIP`; the answer of `HC_GETNEXT` is the time
+  to wait, 0 at once. A key of the hook becomes `WM_KEYDOWN` or `WM_KEYUP`
+  of the focus window with lParam repeat count 1 and paramH in the high word
+  (C000h added for a release), and `TranslateMessage` makes the
+  characters: "A" (41h) and "B" (42h) typed "ab".
+
+The record hook of NetMeeting's whiteboard and the playback of `SendKeys`
+in the run-times of Visual Basic 4 and 5 need them.
+
+## The other types
+
+`WH_SYSMSGFILTER` runs with `WH_MSGFILTER` (`CallMsgFilter`, the modal
+loops of menus and dialogs). `WH_DEBUG`, `WH_FOREGROUNDIDLE` and
+`WH_HARDWARE` are set as in Windows and not called (`WH_HARDWARE` is not
+called by Windows 98 for a 32-bit program either).
+
+## Tests
+
+`tools/test_hook_types_host.py` runs `tools/hook_types_fixture.c` and
+compares each line with Windows 98 SE: the answers of every type, the
+order and the structures of both window procedure hooks for a message of
+the thread, of another thread, a dispatched one, `CallWindowProc`,
+`CreateWindowEx` and a dialog, the shell events of five kinds of windows,
+and the journal lines as Neo98 answers them today.

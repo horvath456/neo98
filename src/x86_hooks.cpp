@@ -288,10 +288,13 @@ bool Application::InputHook(const User::Message &message, bool removed)
     Free(scratch);
     return result != 0;
 }
-// WH_CALLWNDPROC runs before a sent message reaches its window procedure:
-// wParam says whether the current thread sent it, lParam points to a
-// CWPSTRUCT (lParam, wParam, message, hwnd). The answer is ignored.
-void Application::CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
+// WH_CALLWNDPROC runs before a sent message reaches its window procedure,
+// lParam points to a CWPSTRUCT (lParam, wParam, message, hwnd). The answer
+// is ignored. Measured in Windows 98 SE (tools/hook_types_fixture.c): the
+// hooks are those of the sending thread, wParam is 0 for a window of that
+// thread and 1 for a window of another thread, whose own hooks are not
+// called.
+void Application::CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned other_thread)
 {
     HookEnvironment e(*this);
     if (!Win98Hooks::First(e, 4)) return;
@@ -299,8 +302,65 @@ void Application::CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, 
     if (!scratch) { Fail("Window procedure hook buffer allocation failed"); return; }
     const unsigned record[4] = {lp, wp, message, hwnd};
     Store(scratch, record, sizeof record);
-    MessageHook(4, 0, 1, scratch);
+    MessageHook(4, 0, other_thread, scratch);
     Free(scratch);
+}
+// WH_CALLWNDPROCRET runs after the window procedure of a sent message has
+// returned, with wParam as for WH_CALLWNDPROC; lParam points to a
+// CWPRETSTRUCT (lResult, lParam, wParam, message, hwnd). The answer of the
+// hook is ignored, and so is an lResult it writes: the sender gets what the
+// procedure answered.
+bool Application::CallWndProcReturnHooked()
+{
+    HookEnvironment e(*this);
+    return Win98Hooks::First(e, 12) != 0;
+}
+// The sending thread's WH_CALLWNDPROC for a message to a window of another
+// thread; true when a WH_CALLWNDPROCRET waits for the answer as well.
+bool Application::SendHooks(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
+{
+    {
+        HookEnvironment e(*this);
+        if (!Win98Hooks::First(e, 4) && !Win98Hooks::First(e, 12)) return false;
+    }
+    CallWndProcHook(hwnd, message, wp, lp, 1);
+    return CallWndProcReturnHooked();
+}
+void Application::CallWndProcReturnHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned result,
+                                        unsigned other_thread)
+{
+    HookEnvironment e(*this);
+    if (!Win98Hooks::First(e, 12)) return;
+    const unsigned scratch = Allocate(20);
+    if (!scratch) { Fail("Window procedure return hook buffer allocation failed"); return; }
+    const unsigned record[5] = {result, lp, wp, message, hwnd};
+    Store(scratch, record, sizeof record);
+    MessageHook(12, 0, other_thread, scratch);
+    Free(scratch);
+}
+// WH_SHELL: the codes SHELL's own hook hears (User::NotifyShell), in the
+// thread that causes them: HSHELL_WINDOWCREATED (1) when a window of the
+// taskbar's kind shows, HSHELL_WINDOWDESTROYED (2) when it hides or goes,
+// HSHELL_WINDOWACTIVATED (4, lParam the full-screen flag, no window for a
+// tool window), HSHELL_REDRAW (6) for its new caption, HSHELL_TASKMAN (7).
+// Only a live thread of the process that runs runs a hook; a change the
+// host makes on its own, or one at the end of a process, calls none.
+void Application::ShellHook(unsigned code, unsigned hwnd, unsigned parameter)
+{
+    if (state == Failed || state == Exited || threads[current_thread].done || !HasProcessor()) return;
+    if (User::CurrentProcess() && User::CurrentProcess() != process_id) return;
+    // USER calls this deep inside its own work: without a shell hook in
+    // this process or the session, nothing else happens here (the
+    // environment would bring the session's hooks in first).
+    bool any = false;
+    for (const auto &slot : hooks)
+        any = any || (slot.handle && slot.record.type == 10);
+    for (const auto &hook : session_hooks)
+        any = any || (hook.id && hook.type == 10);
+    if (!any) return;
+    HookEnvironment e(*this);
+    if (const unsigned first = Win98Hooks::First(e, 10))
+        Win98Hooks::Dispatch(e, first, int(code), hwnd, parameter);
 }
 unsigned Application::HookApi(ApiName name, const unsigned *a)
 {
@@ -338,22 +398,18 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
     API_CASE("SetWindowsHookExA")
     {
         const int type = static_cast<int>(a[0]);
-        if (type < -1 || type > 12)
-        {
-            last_error = 1426;
+        // Measured in Windows 98 SE (tools/hook_types_fixture.c): a type
+        // outside -1 to 12 (-2, 13, 14, 15, 100), a null procedure, and a
+        // journal hook or WH_SYSMSGFILTER for one thread answer 0 and leave
+        // the last error alone; every other type is set for a thread and for
+        // all threads.
+        if (type < -1 || type > 12 || !a[1] || ((type == 0 || type == 1 || type == 6) && a[3]))
             return 0;
-        }
-        // Win98 rejects a null procedure without changing LastError.
-        if (!a[1])
+        // The journal hooks have no producer here yet: a playback hook that
+        // is never asked for an event would hold its program forever, so
+        // they are refused, as a failure Windows 98 does not give.
+        if (type == 0 || type == 1)
             return 0;
-        // Thread message/filter, keyboard, mouse, window-procedure and CBT
-        // window lifecycle hooks have native producers. Global DLL injection,
-        // journal and CBT input/interactive events remain unavailable.
-        if (type != -1 && type != 2 && type != 3 && type != 4 && type != 5 && type != 7)
-        {
-            last_error = 120;
-            return 0;
-        }
         // Win9x also accepts the executable's procedure for a global hook.
         // Its global chain is local to this loaded image; DLL hooks below
         // retain the session-wide module-loading route.

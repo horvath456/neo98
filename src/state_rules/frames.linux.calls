@@ -14,7 +14,7 @@ resumable  X86::Application::Api sites=13 llvm21=14  # callback/modal gates pres
 resumable  X86::Application::BuildFileDialog sites=3  # heap FileDialogFrame plus HostFileDialog; the loaded loop runs the same cleanup
 resumable  X86::Application::BuildMessageBox sites=2  # record HostMessageBox, when it is the handler of its gate (TakeFresh); FinishMessageBox is the rest
 loop       X86::Application::Call sites=4  # a callback of the flat side; its mark keeps the registers below and what the caller has left (call_marks, ResumeCall)
-resumable  X86::Application::CallWindow sites=5  # hands the tail on to the procedure of the window and to DialogProcedure, on the straight way only
+resumable  X86::Application::CallWindowProcedure sites=5  # hands the tail CallWindow passes on to the procedure of the window and to DialogProcedure, on the straight way only; CallWindow passes none when a WH_CALLWNDPROCRET hook waits for the answer
 resumable  X86::Application::CbtDestroyEnvironment::Send sites=2  # only recorded sheet or RemovePage WM_NCDESTROY retains USER disposal after the callback
 transient  X86::Application::CensusImportApi sites=2  # one callback inside a call
 resumable  X86::Application::CloseProgramDialog sites=2  # only the actual CAD system thread records modal presentation and its later focus/flag/shutdown completion
@@ -165,7 +165,7 @@ transient  X86::Application::RunWin16MmThread sites=1  # 16-bit code inside one 
 resumable  X86::Application::SendCrossProcess sites=2  # direct send passes the tail; a copied send records its receiver allocation cleanup; the two DWORDs of EM_GETSEL/CB_GETEDITSEL go without a record
 resumable  X86::Application::SendCrossProcess::lambda::call sites=6  # copied receiver allocation remains live until the resumed send returns; GETTEXT, SETTEXT/settings string and COPYDATA are inlined here on x86_64
 resumable  X86::Application::SendCrossProcessRaw sites=1  # queues once and records the typed sender wait; load never queues it again
-resumable  X86::Application::SendDispatch sites=3  # passes the tail on the straight window path and both synchronous cross paths
+resumable  X86::Application::SendDispatch sites=2  # passes the tail on the straight window path and on the one synchronous cross path (another process or thread) when the sender has no WH_CALLWNDPROCRET hook to call after the answer
 resumable  X86::Application::SerialUiAdvanced sites=3  # heap controller and phased HostSerialAdvanced modal continuation
 resumable  X86::Application::SerialUiDialog sites=3  # heap DCB/config/controller ownership; modal property API is the recorded inner call
 resumable  X86::Application::SerialUiMessage sites=2  # only the Advanced-button section records its remaining TRUE return after the nested modal call
