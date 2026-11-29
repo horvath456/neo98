@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fixture_lines  # noqa: E402
+import win98_c  # noqa: E402
 
 WINDOWS98 = [
     'text Arial 8 04: 000084000000000000008684000000000000000046400',
@@ -77,6 +78,9 @@ KNOWN = {'text Arial 8 07': {39}, 'text Arial 8 08': {39}, 'text Arial 8 09': {7
 
 
 def main():
+    if win98_c.kernel_version(win98_c.use_pristine()) < (4, 10):
+        print('SKIP: Windows 95 OSR2 draws no grey levels (tools/test_font_smoothing_host.py); WINDOWS98 holds the lines of Windows 98 SE', flush=True)
+        return 77
     lines, out = fixture_lines.run('smooth-glyph', 'smooth_glyph_fixture.c', 'SMGLYPH.EXE', 'C:\\SMGLYPH\\OUT.TXT',
                                    deadline=60, no_build='--no-build' in sys.argv)
     lines = [line for line in lines if line and line not in ('done', 'MEASURE_DONE')]

@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fixture_lines  # noqa: E402
+import win98_c  # noqa: E402
 
 WINDOWS98 = [
     'metrics white: height=13 ascent=11 ave=6 max=12 overhang=1 extent=Normal:40,Disabled:50,Selected:51',
@@ -73,6 +74,9 @@ PICTURES = {
 
 
 def main():
+    if win98_c.kernel_version(win98_c.use_pristine()) < (4, 10):
+        print('SKIP: USER32 of Windows 95 OSR2 exports no DrawMenuBarTemp; WINDOWS98 holds the lines of Windows 98 SE', flush=True)
+        return 77
     lines, out = fixture_lines.run('menu-temp', 'menu_temp_fixture.c', 'MENUTMP.EXE', 'C:\\MENUTMP\\OUT.TXT',
                                    deadline=60, no_build='--no-build' in sys.argv, keep=('C:\\MENUTMP',))
     import hashlib
