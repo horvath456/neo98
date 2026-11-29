@@ -5,6 +5,7 @@
 #include "truetype_machine.h"
 #include "gdi.h"
 #include "win98_engine_font.h"
+#include "win98_gdi_parameters.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
 #else
@@ -21,6 +22,11 @@ struct Glyph
     bool ready = false, ok = false;
     GlyphImage image;
     unsigned char *storage = nullptr;
+    // The grey levels of font smoothing (GGO_GRAY2_BITMAP, 0 to 4 a byte),
+    // fetched when text is first smoothed.
+    bool gray_ready = false, gray_ok = false;
+    GlyphImage gray;
+    unsigned char *gray_storage = nullptr;
 };
 
 namespace
@@ -236,8 +242,11 @@ unsigned OutlineText(DibEng::Bitmap *bitmap, int x, int y, const Win98::Rect &cl
 }
 } // namespace
 
+namespace { Reader font_reader = nullptr; bool smooth_device = false; unsigned smooth_quality = 0; }
+void SetSmoothTarget(bool device, unsigned quality) { smooth_device = device; smooth_quality = quality; }
 bool Start(Reader reader, Query query)
 {
+    font_reader = reader;
     M::SetReader(reader);
     M::SetQuery(query);
     DibText::SetOutlineText(OutlineText);
@@ -311,6 +320,33 @@ const Face *Install(const char *name)
         Call(M::CloseFile, file);
         return nullptr;
     }
+    // The 'gasp' table of the file, for the sizes font smoothing draws in
+    // grey levels (GASP_DOGRAY); GDI reads it from the file.
+    {
+        unsigned char *data = nullptr;
+        U size = 0;
+        if (font_reader && font_reader(path, data, size) && data && size >= 12)
+        {
+            const auto be16 = [&](U at) { return at + 2 <= size ? U(data[at] << 8 | data[at + 1]) : 0u; };
+            const auto be32 = [&](U at) { return at + 4 <= size ? U(be16(at) << 16 | be16(at + 2)) : 0u; };
+            const U tables = be16(4);
+            for (U t = 0; t < tables; ++t)
+            {
+                const U record = 12 + t * 16;
+                if (record + 16 > size) break;
+                if (memcmp(data + record, "gasp", 4)) continue;
+                const U at = be32(record + 8), ranges = be16(at + 2);
+                for (U r = 0; r < ranges && r < 8; ++r)
+                {
+                    f.gasp[r][0] = (unsigned short)be16(at + 4 + r * 4);
+                    f.gasp[r][1] = (unsigned short)be16(at + 6 + r * 4);
+                    f.gasp_count = r + 1;
+                }
+                break;
+            }
+        }
+        free(data);
+    }
     // the directory entry. Ascent is usWinAscent (header 2),
     // the cell adds usWinDescent (header 4 holds its negative), the internal
     // leading is the cell less the em, the external leading what hhea's line
@@ -378,6 +414,7 @@ void Discard(Font *font)
         if (g)
         {
             free(g->storage);
+            free(g->gray_storage);
             delete g;
         }
     if (font->by_index)
@@ -386,6 +423,7 @@ void Discard(Font *font)
             if (Glyph *g = font->by_index[i])
             {
                 free(g->storage);
+                free(g->gray_storage);
                 delete g;
             }
         free(font->by_index);
@@ -763,6 +801,108 @@ void Fetch(const Font &font, U index, Glyph &g)
 }
 } // namespace
 
+namespace
+{
+// The grey levels of one glyph by index (GGO_GRAY4_BITMAP with 30h and the
+// index bit, 0 to 16 a byte, rows of whole DWORDs), each rounded to the
+// nearest of the five levels of the display, 0 to 4: from 18 pixels on the
+// text has as many grey pixels as in Windows 98 (tools/test_font_smoothing_host.py).
+// A simulated bold glyph takes each pixel's darker neighbour on its left as
+// well.
+void FetchGray(const Font &font, U index, Glyph &g)
+{
+    g.gray_ready = true;
+    Metrics32 gm{};
+    U size = 0x400, bytes = ~0u;
+    unsigned char *buffer = nullptr;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        free(buffer);
+        buffer = static_cast<unsigned char *>(calloc(size, 1));
+        if (!buffer)
+            break;
+        bytes = DriverGlyph(font, nullptr, 0x80000035u, index, buffer, size, gm);
+        if (bytes == ~0u || bytes <= size)
+            break;
+        size = bytes + 0xff;
+    }
+    if (bytes == ~0u || !buffer)
+    {
+        free(buffer);
+        return;
+    }
+    // 17 values of the driver, in the five levels of the display.
+    for (U i = 0; i < bytes && i < size; ++i)
+        buffer[i] = (unsigned char)((buffer[i] + 2) / 4);
+    GlyphImage &im = g.gray;
+    im.width = bytes ? gm.black_x : 0;
+    im.height = bytes ? gm.black_y : 0;
+    im.stride = (gm.black_x + 3) & ~3;
+    im.origin_x = Round16(gm.origin_x);
+    im.origin_y = Round16(gm.origin_y);
+    im.advance = Round16(gm.cell_x);
+    if (font.bold && im.width)
+    {
+        const int wide = im.width + 1, stride = (wide + 3) & ~3;
+        unsigned char *bold = static_cast<unsigned char *>(calloc(U(stride * im.height) + 1, 1));
+        if (bold)
+        {
+            for (int y = 0; y < im.height; ++y)
+                for (int x = 0; x < wide; ++x)
+                {
+                    const unsigned char a = x < im.width ? buffer[y * im.stride + x] : 0;
+                    const unsigned char b = x ? buffer[y * im.stride + x - 1] : 0;
+                    bold[y * stride + x] = a > b ? a : b;
+                }
+            free(buffer);
+            buffer = bold;
+            im.width = wide;
+            im.stride = stride;
+        }
+        ++im.advance;
+    }
+    g.gray_storage = buffer;
+    im.bits = buffer;
+    g.gray_ok = true;
+}
+// The face's gasp table: whether a size of `ppem` pixels gets grey levels.
+bool GaspGray(const Face &face, int ppem)
+{
+    if (!face.gasp_count)
+        return true;
+    for (U i = 0; i < face.gasp_count; ++i)
+        if (ppem <= face.gasp[i][0])
+            return (face.gasp[i][1] & 2) != 0;
+    return (face.gasp[face.gasp_count - 1][1] & 2) != 0;
+}
+// The grey image of a glyph, by code or by index, from the glyph caches.
+bool GrayGlyph(const Font &font, bool indexed, U glyph, unsigned char code, GlyphImage &image)
+{
+    Font &f = const_cast<Font &>(font);
+    Glyph *g = nullptr;
+    if (indexed)
+    {
+        GlyphImage mono;
+        if (!IndexGlyph(font, glyph, mono) || !f.by_index)
+            return false;
+        g = f.by_index[glyph];
+    }
+    else
+    {
+        GlyphImage mono;
+        if (!TextGlyph(font, code, mono))
+            return false;
+        g = f.glyphs[code];
+    }
+    if (!g)
+        return false;
+    if (!g->gray_ready)
+        FetchGray(font, indexed ? glyph : font.index[code], *g);
+    image = g->gray;
+    return g->gray_ok;
+}
+} // namespace
+
 bool TextGlyph(const Font &font, unsigned char code, GlyphImage &image)
 {
     Font &f = const_cast<Font &>(font);
@@ -1088,6 +1228,32 @@ bool Draw(DibEng::Bitmap &bitmap, int x, int y, const Win98::Rect &clip, const u
     const bool justify = dm.total_break_extra != 0, distribute = justify && dm.break_remainder != 0;
     int error = dm.break_error;
     const int baseline = y + font.ascent;
+    // "Smooth edges of screen fonts": Windows 98 draws TrueType text in grey
+    // levels on the display at 16 bits per pixel and more, never into a DIB
+    // section, with the switch (SPI_SETFONTSMOOTHING, at once, no restart)
+    // or ANTIALIASED_QUALITY, but not NONANTIALIASED_QUALITY, at the sizes
+    // the font's gasp table gives grey (Arial and Times New Roman at 8 pixels
+    // and from 18, Courier New at 8 and 40). Black on white it draws the
+    // levels 1 to 3 at 4, 6 and 8 sixteenths of the text colour, 4 in the
+    // text colour: bf, 9f and 7f. Measured in Windows 98 SE under QEMU
+    // (tools/font_smoothing_fixture.c).
+    const bool smooth = smooth_device && smooth_quality != 3 &&
+                        ((Win98GdiParameters::System().flags & 0x10) || smooth_quality == 4) && !font.escapement &&
+                        (bitmap.depth == 16 || bitmap.depth == 24 || bitmap.depth == 32) && GaspGray(*font.face, font.ppem);
+    static const unsigned weights[5] = {0, 4, 6, 8, 16};
+    const auto blend = [&](int px, int py, unsigned level) {
+        if (level >= 4) { DibEng::WritePixel(bitmap, px, py, dm.foreground); return; }
+        const unsigned w = weights[level], back = DibEng::ReadPixel(bitmap, px, py), fore = dm.foreground;
+        const auto mix = [&](unsigned b, unsigned f) { return (b * (16 - w) + f * w) / 16; };
+        unsigned value;
+        if (bitmap.depth == 16)
+            value = mix((back >> 11) & 31, (fore >> 11) & 31) << 11 | mix((back >> 5) & 63, (fore >> 5) & 63) << 5 |
+                    mix(back & 31, fore & 31);
+        else
+            value = mix((back >> 16) & 255, (fore >> 16) & 255) << 16 | mix((back >> 8) & 255, (fore >> 8) & 255) << 8 |
+                    mix(back & 255, fore & 255);
+        DibEng::WritePixel(bitmap, px, py, value);
+    };
     for (int i = 0, pen = x; i < count; ++i)
     {
         const bool indexed=(options&0x10)!=0;
@@ -1095,7 +1261,25 @@ bool Draw(DibEng::Bitmap &bitmap, int x, int y, const Win98::Rect &clip, const u
         const unsigned glyph=indexed?reinterpret_cast<const unsigned short*>(text)[i]:font.index[code];
         GlyphImage g;
         if(!(indexed?IndexGlyph(font,glyph,g):TextGlyph(font,code,g)))return false;
-        if (g.width && g.height)
+        GlyphImage gray;
+        if (smooth && GrayGlyph(font, indexed, glyph, code, gray) && gray.width && gray.height)
+        {
+            const int left = pen + gray.origin_x, top = baseline - gray.origin_y;
+            for (int row = 0; row < gray.height; ++row)
+            {
+                const int py = top + row;
+                if (py < bounded.top || py >= bounded.bottom || py < y || py >= y + height)
+                    continue;
+                const unsigned char *line = gray.bits + row * gray.stride;
+                for (int col = 0; col < gray.width; ++col)
+                {
+                    const int px = left + col;
+                    if (line[col] && px >= bounded.left && px < bounded.right)
+                        blend(px, py, line[col]);
+                }
+            }
+        }
+        else if (g.width && g.height)
         {
             const int left = pen + g.origin_x, top = baseline - g.origin_y;
             for (int row = 0; row < g.height; ++row)

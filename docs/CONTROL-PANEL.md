@@ -318,18 +318,25 @@ offers no journal hooks (`SetWindowsHookEx` refuses them), so the rule
 never applies there. (This page called it a two-second rule of a busy
 system before.)
 
-"Smooth edges of screen fonts" stores `FontSmoothing` and calls
-`SPI_SETFONTSMOOTHING`; Windows 98 then draws TrueType text in grey levels
-at the sizes the font's `gasp` table allows (Arial at 8 pixels and from 18
-on, not between). `SPI_GETFONTSMOOTHING` answers 16 for the switch on, in
-Windows 98 as in Neo98. Called alone, without `SPIF_UPDATEINIFILE`, the
-switch drew no grey level at all in Windows 98 under QEMU: Arial from 6 to
-40 pixels, Times New Roman and Courier New, black on white and red on blue,
-on the screen and in a DIB section of 32 bits, at 8, 16 and 24 bits per
-pixel (`ChangeDisplaySettings`), with `ANTIALIASED_QUALITY` too
-(`tools/text_metrics_fixture.c`). Where it does, from the stored setting or
-after a restart, was not measured; Neo98 keeps and answers the setting but
-draws no grey levels. Windows 95 OSR2 without Plus! answers 0. "Use large icons" stores `Shell Icon Size` and sets the icon
+"Smooth edges of screen fonts" stores `FontSmoothing` (WIN.INI, section
+`TrueType`) and calls `SPI_SETFONTSMOOTHING`; `SPI_GETFONTSMOOTHING` answers 16
+for the switch on, in Windows 98 as in Neo98. Measured in Windows 98 SE under
+QEMU with `tools/font_smoothing_fixture.c`, the display at 16 bits per pixel:
+TrueType text is drawn in grey levels on the display, at once after the
+switch (no restart), and with `ANTIALIASED_QUALITY` also without it, never
+into a DIB section, at the sizes the font's `gasp` table gives grey (Arial
+and Times New Roman at 8 pixels and from 18, Courier New at 8 and 40 of the
+heights tried); black on white the levels between are bf, 9f and 7f, 4, 6
+and 8 sixteenths of the text colour. (The earlier run that found none had a
+display of 8 bits per pixel.) Neo98 draws the same now
+(`src/gdi_truetype.cpp`, `Draw`): the driver's grey image of the glyph
+(`GGO_GRAY4_BITMAP`) rounded to those five levels, blended into the target;
+from 18 pixels on the text has as many grey pixels as in Windows 98. At 8
+pixels, where the `gasp` table asks for grey without grid fitting, Windows
+has about twice as many (Arial 165, Neo98 81). Windows 95 OSR2 without Plus!
+answers 0.
+
+"Use large icons" stores `Shell Icon Size` and sets the icon
 spacing (`SPI_ICONHORIZONTALSPACING`, `SPI_ICONVERTICALSPACING`), "Show
 icons using all possible colors" stores `Shell Icon BPP`; Explorer reads
 both, in Neo98 as on Windows.
@@ -416,8 +423,8 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 
 - "Animate windows, menus and lists": the rule that skips the animations
   after a journal playback hook cannot apply, Neo98 has no journal hooks.
-- "Smooth edges of screen fonts" is kept and answered; text is drawn
-  without grey levels (where Windows 98 draws them was not found yet).
+- "Smooth edges of screen fonts": at 8 pixels, where the `gasp` table asks
+  for grey without grid fitting, Windows draws about twice the grey pixels.
 - Pointer trails are not drawn in the seamless view, where the host's own
   pointer shows the cursor.
 - Windows 98 answers the actions 2000h, 2002h and 2004h
@@ -434,6 +441,7 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 
 | Test | What it holds |
 | --- | --- |
+| `tools/test_font_smoothing_host.py` | grey levels of TrueType text with and without "Smooth edges of screen fonts" and `ANTIALIASED_QUALITY`, on the screen and in a DIB section, at the sizes of the fonts' `gasp` tables, the levels black on white, in a new session |
 | `tools/test_control_settings_host.py` | the numbers of the table, set, read back, in a second process and in a new session; the repeat of a held key for two settings; the colours of a popup menu |
 | `tools/test_spi_answers_host.py` | which actions `SystemParametersInfo` answers and with what, as Windows 98 SE answered them, the last error of an action USER lacks |
 | `tools/test_guest_clock_host.py` | the clock over a restart, the zone, `--host-clock`, the removed file |

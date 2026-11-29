@@ -163,7 +163,8 @@ unsigned Application::FontCreateApi(ApiName name,const unsigned*a){
                 const auto*tt=GdiTrueType::Realize(face->truetype,height,width,Win98FontCreate::Word(logical+8),
                                                     italic,underline,strikeout,false,escapement);
                 f.handle=tt?Gdi::CreateFontOutline(tt->view):0;
-                if(f.handle){memcpy(f.logfont,data,60);f.requested_charset=env.requested;}
+                if(f.handle){memcpy(f.logfont,data,60);f.requested_charset=env.requested;
+                    Gdi::SetFontQuality(f.handle,((const unsigned char*)data)[26]);}
                 else last_error=8;
                 free(logical);return f.handle;
             }

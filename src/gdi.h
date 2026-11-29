@@ -226,6 +226,9 @@ HFONT CreateFontResource(unsigned index); // native factory: six original MS San
 HFONT CreateFontMemory(const unsigned char *, unsigned length);
 // A realized TrueType font (src/gdi_truetype.h); the view is not copied.
 HFONT CreateFontOutline(const DibText::Font &);
+// lfQuality of the LOGFONT a font object was made of (font smoothing:
+// ANTIALIASED_QUALITY 4 asks for it, NONANTIALIASED_QUALITY 3 refuses it).
+void SetFontQuality(HFONT, unsigned quality);
 // A font over an FNT image that outlives every handle (the font catalogue of
 // src/gdi_font_catalog.cpp); the bytes are not copied.
 HFONT CreateFontView(const unsigned char *, unsigned length);

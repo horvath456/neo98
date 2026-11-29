@@ -130,9 +130,9 @@ now, and when the table is full the oldest one no object holds makes room
 (`src/gdi_truetype.cpp`). `tools/test_text_metrics_host.py`: 256 of 270
 before, 270 of 270 now.
 
-"Smooth edges of screen fonts" drew no grey levels in Windows 98 under
-QEMU with `SPI_SETFONTSMOOTHING` alone, at 8, 16 and 24 bits per pixel, on
-the screen and in a DIB section, nor with `ANTIALIASED_QUALITY`
+"Smooth edges of screen fonts" draws TrueType text in grey levels on the
+display at 16 bits per pixel and more, at the sizes the font's `gasp` table
+gives grey, also with `ANTIALIASED_QUALITY` alone, never into a DIB section
 ([CONTROL-PANEL.md](CONTROL-PANEL.md), Display, Effects).
 
 ## In the source

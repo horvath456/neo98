@@ -41,6 +41,10 @@ struct Face
     U first = 0, last = 0;      // dfFirstChar, dfLastChar of the entry
     U symbol_base = 0;          // F000h for a symbol cmap, else 0
     U glyphs = 0;               // maxp.numGlyphs
+    // The 'gasp' table: up to its rangeMaxPPEM, the behaviour (bit 1
+    // GASP_DOGRAY, the grey levels of font smoothing). No table: every size.
+    unsigned short gasp[8][2] = {};
+    U gasp_count = 0;
 };
 // Opens C:\WINDOWS\FONTS\<leaf> (or a qualified path) through the driver.
 const Face *Install(const char *file);
@@ -80,6 +84,11 @@ struct Font
 const Font *Realize(const Face *, int height, int width, U weight, bool italic, bool underline, bool strikeout,
                     bool describe = false, int escapement = 0);
 inline const Font *FontOf(const DibText::Font &view) { return static_cast<const Font *>(view.outline); }
+// The target of the next text output: a device surface of 16 bits per pixel
+// or more (not a DIB section), and the font object's lfQuality. Draw smooths
+// TrueType text there with the switch of "Smooth edges of screen fonts" or
+// ANTIALIASED_QUALITY, at the sizes the font's gasp table gives grey.
+void SetSmoothTarget(bool device, unsigned quality);
 // A GDI font object holds the realized font it was made of
 // (Gdi::CreateFontOutline) until the object is freed. Realize keeps a table
 // of realized fonts; when it is full, a font no object holds any more is
