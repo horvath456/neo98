@@ -929,6 +929,10 @@ class Drive final : public Volume::Backend
         folder.changed = Changed(info);
         folder.inode = info.st_ino;
         FILE *file = fopen(LegacyData::ReadPath(host + "/.neo98-index").c_str(), "r");
+        // Ended between taking the old index away and renaming the new one
+        // (Save): the new one is complete.
+        if (!file)
+            file = fopen((host + "/.neo98-index.new").c_str(), "r");
         if (file)
         {
             char line[2048];
@@ -1074,6 +1078,13 @@ class Drive final : public Volume::Backend
                     record.created.date, record.created.time, record.created.hundredths,
                     record.alias.c_str(), record.name.c_str());
         fclose(file);
+        // The old index goes first: a rename over an existing file makes
+        // ext4 write the new one out before the rename (auto_da_alloc), and
+        // under a busy disk that took a third of a second for every change
+        // of a folder (the first start after setup changes folders some
+        // two hundred times). Between the two steps only the .new file
+        // stands, which the reader takes then (Find).
+        unlink(path.c_str());
         rename(temporary.c_str(), path.c_str());
         folder.dirty = false;
         struct stat info;
