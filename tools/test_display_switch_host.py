@@ -25,7 +25,9 @@ def main():
         shot.unlink(missing_ok=True)
     steps = ['0:wait=|Display Properties', '1:idle=500', '2:move=700,540', f'2.5:shot={shots["before"]}']
     for name, key, start in (('indexed', '24', 3), ('restored', '23', 13)):
-        steps += [f'{start}:click=240,382', f'{start+1}:key={key}', f'{start+1.2}:key=0d',
+        # The colour list of the Settings page, in the sheet where USER
+        # places it by default.
+        steps += [f'{start}:click=176,327@#32770|Display Properties', f'{start+1}:key={key}', f'{start+1.2}:key=0d',
                   f'{start+2}:button=Apply', f'{start+3}:wait=|Compatibility Warning',
                   f'{start+4}:button=Apply the new color settings without restarting?',
                   f'{start+5}:button=OK', f'{start+6}:idle=500',
