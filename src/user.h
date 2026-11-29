@@ -463,7 +463,7 @@ void SetCursorTokenProvider(CursorToken);
 void SetCursorProvider(void *, CursorDraw);
 // The cursor a thread of a process last set (SetCursor, DefWindowProc
 // WM_SETCURSOR), ~0u while it has set none. Win98 keeps it in the message
-// queue and shows the one of the queue under the pointer (PointerMoved).
+// queue and shows the one of the queue under the pointer (PointerOver).
 using QueueCursor = unsigned (*)(void *, unsigned thread);
 void SetQueueCursorProvider(QueueCursor);
 void ShowPointer(bool);        // compose the cursor at all; off by default
@@ -688,6 +688,10 @@ void NoteQueueRead(unsigned thread, unsigned long long now);
 // the program has not retrieved yet.
 bool HardwareInputUnread(unsigned pid);
 bool MouseMovePending();
+// A window of the top level appeared, went, moved or changed its size since
+// the last call: the input wants a move at the pointer's place.
+bool TakePointerMoveRequest();
+void RequestPointerMove();
 unsigned long long QueueReadTime(unsigned thread);
 // GetMouseMovePoints, USER over the ring of mouse_event.
 struct MouseMovePoint { int x, y; unsigned time, extra; };

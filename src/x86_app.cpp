@@ -5886,7 +5886,19 @@ void Application::MouseButtons(int x, int y, unsigned buttons, const Gdi::POINT 
     auto packet = User::CaptureMouse(x, y, buttons, SystemTime());
     // SetCursorPos also requests a mouse message at an unchanged position;
     // the newly exposed window/tool under that position must see the move.
-    if (dinput_warping) packet.moved = true;
+    if (dinput_warping || injected_move) packet.moved = true;
+    EnqueueInput(packet);
+}
+// The move USER makes when the windows change under a still pointer: no
+// input of the hand (DINPUT does not see it, the screen saver keeps its
+// time), only the position the pointer has.
+void Application::PointerMoveInPlace()
+{
+    if (MachinePaused()) return;
+    Gdi::POINT at{};
+    User::CursorPosition(&at);
+    auto packet = User::CaptureMouse(at.x, at.y, User::PhysicalMouseButtons(), SystemTime());
+    packet.moved = true;
     EnqueueInput(packet);
 }
 void Application::Mouse(int x, int y, bool down, bool up)
@@ -9094,6 +9106,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         // PM_NOREMOVE leaves the old move in USER's queue. Refresh it from
         // consecutive motion packets before selecting a message; transitions
         // still wait until retrieval so capture can change on a button press.
+        // A window that appeared, went or moved: the window under the
+        // still pointer hears of it as if the mouse moved there (USER).
+        if (current_thread == InputThread() && User::TakePointerMoveRequest()) PointerMoveInPlace();
         if(current_thread==InputThread()&&User::MouseMovePending()&&!User::HardwareInputUnread(process_id))
             for(unsigned n=0;n<256&&input_count&&state!=Failed&&state!=Exited;++n){
                 const auto &packet=input_packets[input_head];

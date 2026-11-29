@@ -52,3 +52,6 @@ Measured in Windows 98 SE and 95 OSR2 with `tools/explorer_raise_fixture.c`:
 window A, two hidden pop-ups A owns made after it (right above A), and
 window B made last; `SetWindowPos(A, HWND_TOP)` brings A in front of B, with
 its pop-ups above it. Test: `tools/test_explorer_raise_host.py`.
+
+A window of the top level whose place in the order changes makes the window
+under the pointer take a move ([MOUSE-MESSAGES.md](MOUSE-MESSAGES.md)).

@@ -282,6 +282,11 @@ unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],u
             // Do not report a second Z-order change for that same move.
             if (!(n.flags & 4) && User::OrderUnchanged(n.hwnd, n.after)) n.flags |= 4;
             if (!(n.flags & 4) && !User::OrderWindow(n.hwnd, n.after, false)) { result = 0; break; }
+            // A window of the top level that changed its place in the order:
+            // USER makes the window under the pointer take a move, as for a
+            // window that appears or moves (User::TakePointerMoveRequest).
+            if (!(n.flags & 4) && (!User::Parent(n.hwnd) || User::Parent(n.hwnd) == User::GetDesktopWindow()))
+                User::RequestPointerMove();
             if (n.flags & 64) User::ShowWindow(n.hwnd, 8, true);
             if (n.flags & 128) User::ShowWindow(n.hwnd, 0, true);
             // USER applies the pending SetWindowRgn entry after the

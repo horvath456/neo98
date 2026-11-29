@@ -93,6 +93,37 @@ list. Neo98 does the same now. A caption click also stayed behind, because
 of the owner pass of the order ([WINDOW-ORDER.md](WINDOW-ORDER.md)). Test:
 `tools/test_explorer_raise_host.py`.
 
+## A click on a disabled window
+
+A window that its modal box disabled answers the window search of a press
+with `HTERROR`, without being asked `WM_NCHITTEST`: its queue takes the
+press, the window gets `WM_SETCURSOR` with `HTERROR` (for the move, the
+press and the release) and nothing else, neither `WM_MOUSEACTIVATE` nor the
+press, on its client area, its caption and its menu bar alike. Its
+`DefWindowProc` looks for a visible, enabled window of the same queue that
+the window owns, from the window after it in the order round to it again (a
+window of the queue that is visible and enabled, neither owned by it nor
+topmost, ends the search); unless that pop-up is the first window of the
+screen already, it brings the disabled window to the front without the
+activation (`SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE`) and activates the
+pop-up (`SetActiveWindow`), which takes the foreground with the queue's
+press. Then every left, right or middle press beeps (`MessageBeep(0)`); the
+box does not flash.
+
+Neo98 passed over a disabled window of the top level in its search for the
+queue of a press: the press went to the window below, the box's queue got
+no right to the foreground, and `WM_SETCURSOR` came with the hit code of a
+`WM_NCHITTEST` the window answered itself. A press on the menu bar of the
+disabled window even reached it: the window became active over its box and
+opened its menu. Now the search finds the disabled window
+(`User::HitWindow`), the router delivers no press to it, and
+`Application::DefaultSetCursor` does what `DefWindowProc` does.
+
+Measured in Windows 98 SE and 95 OSR2 with
+`tools/disabled_click_fixture.c`: a window with a menu bar, its modal box,
+and the window of another process in front; a click on the window's client
+area, caption and menu bar. Test: `tools/test_disabled_click_host.py`.
+
 ## A program started from the Run box
 
 A program that Explorer starts from Start > Run comes to the front, whether

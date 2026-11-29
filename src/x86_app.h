@@ -284,6 +284,7 @@ class Application final : private Pe32::AddressSpace
     void KeyboardModifiers(unsigned usb_mask);
     void Mouse(int x, int y, bool down, bool up);
     void MouseButtons(int x, int y, unsigned buttons, const Gdi::POINT *motion = nullptr);
+    void PointerMoveInPlace();
     // Win98 moves the real pointer when a program calls SetCursorPos, and the
     // mouse driver measures the next movement from the new place. A host that
     // only feeds absolute window coordinates has to move its own pointer along,
@@ -1571,6 +1572,9 @@ private:
     static void DinputForget();
     static unsigned DosVmSoundQueued();
     bool dinput_warping = false;
+    // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
+    // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
+    bool injected_move = false;
     void FreeWsock2();
     void TickNetwork();
     bool NetworkPending() const;

@@ -1183,11 +1183,15 @@ HWND HitWindow(HWND parent, int x, int y, unsigned depth = 0)
         // the search goes on to the window below it: the ICW finish page lays
         // a text over the top of its check box.
         if (w->label && w->parent && !(w->style & 0x100)) { h = w->next; continue; }
-        if (Shows(*w) && w->enabled && x >= p.x && y >= p.y &&
+        // A disabled window of the top level is found, with HTERROR (USER
+        // ): its queue takes the press and sends it WM_SETCURSOR, whose
+        // DefWindowProc activates the box that disabled it. A disabled child
+        // is passed over, so its parent takes the press.
+        if (Shows(*w) && (w->enabled || !w->parent) && x >= p.x && y >= p.y &&
             x < p.x + w->width && y < p.y + w->height && RegionHit(*w, x, y))
         {
             const auto client = Client(*w);
-            if (x >= p.x + ClientLeft(*w) && y >= p.y + ClientTop(*w) &&
+            if (w->enabled && x >= p.x + ClientLeft(*w) && y >= p.y + ClientTop(*w) &&
                 x < p.x + ClientLeft(*w) + client.right && y < p.y + ClientTop(*w) + client.bottom)
                 if (auto child = HitWindow(h, x, y, depth + 1)) return child;
             return h;
@@ -3348,6 +3352,13 @@ bool SetNormalWindowRect(HWND h, const Gdi::RECT &r)
     return MoveWindow(h, r.left, r.top, int(width), int(height));
 }
 void FinishWindowPositions() { SettleGeometry(); }
+void RequestPointerMove() { pointer_move_requested = true; }
+bool TakePointerMoveRequest()
+{
+    const bool requested = pointer_move_requested;
+    pointer_move_requested = false;
+    return requested;
+}
 bool MoveWindow(HWND h, int x, int y, int width, int height, bool defer_geometry)
 {
     auto *w = Find(h); if (!w || h == Desktop || width < 0 || height < 0 || width > 32767 || height > 32767) return false;
@@ -5844,6 +5855,10 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
 {
     const int x = packet.x, y = packet.y;
     const unsigned buttons = packet.buttons, changed = packet.changed, milliseconds = packet.milliseconds;
+    // A packet that neither moves nor changes a button is no mouse message
+    // (the host's own echo of SetCursorPos is one): USER asks no window
+    // with WM_NCHITTEST for it.
+    if (!packet.moved && !changed) return;
     const bool down = changed & buttons & 1, up = changed & ~buttons & 1;
     const unsigned wp = (buttons & 3) | ((buttons & 4) ? 0x10 : 0) | ((packet.state[0x10] & 128) ? 4 : 0) |
                         ((packet.state[0x11] & 128) ? 8 : 0);
@@ -5926,10 +5941,16 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     }
     const auto target = routed;
     // USER asks the window under the pointer which cursor to show, with the
-    // hit code it just computed. DefWindowProc picks the sizing arrows on a
+    // hit code it just computed and the mouse message, for every move,
+    // press and release its queue takes, unless a window of the queue holds
+    // the mouse (PointerOver). DefWindowProc picks the sizing arrows on a
     // frame and the class cursor in the client area.
-    if (packet.moved && target && !FrameTrackActive())
-        PointerMoved(target, x, y);
+    auto set_cursor = [&](unsigned message)
+    {
+        if (!holder && target && IsWindow(target) && !FrameTrackActive()) PointerOver(target, route_hit, message);
+    };
+    if (packet.moved)
+        set_cursor(0x200);
     // The hot item of a menu bar goes when the pointer leaves the bar.
     if (packet.moved && MenuBarHotWindow() && (routed != MenuBarHotWindow() || route_hit != Win98FrameHit::Menu))
         SetMenuBarHot(0, -1);
@@ -6002,6 +6023,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     {
         const bool press = buttons & 2;
         const unsigned decision = press ? press_decision(target, 0x204) : 3;
+        set_cursor(press ? 0x204 : 0x205);
+        if (!IsWindow(target)) return;
         if (decision != 1 && IsWindow(target))
         {
             right_button_event(target, press ? 0x204 : 0x205);
@@ -6039,6 +6062,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     {
         const bool press = buttons & 4;
         const unsigned decision = press ? press_decision(target, 0x207) : 3;
+        set_cursor(press ? 0x207 : 0x208);
+        if (!IsWindow(target)) return;
         if (decision != 1 && IsWindow(target))
         {
             middle_button_event(target, press);
@@ -6110,6 +6135,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     }
     if (up)
     {
+        set_cursor(0x202);
+        if (!IsWindow(target)) return;
         if (in_client(target)) client_event(target, 0x202);
         else if (target && route_hit != Win98FrameHit::Transparent && route_hit != Win98FrameHit::Nowhere &&
                  route_hit != Win98FrameHit::Error)
@@ -6162,10 +6189,18 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
             route_hit != Win98FrameHit::Error)
         {
             const unsigned decision = activate(context, selected, in_client(selected) ? unsigned(Win98FrameHit::Client) : route_hit, 0x201);
+            set_cursor(0x201);
             if (decision == 1 || !IsWindow(selected))
                 return;
             keep_inactive = decision == 3;
         }
+        else
+            set_cursor(0x201);
+        // A disabled window (HTERROR) gets no press, on its frame, its menu
+        // bar or its client area: USER sends it WM_SETCURSOR with HTERROR,
+        // and its DefWindowProc activates the box that disabled it.
+        if (!IsWindow(selected) || route_hit == Win98FrameHit::Error)
+            return;
         auto *w = Find(selected);
         const auto p = Origin(*w);
         // Only a press in the client area of a class without CS_DBLCLKS drops
