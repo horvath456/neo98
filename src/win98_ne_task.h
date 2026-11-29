@@ -5,15 +5,18 @@
 namespace Win98NeTask
 {
 // the size arithmetic GlobalAlloc and GlobalReAlloc share.
-// The request is rounded up to sixteen bytes; a request above 0x00ff0000, and
-// one whose rounding carries, returns SizeFailure for the allocator to reject.
+// The request is rounded up to 32 bytes: GlobalSize answers 32 for a block of
+// 1 to 32 bytes, 64 for 33, 1024 for 1000 and 70016 for 70000 (measured in
+// Windows 98 SE, tools/windows_entries2_win16_fixture.asm). A request above
+// 0x00ff0000, and one whose rounding carries, returns SizeFailure for the
+// allocator to reject.
 constexpr unsigned SizeLimit = 0x00ff0000, SizeFailure = 0x7fffffff;
 inline unsigned RoundSize(unsigned bytes)
 {
-    const unsigned raised = bytes + 15;
+    const unsigned raised = bytes + 31;
     if (raised < bytes)
         return SizeFailure;
-    const unsigned rounded = raised & ~15u;
+    const unsigned rounded = raised & ~31u;
     return rounded > SizeLimit ? SizeFailure : rounded;
 }
 // KRNL386 reports E002 for these bits. E002 has bit 8000h set, so
