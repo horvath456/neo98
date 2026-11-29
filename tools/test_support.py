@@ -128,3 +128,18 @@ def available_printer_cases(names, printer_names, only=None):
     if not remaining:
         skip(reason)
     return remaining
+
+
+def window_frame(text, title, klass=None):
+    """The frame (left, top, right, bottom) of the last visible window of
+    the top level with this title in a host log's tops= listing, or None. A
+    window that asks for the default place lies where USER's counter of
+    default windows puts it, which the windows before it decide."""
+    import re
+    found = None
+    for match in re.finditer(r'^NEO98 HOST top id=\w+ visible=1 frame=(-?\d+),(-?\d+),(-?\d+),(-?\d+) .*?'
+                             r'class=(\S*) title=(.*)$', text, re.M):
+        if match[6] == title and (klass is None or match[5] == klass):
+            found = tuple(int(match[i]) for i in range(1, 5))
+    return found
+
