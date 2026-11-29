@@ -29,10 +29,9 @@ def main():
     colours, apply = ((242, 316), 'Apply the settings without restarting?') if windows95 else \
         ((240, 382), 'Apply the new color settings without restarting?')
     steps = ['0:wait=|Display Properties', '1:idle=500', '2:move=700,540', f'2.5:shot={shots["before"]}']
-    # Home picks 256 colours in Windows 98's list; Windows 95's starts with 16
-    # colours, a change that needs a restart there, and 256 is its second.
-    first = ['24', '28'] if windows95 else ['24']
-    for name, keys, start in (('indexed', first, 3), ('restored', ['23'], 13)):
+    # Home picks 256 colours: the list has the colours of the display
+    # adapter's modes (8, 16, 24 and 32 bits) in Windows 98 and in Windows 95.
+    for name, keys, start in (('indexed', ['24'], 3), ('restored', ['23'], 13)):
         steps += [f'{start}:click={colours[0]},{colours[1]}', *[f'{start+1}:key={key}' for key in keys],
                   f'{start+1.2}:key=0d',
                   f'{start+2}:button=Apply', f'{start+3}:wait=|Compatibility Warning',
