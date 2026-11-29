@@ -709,16 +709,16 @@ int Application::PrintOpenJob(unsigned output, unsigned title, unsigned hdc)
     };
     if (kind != 0)
     {
-        // A file: FILE: asks for the name (the save dialog of
-        // COMMDLG), a plain name is taken as it is.
+        // A file: FILE: asks for the name (the save dialog of COMMDLG,
+        // Win16PrintToFileName), and Cancel ends the job with SP_USERABORT
+        // as GDI.EXE does; a plain name is taken as it is.
         if (kind == 1)
         {
-            Free(scratch);
-            *job = {};
-            Fail("OpenJob to FILE: needs the print-to-file dialog of GDI, which is not built yet");
-            return SpError;
+            if (!Win16PrintToFileName(job->name, sizeof job->name))
+                return finish(release(SpUserAbort));
         }
-        snprintf(job->name, sizeof job->name, "%s", port_name);
+        else
+            snprintf(job->name, sizeof job->name, "%s", port_name);
         PutString(scratch, job->name);
         // _lcreat(name, 0), which opens in compatibility mode.
         const unsigned create[] = {scratch, 0};

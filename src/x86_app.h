@@ -2380,6 +2380,9 @@ private:
     unsigned Win16ProxyPageCreate(unsigned far_page, unsigned parent);
     unsigned Win16FarPointer(unsigned at);
     bool Win16FileDialog(const Win16Frame &frame, bool save, unsigned &result);
+    // The name of a print job to FILE:, asked as GDI.EXE asks it
+    // (src/win16_commdlg.cpp); false when the user cancels.
+    bool Win16PrintToFileName(char *name, unsigned capacity);
     // The Win 3.1 file dialog of the 16-bit COMMDLG (src/win16_file_dialog.inc).
     struct Win16OpenDialog;
     unsigned Win16FileDialogMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);

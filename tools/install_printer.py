@@ -56,7 +56,7 @@ def value_record(path, name, kind, data):
     return bytes(out) + struct.pack('<II', kind, len(data)) + data
 
 
-def registry_records():
+def registry_records(port=PORT):
     driver_key = PRINT + '\\Environments\\Windows 4.0\\Drivers\\' + MODEL
     printer_key = PRINT + '\\Printers\\' + MODEL
     records = [
@@ -76,7 +76,7 @@ def registry_records():
         # PostScript has no DefaultDataType in [PSCRIPT_DATA], so the
         # spool format is RAW.
         value_record(printer_key, 'Name', REG_SZ, MODEL),
-        value_record(printer_key, 'Port', REG_SZ, PORT),
+        value_record(printer_key, 'Port', REG_SZ, port),
         value_record(printer_key, 'Print Processor', REG_SZ, 'WinPrint'),
         value_record(printer_key, 'Printer Driver', REG_SZ, MODEL),
         value_record(printer_key, 'Datatype', REG_SZ, 'RAW'),
@@ -136,7 +136,7 @@ def set_ini(lines, section, key, value):
     return out
 
 
-def install(drive_c, registry, files, tree):
+def install(drive_c, registry, files, tree, port=PORT):
     system = drive_c / 'WINDOWS' / 'SYSTEM'
     system.mkdir(parents=True, exist_ok=True)
     for name in FILES:
@@ -149,15 +149,15 @@ def install(drive_c, registry, files, tree):
     if lines and lines[-1] == '':
         lines.pop()
     driver = DRIVER.rsplit('.', 1)[0]
-    lines = set_ini(lines, 'devices', MODEL, f'{driver},{PORT}')
-    lines = set_ini(lines, 'PrinterPorts', MODEL, f'{driver},{PORT},15,45')
-    lines = set_ini(lines, 'windows', 'device', f'{MODEL},{driver},{PORT}')
+    lines = set_ini(lines, 'devices', MODEL, f'{driver},{port}')
+    lines = set_ini(lines, 'PrinterPorts', MODEL, f'{driver},{port},15,45')
+    lines = set_ini(lines, 'windows', 'device', f'{MODEL},{driver},{port}')
     win_ini.write_bytes(('\r\n'.join(lines) + '\r\n').encode('cp1252'))
     existing = registry.read_bytes() if registry.exists() else b''
     body = existing[len(JOURNAL_SIGNATURE):] if existing.startswith(JOURNAL_SIGNATURE) else b''
     list(journal_walk(body))
     registry.parent.mkdir(parents=True, exist_ok=True)
-    registry.write_bytes(JOURNAL_SIGNATURE + body + b''.join(registry_records()))
+    registry.write_bytes(JOURNAL_SIGNATURE + body + b''.join(registry_records(port)))
 
 
 def main():
@@ -166,12 +166,13 @@ def main():
     parser.add_argument('--registry', type=Path, default=None)
     parser.add_argument('--files', type=Path, default=ROOT / 'build/printer-driver/files')
     parser.add_argument('--tree', type=Path, default=ROOT / 'build/win98-c')
+    parser.add_argument('--port', default=PORT, help='the port of the printer, LPT1: or FILE:')
     args = parser.parse_args()
     registry = args.registry or args.drive_c.parent / (args.drive_c.name + '.registry')
     if not (args.files / DRIVER).is_file():
         subprocess.run([sys.executable, str(ROOT / 'tools/import_printer_driver.py')], check=True)
-    install(args.drive_c, registry, args.files, args.tree)
-    print(f'{MODEL} on {PORT}: {len(FILES)} files in {args.drive_c / "WINDOWS/SYSTEM"}, '
+    install(args.drive_c, registry, args.files, args.tree, args.port)
+    print(f'{MODEL} on {args.port}: {len(FILES)} files in {args.drive_c / "WINDOWS/SYSTEM"}, '
           f'WIN.INI [devices] [PrinterPorts] [windows], {len(registry_records())} journal records '
           f'in {registry}')
 
