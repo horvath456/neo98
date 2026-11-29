@@ -351,6 +351,8 @@ void mainCRTStartup(void)
     make("button", 0, "BUTTON", WS_CHILD | BS_PUSHBUTTON, top, 7);
     make("edit", WS_EX_CLIENTEDGE, "Edit", WS_CHILD | WS_BORDER, top, 8);
     make("combo", 0, "combobox", WS_CHILD | CBS_DROPDOWNLIST, top, 9);
+    make("dropdown", 0, "combobox", WS_CHILD | CBS_DROPDOWN, top, 10);
+    make("simple", 0, "combobox", WS_CHILD | CBS_SIMPLE, top, 11);
     make("dialogclass", 0, "#32770", WS_POPUP | WS_CAPTION, 0, 0);
     make("dialogatom", 0, (LPCSTR)0x8002, WS_POPUP | WS_CAPTION, 0, 0);
     {
