@@ -26,9 +26,11 @@ Windows 95 OSR2, which Windows 98 SE answers line for line the same.
   keeps its rectangle and answers 0. Neo98 took the rectangle as it came and
   answered 0.
 
-Not compared: the outer pixel of an EDIT with WS_BORDER and
-WS_EX_CLIENTEDGE, which DefWindowProc paints c0c0c0 in Windows and Neo98
-808080.
+The four pixels at the left edge and at the top are compared as well: the
+outer pixel of an EDIT with WS_BORDER and WS_EX_CLIENTEDGE is COLOR_3DFACE
+(c0c0c0) outside the client edge, in Windows and now in Neo98, which painted
+it 808080 and was masked here (docs/FRAME-PAINT.md, The colour of a thin
+border).
 
     build/analysis-venv/bin/python tools/test_edit_rect_host.py [--no-build]
 """
@@ -197,14 +199,7 @@ def main():
     got = written.read_text(errors='replace').splitlines() if written else []
     (out / 'result.txt').write_text('\n'.join(got) + '\n')
     shutil.rmtree(drive, ignore_errors=True)
-    # Not compared: the outer pixel of an EDIT with WS_BORDER and
-    # WS_EX_CLIENTEDGE, the border DefWindowProc paints, c0c0c0 in Windows
-    # and 808080 here (docs/FRAME-PAINT.md, "What is left").
-    def frame(line):
-        return line.replace('across c0c0c0 ', 'across ?????? ').replace('down c0c0c0 ', 'down ?????? ') \
-            .replace('across 808080 808080 ', 'across ?????? 808080 ').replace('down 808080 808080 ', 'down ?????? 808080 ')
-    got = [frame(line) for line in got]
-    want = [frame(line) for line in EXPECTED.strip().splitlines()]
+    want = EXPECTED.strip().splitlines()
     checks = {'both sizes measured to their end': got.count('done') == 2}
     for i, line in enumerate(want):
         if line == 'done':

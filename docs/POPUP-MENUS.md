@@ -17,6 +17,28 @@ wider and higher than its items. Neo98 drew a frame of two pixels, so every
 popup was two pixels smaller than on Windows and its items one pixel nearer
 the edge.
 
+The frame is the window's non-client area. The window carries `WS_BORDER`
+and `WS_CLIPSIBLINGS` and the extended styles `WS_EX_DLGMODALFRAME`,
+`WS_EX_TOPMOST`, `WS_EX_TOOLWINDOW` and `WS_EX_WINDOWEDGE`; `GetClientRect`
+gives the window less three pixels on each side, `ClientToScreen` and the
+origin of `GetDC` its corner plus (3,3), and `WM_NCHITTEST` on the frame
+answers `HTBORDER`. Neo98 makes the window `WS_POPUP` alone, its client area
+the whole window and every point `HTCLIENT`. Given Windows' styles, so that
+its layout made the frame the non-client area, the popup no longer slid in:
+the whole menu stood there in the first picture, also with the composition
+leaving the window alone and its update region dropped; the cause was not
+found, and the frame waits. `GetMenuItemRect` without a window fails for a
+popup in Windows as in Neo98.
+
+The label of an item stands where it stands on the bar (below): one row
+below the item's top for MS Sans Serif 8 in an item of 17 rows, where Neo98
+had two. Its text begins at the column of the check marks and bitmaps or,
+in a menu without one, at the check mark's width rounded by the border
+(USER's `Scale`: 21 pixels at 96 dots per inch); Neo98 began it at a fixed
+20. The text after a tab begins at the column's origin plus the menu font's
+average width: 9 empty pixels after "Find Next" in Notepad's Search menu. Windows 95 OSR2 places the frame, the client area and the labels the
+same way.
+
 ## Owner-drawn items
 
 USER puts `COLOR_MENUTEXT` and `COLOR_MENU` into the DC before
@@ -48,9 +70,17 @@ mode. Neo98 does the same in every one of these cases.
 
 The label of a bar item begins the menu font's average character width
 into the item (6 pixels for MS Sans Serif 8 at 96 dots per inch; that is
-where the underline of its mnemonic starts, the letter itself one further)
-and is centred in the item less its last row. Neo98 drew it two pixels
-further right and always two rows down.
+where the underline of its mnemonic starts, the letter itself one further).
+Its top is the font's external leading below the item's top, plus half of
+what is left of the item after that leading, one border row
+(`SM_CYBORDER`) and the font's height, never less than nothing; the same
+rule places the labels of a popup. For a font without external leading, as
+MS Sans Serif, that is (height - 1 - cell) / 2; Arial of 24 pixels, whose
+external leading is 1, stands one row lower. Neo98 first drew the label two
+pixels further right and always two rows down, then took the formula
+without the external leading, one row too high for Arial in the preview of
+the Appearance page; the text metrics of that font were Windows' all along
+([FONT-SIZE.md](FONT-SIZE.md), TrueType sizes).
 
 A selected bar item, the one whose menu is open (by the mouse, by Alt and
 a letter, or by Alt alone, which selects the first item) or one hilited
@@ -90,16 +120,23 @@ the call. In Windows 98 the layout stays in the menu afterwards, so the bar
 of a window whose menu was drawn this way is laid out wrongly until it is
 measured again; Neo98 keeps a window's bar as it was.
 
-Two differences remain. Windows 98 draws a greyed bar item of an inactive
-window in one grey, without the white copy of its etched label; Neo98 keeps
-the etched label. And the glyphs of Arial at 24 pixels stand one row
-higher in Neo98, whose ascent of that font is 21 where Windows has 22
-(the text metrics of TrueType fonts, not the menu).
+USER marks the menu of a bar before it draws it when the window's frame is
+not active (or its queue is not the active one), and then draws every text
+item of that bar greyed, with `DrawState`'s style 100h: the label once in
+`COLOR_3DSHADOW`, without the white copy one pixel down and right that
+`DSS_DISABLED` adds (`DrawState` tests 100h first); in a scheme whose menu
+colour is not the face colour, in `COLOR_GRAYTEXT`. So the whole bar of an
+inactive window is grey in Windows 98, its greyed items one grey; the hot
+item is raised there as well, and a greyed item under the pointer is raised
+in the active window too. Neo98 drew the bar of an inactive window as the
+active one and its greyed items etched. Windows 95 draws the bar of an
+inactive window as the active one.
 
 
 ## Tests
 
 | Test | What it holds |
 | --- | --- |
-| `tools/test_menu_bar_look_host.py` | a bar item plain, hilited, open from the keyboard and by a click, hot under the pointer in an active and an inactive window, after the pointer left, in the mode of Alt alone; `DrawMenuBarTemp` with the menu font and with Arial of 24 pixels: every border, the place of every label, the strip and the answer as Windows 98 SE gave them (`tools/menu_bar_look_fixture.c`) |
+| `tools/test_menu_bar_look_host.py` | a bar item plain, hilited, open from the keyboard and by a click, hot under the pointer in an active and an inactive window, a greyed item under the pointer, after the pointer left, in the mode of Alt alone; `DrawMenuBarTemp` with the menu font and with Arial of 24 pixels: every border, the place and the colours of every label, the strip and the answer as Windows 98 SE gave them (`tools/menu_bar_look_fixture.c`) |
+| `tools/test_popup_client_host.py` | the window of a popup and of a menu opened from a bar: the rows and the first column of the labels; its styles, client area, `ClientToScreen`, the origin of its DC and the hit codes of frame and middle are printed as known (`tools/popup_client_fixture.c`) |
 | `tools/test_menu_owner_arrow_host.py` | the frame and its colours, the arrow of an owner-drawn submenu item unselected, selected and greyed, the arrow of a text item, the colours of the owner's DC, `WM_CANCELMODE` to the owner and the screen after it |

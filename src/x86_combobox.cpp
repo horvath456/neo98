@@ -64,7 +64,15 @@ struct Application::ComboBox {
   const unsigned frame=state.height+6,drop=state.flags&2?frame:unsigned(r.bottom-r.top);
   User::MoveWindow(hwnd,pos.x,pos.y,state.width,drop);
   if(edit)User::MoveWindow(edit,3,3,state.width>unsigned((state.flags&2)?ComboButtonWidth()+6:6)?state.width-((state.flags&2)?ComboButtonWidth()+6:6):0,state.height);
-  if(list){if(state.flags&2){User::GetWindowRect(hwnd,&r);const bool positioned=size_simple||(state.flags&0x80);User::MoveWindow(list,positioned?r.left:0,(positioned?r.top:0)+frame,state.width>state.drop_width?state.width:state.drop_width,(state.flags&0x80)&&shown_height?shown_height:state.list_height);}else User::MoveWindow(list,0,frame,state.width,state.list_height);}
+  // The open list goes below the box, or above it when it would reach past
+  // the bottom of the screen: its bottom is then the box's top (Windows 98
+  // SE under QEMU, a box near the bottom of a 640 by 480 screen,
+  // tools/control_animation_fixture.c). Neo98 always put it below.
+  if(list){if(state.flags&2){User::GetWindowRect(hwnd,&r);const bool positioned=size_simple||(state.flags&0x80);
+    const unsigned list_height=(state.flags&0x80)&&shown_height?shown_height:state.list_height;
+    int top=(positioned?r.top:0)+int(frame);
+    if(positioned&&(state.flags&0x80)&&top+int(list_height)>int(User::SystemSettings().metrics[1]))top=r.top-int(list_height);
+    User::MoveWindow(list,positioned?r.left:0,top,state.width>state.drop_width?state.width:state.drop_width,list_height);}else User::MoveWindow(list,0,frame,state.width,state.list_height);}
   // These composite children are created by USER, without a guest WNDPROC.
   // Finish their WM_SIZE work through the native list provider as well.
   if(list)List(5,0,0);

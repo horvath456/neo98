@@ -30,6 +30,11 @@ again.
 
 ## The list that drops down
 
+The list opens below the box, or above it when it would reach past the
+bottom of the screen: its bottom is then the box's top (Windows 98 SE under
+QEMU, `tools/control_animation_fixture.c`, `tools/test_control_animation_host.py`).
+Neo98 always put it below, where it ran off the screen.
+
 The list of a `CBS_DROPDOWN` or `CBS_DROPDOWNLIST` box is not a popup. USER
 makes it a window with `WS_CHILD` whose parent is the desktop (`GetParent`
 answers `GetDesktopWindow()`, `GetWindow(GW_OWNER)` answers 0) and

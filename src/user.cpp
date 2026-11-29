@@ -1079,13 +1079,41 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
     // sizing or dialog frame has that body too (an MDI child, the group
     // windows of Program Manager): unfilled, its inner border and the line
     // under its caption kept the pixels of a window that had covered it.
+    //
+    // The body is COLOR_3DFACE of the scheme, and a sizing frame
+    // (WS_THICKFRAME) has a ring of COLOR_ACTIVEBORDER, or
+    // COLOR_INACTIVEBORDER while the frame is not active, just inside its
+    // window edge, as wide as the border width of Display Properties (USER's
+    // border units, Win98Nonclient::BorderUnits) times SM_CXBORDER; what is
+    // left inside it, one pixel with a caption or a dialog frame, is the
+    // face again. Measured in Windows 98 SE with a colour of its own for
+    // every system colour a frame could take (tools/border_colour_fixture.c);
+    // the port filled the body with a fixed grey, whatever the scheme.
+    const unsigned *frame_colors = Win98Frame::SystemColors();
     if (!w.parent || (w.style & 0x440000))
     {
         const Gdi::RECT inner = At(w.client, p);
-        Fill({outer.left, outer.top, outer.right, inner.top}, 0xc0c0c0);
-        Fill({outer.left, inner.bottom, outer.right, outer.bottom}, 0xc0c0c0);
-        Fill({outer.left, inner.top, inner.left, inner.bottom}, 0xc0c0c0);
-        Fill({inner.right, inner.top, outer.right, inner.bottom}, 0xc0c0c0);
+        const unsigned face = frame_colors[15];
+        Fill({outer.left, outer.top, outer.right, inner.top}, face);
+        Fill({outer.left, inner.bottom, outer.right, outer.bottom}, face);
+        Fill({outer.left, inner.top, inner.left, inner.bottom}, face);
+        Fill({inner.right, inner.top, outer.right, inner.bottom}, face);
+        if ((w.style & 0x40000) && !(w.style & 0x20000000u))
+        {
+            const int edge = (w.extended & 0x100) ? 2 : (w.extended & 0x20000) ? 1 : 0;
+            const int units = short(settings.Word(0x1014));
+            const int ex = edge * settings.Word(0x2e8), ey = edge * settings.Word(0x2ea);
+            const int bx = units * settings.Word(0x2e8), by = units * settings.Word(0x2ea);
+            const unsigned band = frame_colors[CaptionActive(h, w) ? 10 : 11];
+            const Gdi::RECT r = {outer.left + ex, outer.top + ey, outer.right - ex, outer.bottom - ey};
+            if (bx > 0 && by > 0 && r.right - r.left > 2 * bx && r.bottom - r.top > 2 * by)
+            {
+                Fill({r.left, r.top, r.right, r.top + by}, band);
+                Fill({r.left, r.bottom - by, r.right, r.bottom}, band);
+                Fill({r.left, r.top + by, r.left + bx, r.bottom - by}, band);
+                Fill({r.right - bx, r.top + by, r.right, r.bottom - by}, band);
+            }
+        }
     }
     if ((w.extended & 0x20101) || (w.style & 0xc40000))
     {
@@ -1111,8 +1139,7 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
                 Win98Draw::DrawEdge(screen, &edge, 2, 15);
                 ring = {outer.left + 1, outer.top + 1, outer.right - 1, outer.bottom - 1};
             }
-            const unsigned *colors = Win98Frame::SystemColors();
-            const unsigned border = (w.extended & 0x200) ? colors[15] : colors[6];
+            const unsigned border = (w.extended & 0x200) ? frame_colors[15] : frame_colors[6];
             Fill({ring.left, ring.top, ring.right, ring.top + 1}, border);
             Fill({ring.left, ring.bottom - 1, ring.right, ring.bottom}, border);
             Fill({ring.left, ring.top, ring.left + 1, ring.bottom}, border);
@@ -1122,7 +1149,7 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
     if (w.nonclient_flags & 8)
         PaintCaption(h, w, p);
     if (w.nonclient_flags & 1)
-        PaintMenuBar(w, p);
+        PaintMenuBar(h, w, p);
     if (w.nonclient_flags & 0x00800000)
     {
         auto edge = w.client;
@@ -1141,7 +1168,7 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
     {
         const Gdi::RECT client = At(w.client, p);
         Fill({client.right, client.bottom, client.right + settings.Word(0x2e2), client.bottom + settings.Word(0x2e4)},
-             0xc0c0c0);
+             frame_colors[15]);
     }
 }
 void PaintWindow(HWND h, Window &w);
@@ -4465,6 +4492,17 @@ void ClipAncestorUpdates(HWND h)
         w = parent;
     }
 }
+// The whole client area valid, the frame left as it is: ValidateRect of
+// Windows validates the client area, and a WM_NCPAINT the window is owed
+// stays owed. The list box answers WM_PAINT with this: a subclass that
+// RDW_FRAME reached gets its WM_NCPAINT afterwards (ServeControlPaints), as
+// Windows sends it from the list box's BeginPaint; validated with the frame,
+// it got none (tools/test_control_frame_host.py).
+void ValidateClient(HWND h)
+{
+    auto *w=Find(h);if(!w)return;
+    w->update.Clear();w->erase_pending=false;
+}
 bool ValidateRect(HWND h,const Gdi::RECT *rect)
 {
     auto *w=Find(h);if(!w)return false;
@@ -4763,6 +4801,20 @@ void Erased(HWND h,unsigned token){auto *w=Find(h);if(w&&token==w->erase_serial)
 void KeepErase(HWND h){if(auto *w=Find(h)){w->erase_pending=true;++w->erase_serial;}}
 unsigned Background(HWND h){auto *w=Find(h);return w?(w->class_record?class_store.HandleValue(class_store.Read16(Win98Classes::Body(class_store,w->class_record)+16)):w->background):0;}
 void PaintThreadFrame(HWND h) { DefaultFramePaint(h, 1); }
+// DefWindowProc of WM_SETTEXT redraws the caption of a window with
+// WS_CAPTION, its text and what lies behind it up to the caption buttons, and
+// nothing of a window without one: a subclassed button or static keeps the
+// border its program drew over its frame when its text changes (Windows 98
+// SE, tools/control_frame_fixture.c). The port painted the whole frame.
+void PaintThreadCaption(HWND h)
+{
+    auto *w = Find(h);
+    if (!w || (w->style & 0x00c00000u) != 0x00c00000u || !(w->nonclient_flags & 8)) return;
+    Gdi::RECT band = w->caption;
+    for (unsigned i = 0; i < w->button_slots && i < 4; ++i)
+        if (w->button_slot[i].cell.left < band.right) band.right = w->button_slot[i].cell.left;
+    PaintFramePart(h, *w, band);
+}
 // The wParam of the WM_NCPAINT the window is owed, or 0 for none. Windows
 // passes the update region of the window in screen coordinates, frame and
 // client, and 1 when the whole window is to be painted. The region is the
@@ -4838,6 +4890,19 @@ Gdi::HDC BeginPaint(HWND h,Paint &paint)
     const auto dc=Acquire(h,*w,true);if(!dc){consume();return 0;}
     if(!Gdi::IntersectClipRegion(dc,w->update.rectangles,w->update.count))
     {Release(*w,dc,true);consume();return 0;}
+    // A control of the port's own (a label, a button) owes its frame to the
+    // paint of its thread (PaintWindow), and the composition leaves the
+    // frame alone meanwhile; a child without WS_CLIPSIBLINGS it paints only
+    // when it is invalid. When that paint comes through the queue, as
+    // WM_PAINT to the class procedure and its BeginPaint, the frame is
+    // painted here, the first time and whenever it is owed, as BeginPaint
+    // sends WM_NCPAINT and DefWindowProc paints it on Windows. It waited for
+    // a paint of the other kind (PaintControlSurface) that never came: a
+    // STATIC with WS_BORDER or WS_EX_CLIENTEDGE showed no frame at all
+    // (tools/border_colour_fixture.c).
+    if((w->frame_owed||!w->drawn)&&ControlContent(*w)&&!ThreadFrame(h,*w)&&
+       (ClientLeft(*w)||ClientTop(*w)||w->client.right!=w->width||w->client.bottom!=w->height))
+    {w->frame_owed=false;PaintVisibleFrame(h,*w,1);w=Find(h);if(!w)return 0;}
     // USER clears bit 4 only when bit 2 requests an erase.
     // Windows 98 returns bit 4 even on later paints without that request.
     if(w->erase_pending)w->erase_unhandled=false;

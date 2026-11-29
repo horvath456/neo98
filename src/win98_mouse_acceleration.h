@@ -14,7 +14,11 @@
 //     for every step above it, up to 3 1/2 at 20;
 //   - what the scale leaves below a pixel is kept, for each axis, and goes
 //     with the next movement; the pixels are rounded down, towards minus
-//     infinity.
+//     infinity;
+//   - the scale keeps its result in a signed byte: a scaled movement of
+//     more than 127 pixels wraps around (-168 moves 88 to the right); at the
+//     pointer speed of 10, which scales by 1, nothing is scaled and nothing
+//     wraps (40 mickeys doubled twice move 160).
 //
 // An absolute movement is never accelerated. Windows 95 has the doubling
 // alone: it knows no pointer speed.
@@ -44,6 +48,8 @@ inline int Axis(int mickeys, int threshold1, int threshold2, int speed, unsigned
     long long pixels = total / 32;
     if (total % 32 && total < 0) --pixels;
     remainder = int(total - pixels * 32);
-    return int(pixels);
+    if (Scale(pointer_speed) == 32)
+        return int(pixels);
+    return int((signed char)(pixels & 0xff));
 }
 } // namespace Win98MouseAcceleration

@@ -338,14 +338,25 @@ void PaintBarLabel(Gdi::HDC dc, Gdi::RECT box, const char *source, const Setting
         ++source;
     const unsigned count = Length(source);
     const int x = box.left + cell.average + (sunken ? 1 : 0);
-    const int y = box.top + (box.bottom - box.top - 1 - cell.height) / 2 + (sunken ? 1 : 0);
+    // USER places the label of a menu item the font's external leading
+    // below the item's top, and then half of what is left of the item after
+    // that leading, one border row (SM_CYBORDER) and the font's height, never
+    // less than nothing. A font without external leading, as MS Sans Serif,
+    // stands where (height - 1 - cell) / 2 puts it; Arial of 24 pixels, whose
+    // external leading is 1, one row lower than that.
+    const int rest = box.bottom - box.top - cell.external - short(settings.Word(0x2ea)) - cell.height;
+    const int y = box.top + cell.external + (rest > 0 ? rest / 2 : 0) + (sunken ? 1 : 0);
     // hands its renderer a DrawState style, and USER obeys it.
-    // DSS_DISABLED, 20h, and the whole-menu gray of 100h are the etched
-    // pair: the string once in COLOR_3DHILIGHT one pixel down and right,
-    // then once in COLOR_3DSHADOW. DSS_UNION, 10h, is the dithered gray a
-    // scheme whose menu, shadow and highlight are one colour falls back to.
-    // The text keeps its '&': the letter after it is underlined.
-    if (choice.flags & 0x120)
+    // DSS_DISABLED, 20h, is the etched pair: the string once in
+    // COLOR_3DHILIGHT one pixel down and right, then once in COLOR_3DSHADOW.
+    // The whole-menu grey of 100h, a bar of an inactive window, is the
+    // second of the two alone (DrawState tests 100h before 20h). DSS_UNION,
+    // 10h, is the dithered gray a scheme whose menu, shadow and highlight
+    // are one colour falls back to. The text keeps its '&': the letter after
+    // it is underlined.
+    if (choice.flags & 0x100)
+        PrefixLabel(dc, x, y, source, count, colors[Win98MenuDraw::ColorBtnShadow]);
+    else if (choice.flags & 0x20)
     {
         PrefixLabel(dc, x + 1, y + 1, source, count, colors[Win98MenuDraw::ColorBtnHighlight]);
         PrefixLabel(dc, x, y, source, count, colors[Win98MenuDraw::ColorBtnShadow]);
@@ -379,7 +390,7 @@ bool PaintBarEdge(Gdi::HDC dc, const Win98MenuDraw::Settings &menu_settings, con
     Win98MenuDraw::DrawItemEdge(painter, entry, edge);
     return edge.top_left == Win98MenuDraw::ColorBtnShadow;
 }
-void PaintMenuBar(const Window &w, Gdi::POINT p)
+void PaintMenuBar(HWND h, const Window &w, Gdi::POINT p)
 {
     const auto *menu = FindMenu(w.menu);
     if (!menu)
@@ -393,6 +404,14 @@ void PaintMenuBar(const Window &w, Gdi::POINT p)
     menu_settings.marker_y = settings.Word(0x368);
     Win98MenuDraw::Menu record;
     record.flags4 = 0;                     // bit 0 marks a popup; this is a bar
+    // USER marks the bar of a window whose frame is not active (or whose
+    // queue is not the active one) before it draws it, and then draws every
+    // text item of it greyed, in the button shadow alone without the white
+    // copy (DrawState's 100h) where the menu has the face colour, in
+    // COLOR_GRAYTEXT otherwise. Measured in Windows 98 SE: the whole bar of
+    // an inactive window is grey (tools/test_menu_bar_look_host.py). Neo98
+    // drew it as in the active window and its greyed items etched.
+    record.flags5 = CaptionActive(h, w) ? 0 : 2;
     for (unsigned i = 0; i < w.menu_items && i < menu->count; ++i)
     {
         const auto box = At(w.menu_item[i], p);

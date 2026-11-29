@@ -277,6 +277,7 @@ void Free(unsigned handle)
     if (o.original_bitmap) { bitmap_store.Destroy(o.original_bitmap); return; }
     if (o.original_brush) { bitmap_store.DestroyBrush(o.original_brush); return; }
     if(o.original_region){RegionSerial serial;region_store.Destroy(o.original_region);}
+    if(o.kind==FontObject&&o.font.outline)GdiTrueType::Release(GdiTrueType::FontOf(o.font));
     DestroyDib(o.dib);
     delete[] o.palette.entries;
     delete[] o.allocation; delete[] o.dib_tile; delete o.context;
@@ -1499,7 +1500,11 @@ HFONT CreateFontOutline(const DibText::Font &view)
 {
     if (!view.data || !view.outline) return 0;
     const auto handle = Allocate(FontObject);
-    if (handle) Find(handle, FontObject)->font = view;
+    if (handle)
+    {
+        Find(handle, FontObject)->font = view;
+        GdiTrueType::Retain(GdiTrueType::FontOf(view));
+    }
     return handle;
 }
 HFONT CreateFontMemory(const unsigned char *data, unsigned length)

@@ -409,6 +409,7 @@ bool ReleaseDC(HWND, Gdi::HDC);
 int ScrollWindowArea(HWND, int dx, int dy, const Gdi::RECT *scroll, const Gdi::RECT *clip, Gdi::RECT *update, bool invalidate, bool erase, unsigned update_region = 0, bool scroll_children = false);
 bool InvalidateRect(HWND, const Gdi::RECT *, bool erase);
 bool ValidateRect(HWND, const Gdi::RECT *);
+void ValidateClient(HWND);
 // USER: before UpdateWindow paints a window, the parents without
 // WS_CLIPCHILDREN that still owe a paint lose the window's rectangle from
 // their update region, so they do not erase over it afterwards.
@@ -424,6 +425,7 @@ void DropFramePaint(unsigned parameter);
 // DefWindowProc of WM_SETTEXT and WM_SETICON: a frame the window's thread
 // paints is painted at once, as USER redraws the caption there.
 void PaintThreadFrame(HWND);
+void PaintThreadCaption(HWND);
 void InvalidateFrame(HWND);
 bool TakeInternalPaint(HWND);
 bool NeedsErase(HWND);
