@@ -315,6 +315,11 @@ static void init_dosbox_load_dosboxconf(''')
 		{
 			dos->HandleInputline(DBP_Neo98.xms ? "xms=true" : "xms=false");
 			dos->HandleInputline(DBP_Neo98.ems ? "ems=true" : "ems=false");
+			// No upper memory, as in a DOS box of Windows without EMM386:
+			// the last block of conventional memory ends at A000h then
+			// (patch_conventional), not at the paragraph that links the
+			// upper memory.
+			dos->HandleInputline("umb=false");
 		}
 	}
 	dbp_boot_time = time_cb();
@@ -1212,7 +1217,9 @@ def patch_conventional(text):
     """The end of conventional memory as a DOS box of Windows has it: the PIF's
     size counted from where Windows' MS-DOS ends (DBP_Neo98.conventional_top);
     INT 12h answers it, and the free block ends there, the rest of the
-    first 640 KB a block of DOS's own."""
+    first 640 KB a block of DOS's own. Without a limit the last block ends at
+    A000h, as Windows' does (tools/dos_memory_fixture.c): the machine has no
+    upper memory to link at 9FFFh then (umb=false)."""
     text = replace_once(text, '''		/* complete memory up to 640k available */
 		/* last paragraph used to add UMB chain to low-memory MCB chain */
 		mcb.SetSize(0x9FFE - DOS_MEM_START - mcb_sizes);
@@ -1220,8 +1227,9 @@ def patch_conventional(text):
 ''', '''		/* complete memory up to 640k available */
 		/* last paragraph used to add UMB chain to low-memory MCB chain */
 		mcb.SetSize(0x9FFE - DOS_MEM_START - mcb_sizes);
+		if (DBP_Neo98Active()) mcb.SetSize(0x9FFF - DOS_MEM_START - mcb_sizes); // NEO98: no UMB link, the end at A000h
 		const unsigned top = DBP_Neo98Active() ? DBP_Neo98State()->conventional_top : 0; // NEO98
-		if (top > DOS_MEM_START + mcb_sizes + 0x100u && top < 0x9FFEu)
+		if (top > DOS_MEM_START + mcb_sizes + 0x100u && top < 0x9FFFu)
 		{
 			const unsigned start = DBP_Neo98State()->conventional_start;
 			if (start > DOS_MEM_START + mcb_sizes + 1u && start + 0x100u < top)
@@ -1238,7 +1246,7 @@ def patch_conventional(text):
 			mcb.SetType(0x4d);
 			DOS_MCB rest((Bit16u)top);
 			rest.SetPSPSeg(MCB_DOS);
-			rest.SetSize((Bit16u)(0x9FFE - top));
+			rest.SetSize((Bit16u)(0x9FFF - top));
 			rest.SetType(0x5a);
 			mem_writew(BIOS_MEMORY_SIZE, (Bit16u)(top / 64));
 		}

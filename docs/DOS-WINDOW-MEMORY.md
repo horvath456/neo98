@@ -25,9 +25,11 @@ Neo98's machine ends its last free block of DOS at the same paragraph
 DOS_SetupMemory in `tools/build_dosbox_pure.py`) and INT 12h with it; the
 rest of the 640 KB is a block of DOS. Before, the program was loaded higher
 by `LOADFIX` and INT 12h said 640 KB. The machine's own DOS is smaller than
-Windows', so the program loads lower and its block is somewhat larger; the
-paragraph below 640 KB links the upper memory, so a block without a limit
-ends at 9FFFh where Windows' ends at A000h.
+Windows', so the program loads lower and its block is somewhat larger. A
+block without a limit ends at A000h, as Windows' does: the machine has no
+upper memory blocks, as a DOS box of Windows without EMM386 has none
+(`umb=false`). Before, the paragraph below 640 KB linked the upper memory
+of DOSBox, and such a block ended at 9FFFh.
 
 ## XMS
 

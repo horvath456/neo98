@@ -25,9 +25,7 @@ measured with the same programs (docs/DOS-WINDOW-MEMORY.md):
 What depends on the machine is not compared: addresses of memory, the
 segments DOS gives, the processor, the amounts of free memory, the
 offsets of the host's handlers. Neo98's machine has its own DOS (5.0, where
-Windows 98 has 7.10), a Sound Blaster (BLASTER in the environment) and the
-paragraph below 640 KB for its upper memory (the top of a program's block
-9FFFh where Windows has A000h).
+Windows 98 has 7.10) and a Sound Blaster (BLASTER in the environment).
 
     build/analysis-venv/bin/python tools/test_dos_memory_host.py [--no-build]
 """
@@ -155,6 +153,8 @@ MEMORY = {
     'mid.xms_88': '00000400,0000,00000400,0020ffff',
     'none.int12': '0280', 'none.xms': '0300,035f,0001,0000,0000,0000', 'none.xms_88': '00000000,0000,00000000,0010ffff',
     'plain.int12': '0280', 'plain.hma': '0000,0091',
+    # Without a limit the program's block ends at A000h.
+    'plain.psp_top': 'a000', 'none.psp_top': 'a000',
 }
 WINDOWS_VARIABLES = ['TMP', 'TEMP', 'PROMPT', 'winbootdir', 'PATH', 'COMSPEC', 'windir']
 
