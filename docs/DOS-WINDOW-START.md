@@ -95,7 +95,12 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   child is `DosVmGrabMessage`, which scrolls by its bars, and Scroll of
   the system menu moves the view with the keys). Its frame tracking starts
   every step from the rectangle the drag began with, so the narrowing of
-  the last case does not happen there.
+  the last case does not happen there. A size chosen in the toolbar's box,
+  Auto too, makes Neo98's window as large as its text (no larger than the
+  work area), Auto chosen for the window USER makes, as before the sizing
+  frame; what Windows does then is not measured
+  (`tools/dos_font_fixture.c` ended in Windows 98 with an illegal
+  operation).
 - **The sizes of the Font page.** PIFMGR's list, and the box of the
   toolbar with the same items: Auto first (item data FFFEh, its string
   begins with a byte 01h), then the sizes by width and height, the text

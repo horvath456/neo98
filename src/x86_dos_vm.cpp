@@ -2888,6 +2888,23 @@ void Application::DosVmChooseFont(unsigned data)
         snprintf(text, sizeof text, "DOSVM font box flags=%04x cell=%ux%u", d.fnt_flags, d.fnt_width, d.fnt_height);
         log(text);
     }
+    // A size chosen in the box, Auto too: the window as large as the text in
+    // it, no larger than the work area, Auto chosen for the window USER
+    // makes. Neo98's rule from before the sizing frame, kept: what Windows
+    // does here is not measured (docs/DOS-WINDOW-START.md).
+    unsigned picture_width = 0, picture_height = 0;
+    if (d.window && !d.fullscreen && !DosVmZoomed()) d.resized = false;
+    if (d.window && !d.fullscreen && !DosVmZoomed() && DosVmPictureSize(false, picture_width, picture_height))
+    {
+        Gdi::RECT frame_rect = {0, 0, (int)picture_width + TextMargin, (int)picture_height + d.Strip() + TextMargin};
+        User::AdjustWindowRect(&frame_rect, User::Style(d.window), 0, User::ExtendedStyle(d.window));
+        Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
+        User::WorkArea(&work);
+        const int most_width = work.right - work.left, most_height = work.bottom - work.top;
+        d.asked_width = frame_rect.right - frame_rect.left < most_width ? frame_rect.right - frame_rect.left : most_width;
+        d.asked_height = frame_rect.bottom - frame_rect.top < most_height ? frame_rect.bottom - frame_rect.top : most_height;
+        d.resized = false;
+    }
     d.client_width = d.client_height = 0;
     DosVmScale();
     Api("SetFocus", &d.window);
