@@ -258,6 +258,20 @@ void mainCRTStartup(void)
     for (i = 0; i < 600 && !FindWindowA("Shell_TrayWnd", 0); ++i)
         Sleep(100);
     Sleep(5000);
+    /* Windows 95's Welcome box is topmost (WS_EX_TOPMOST in its template;
+       it stays in front of every window activated after it) and would
+       cover Phone Dialer's box and take the clicks and keys meant for it.
+       It goes first, as Esc closed it in the runs under QEMU. */
+    {
+        HWND welcome = FindWindowA("#32770", "Welcome");
+        if (welcome)
+        {
+            PostMessageA(welcome, WM_COMMAND, IDCANCEL, 0);
+            for (i = 0; i < 50 && IsWindow(welcome); ++i)
+                Sleep(100);
+            Sleep(1000);
+        }
+    }
     /* A folder window first, whose button is the pressed one. */
     ShellExecuteA(0, "open", "C:\\", 0, 0, SW_SHOWNORMAL);
     for (i = 0; i < 100 && !(folder = FindWindowA("CabinetWClass", 0)); ++i)

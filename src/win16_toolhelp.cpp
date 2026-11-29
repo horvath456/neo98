@@ -19,6 +19,7 @@
 // interrupt procedure on a fault, is not ported: no event reaches a
 // registered procedure yet.
 #include "win16_machine.h"
+#include "win98_ne_task.h"
 #include "x86_app.h"
 #include <stdio.h>
 #include <string.h>
@@ -268,6 +269,64 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
         words = 1;
         result = remove(machine.toolhelp_interrupt, frame.Word(0));
         return true;
+    // The walk of the task list. TOOLHELP walks KERNEL's chain of task
+    // databases; a task is a process here, so the list of a process has its
+    // own task. A TASKENTRY is 28h bytes; a dwSize of another value is
+    // refused, as TOOLHELP refuses it.
+    case 63: // TaskFirst(lpTask), retf 4
+    case 64: // TaskNext(lpTask), retf 4
+    case 65: // TaskFindHandle(lpTask, hTask), retf 6
+    {
+        words = ordinal == 65 ? 3 : 2;
+        const unsigned entry = frame.Pointer(ordinal == 65 ? 1 : 0);
+        result = 0;
+        if (!entry || Read32(entry) != 0x28)
+            return true;
+        // The tasks: hTask, the instance, the module and the prefix.
+        struct Task { unsigned task, instance, module, prefix; } tasks[17] = {};
+        unsigned count = 0;
+        if (machine.task && machine.module_count)
+            tasks[count++] = {machine.task, machine.instance_handle, machine.modules[0].handle, machine.prefix};
+        unsigned wanted = ordinal == 63 ? (count ? tasks[0].task : 0)
+                          : ordinal == 64 ? Win16Word(entry + 38) : frame.Word(0);
+        unsigned at = count;
+        for (unsigned i = 0; i < count && wanted; ++i)
+            if (tasks[i].task == wanted)
+                at = i;
+        if (at == count)
+            return true;
+        const auto &task = tasks[at];
+        const unsigned database = Win16Linear(task.task, 0), data = Win16Linear(task.instance, 0);
+        unsigned char bytes[0x28] = {};
+        Read(entry, bytes, 4);
+        auto word = [&](unsigned offset, unsigned value) {
+            bytes[offset] = value & 0xff;
+            bytes[offset + 1] = (value >> 8) & 0xff;
+        };
+        word(4, task.task);
+        // The parent: the task of the process for any later one, none known
+        // for the task of the process itself.
+        word(6, at ? machine.task : 0);
+        word(8, task.instance);
+        word(10, task.module);
+        word(12, database ? Win16Word(database + Win98NeTask::TaskStackSegment) : 0);
+        word(14, database ? Win16Word(database + Win98NeTask::TaskStackPointer) : 0);
+        word(16, data ? Win16Word(data + Win98NeTask::InstanceStackTop) : 0);
+        word(18, data ? Win16Word(data + Win98NeTask::InstanceStackMin) : 0);
+        word(20, data ? Win16Word(data + Win98NeTask::InstanceStackBottom) : 0);
+        word(22, database ? Win16Word(database + Win98NeTask::TaskEvents) : 0);
+        word(24, database ? Win16Word(database + Win98NeTask::TaskQueue) : 0);
+        for (unsigned i = 0; i < machine.module_count; ++i)
+            if (machine.modules[i].handle == task.module)
+                for (unsigned k = 0; k < 9 && machine.modules[i].name[k]; ++k)
+                    bytes[26 + k] = machine.modules[i].name[k];
+        // The prefix lies 100h into the task database under Windows.
+        word(36, 0x100);
+        word(38, at + 1 < count ? tasks[at + 1].task : 0);
+        Store(entry, bytes, sizeof bytes);
+        result = 1;
+        return true;
+    }
     // The walks of the global heap and of the module list, as MSISYS.OCX of
     // MSINFO32 takes them for "16-bit Modules Loaded". The global
     // heap of this port is not KRNL386's arena chain and a 32-bit process
