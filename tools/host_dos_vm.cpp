@@ -472,6 +472,11 @@ class Machine
         state->drive_count = drive_count;
         state->xms = launch.xms;
         state->ems = launch.ems;
+        state->conventional_top = launch.conventional_top;
+        state->conventional_start = launch.conventional_start;
+        state->xms_kb = launch.xms_kb;
+        state->dpmi = launch.dpmi;
+        state->dpmi_kb = launch.dpmi_kb;
         snprintf(state->working_directory, sizeof state->working_directory, "%s", launch.directory);
         snprintf(state->command, sizeof state->command, "%s", launch.command);
         snprintf(state->prelude, sizeof state->prelude, "%s", launch.prelude);

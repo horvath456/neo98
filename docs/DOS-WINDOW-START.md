@@ -135,11 +135,9 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   next start and the shortcut keys changed at once.
 - **The memory a program gets.** With 256 KB of conventional memory in the
   PIF the program found a free block of 11771 (Windows 98) or 11773
-  (Windows 95) paragraphs, Neo98 gives 11812. Not the same: INT 12h says
-  300 and 320 KB in Windows, 640 in Neo98; XMS of 2048 KB is 2048 KB free in
-  Windows, 2624 in Neo98, whose machine has at least 4 MB; Windows gives
-  every DOS box a DPMI host (INT 2Fh AX=1687h), Neo98's machine none; the
-  measuring machine had no EMS.
+  (Windows 95) paragraphs; INT 12h, XMS, EMS, the DPMI host and the
+  environment of the DOS box are in `docs/DOS-WINDOW-MEMORY.md`, which
+  Neo98's machine now follows.
 
 `tools/test_dos_title_host.py` compares Neo98 with these answers;
 `tools/test_dos_pif_search_host.py`, `tools/test_dos_auto_font_host.py` and

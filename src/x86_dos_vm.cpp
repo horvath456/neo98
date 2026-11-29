@@ -87,6 +87,10 @@ struct ToolbarButton { const char *name; unsigned image; };
 // an area of 484 x 204 (Windows 95), of 6 x 10 in 484 x 254 and of 5 x 12 in
 // 404 x 304 (Windows 98); tools/dos_resize_fixture.c found the edge.
 constexpr int TextMargin = 4;
+// The memory the MS-DOS of a DOS box keeps below a program: Windows 98
+// counts the PIF's conventional memory from paragraph B00h on (INT 12h
+// answered 300 KB for 256 KB).
+constexpr unsigned DosVmConventionalBase = 0x0b00;
 constexpr ToolbarButton ToolbarButtons[7] = {{"Mark", 0}, {"Copy", 1}, {"Paste", 2}, {"Full screen", 5},
                                              {"Properties", 4}, {"Background", 6}, {"Font", 3}};
 constexpr unsigned ToolbarImageWidth = 128, ToolbarImageHeight = 16;
@@ -155,6 +159,10 @@ struct Application::DosVmState
     char title[80] = {};          // the PIF title, or the program's name
     char shown_title[120] = {};   // what the caption says right now
     char running[9] = {};         // the program DOS runs, as the provider reports it
+    // The program's own PIF sets the size of the environment: Windows runs
+    // it through COMMAND.COM, so the title names it after the PIF's title
+    // while it runs ("TENV - TENV") and its environment has CMDLINE.
+    bool via_shell = false;
     bool finished = false, closed = false;
     unsigned exit_code = 0;
     // The picture of the machine as the window shows it: in a window the
@@ -443,11 +451,23 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         if (DosVm::EndsWithProgram() && !(record->flags & Win98PifMgr::RecordFileNamed)) d.launch.close_on_exit = true;
         d.launch.fullscreen = (Win98PifMgr::Detail::Word(vid) & 0x0100) != 0;
         const unsigned xms_maximum = Win98PifMgr::Detail::Word(mem + 0xe), ems_maximum = Win98PifMgr::Detail::Word(mem + 0xa);
-        d.launch.xms = xms_maximum != 0;
+        // XMS "None" leaves the driver with nothing to give, as in Windows.
+        d.launch.xms = true;
         d.launch.ems = d.launch.ems && ems_maximum != 0;
-        if (xms_maximum != 0xffff && xms_maximum)
+        // The memory of a DOS box as Windows gives it (measured with
+        // tools/dos_memory_fixture.c, docs/DOS-WINDOW-MEMORY.md): XMS as
+        // much as the PIF says, the DPMI host's blocks as much as its DPMI
+        // size (0 is Auto: all there is). The machine has room for both, the
+        // first megabyte and the host's own tables.
+        unsigned char env_group[0x58] = {};
+        Win98PifMgr::Get(*record, Win98PifMgr::GroupEnv, env_group, sizeof env_group, 0);
+        const unsigned dpmi_maximum = Win98PifMgr::Detail::Word(env_group + 0x56);
+        d.launch.xms_kb = xms_maximum != 0xffff ? xms_maximum : ~0u;
+        d.launch.dpmi_kb = dpmi_maximum != 0xffff ? dpmi_maximum : 0;
+        if (d.launch.xms_kb != ~0u || d.launch.dpmi_kb)
         {
-            unsigned mb = (xms_maximum + 1023) / 1024 + 1;
+            const unsigned xms_mb = d.launch.xms_kb != ~0u ? (d.launch.xms_kb + 1023) / 1024 : 14;
+            const unsigned mb = 2 + xms_mb + (d.launch.dpmi_kb ? (d.launch.dpmi_kb + 1023) / 1024 : 14);
             d.launch.memory_mb = mb < 4 ? 4 : mb > 64 ? 64 : mb;
         }
         DosVmMachineSettings(*record, prg, mem, vid);
@@ -558,6 +578,15 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     // language of its layout handle; DOSBox's names for them.
     {
         static const struct { unsigned language; const char *layout; } layouts[] = {
+    // COMMAND.COM sets CMDLINE for the program it runs: its path and its
+    // parameters (Windows 98: CMDLINE=C:\MEMLOW.COM D).
+    if (d.via_shell)
+    {
+        char line[400];
+        snprintf(line, sizeof line, "SET CMDLINE=%s%s%s\n", dos_program, parameters[0] ? " " : "", parameters);
+        const size_t used = strlen(d.launch.prelude), length = strlen(line);
+        if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, line, length + 1);
+    }
             {0x407, "gr"}, {0x409, "us"}, {0x809, "uk"}, {0x40c, "fr"}, {0x80c, "be"}, {0x410, "it"}, {0x40a, "sp"},
             {0x413, "nl"}, {0x807, "sg"}, {0x41d, "sv"}, {0x414, "no"}, {0x406, "dk"}, {0x40b, "su"}, {0x816, "po"},
             {0x416, "br"}, {0x405, "cz"}, {0x415, "pl"}, {0x40e, "hu"}, {0x419, "ru"}};
@@ -1848,18 +1877,33 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
         l.prelude[used++] = '\n';
         l.prelude[used] = 0;
     };
-    // Conventional memory below 640 KB (Memory page): LOADFIX without a
-    // program allocates the difference at the bottom of memory and keeps it
-    // for the session, so the program loads above it and its own return
-    // code stays the one DOS reports.
+    // An environment of the PIF's own size: Windows starts the program by
+    // COMMAND.COM then (measured with tools/dos_resize_fixture.c: the title
+    // "TENV - TENV" with parameters and without, the variable CMDLINE in the
+    // program's environment); without one, or with the size of a PIF
+    // nobody made for it, the program runs by itself.
+    d.via_shell = Win98PifMgr::Detail::Word(env + 0x54) != 0 && (record.flags & Win98PifMgr::RecordFileNamed) &&
+                  !DosVmEndsWith(d.props_path, "COMMAND.COM");
+    // Conventional memory below 640 KB (Memory page): Windows ends the
+    // memory of the DOS box there, counted from the 44 KB below that its
+    // MS-DOS keeps for itself: 256 KB answered INT 12h with 300 KB and the
+    // program's block ended at 4B00h (Windows 95: 320 KB, 5000h), and the
+    // program's environment began at B01h, or at CF6h when Windows ran it by
+    // COMMAND.COM for an environment of 1024 bytes. The machine ends its
+    // last free block and INT 12h at the same place and keeps what lies
+    // below Windows' first free block, so the program gets the block of
+    // Windows (2DFBh paragraphs for 256 KB).
     // A number on the page is written as minimum and maximum alike; Auto is 0 and 640, and the default of the module, 128 and
     // 512, is no limit either.
     const unsigned low = Win98PifMgr::Detail::Word(mem + 6), low_minimum = Win98PifMgr::Detail::Word(mem + 4);
     if (low == low_minimum && low && low < 640)
     {
-        char line[40];
-        snprintf(line, sizeof line, "LOADFIX -%u > NUL", 640 - low);
-        add(line);
+        const unsigned top = DosVmConventionalBase + low * 64;
+        // COMMAND.COM of an environment of the PIF's size: 1B5h paragraphs
+        // and the environment (1F5h with 1024 bytes, 1D5h with 512).
+        const unsigned environment = Win98PifMgr::Detail::Word(env + 0x54);
+        const unsigned start = DosVmConventionalBase + (d.via_shell ? 0x1b5 + (environment + 15) / 16 : 0);
+        if (top < 0xa000 && start + 0x100 < top) l.conventional_top = top, l.conventional_start = start;
     }
     // The batch file of the Program page runs before the program.
     char batch[0x51] = {};
@@ -1868,6 +1912,7 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     while (*b == ' ') ++b;
     if (*b)
     {
+    l.conventional_top = l.conventional_start = 0;
         char line[0x60];
         snprintf(line, sizeof line, "call %s", b);
         add(line);
@@ -2650,6 +2695,8 @@ bool Application::BindRestoredDosVm(DosVm::Session *session, const DosVm::Launch
     return true;
 }
 void Application::ResumeDosVm()
+        saved.conventional_top != launch.conventional_top || saved.xms_kb != launch.xms_kb ||
+        saved.dpmi != launch.dpmi || saved.dpmi_kb != launch.dpmi_kb ||
 {
     auto &t = threads[0];
     t.host_resume = true; t.host_resume_at = 1; t.host_resume_top = depth; t.host_resume_level = 0; t.tail = TailNone;
