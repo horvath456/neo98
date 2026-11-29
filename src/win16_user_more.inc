@@ -781,6 +781,315 @@ bool Application::Win16UserMore(unsigned ordinal, const Win16Frame &frame, unsig
         }
         return state != Failed;
     }
+    // ---- USER's entries of the Windows 95 and 98 kind, measured in Windows
+    // 98 SE (tools/test_windows_entries4_host.py).
+    case 184: // QuerySendMessage(h1, h2, h3, lpMsg): TRUE and the MSG of the
+              // message the task carries out for another task's
+              // SendMessage; zero, the MSG untouched, outside of one.
+    {
+        unsigned message[4] = {};
+        result = CurrentSentMessage(message) ? 1 : 0;
+        if (result && pointer(3))
+        {
+            Win16Word(pointer(3), message[0]);
+            Win16Word(pointer(3) + 2, message[1]);
+            Win16Word(pointer(3) + 4, message[2]);
+            Write32(pointer(3) + 6, message[3]);
+        }
+        return true;
+    }
+    case 226: // LockInput(hReserved, hwndInput, fLock): TRUE (measured for a
+              // lock and an unlock). The input of the host's keyboard and
+              // mouse is not held for the window.
+        result = 1;
+        return true;
+    case 280: // SetSystemMenu(hwnd, hMenu): the window's system menu
+        result = User::SetSystemMenuRoot(arg(0), arg(1)) ? 1 : 0;
+        return true;
+    case 289: // keybd_event: AL the virtual key, AH 80h for a release, BL the
+              // scan code, BH 1 for an extended key, SI:DI the extra
+              // information, as the keyboard driver calls it.
+    {
+        const unsigned ax = Register(Reg::Eax) & 0xffff, bx = Register(Reg::Ebx) & 0xffff;
+        const unsigned a[] = {ax & 0xff, bx & 0xff, ((ax & 0x8000) ? 2u : 0u) | ((bx & 0x100) ? 1u : 0u),
+                              (Register(Reg::Esi) & 0xffff) << 16 | (Register(Reg::Edi) & 0xffff)};
+        Api("keybd_event", a);
+        result = ax;
+        return true;
+    }
+    case 299: // mouse_event: AX the flags, BX and CX the move (0 to FFFFh for
+              // MOUSEEVENTF_ABSOLUTE, signed otherwise), DX the wheel's data,
+              // SI:DI the extra information.
+    {
+        const unsigned ax = Register(Reg::Eax) & 0xffff;
+        const auto coordinate = [&](unsigned value) {
+            value &= 0xffff;
+            return (ax & 0x8000) ? value : (unsigned)(int)(short)value;
+        };
+        const unsigned a[] = {ax, coordinate(Register(Reg::Ebx)), coordinate(Register(Reg::Ecx)),
+                              (unsigned)(int)(short)(Register(Reg::Edx) & 0xffff),
+                              (Register(Reg::Esi) & 0xffff) << 16 | (Register(Reg::Edi) & 0xffff)};
+        Api("mouse_event", a);
+        result = ax;
+        return true;
+    }
+    case 369: // CopyCursor(hInstance, hCursor): a new cursor of the same picture
+    {
+        const unsigned a[] = {Win16ImageNative(arg(1)), 2, 0, 0, 0};
+        result = alias(a[0] ? Api("CopyImage", a) : 0u, arg(0), true);
+        return true;
+    }
+    case 392: // SetMenuInfo(hmenu, lpcmi) and
+    case 393: // GetMenuInfo(hmenu, lpmi): the MENUINFO of the 32-bit side,
+              // 1Ch bytes (measured: the data set comes back)
+    {
+        const unsigned info = pointer(1), block = info ? Allocate(0x1c) : 0;
+        result = 0;
+        if (!block)
+            return true;
+        unsigned char bytes[0x1c] = {};
+        Read(info, bytes, sizeof bytes);
+        Store(block, bytes, sizeof bytes);
+        const unsigned a[] = {arg(0), block};
+        result = Api(ordinal == 392 ? "SetMenuInfo" : "GetMenuInfo", a);
+        if (ordinal == 393 && result)
+        {
+            Read(block, bytes, sizeof bytes);
+            Store(info, bytes, sizeof bytes);
+        }
+        Free(block);
+        return true;
+    }
+    case 396: // TrackMouseEvent(lpEventTrack): the 16-bit TRACKMOUSEEVENT is
+              // cbSize (0Eh), dwFlags, a word hwndTrack and dwHoverTime
+    {
+        const unsigned info = pointer(0), block = info ? Allocate(16) : 0;
+        result = 0;
+        if (!block)
+            return true;
+        if (Read32(info) != 0x0e)
+        {
+            Free(block);
+            return true;
+        }
+        Write32(block, 16);
+        Write32(block + 4, Read32(info + 4));
+        Write32(block + 8, Win16Word(info + 8));
+        Write32(block + 12, Read32(info + 10));
+        result = Api("TrackMouseEvent", &block);
+        if (Read32(info + 4) & 0x40000000u) // TME_QUERY fills the structure
+        {
+            Write32(info + 4, Read32(block + 4));
+            Win16Word(info + 8, Read32(block + 8));
+            Write32(info + 10, Read32(block + 12));
+        }
+        Free(block);
+        return true;
+    }
+    case 408: // CreateCursorIconIndirect(hInstance, lpCursorIconInfo,
+              // lpANDbits, lpXORbits): the CURSORICONINFO of Windows 3.x,
+              // the hot spot, width, height, bytes of a row, planes and bits
+              // per pixel; a cursor of one bit with its hot spot, an icon
+              // otherwise.
+    {
+        const unsigned info = pointer(1);
+        result = 0;
+        if (!info)
+            return true;
+        unsigned char planes = 0, depth = 0;
+        Read(info + 10, &planes, 1);
+        Read(info + 11, &depth, 1);
+        const unsigned x = (unsigned)(int)(short)Win16Word(info), y = (unsigned)(int)(short)Win16Word(info + 2),
+                       width = Win16Word(info + 4), height = Win16Word(info + 6);
+        if (planes == 1 && depth == 1)
+        {
+            const unsigned a[] = {0, x, y, width, height, pointer(3), pointer(5)};
+            result = alias(Api("CreateCursor", a), arg(0), true);
+        }
+        else
+        {
+            const unsigned a[] = {0, width, height, planes, depth, pointer(3), pointer(5)};
+            result = alias(Api("CreateIcon", a), arg(0), false);
+        }
+        return true;
+    }
+    case 455: // GetIconID(hRes, lpszType): the image of the directory in the
+              // block that best fits the display, as
+              // LookupIconIdFromDirectoryEx with LR_DEFAULTSIZE
+    {
+        auto *block = Win16GlobalBlock(arg(0));
+        const unsigned a[] = {block ? block->memory : 0u, dword(1) == 3 ? 1u : 0u, 0, 0, 0x40};
+        result = a[0] ? Api("LookupIconIdFromDirectoryEx", a) & 0xffff : 0u;
+        return true;
+    }
+    case 456: // LoadIconHandler(hRes, fIcon): the icon or cursor of the image
+              // in the block, at the size of the system's
+    {
+        auto *block = Win16GlobalBlock(arg(0));
+        const unsigned a[] = {block ? block->memory : 0u, block ? block->size : 0u, arg(1) ? 1u : 0u, 0x30000, 0, 0,
+                              0x40};
+        result = a[0] ? alias(Api("CreateIconFromResourceEx", a), 0, !arg(1)) : 0u;
+        return true;
+    }
+    case 460: // GetInternalWindowPos(hwnd, lprcWin, lpptIconic): USER keeps
+              // the position of a window that was minimized or maximized;
+              // a window that never was answers 0 and fills nothing
+              // (measured).
+    {
+        result = 0;
+        const unsigned style_index[] = {arg(0), (unsigned)-16};
+        const unsigned style = Api("GetWindowLongA", style_index);
+        if (!(style & 0x21000000u)) // neither WS_MINIMIZE nor WS_MAXIMIZE
+            return true;
+        const unsigned block = Allocate(44);
+        if (!block)
+            return true;
+        Write32(block, 44);
+        const unsigned a[] = {arg(0), block};
+        if (Api("GetWindowPlacement", a))
+        {
+            result = Read32(block + 8);
+            rect_out(block + 28, pointer(1));
+            point_out(block + 12, pointer(3));
+        }
+        Free(block);
+        return true;
+    }
+    case 461: // SetInternalWindowPos(hwnd, showCmd, lprcWin, lpptIconic):
+              // the position USER keeps for a minimized or maximized window;
+              // a window in its normal state stays where it is (measured),
+              // and AX comes back 0.
+    {
+        result = 0;
+        const unsigned style_index[] = {arg(0), (unsigned)-16};
+        const unsigned style = Api("GetWindowLongA", style_index);
+        if (!(style & 0x21000000u) || !pointer(2))
+            return true;
+        const unsigned block = Allocate(44);
+        if (!block)
+            return true;
+        Write32(block, 44);
+        const unsigned a[] = {arg(0), block};
+        if (Api("GetWindowPlacement", a))
+        {
+            rect_in(pointer(2), block + 28);
+            if (pointer(4))
+            {
+                Write32(block + 12, (unsigned)(int)(short)Win16Word(pointer(4)));
+                Write32(block + 16, (unsigned)(int)(short)Win16Word(pointer(4) + 2));
+            }
+            Api("SetWindowPlacement", a);
+        }
+        Free(block);
+        return true;
+    }
+    case 462: // CalcChildScroll(hwnd, sb) and
+    case 463: // ScrollChildren(hwnd, msg, wParam, lParam): USER.EXE of
+              // Windows 98 returns from both at once, AX as it came.
+        result = Register(Reg::Eax) & 0xffff;
+        return true;
+    case 610: // DestroyIcon32(hIcon, flags): DestroyIcon of the 32-bit side
+        result = Win16DestroyImage(arg(0)) ? 1 : 0;
+        return true;
+    case 622: // ChangeDisplaySettingsEx(lpszDeviceName, lpDevMode, hwnd,
+              // dwflags, lParam): the DEVMODE is the 32-bit side's
+    {
+        const unsigned a[] = {pointer(0), pointer(2), 0, dword(5), pointer(7)};
+        result = Api("ChangeDisplaySettingsExA", a);
+        return true;
+    }
+    case 670: // BlockInput(fBlockIt): Windows 98 answers FALSE (measured)
+    {
+        const unsigned a[] = {arg(0)};
+        result = Api("BlockInput", a) & 0xffff;
+        return true;
+    }
+    case 671: // SendInput(nInputs, pInputs, cbSize): the INPUT of the 32-bit
+              // side, 1Ch bytes, nothing for another size
+        result = 0;
+        if (arg(3) == 0x1c && arg(0) && pointer(1))
+        {
+            const unsigned a[] = {arg(0), pointer(1), 0x1c};
+            result = Api("SendInput", a) & 0xffff;
+        }
+        return true;
+    case 672: // SetWinEventHook(eventMin, eventMax, hmod, lpfn, idProcess,
+              // idThread, dwFlags): a handle; the procedure of the 16-bit
+              // side is not called here.
+        result = 0;
+        if (dword(0) <= dword(2) && dword(5))
+        {
+            auto &machine = *win16.state;
+            result = 0x5745000u | (++machine.win_event_hooks & 0xfff);
+        }
+        return true;
+    case 673: // UnhookWinEvent(hWinEventHook)
+        result = (dword(0) & 0xfffff000u) == 0x5745000u ? 1u : 0u;
+        return true;
+    case 674: // GetWindowModuleFileName(hwnd, lpszFileName, cchFileNameMax):
+              // the file of the module of the window's instance
+    {
+        const unsigned a[] = {arg(0), (unsigned)-6};
+        const unsigned instance = Api("GetWindowLongA", a) & 0xffff;
+        result = 0;
+        char path[260] = {};
+        if (Win16InstancePath(instance, path, sizeof path) && pointer(1) && arg(3))
+        {
+            unsigned length = (unsigned)strlen(path);
+            if (length >= arg(3))
+                length = arg(3) - 1;
+            Store(pointer(1), path, length);
+            unsigned char zero = 0;
+            Store(pointer(1) + length, &zero, 1);
+            result = length;
+        }
+        return true;
+    }
+    case 675: // GetCursorInfo(pci): the 16-bit CURSORINFO is cbSize (0Eh),
+              // flags, a word hCursor and a POINT of words
+    {
+        const unsigned info = pointer(0), block = info ? Allocate(20) : 0;
+        result = 0;
+        if (!block)
+            return true;
+        if (Read32(info) == 0x0e)
+        {
+            Write32(block, 20);
+            result = Api("GetCursorInfo", &block);
+            if (result)
+            {
+                Write32(info + 4, Read32(block + 4));
+                Win16Word(info + 8, Win16ImageWord(Read32(block + 8)));
+                Win16Word(info + 10, Read32(block + 12));
+                Win16Word(info + 12, Read32(block + 16));
+            }
+        }
+        Free(block);
+        return true;
+    }
+    case 676: // GetGUIThreadInfo(idThread, pgui): the 16-bit GUITHREADINFO is
+              // cbSize (1Ch), flags, six window words and a RECT of words
+    {
+        const unsigned info = pointer(2), block = info ? Allocate(48) : 0;
+        result = 0;
+        if (!block)
+            return true;
+        if (Read32(info) == 0x1c)
+        {
+            Write32(block, 48);
+            const unsigned a[] = {dword(0), block};
+            result = Api("GetGUIThreadInfo", a);
+            if (result)
+            {
+                Write32(info + 4, Read32(block + 4));
+                for (unsigned i = 0; i < 6; ++i)
+                    Win16Word(info + 8 + 2 * i, Read32(block + 8 + 4 * i));
+                rect_out(block + 32, info + 20);
+            }
+        }
+        Free(block);
+        return true;
+    }
     default:
         break;
     }

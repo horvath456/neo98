@@ -11,6 +11,7 @@
 // the ones a coprocessor makes trivial.
 //
 #include "win16_machine.h"
+#include "win98_ne_task.h"
 #include "win98_win16_user.h"
 #include "win98_win87em.h"
 #include "win98_keyboard_xlat.h"
@@ -144,6 +145,150 @@ bool Application::Win16KeyboardCall(unsigned ordinal, const Win16Frame &frame, u
         result = Api("GetKeyNameTextA", a);
         return true;
     }
+    // ---- the driver's entries, as KEYBOARD.DRV of Windows 98 answers them
+    // (measured in Windows 98 SE, tools/test_windows_entries4_host.py).
+    case 1: // Inquire(lpKBInfo): the KBINFO of six bytes, the two ranges of
+            // keys (FFh to FEh both: none) and the size of the state, 4
+    case 9: // InquireEx(wFunction, lpKBInfo, wReserved): function 1 is Inquire
+    {
+        words = ordinal == 1 ? 2 : 4;
+        const unsigned info = ordinal == 1 ? frame.Pointer(0) : frame.Pointer(1);
+        result = 0;
+        if ((ordinal == 9 && frame.Word(3) != 1) || !info)
+            return true;
+        const unsigned char bytes[6] = {0xff, 0xfe, 0xff, 0xfe, 4, 0};
+        Store(info, bytes, sizeof bytes);
+        result = 6;
+        return true;
+    }
+    case 2: // Enable(lpEventProc, lpKeyState): the procedure of USER the
+            // driver reports keys to. The keys of the host reach USER
+            // natively; the driver keeps the procedure and answers its
+            // selector.
+        words = 4;
+        result = frame.Word(3);
+        return true;
+    case 3: // Disable()
+        words = 0;
+        result = 0x40;
+        return true;
+    case 4:  // ToAscii(wVirtKey, wScanCode, lpKeyState, lpChar, wFlags)
+    case 10: // ToAsciiEx(the same, dwhkl)
+    {
+        words = ordinal == 4 ? 7 : 9;
+        const unsigned first = ordinal == 4 ? 0 : 2;
+        const unsigned layout_args[] = {0};
+        const unsigned layout = ordinal == 4 ? Api("GetKeyboardLayout", layout_args) : frame.Long(0);
+        const unsigned a[] = {frame.Word(first + 6), frame.Word(first + 5), frame.Pointer(first + 3),
+                              frame.Pointer(first + 1), frame.Word(first), layout};
+        result = Api("ToAsciiEx", a) & 0xffff;
+        return true;
+    }
+    case 11: // VkKeyScanEx(cChar, dwhkl): FFFFh for a layout of zero
+    {
+        words = 3;
+        const unsigned a[] = {frame.Word(2) & 0xff, frame.Long(0)};
+        result = frame.Long(0) ? Api("VkKeyScanExA", a) & 0xffff : 0xffff;
+        return true;
+    }
+    case 12: // MapVirtualKeyEx(wCode, wMapType, dwhkl): zero for a layout of zero
+    {
+        words = 4;
+        const unsigned a[] = {frame.Word(3), frame.Word(2), frame.Long(0)};
+        result = frame.Long(0) ? Api("MapVirtualKeyExA", a) & 0xffff : 0;
+        return true;
+    }
+    case 13:  // NewTableEx(lpszName, dwhkl) and
+    case 127: // NewTable(): the driver reads its tables again
+        words = ordinal == 13 ? 4 : 0;
+        DeleteKeyboardDriverTables();
+        result = 0;
+        return true;
+    case 100: // ScreenSwitchEnable(fEnable): AX as it came
+        words = 1;
+        result = Register(Reg::Eax) & 0xffff;
+        return true;
+    case 126: // GetTableSeg: the driver's data segment, which holds its tables
+    {
+        words = 0;
+        auto &machine = *win16.state;
+        if (!machine.keyboard_tables)
+            machine.keyboard_tables = Win16GlobalAlloc(Win98NeTask::ZeroInit, 0x200);
+        auto *block = machine.keyboard_tables ? Win16GlobalBlock(machine.keyboard_tables) : nullptr;
+        result = block ? block->selector : 0;
+        if (block && block->memory)
+            if (const auto *tables = KeyboardDriverTables())
+            {
+                Store(block->memory, tables->to_oem, sizeof tables->to_oem);
+                Store(block->memory + 0x80, tables->to_ansi, sizeof tables->to_ansi);
+            }
+        return true;
+    }
+    case 128: // OemKeyScan(wOemChar): DX the shift state the driver counts in
+              // twos (2 Shift, 4 Ctrl, 8 Alt), AX the scan code; DX:AX -1 for
+              // a character no key types (measured: 'A' 2001Eh, '1' 2, 01h
+              // 4001Eh).
+    {
+        words = 1;
+        unsigned char c = frame.Word(0) & 0xff;
+        if (c >= 0x80)
+        {
+            const char oem[2] = {(char)c, 0};
+            char ansi[2] = {};
+            const unsigned scratch = Allocate(4);
+            if (scratch)
+            {
+                Store(scratch, oem, 2);
+                const unsigned a[] = {scratch, scratch + 2};
+                Api("OemToCharA", a);
+                Read(scratch + 2, ansi, 1);
+                Free(scratch);
+            }
+            c = (unsigned char)ansi[0];
+        }
+        const unsigned vk_args[] = {c};
+        const unsigned scan = Api("VkKeyScanA", vk_args) & 0xffff;
+        if (scan == 0xffff)
+        {
+            result = 0xffffffffu;
+            return true;
+        }
+        const unsigned map[] = {scan & 0xff, 0};
+        result = ((scan >> 8) & 0xff) << 17 | (Api("MapVirtualKeyA", map) & 0xffff);
+        return true;
+    }
+    case 130: // GetKeyboardType(nTypeFlag)
+    {
+        words = 1;
+        const unsigned a[] = {frame.Word(0) & 0xff};
+        result = Api("GetKeyboardType", a) & 0xffff;
+        return true;
+    }
+    case 136: // EnableKBSysReq(fSysReq): bits 1 and 2 set and clear bit 0 of
+              // the driver's flags, 4 and 8 bit 1; the answer is the flags,
+              // 2 at first (measured).
+    {
+        words = 1;
+        auto &machine = *win16.state;
+        const unsigned flags = frame.Word(0);
+        unsigned value = machine.keyboard_sysreq;
+        if (flags & 1) value |= 1;
+        if (flags & 2) value &= ~1u;
+        if (flags & 4) value |= 2;
+        if (flags & 8) value &= ~2u;
+        machine.keyboard_sysreq = value;
+        result = value;
+        return true;
+    }
+    case 137: // GetBiosKeyProc: the interrupt 9 handler the driver hooked,
+              // a far procedure (here one that returns)
+        words = 0;
+        result = Win16GatePointer(Win16Gate("KEYBOARD", nullptr, 0xf137));
+        return true;
+    case 0xf137: // the BIOS key procedure of GetBiosKeyProc
+        words = 0;
+        result = Register(Reg::Eax) & 0xffff;
+        return true;
     case 7: // SetSpeed(rate): the typematic rate of the keyboard controller;
             // -1 asks whether the driver can set it, which the Keyboard page
             // of MAIN.CPL (Windows 95) looks for. The host keyboard repeats by

@@ -7,7 +7,7 @@
 // SHELL   11 DragQueryFile, 12 DragFinish, 13 DragQueryPoint (Program Manager,
 //         DESKCP16, MSVIDEO, RICHED); 38 FindEnvironmentString (DSKMAINT);
 //         39 InternalExtractIcon (Program Manager)
-// USER    295 to 298 the monitors (DESKCP16, WINOLDAP); 372
+// USER    295 to 298 and 317 the monitors (DESKCP16, WINOLDAP); 372
 //         GetInternalIconHeader (Program Manager); 828 SystemParametersInfo32
 //         (DESKCP16); 831 TranslateCharsetInfo (MAINCP16); 27 EnumProps
 //         (OLESVR); 499 WNetErrorText (File Manager)
@@ -477,6 +477,62 @@ bool Application::Win16WindowsEntry(const char *module, unsigned ordinal, const 
         const unsigned a[] = {frame.Word(1), frame.Word(0)};
         result = Monitor16(Api("MonitorFromWindow", a));
         return true;
+    }
+    case 317: // EnumDisplayMonitors(hdc, lprc, lpfnEnum, dwData): the callback
+              // (hMonitor, hdc, lprcMonitor, dwData) for each monitor whose
+              // area meets the rectangle, with that part of it; the answer is
+              // TRUE when every callback answered TRUE (measured: one call
+              // with the screen's rectangle and the data).
+    {
+        words = 7;
+        const unsigned rect = frame.Pointer(4), procedure = frame.Long(2), data = frame.Long(0);
+        result = 0;
+        if (!procedure)
+            return true;
+        Gdi::RECT limit{};
+        if (rect)
+            Win16ReadRect(rect, limit);
+        const unsigned block = Win16GlobalAlloc(Win98NeTask::ZeroInit, 16);
+        auto *place = block ? Win16GlobalBlock(block) : nullptr;
+        const unsigned info = Allocate(0x28);
+        if (!place || !info)
+        {
+            if (block) Win16GlobalFree(block);
+            if (info) Free(info);
+            return true;
+        }
+        const unsigned count_metric[] = {80}; // SM_CMONITORS
+        unsigned monitors = Api("GetSystemMetrics", count_metric);
+        if (!monitors) monitors = 1;
+        result = 1;
+        for (unsigned i = 0; i < monitors && i < 64 && state != Failed && state != Exited; ++i)
+        {
+            Write32(info, 0x28);
+            const unsigned a[] = {MonitorNative + i, info};
+            if (!Api("GetMonitorInfoA", a))
+                continue;
+            Gdi::RECT area{(int)Read32(info + 4), (int)Read32(info + 8), (int)Read32(info + 12), (int)Read32(info + 16)};
+            if (rect)
+            {
+                if (limit.left > area.left) area.left = limit.left;
+                if (limit.top > area.top) area.top = limit.top;
+                if (limit.right < area.right) area.right = limit.right;
+                if (limit.bottom < area.bottom) area.bottom = limit.bottom;
+                if (area.left >= area.right || area.top >= area.bottom)
+                    continue;
+            }
+            Win16WriteRect(place->memory, area);
+            const unsigned push[] = {Monitor16(MonitorNative + i), frame.Word(6), place->selector, 0, data >> 16,
+                                     data & 0xffff};
+            if (!(Win16CallPascal(procedure, push, 6, ~0u) & 0xffff))
+            {
+                result = 0;
+                break;
+            }
+        }
+        Free(info);
+        Win16GlobalFree(block);
+        return state != Failed;
     }
     case 298: // GetMonitorInfo(hMonitor, lpmi): the 32-bit MONITORINFO(EX), 28h or 48h bytes
     {

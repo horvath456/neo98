@@ -4822,6 +4822,25 @@ unsigned Application::Win16ClassInfoInto(unsigned instance, unsigned klass, unsi
 // The module a resource call names. An instance of zero and an instance this
 // run does not know both fall back to the program itself, the way KRNL386
 // resolves a module handle with GetExePtr.
+// The file of a module of this process or of our side by its handle or
+// instance, as GetModuleFileName names it.
+bool Application::Win16InstancePath(unsigned instance, char *path, unsigned capacity)
+{
+    if (!win16.state || !instance)
+        return false;
+    if (Win16SystemModulePath(instance, path, capacity))
+        return true;
+    for (unsigned i = 0; i < win16.state->module_count; ++i)
+    {
+        const auto &m = win16.state->modules[i];
+        if (m.handle && (m.handle == instance || m.instance == instance))
+        {
+            snprintf(path, capacity, "%s", m.path);
+            return true;
+        }
+    }
+    return false;
+}
 Application::Win16Module *Application::Win16ModuleOf(unsigned instance)
 {
     auto &machine = *win16.state;

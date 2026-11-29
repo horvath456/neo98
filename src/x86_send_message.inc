@@ -584,6 +584,13 @@ unsigned Application::SentMessageApi(ApiName name,const unsigned*a){auto*s=SendS
  if(API_IS(name,"InSendMessageEx"))return Win98SendMessage::InSendEx(r);
  if(!r)return 0;SendState::Completion e{*r};return Win98SendMessage::Reply(e,r,a[0]);
 }
+// QuerySendMessage of USER (16-bit): the message the thread carries out for
+// a sender of another thread, which InSendMessage tells of.
+bool Application::CurrentSentMessage(unsigned (&message)[4]){
+ auto*s=SendState::Find(*this,false);auto*r=s?s->active[current_thread]:nullptr;
+ if(!r||!Win98SendMessage::InSend(r))return false;
+ message[0]=r->hwnd;message[1]=r->message;message[2]=r->wp;message[3]=r->lp;return true;
+}
 // Diagnostics for the crash report: what the blocked sender is waiting for.
 void Application::SentWaitText(unsigned index,char*out,unsigned capacity){
  auto*s=SendState::Find(*this,false);auto*r=s&&index<ThreadCapacity?s->waiting[index]:nullptr;
