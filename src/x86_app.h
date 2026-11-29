@@ -2359,6 +2359,7 @@ private:
     bool ConfigTreeBuild(ConfigTree &tree);
     void ConfigDeviceId(const ConfigTree &tree, unsigned index, char (&out)[200]);
     bool Win16ConfigManagerCall(unsigned &result, unsigned &words,unsigned function32=~0u,unsigned arguments32=0);
+    bool Win16ShellVxdCall(unsigned &result, unsigned &words);
     unsigned ConfigManagerControl(const unsigned *args);
     unsigned BatteryControl(const unsigned *args);
     unsigned win16_added_pages[32] = {}, win16_added_templates[32] = {}, win16_added_count = 0;
@@ -2427,7 +2428,8 @@ private:
     Win16Block *Win16GlobalSlot();
     void Win16RegisterSegment(unsigned selector, unsigned memory, unsigned size);
     unsigned Win16LoadMenu(unsigned instance, unsigned id, const char *label);
-    unsigned Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags = 0);
+    unsigned Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags = 0,
+                             const unsigned *map = nullptr, unsigned pairs = 0);
     bool Win16SetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16GetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16BeginPaint(const Win16Frame &, unsigned &result, unsigned &words);

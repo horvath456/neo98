@@ -79,8 +79,9 @@ Measured in Windows 98 SE and 95 OSR2, which answer alike, with
 top, minimized windows arranged from every corner and with other spacing.
 On a screen of 720 by 1560 with a taskbar of 28 the default window is 540
 by 1131. Neo98 put every default window at 64,55, 672 by 480, and its
-`CreateProcess` refused `STARTF_USEPOSITION` and `STARTF_USESIZE` (error 50).
-Test: `tools/test_default_position_host.py`.
+`CreateProcess` refused `STARTF_USEPOSITION` and `STARTF_USESIZE` (error 50),
+so the jobs RUNONCE.EXE starts at the first start after setup never ran
+(`docs/FIRST-START.md`). Test: `tools/test_default_position_host.py`.
 
 ## The window edge and the context help button
 
