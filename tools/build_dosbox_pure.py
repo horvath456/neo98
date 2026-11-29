@@ -110,6 +110,7 @@ def patch_libretro(text):
 static Neo98DbpState DBP_Neo98;
 Neo98DbpState* DBP_Neo98State() { return &DBP_Neo98; }
 bool DBP_Neo98Active() { return DBP_Neo98.active; }
+const char* DBP_Neo98Environment() { return DBP_Neo98.environment; }
 ''')
     text = replace_once(text, 'static void init_dosbox_load_dosboxconf(', '''// NEO98: Z:NEO98END.COM. The autoexec runs it after the program. The DOS
 // return code is what INT 21h/4Ch left behind; ending the first shell stops
@@ -1125,10 +1126,13 @@ def patch_config(text):
 
 
 def patch_shell_environment(text):
-    """The environment of a DOS box of Windows 98 (tools/dos_memory_fixture.c):
-    TMP, TEMP, PROMPT, winbootdir, PATH, COMSPEC and windir in this order,
-    with the shell of this machine for COMSPEC and its drive Z: last in
-    PATH; the Sound Blaster's BLASTER follows from the autoexec."""
+    """The environment of a DOS box of Windows 98 (tools/dos_memory_fixture.c,
+    docs/ENVIRONMENT.md): the session's strings the host hands over
+    (DBP_Neo98.environment), in their order and spelling, as many as the
+    shell's block holds; without them TMP, TEMP, PROMPT, winbootdir, PATH,
+    COMSPEC and windir in this order, with the shell of this machine for
+    COMSPEC and its drive Z: last in PATH. The Sound Blaster's BLASTER
+    follows from the autoexec."""
     return replace_once(text, '''	/* Setup environment */
 	PhysPt env_write=PhysMake(env_seg,0);
 	MEM_BlockWrite(env_write,path_string,(Bitu)(strlen(path_string)+1));
@@ -1138,7 +1142,20 @@ def patch_shell_environment(text):
 ''', '''	/* Setup environment */
 	PhysPt env_write=PhysMake(env_seg,0);
 	extern bool DBP_Neo98Active();
-	if (DBP_Neo98Active()) { // NEO98: the variables of a DOS box of Windows 98
+	extern const char* DBP_Neo98Environment();
+	if (DBP_Neo98Active() && DBP_Neo98Environment()[0]) { // NEO98: the session's variables, as Windows gives them
+		// The block ends at DOS_MEM_START; its last zero, the count and the shell's name follow the strings.
+		const PhysPt env_end = PhysMake(env_seg,0) + (PhysPt)(DOS_MEM_START-env_seg)*16 - 4 - (PhysPt)strlen(full_name);
+		for (const char* s = DBP_Neo98Environment(); *s;) {
+			const char* e = strchr(s,'\\n');
+			const Bitu n = e ? (Bitu)(e-s) : (Bitu)strlen(s);
+			if (!n || env_write + n + 1 >= env_end) break;
+			MEM_BlockWrite(env_write,s,n); env_write += (PhysPt)n;
+			mem_writeb(env_write++,0);
+			if (!e) break;
+			s = e+1;
+		}
+	} else if (DBP_Neo98Active()) { // NEO98: the variables of a DOS box of Windows 98
 		static const char* const strings[] = { "TMP=C:\\\\WINDOWS\\\\TEMP", "TEMP=C:\\\\WINDOWS\\\\TEMP", "PROMPT=$p$g",
 			"winbootdir=C:\\\\WINDOWS", "PATH=C:\\\\WINDOWS;C:\\\\WINDOWS\\\\COMMAND;Z:\\\\", "COMSPEC=Z:\\\\COMMAND.COM",
 			"windir=C:\\\\WINDOWS" };

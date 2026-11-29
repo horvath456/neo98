@@ -42,6 +42,10 @@ struct Launch
     // Lines the machine runs before the program, each ending in a newline:
     // the PIF's batch file, the AUTOEXEC.BAT section of MS-DOS mode.
     char prelude[2048] = {};
+    // The environment the machine's shell starts with, each string ending
+    // in a newline, in its order and spelling: the session's for a DOS box
+    // of Windows (docs/ENVIRONMENT.md). Empty keeps the machine's own.
+    char environment[1100] = {};
     // Initial size of the Screen page in text rows; 0 keeps the mode.
     unsigned lines = 0;
     // "Fast pasting" of the Misc page.

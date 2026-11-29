@@ -86,6 +86,11 @@ struct Neo98DbpState
     // the batch file of the PIF (Program page), the AUTOEXEC.BAT section of a
     // program set to MS-DOS mode.
     char prelude[2048] = {};
+    // The environment the shell starts with, each string ending in a
+    // newline, written as it is into the shell's block (as much as fits
+    // there, 1088 bytes): the session of the Windows side, as Windows gives
+    // it to a DOS box. Empty keeps the variables of tools/build_dosbox_pure.py.
+    char environment[1100] = {};
     // The text rows the PIF's Screen page asks for: 0 or 25 keep the mode
     // of the machine, 43 and 50 load the 8x8 font through the video BIOS
     // before the program starts (Z:NEO98LIN.COM).

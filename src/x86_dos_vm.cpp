@@ -1892,33 +1892,34 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     };
     // The environment: an MS-DOS window of Windows 98 gets the session's,
     // not the one of the program that starts it, also when CreateProcess
-    // names a block of its own (docs/ENVIRONMENT.md). The machine's shell
-    // keeps its own COMSPEC, and its own programs stay on the path; the PIF's
-    // lines below keep the larger part of the space. MS-DOS mode leaves
-    // Windows, whose session is not there.
+    // names a block of its own, in the order and the spelling of the
+    // session (docs/ENVIRONMENT.md: "winbootdir" and "windir" in small
+    // letters, values as written). The machine's shell starts with it as
+    // its own environment, not by SET lines: SET would write the names in
+    // capitals and put every variable it sets at the end. The shell keeps
+    // its own COMSPEC where the session has COMSPEC, and its own programs
+    // last on the path. MS-DOS mode leaves Windows, whose session is not
+    // there; the machine's own variables stay then.
+    l.environment[0] = 0;
     if (!(Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit) & 0x8))
     {
-        unsigned size = 0;
+        unsigned size = 0, length = 0;
         const char *block = SessionEnvironment(size);
         for (unsigned at = 0; at + 1 < size && block[at];)
         {
             const char *entry = block + at;
             at += (unsigned)strlen(entry) + 1;
-            if (SamePrefix(entry, "COMSPEC=", 8)) continue;
             char line[1100];
-            unsigned n = (unsigned)snprintf(line, sizeof line, "SET ");
-            // The machine runs these lines as a batch file, and its SET
-            // expands the value once more: a % is written four times.
-            for (const char *p = entry; *p && n + 8 < sizeof line; ++p)
-            {
-                if (*p == '%')
-                    for (unsigned k = 0; k < 3; ++k) line[n++] = '%';
-                line[n++] = *p;
-            }
-            if (SamePrefix(entry, "PATH=", 5)) n += (unsigned)snprintf(line + n, sizeof line - n, ";Z:\\");
-            line[n] = 0;
-            if (used + n + 2 > sizeof l.prelude / 2) break;
-            add(line);
+            if (SamePrefix(entry, "COMSPEC=", 8)) snprintf(line, sizeof line, "COMSPEC=Z:\\COMMAND.COM");
+            else if (SamePrefix(entry, "PATH=", 5)) snprintf(line, sizeof line, "%s;Z:\\", entry);
+            else snprintf(line, sizeof line, "%s", entry);
+            const unsigned n = (unsigned)strlen(line);
+            // A string that no longer fits is left out, as are those after it.
+            if (length + n + 2 > sizeof l.environment) break;
+            memcpy(l.environment + length, line, n);
+            length += n;
+            l.environment[length++] = '\n';
+            l.environment[length] = 0;
         }
     }
     // An environment of the PIF's own size: Windows starts the program by

@@ -54,12 +54,17 @@ front of the path AUTOEXEC.BAT's `PATH` line set afterwards
 A 16-bit program gets the environment of the program that starts it, as a
 32-bit one does. An MS-DOS window gets the session's, never its starter's,
 also when `CreateProcess` hands it a block of its own; the program's copy is
-just as large as its strings and its path. Neo98's DOS machine gets the
-session's variables as `SET` lines before the program; its shell writes the
-names in capitals and drops trailing blanks, keeps its own COMSPEC
-(`Z:\COMMAND.COM`) and BLASTER, and has its own programs (`Z:\`) at the end of
-the path. Before, Neo98 read neither file, and an MS-DOS window had only the
-machine's own three variables.
+just as large as its strings and its path; the DOS box has the session's
+strings in their order and spelling (TMP, TEMP, PROMPT, winbootdir, PATH,
+COMSPEC, windir as Setup leaves the files, also in
+`tools/test_dos_memory_host.py`). The shell of Neo98's DOS machine starts
+with the session's strings as its own environment, where the session has
+COMSPEC with its own (`Z:\COMMAND.COM`), its own programs (`Z:\`) at the end
+of the path, and BLASTER after them; a string that does not fit its block of
+1088 bytes is left out with those after it. Before, Neo98 read neither file,
+and an MS-DOS window had only the machine's own three variables; then the
+session's variables came as `SET` lines, which wrote the names in capitals
+(WINBOOTDIR, WINDIR), dropped trailing blanks and put COMSPEC first.
 
 `ShellExecute` puts the `Path` value of the program's key under
 `HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths` in front of `PATH`,
