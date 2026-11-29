@@ -1363,7 +1363,7 @@ private:
     // active is bit 8000h, origin bit 1000h, running bit 4000h, and flags the
     // stored low bits 000Bh. count is the high word.
     struct FlashState { unsigned hwnd = 0; bool active = false, origin = false, running = false;
-                        unsigned flags = 0, count = 0; };
+                        unsigned flags = 0, count = 0; bool refused = false; };
     // FLASHW_CAPTION, FLASHW_TRAY, FLASHW_TIMER and FLASHW_TIMERNOFG, the bits
     // Windows 98 keeps, and the ones Windows 98 writes back into the property.
     static constexpr unsigned FlashCaption = 1, FlashTray = 2, FlashTimer = 4;
@@ -1382,6 +1382,7 @@ private:
     void FlashStop(FlashState &);
     unsigned FlashWindowEx(unsigned info);
     void FlashTick(unsigned hwnd);
+    void FlashRefusedForeground(unsigned hwnd);
     unsigned ArrangeApi(ApiName, const unsigned *);
     // src/x86_window_exports.cpp: the USER32 window exports the import rounds
     // left out, from AnimateWindow to the MDI, dialog and property thunks.

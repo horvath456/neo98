@@ -4243,6 +4243,11 @@ void RefreshShellActivation()
     NotifyShell(4, active, fullscreen ? 1 : 0);
 }
 
+// A taskbar button that flashes: USER tells the shell HSHELL_REDRAW with the
+// high bit (8006h) for the lit button and HSHELL_REDRAW (6) for the plain one
+// (measured in Windows 98 SE, tools/foreground_flash_fixture.c, through
+// RegisterShellHook).
+void NotifyTaskbarFlash(HWND h, bool on) { NotifyShell(on ? 0x8006u : 6u, h); }
 HWND GetDesktopWindow() { return desktop.used ? Desktop : 0; }
 unsigned WindowThread(HWND h) { auto *w = Find(h); return w ? w->thread : 0; }
 HWND ThreadWindow(unsigned process, unsigned thread)

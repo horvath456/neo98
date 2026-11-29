@@ -87,7 +87,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
-| No lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT` (the actions 2000h to 2005h are answered) | `src/x86_user.cpp` | `SetForegroundWindow` of a background process waits for the time without input | programs that bring themselves to the front | 2 |
 | `EnumFontsA` and `EnumFontFamiliesA` without a face | `src/x86_font_query.cpp` | measured: the TrueType Symbol beside the raster one (21 faces on the drive, Neo98 20), the TrueType faces in the order of their registration (Marlett first), each at the size of an em of 32 units (Arial 36 pixels high, Neo98 18), the full name and the style empty for `EnumFontsA` | font lists of programs | 2 |
 | A journal record hook also hears the move USER makes at the pointer when a window of the top level appears elsewhere | `src/x86_app.cpp` (`PointerMoveInPlace`) | records the move after a window goes, not this one (HOOK-TYPES.md) | NetMeeting's whiteboard | 3 |
 | Overlapping sibling windows without `WS_CLIPSIBLINGS`: an up-down aligned with its buddy, where Windows paints the up-down over the edit, is sometimes covered by the edit | `src/user.cpp` | paints the lower sibling last (measured with three alignments, CONTROLS.md) | dialogs with up-downs (DINDI, Date/Time) | 2 |
@@ -112,7 +111,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Rank |
 | --- | --- | --- | --- |
-| A `SetForegroundWindow` the lock refuses flashes nothing | ACTIVATION-QUEUES.md | flashes the taskbar button of the window's top owner (or the window and its button) `ForegroundFlashCount` times, until it comes to the front | 3 |
 | Captions shown in the wrong state, seen in a walk under Explorer: the Maintenance Wizard half active after Reschedule, Paint's caption active under its Print dialog, message boxes of Registry Checker and Find People inactive under an active owner. Not reproduced with the programs started alone (Paint's Print dialog by Ctrl+P, the menu and the mouse, Registry Checker's box: one active caption); the deactivation of the old foreground during a wait for a `SendMessage`, one cause of mixed captions, is gone | FRAME-PAINT.md | one active caption | 2 |
 | A printer whose spool data type is EMF (Generic / Text Only and the other UNIDRV printers) on LPT1: or COM1: bands in the program; SPOOL32 does not get the pages as metafiles | PRINTER-DRAWING.md | spools EMF, SPOOL32 plays it | 2 |
 | CreateEllipticRgn and CreateRoundRectRgn of an even size are a pixel larger on the right and at the bottom: (150, 1350, 450, 1650) gives the box (150, 1350, 450, 1650), on Windows 98 (150, 1350, 449, 1649); a printed FillRgn shows it | PRINTER-DRAWING.md | the region of Windows 98 | 2 |

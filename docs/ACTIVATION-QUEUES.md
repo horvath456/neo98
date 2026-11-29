@@ -112,6 +112,32 @@ the Passwords sheet, opened behind the sheet and took no keys
 `tools/test_foreground_system_host.py`, the fixture and Passwords under
 Explorer.
 
+## The lock's time-out and the flash
+
+The lock holds for `SPI_GETFOREGROUNDLOCKTIMEOUT` milliseconds after the last
+key or button press (15000 in Windows 98 SE unless the registry value
+`ForegroundLockTimeout` says otherwise; `User::ForegroundUnlocked`): with
+the time-out at 3000, a `SetForegroundWindow` of a process behind the one
+that took a key is refused 2.5 seconds after the key and let through 3.5
+seconds after it; with 0 it is let through at once.
+
+A refused call activates the window in the caller's own queue
+(`WM_NCACTIVATE(FALSE)`, `WM_ACTIVATE`), answers `FALSE` and lights the
+taskbar button of the window's top owner: USER tells the shell
+`HSHELL_REDRAW` with the high bit (8006h) at once, then on each tick of the
+caret blink time 6 (the plain button) and 8006h by turns,
+`SPI_GETFOREGROUNDFLASHCOUNT` times (3 unless set, so seven messages), and
+the button stays lit. The caption does not flash. Another refusal while the
+button flashes or stays lit starts nothing new, also for another window of
+the same top owner. When the window's program has the foreground, the next
+tick puts the button back (6) and sends the window `WM_NCACTIVATE` with the
+state it has. Measured in Windows 98 SE with
+`tools/foreground_flash_fixture.c` through `RegisterShellHook`: the ticks
+come every 550 ms there (the blink time of 500 ms in the 55 ms ticks of its
+timer), every 500 ms in Neo98. Neo98 built no flash
+(`Application::FlashRefusedForeground`, `User::NotifyTaskbarFlash`); test:
+`tools/test_foreground_flash_host.py`.
+
 ## SetFocus and the order of the windows
 
 A window of a queue that is not the foreground takes the foreground through

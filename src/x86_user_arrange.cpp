@@ -5,6 +5,7 @@
 // parent's children plus a rule for where each one goes.
 #include "user.h"
 #include "x86_app.h"
+#include "user_settings.h"
 #include <string.h>
 namespace X86 {
 namespace {
@@ -385,6 +386,44 @@ unsigned Application::FlashWindowEx(unsigned info)
     return entered;
 }
 
+// A SetForegroundWindow that the lock refuses (SetForegroundApi): USER lights
+// the taskbar button of the window's top owner, and on each tick of the caret
+// blink time lets it go out and lights it again, ForegroundFlashCount times
+// (SPI_GETFOREGROUNDFLASHCOUNT, 3 unless set), so that it stays lit; the
+// caption does not flash. It stays lit until the window's program has the
+// foreground, and the next tick then puts the button back and sends the
+// window WM_NCACTIVATE with the state it has. A window whose button flashes
+// or stays lit already starts nothing new. Measured in Windows 98 SE
+// (tools/foreground_flash_fixture.c): with the count 3, 8006h at once, 6 and
+// 8006h by turns every 550 ms (the blink time of 500 ms in ticks of 55 ms),
+// seven in all; with 1, three. Neo98 built no flash.
+void Application::FlashRefusedForeground(unsigned hwnd)
+{
+    unsigned root = hwnd;
+    for (unsigned n = 0; n < 64; ++n)
+    {
+        const unsigned owner = User::GetWindow(root, 4);
+        if (!owner) break;
+        root = owner;
+    }
+    if (User::WindowProcess(root) != process_id || !User::IsVisible(root)) return;
+    if (FlashState *state = FlashRecord(root, false))
+    {
+        if (User::IsWindow(root)) return;
+        *state = FlashState{};
+    }
+    const unsigned count = User::SystemSettings().foreground[2];
+    if (!count) return;
+    FlashState *state = FlashRecord(root, true);
+    if (!state) return;
+    state->refused = true;
+    state->flags = FlashTray;
+    state->active = true;
+    state->count = count * 2;
+    User::NotifyTaskbarFlash(root, true);
+    const unsigned set[] = {root, FlashTimerId, caret_blink, FlashTimerProcedure};
+    if (Api("SetTimer", set)) state->running = true;
+}
 // The tick of the timer Windows 98 set. In Win98 the timer procedure lives in
 // USER, so DispatchMessage calls it and the program never sees WM_TIMER.
 void Application::FlashTick(unsigned hwnd)
@@ -392,6 +431,22 @@ void Application::FlashTick(unsigned hwnd)
     FlashState *state = FlashRecord(hwnd, false);
     if (!state) return;
     if (!User::IsWindow(hwnd)) { *state = FlashState{}; return; }
+    if (state->refused)
+    {
+        const unsigned program = User::WindowProcess(hwnd);
+        if (program && User::WindowProcess(User::GetForegroundWindow()) == program)
+        {
+            FlashStop(*state);
+            Send(hwnd, 0x86, Api("GetActiveWindow", nullptr) == hwnd ? 1u : 0u, 0);
+            if (User::IsWindow(hwnd)) User::NotifyTaskbarFlash(hwnd, false);
+            return;
+        }
+        if (!state->count) return;
+        --state->count;
+        state->active = !state->active;
+        User::NotifyTaskbarFlash(hwnd, state->active);
+        return;
+    }
     unsigned record[5] = {sizeof record, hwnd, state->flags | FlashTimer, state->count, 0};
     const unsigned block = Allocate(sizeof record);
     if (!block) return;
