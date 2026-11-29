@@ -32,3 +32,23 @@ band.
 a plain window, an owner and its owned popup through three cases: the owner
 made topmost and then the owned window, the owned window alone, and the
 owner made topmost and the owned window made non-topmost.
+
+## The owner pass and an order that does not change
+
+USER checks a request of `SetWindowPos` (or of a `DeferWindowPos` batch)
+before its owner pass: a window that stands where the request puts it
+already gets `SWP_NOZORDER`. The owner pass then moves the window's group in
+the loop that applies the batch, each window behind the one before it.
+Neo98 makes the group's entries before that check
+(`User::PrepareOwnedPositions`) and checked every one of them against the
+order before anything moved. When the hidden pop-ups a window owns stood
+right above it (an Explorer window and its tooltips), they and the window
+followed each other already: only the first pop-up came to the front, and
+the window stayed behind the one that covered it. An entry behind the
+window of an earlier entry that moves now goes with that window
+(`Application::PositionWindows`, `src/x86_position.cpp`).
+
+Measured in Windows 98 SE and 95 OSR2 with `tools/explorer_raise_fixture.c`:
+window A, two hidden pop-ups A owns made after it (right above A), and
+window B made last; `SetWindowPos(A, HWND_TOP)` brings A in front of B, with
+its pop-ups above it. Test: `tools/test_explorer_raise_host.py`.
