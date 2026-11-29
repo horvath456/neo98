@@ -17,6 +17,11 @@ bits per pixel, the screen of the display there:
   - a DIB section gets no grey level, whatever is asked;
   - black on white the levels between are bf, 9f and 7f.
 
+Windows 95 OSR2, measured the same way, draws no grey level at all: its
+SPI_SETFONTSMOOTHING answers FALSE and stores nothing, and
+ANTIALIASED_QUALITY smooths nothing, also at 16 bits per pixel after a
+restart. The test expects what the drive's version does.
+
 The counts of grey pixels depend on the glyphs alone, the same in Windows and
 Neo98; what is compared is where there are any, and the levels. Neo98 drew
 no grey level anywhere before.
@@ -54,8 +59,8 @@ GREY = {'Arial': [8, 18, 20, 24, 28, 32, 40], 'Times New Roman': [8, 18, 20, 24,
         'Courier New': [8, 40]}
 
 
-def expected(stage, target, face, quality):
-    if target == 'dib':
+def expected(stage, target, face, quality, windows95=False):
+    if windows95 or target == 'dib':
         return []
     if stage == 'before' and quality == 'default':
         return []
@@ -64,6 +69,8 @@ def expected(stage, target, face, quality):
 
 def main():
     pristine = win98_c.use_pristine()
+    windows95 = win98_c.kernel_version(pristine) < (4, 10)
+    windows = 'Windows 95' if windows95 else 'Windows 98'
     out = neo98.output_directory('font-smoothing')
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
@@ -105,14 +112,18 @@ def main():
         stage, target, face, quality, values = m.groups()
         counts = dict((int(a), int(b)) for a, b in (v.split(':') for v in values.split(',')))
         have = [h for h in HEIGHTS if counts.get(h, 0) > 0]
-        want = expected(stage, target, face, quality)
-        checks[f'{stage} {target} {face} {quality}: grey at {have} (Windows 98: {want})'] = have == want
+        want = expected(stage, target, face, quality, windows95)
+        checks[f'{stage} {target} {face} {quality}: grey at {have} ({windows}: {want})'] = have == want
     for line in lines:
         m = re.match(r'levels (\w+) screen Arial default=(\d+):(.*)$', line)
         if m and m.group(1) != 'before':
-            levels = sorted(m.group(3).split(','))
-            checks[f'{m.group(1)}: the grey levels of Arial 40 black on white: {levels} (Windows 98: 7f7f7f, '
-                   f'9f9f9f, bfbfbf)'] = levels == ['7f7f7f', '9f9f9f', 'bfbfbf']
+            levels = sorted(v for v in m.group(3).split(',') if v)
+            want = [] if windows95 else ['7f7f7f', '9f9f9f', 'bfbfbf']
+            checks[f'{m.group(1)}: the grey levels of Arial 40 black on white: {levels} ({windows}: {want})'] = \
+                levels == want
+    answer = next((line for line in lines if line.startswith('set ')), None)
+    want = 'set 0' if windows95 else 'set 1'
+    checks[f'SPI_SETFONTSMOOTHING answers: {answer} ({windows}: {want})'] = answer == want
     checks[f'the three sessions ran: {lines.count("done")}'] = lines.count('done') == 3
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)
