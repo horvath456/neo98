@@ -95,10 +95,16 @@ def main():
                 continue
             pixel = pixels(path)
             dos = name.startswith('dos')
-            checks[f'{name}: active title bar'] = active_caption(pixel(350, 62 if dos else 8))
+            section = text.split(f'screenshot {path}', 1)[-1].split('NEO98 HOST input ', 1)[0]
+            # The caption of the MS-DOS window 286,7 into its frame, which
+            # opens where USER places a window by default (the tops= listing
+            # after the picture says where); that of the maximized Explorer
+            # at 350,8.
+            frame = re.search(r'top id=\w+ visible=1 frame=(-?\d+),(-?\d+),\S+ .*class=tty title=', section)
+            caption = ((int(frame[1]) + 286, int(frame[2]) + 7) if frame else (350, 62)) if dos else (350, 8)
+            checks[f'{name}: active title bar'] = active_caption(pixel(*caption))
             checks[f'{name}: Explorer task button'] = (pixel(places['explorer'], 576)[0] < 128) == (not dos)
             checks[f'{name}: DOS task button'] = (pixel(places['dos'], 576)[0] < 128) == dos
-            section = text.split(f'screenshot {path}', 1)[-1].split('NEO98 HOST input ', 1)[0]
             state = re.search(r'tops foreground=([0-9a-f]+) focus=([0-9a-f]+)', section)
             cls = 'tty' if dos else 'CabinetWClass'
             window = re.search(r'top id=([0-9a-f]+) visible=1 .*class=' + cls + r' title=', section)
