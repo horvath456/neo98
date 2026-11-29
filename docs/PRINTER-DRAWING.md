@@ -11,7 +11,8 @@ Windows 98 SE CD; Neo98 is GDI.EXE and GDI32 around them
 `src/x86_print_draw.cpp`, `src/x86_print_shapes.cpp`,
 `src/x86_print_bitmaps.cpp`). `tools/install_printer.py --model` installs
 Apple LaserWriter Plus, Apple LaserWriter II NT or Generic / Text Only the way
-the Add Printer wizard leaves them.
+the Add Printer wizard leaves them, into WIN.INI and the system folder in
+whatever case the drive has them (`tools/test_install_printer.py`).
 
 ## Banding
 
