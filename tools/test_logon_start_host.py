@@ -62,7 +62,7 @@ SECOND_TAB, CHANGE = (118, 33, 182, 47), (146, 132, 302, 147)
 
 def logon_user(drive):
     """The user setup made, HKLM\\Network\\Logon "username" of the drive's
-    SYSTEM.DAT: NEO98 for Windows 98's setup here, neo95 for a Windows 95
+    SYSTEM.DAT: NEO98 for Windows 98's setup here, the name its own setup gave for a Windows 95
     drive. Windows names the password list after its first eight letters."""
     import import_registry
     tree = import_registry.parse(win98_c.path('C:\\WINDOWS\\SYSTEM.DAT', drive))['tree']

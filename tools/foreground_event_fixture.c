@@ -20,7 +20,7 @@
  * Both write what their windows hear; B hands its lines to A with
  * WM_COPYDATA. A writes all of them into C:\FGEV\RESULT.TXT and to COM1,
  * the last line "MEASURE_DONE": the same program measures the real Windows
- * under QEMU (neo95's tools/measure_original.py).
+ * under QEMU, booted by a harness that reads COM1.
  *
  *   b-msg <name> <wParam> fg=<GetForegroundWindow()==window>
  *   b-show fg=..     b-sfw <answer> fg=..    b-end fg=.. active=..
