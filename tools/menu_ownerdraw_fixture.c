@@ -3,7 +3,7 @@
 #define API __declspec(dllimport) __stdcall
 unsigned API CreatePopupMenu(void);int API AppendMenuA(unsigned,unsigned,unsigned,const char*);
 int API DestroyMenu(unsigned);unsigned API TrackPopupMenu(unsigned,unsigned,int,int,unsigned,unsigned,void*);
-unsigned API EndMenu(void);unsigned API RegisterClassA(const void*);unsigned API GetModuleHandleA(const char*);
+unsigned API RegisterClassA(const void*);unsigned API GetModuleHandleA(const char*);
 unsigned API CreateWindowExA(unsigned,const char*,const char*,unsigned,int,int,int,int,unsigned,unsigned,unsigned,void*);
 unsigned API DefWindowProcA(unsigned,unsigned,unsigned,unsigned);int API DestroyWindow(unsigned);
 void API ExitProcess(unsigned);unsigned API GetMenuItemRect(unsigned,unsigned,unsigned,void*);
@@ -17,6 +17,12 @@ unsigned API CreateThread(void*,unsigned,void*,void*,unsigned,unsigned*);
 unsigned API WaitForSingleObject(unsigned,unsigned);int API CloseHandle(unsigned);
 int API PeekMessageA(void*,unsigned,unsigned,unsigned,unsigned);
 int API TranslateMessage(const void*);unsigned API DispatchMessageA(const void*);
+void* API GetProcAddress(unsigned,const char*);unsigned API SendMessageA(unsigned,unsigned,unsigned,unsigned);
+// EndMenu is a function of Windows 98's USER32; Windows 95's has none, and a
+// program that imports it does not start there. Where it is missing,
+// WM_CANCELMODE to the menu's owner ends the menu, as it does in both
+// versions (docs/POPUP-MENUS.md).
+static unsigned end_menu(unsigned owner){unsigned(__stdcall*end)(void)=(unsigned(__stdcall*)(void))GetProcAddress(GetModuleHandleA("USER32.DLL"),"EndMenu");return end?end():(SendMessageA(owner,0x1f,0,0),1u);}
 
 struct Class {unsigned style;void*procedure;unsigned cls_extra,wnd_extra,instance,icon,cursor,brush;const char*menu;const char*name;};
 struct Measure {unsigned type,id,item,width,height,data;};
@@ -43,7 +49,7 @@ static unsigned __stdcall proc(unsigned h,unsigned m,unsigned wp,unsigned lp)
   if(wp||p->type!=1||p->item!=42||p->data!=0x1234)ExitProcess(9402);
   draw_left=p->left;draw_top=p->top;draw_right=p->right;draw_bottom=p->bottom;
   draw_state=p->state;draw_menu=p->window;draw_data=p->data;draw_window=WindowFromDC(p->dc);++draw_calls;
-  if(destroy_during_draw){EndMenu();DestroyMenu(owner_menu);DestroyWindow(h);return 1;}
+  if(destroy_during_draw){end_menu(h);DestroyMenu(owner_menu);DestroyWindow(h);return 1;}
   if(draw_calls==1)Sleep(1); // A partial popup must not enter the composed frame.
   PatBlt(p->dc,p->left,p->top,p->right-p->left,p->bottom-p->top,0x42); // BLACKNESS
   return 1;
