@@ -210,11 +210,13 @@ keeps it at 0.
   `WM_PAINT` (`tools/frame_direct_fixture.c`, `sbctl.set`); Neo98 draws them
   in place. `tools/test_control_frame_host.py` lists the two lines this
   changes as known.
-- Held above the thumb, the track showed no change in Windows 98 and 95 under
-  QEMU, where Neo98 inverts the page (USER's pressed page rectangle). On the
-  same display a pattern brush (the track's own, and one of the program's)
-  filled in one colour, so the measurement of the track is not trusted yet;
-  Neo98 keeps the checkered track and the inverted page.
+
+The checkered track and the inverted page of a held track cannot be measured
+under QEMU: its display (Cirrus at 16 bits per pixel) fills a pattern brush
+in one colour on the screen, also a checkered brush of the program's own
+that fills a DIB section checkered, and `PatBlt` with `DSTINVERT` changes
+nothing on the screen (`display.pattern` and `display.invert` of
+`tools/frame_direct_fixture.c`). Neo98 keeps both as USER's code draws them.
 
 ## Painted without WM_PAINT
 

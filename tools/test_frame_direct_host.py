@@ -31,11 +31,13 @@ OSR2 and Windows 98 SE, which answer alike:
   to 0: its arrows and the thumb at the start of the track, inside the
   border. Neo98 laid the bar under the border.
 
-Known, and printed: the page of the track held above the thumb. Windows 98
-and 95 under QEMU showed no change of the bar while it was held, where
-Neo98 inverts the page (USER's pressed page rectangle); the track itself
-came out one colour on that display, also for a pattern brush of the
-program's own, so the display is not trusted there yet.
+Printed, not compared: the page of the track held above the thumb, and the
+pattern of the track. On the display of Windows 98 and 95 under QEMU (Cirrus
+at 16 bits per pixel) a pattern brush fills in one colour on the screen,
+also a checkered brush of the program's own that fills a DIB section
+checkered (display.pattern), and PatBlt with DSTINVERT changes nothing on
+the screen (display.invert): the checkered track and USER's inverted page
+cannot be seen there, and Neo98 keeps both.
 
     build/analysis-venv/bin/python tools/test_frame_direct_host.py [--no-build]
 """
@@ -140,7 +142,8 @@ def main():
     checks[f'scroll.arrow: {got.get("scroll.arrow")} (Windows: 0,1111...,1,1)'] = trace('scroll.arrow', r'11+')
     checks[f'scroll.thumb: {got.get("scroll.thumb")} (Windows: 0,00111,1,1)'] = trace('scroll.thumb', r'0011+')
     for key in ('scroll.page', 'scroll.page.standard'):
-        print(f'known {key}: {got.get(key)} (Windows: 0,00000000000,00000000000,1,1)', flush=True)
+        print(f'not compared {key}: {got.get(key)} (Windows under QEMU: 0,00000000000,00000000000,1,1; '
+              f'its display inverts nothing)', flush=True)
     # The control's rows: the border, the left arrow and the thumb, and the
     # right arrow, as Windows draws them; the track between them only as a
     # track (its pattern is not compared, see above).
