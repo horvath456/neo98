@@ -40,17 +40,32 @@ def differing(a, b):
 
 
 def changed_area(a, b):
-    """The box (left, top, right, bottom) of the pixels that differ."""
+    """The box (left, top, right, bottom) of the largest connected region of
+    pixels that differ: a menu, not the caret, which may have blinked
+    between the two pictures."""
     first, one = pixels(a)
     second, two = pixels(b)
     assert first == second, (first, second)
     width = int(first.split()[0])
-    xs, ys = [], []
-    for at in range(0, min(len(one), len(two)), 3):
-        if one[at:at + 3] != two[at:at + 3]:
-            xs.append(at // 3 % width)
-            ys.append(at // 3 // width)
-    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+    changed = {(at // 3 % width, at // 3 // width) for at in range(0, min(len(one), len(two)), 3)
+               if one[at:at + 3] != two[at:at + 3]}
+    best = None
+    while changed:
+        start = changed.pop()
+        region, todo = [start], [start]
+        while todo:
+            x, y = todo.pop()
+            for near in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if near in changed:
+                    changed.remove(near)
+                    region.append(near)
+                    todo.append(near)
+        if best is None or len(region) > len(best):
+            best = region
+    if not best:
+        return None
+    xs, ys = [x for x, _ in best], [y for _, y in best]
+    return (min(xs), min(ys), max(xs), max(ys))
 
 
 def visible_menus(log):
