@@ -1143,6 +1143,7 @@ void HitWindowRecord(HWND h, const Window &w, Win98FrameHit::Window &out)
     out.system_icon = (w.style & 0xc00000) != 0x400000 && CaptionIconEligible(h, w);
     out.grip_sizes = GripSizes(h, w);
 }
+unsigned NativeSignature(HWND h, const Window &w);
 #include "user_scroll_family_draw.inc"
 #include "user_caption_draw.inc"
 unsigned ClassBackground(const Window &w)

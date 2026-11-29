@@ -57,7 +57,7 @@ bool ScrollControlGeometry(HWND h,const Window &w,Gdi::RECT &rect,
 // The native window queue is asynchronous, so the answer arrives through this
 // named provider. Without one the owner's default answer stands: USER's own
 // dither brush, which is what the implementation then paints.
-void ScrollPaintAt(HWND h,const Window&w,unsigned vertical,const Win98Scroll::Geometry&g){
+void ScrollPaintAt(HWND h,const Window&w,unsigned vertical,const Win98Scroll::Geometry&g,bool arrows=true){
  auto part=[&](int a,int z){return vertical?Gdi::RECT{g.cross_start,a,g.cross_end,z}:Gdi::RECT{a,g.cross_start,z,g.cross_end};};
  unsigned disabled=(w.scroll.disabled>>(vertical*2))&3;
  const unsigned*palette=Win98Frame::SystemColors();
@@ -82,6 +82,7 @@ void ScrollPaintAt(HWND h,const Window&w,unsigned vertical,const Win98Scroll::Ge
    Gdi::PatBlt(screen,p.left,p.top,p.right-p.left,p.bottom-p.top,Gdi::DSTINVERT);}
  }provider{track,part};
  Win98Scroll::DrawTrack(provider,g,disabled,vertical,h,&scroll_press);
+ if(!arrows)return;
  // The original DFC_SCROLL path draws both the frame and the Marlett arrow.
  // USER draws a held arrow pushed for as long as the pointer stays on
  // it. Part 0 is the arrow before the track, part 1 the one after it.
@@ -98,6 +99,30 @@ void ScrollPaint(HWND h,const Window&w,unsigned vertical,Gdi::POINT origin){
  Gdi::RECT rect;Win98Scroll::Geometry g;
  if(!ScrollGeometry(h,w,vertical,origin,rect,g))return;
  ScrollPaintAt(h,w,vertical,g);
+}
+// USER for a SCROLLBAR control whose position or range SetScrollInfo,
+// SetScrollPos or SetScrollRange change with redraw: the track and the thumb
+// at once (DrawThumb, not the arrows), through the control's window DC but at
+// the coordinates of its client area. With WS_BORDER or WS_EX_CLIENTEDGE
+// they land that frame's width up and left, over its top and left rows, and
+// stay so until the control paints again (measured in Windows 98 SE and 95
+// OSR2, tools/frame_direct_fixture.c, sbctl.set, sbctl.range and
+// sbctl.range50). False when it cannot be drawn now: then the bar is owed.
+bool PaintControlTrack(HWND h,Window&w){
+ if((w.style&0x18)||rendering||Locked(h)||!ShowsTree(h))return false;
+ const auto p=Origin(w);
+ const Gdi::RECT rect={p.x,p.y,p.x+(w.client.right-w.client.left),p.y+(w.client.bottom-w.client.top)};
+ Win98Scroll::Geometry g;const unsigned vertical=(w.style&1)!=0;
+ if(!ScrollBarCalc(h,w,vertical,rect,g))return false;
+ RectList visible;WindowVisible(h,WindowScreenRect(w),false,visible);
+ if(!visible.n)return true;
+ const int saved=Gdi::SaveDC(screen);if(!saved)return false;
+ if(Gdi::IntersectClipRegion(screen,visible.r,visible.n))ScrollPaintAt(h,w,vertical,g,false);
+ Gdi::RestoreDC(screen,saved);
+ // The composition keeps this picture: the control did not change for it.
+ w.native_signature=NativeSignature(h,w);
+ screen_touched=true;
+ return true;
 }
 // SBS_SIZEBOX and SBS_SIZEGRIP draw the size box instead of a bar.
 void ScrollControlPaint(HWND h,const Window&w){
