@@ -4,7 +4,13 @@ typedef unsigned U;typedef struct{int x,y;}Point;
 API void ExitProcess(U);API U RegisterClassA(U*);API U CreateWindowExA(U,const char*,const char*,U,int,int,int,int,U,U,U,U);
 API U DefWindowProcA(U,U,U,U);API U DestroyWindow(U);API U IsWindow(U);API U ShowWindow(U,U);API U EnableWindow(U,U);
 API U SetWindowPos(U,U,int,int,int,int,U);API U SetWindowLongA(U,int,U);API U GetWindowLongA(U,int);API U SetWindowTextA(U,const char*);
-API U WindowFromPoint(Point);API U ChildWindowFromPoint(U,Point);API U ChildWindowFromPointEx(U,Point,U);API U RealChildWindowFromPoint(U,Point);
+API U WindowFromPoint(Point);API U ChildWindowFromPoint(U,Point);API U ChildWindowFromPointEx(U,Point,U);API U GetProcAddress(U,const char*);API U GetModuleHandleA(const char*);
+/* RealChildWindowFromPoint is Windows 98's; Windows 95's USER32 has none,
+   and a program that imports it does not start there. Where it is missing,
+   its answers are not checked. */
+typedef U(__stdcall*RealChild)(U,Point);
+static RealChild look_real_child(void){static RealChild f;static U looked;if(!looked){f=(RealChild)GetProcAddress(GetModuleHandleA("USER32.DLL"),"RealChildWindowFromPoint");looked=1;}return f;}
+#define real_child look_real_child()
 API U GetMessageA(U*,U,U,U);API U TranslateMessage(U*);API U DispatchMessageA(U*);
 static U parent,back,front,nested,transparent,mode,depth,calls,reentered,replacement,phase,downs,moves;
 static void check(int ok,U code){if(!ok)ExitProcess(code);}
@@ -27,15 +33,15 @@ void run_window_hit_test(void){
  parent=window(0,20,30,200,150);back=window(parent,5,5,80,80);front=window(parent,5,5,80,80);nested=window(front,2,2,20,20);check(parent&&back&&front&&nested,12907);SetWindowPos(front,0,0,0,0,0,0x13);
  check(ChildWindowFromPoint(parent,(Point){10,10})==front&&ChildWindowFromPointEx(parent,(Point){10,10},7)==front,12908);
  check(WindowFromPoint((Point){30,40})==nested,12909);check(!WindowFromPoint((Point){-1,-1}),12910);
- check(!ChildWindowFromPoint(parent,(Point){200,0})&&!RealChildWindowFromPoint(parent,(Point){-1,0}),12911);
+ check(!ChildWindowFromPoint(parent,(Point){200,0})&&(!real_child||!real_child(parent,(Point){-1,0})),12911);
  transparent=nested;check(WindowFromPoint((Point){30,40})==front,12912);transparent=0;
  EnableWindow(front,0);check(ChildWindowFromPoint(parent,(Point){10,10})==front&&ChildWindowFromPointEx(parent,(Point){10,10},2)==back,12913);check(WindowFromPoint((Point){30,40})==back,12914);EnableWindow(front,1);
- ShowWindow(front,0);check(ChildWindowFromPoint(parent,(Point){10,10})==front&&ChildWindowFromPointEx(parent,(Point){10,10},1)==back&&RealChildWindowFromPoint(parent,(Point){10,10})==back,12915);ShowWindow(front,8);
+ ShowWindow(front,0);check(ChildWindowFromPoint(parent,(Point){10,10})==front&&ChildWindowFromPointEx(parent,(Point){10,10},1)==back&&(!real_child||real_child(parent,(Point){10,10})==back),12915);ShowWindow(front,8);
  SetWindowLongA(front,-20,0x20);check(ChildWindowFromPointEx(parent,(Point){10,10},4)==back&&WindowFromPoint((Point){30,40})==nested,12916);SetWindowLongA(front,-20,0);
- check(!ChildWindowFromPointEx(parent,(Point){10,10},8)&&!RealChildWindowFromPoint(0,(Point){10,10}),12917);
+ check(!ChildWindowFromPointEx(parent,(Point){10,10},8)&&(!real_child||!real_child(0,(Point){10,10})),12917);
  U group=CreateWindowExA(0,"BUTTON","group",0x50000007,5,5,80,80,parent,0,0,0);check(group,12918);SetWindowPos(group,0,0,0,0,0,0x13);
- check(ChildWindowFromPoint(parent,(Point){10,10})==group&&RealChildWindowFromPoint(parent,(Point){10,10})==front,12919);
- ShowWindow(front,0);ShowWindow(back,0);check(RealChildWindowFromPoint(parent,(Point){10,10})==group,12920);DestroyWindow(group);ShowWindow(front,8);ShowWindow(back,8);SetWindowPos(front,0,0,0,0,0,0x13);
+ check(ChildWindowFromPoint(parent,(Point){10,10})==group&&(!real_child||real_child(parent,(Point){10,10})==front),12919);
+ ShowWindow(front,0);ShowWindow(back,0);check((!real_child||real_child(parent,(Point){10,10})==group),12920);DestroyWindow(group);ShowWindow(front,8);ShowWindow(back,8);SetWindowPos(front,0,0,0,0,0,0x13);
  U label=CreateWindowExA(0,"STATIC","label",0x50000000,5,5,80,80,parent,0,0,0);check(label,12921);SetWindowPos(label,0,0,0,0,0,0x13);
  check(WindowFromPoint((Point){30,40})==nested,12922);SetWindowLongA(label,-16,0x50000100);check(WindowFromPoint((Point){30,40})==label,12923);DestroyWindow(label);
  DestroyWindow(nested);nested=0;mode=1;check(WindowFromPoint((Point){30,40})==front&&reentered==1,12924);mode=0;
