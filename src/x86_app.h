@@ -4048,7 +4048,7 @@ public:
     unsigned PifPropertySheet(const char *path, unsigned owner, unsigned start_page, const char *title);
 private:
     unsigned PifMgrCall(unsigned ordinal, const unsigned *words);
-    bool PifMgrOpenPath(const char *path, Win98PifMgr::Record &record);
+    bool PifMgrOpenPath(const char *path, Win98PifMgr::Record &record, bool name_alone = false);
     Win98PifMgr::Record *PifMgrRecord(unsigned handle);
     void FreePifMgr();
     unsigned ShellModuleHandle16(unsigned name);

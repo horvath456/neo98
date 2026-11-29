@@ -726,9 +726,11 @@ inline bool Flush(Record &r, Environment &e, bool discard)
     return true;
 }
 
-// OPENPROPERTIES. Answers 1 with the record filled, 0 refused.
+// OPENPROPERTIES. Answers 1 with the record filled, 0 refused. `name_alone`:
+// the program was started by its name alone and found on PATH (WinExec of
+// "COMMAND.COM"), which changes where its PIF is looked for.
 inline unsigned Open(Record &r, Environment &e, const char *application, const char *pif_name, unsigned inf,
-                     unsigned flags)
+                     unsigned flags, bool name_alone = false)
 {
     using namespace Detail;
     (void)inf; // APPS.INF is read by AppsInf below, whatever handle the caller passed
@@ -769,6 +771,8 @@ inline unsigned Open(Record &r, Environment &e, const char *application, const c
         // folder, the program's folder, WINDOWS\PIF, the Windows folder, its
         // SYSTEM folder, the folders of PATH. Not beside the program that
         // starts it, nor in the root of the drive unless one of these is it.
+        // A program started by its name alone: the current folder,
+        // WINDOWS\PIF, SYSTEM, the Windows folder, and nowhere else.
         else
         {
             char windows[PathCapacity], path[PathCapacity];
@@ -795,12 +799,14 @@ inline unsigned Open(Record &r, Environment &e, const char *application, const c
                 found = true;
                 CopyN(candidate, current, sizeof candidate);
             }
-            if (!found && has_directory) found = e.ReadFile(candidate, file, sizeof file, size);
+            if (!found && has_directory && !name_alone) found = e.ReadFile(candidate, file, sizeof file, size);
             if (attempt(windows, "\\PIF")) r.flags |= RecordFromPifDirectory;
+            if (name_alone) attempt(windows, "\\SYSTEM");
             attempt(windows, "");
-            attempt(windows, "\\SYSTEM");
+            if (!name_alone) attempt(windows, "\\SYSTEM");
             char search[PathCapacity];
-            e.SearchPath(search);
+            if (name_alone) search[0] = 0;
+            else e.SearchPath(search);
             for (char *folder = search; !found && *folder;)
             {
                 char *end = folder;

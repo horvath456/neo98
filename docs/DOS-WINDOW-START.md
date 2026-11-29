@@ -24,12 +24,12 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   current folder (which is how a program in C:\ found C:\COMMAND.PIF for
   COMMAND.COM). Started by its name alone ("COMMAND.COM", found on PATH),
   Windows looked in the current folder, WINDOWS\PIF, WINDOWS\SYSTEM and
-  then the Windows folder. Neo98's PIFMGR (`Win98PifMgr::Open`) looks in
-  the order of a program started with its path, the PATH of the process
-  from its environment (Neo98's has C:\WINDOWS\SYSTEM where Windows' has
-  C:\WINDOWS\COMMAND); its DOS process always knows the full path, so the
-  order of the name alone is not copied. Before, Neo98 looked beside the
-  program and in WINDOWS\PIF only.
+  then the Windows folder, nowhere else. Neo98's PIFMGR (`Win98PifMgr::Open`)
+  looks in these orders, the PATH of the process from its environment
+  (Neo98's has C:\WINDOWS\SYSTEM where Windows' has C:\WINDOWS\COMMAND);
+  its DOS process tells the name alone by the command line it was started
+  with. Before, Neo98 looked beside the program and in WINDOWS\PIF only,
+  and later in the order of a full path also for the name alone.
 - **The working folder.** Where the PIF names none, the program starts in the
   current folder its process got from CreateProcess: a COMMAND.COM started by
   WinExec from a program in C:\WINDOWS\SYSTEM shows that folder. Neo98 does

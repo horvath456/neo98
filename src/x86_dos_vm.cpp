@@ -423,7 +423,18 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     Directory(path, pif_directory);
     {
         auto *record = new Win98PifMgr::Record;
-        if (!record || !PifMgrOpenPath(path, *record))
+        // Started by its name alone ("COMMAND.COM", found on PATH): the PIF
+        // is looked for in other places (src/win98_pifmgr.h).
+        bool name_alone = command && *command;
+        if (name_alone)
+        {
+            const char *p = command, *end = command;
+            if (*p == '"') { ++p; end = p; while (*end && *end != '"') ++end; }
+            else while (*end && *end != ' ' && *end != '\t') ++end;
+            for (const char *q = p; q < end; ++q)
+                if (*q == '\\' || *q == '/' || *q == ':') name_alone = false;
+        }
+        if (!record || !PifMgrOpenPath(path, *record, name_alone))
         {
             delete record;
             last_error = 2;
@@ -567,6 +578,15 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     const char *invoke = SameText(program_directory, dos_directory) ? Leaf(dos_program) : dos_program;
     if (parameters[0]) snprintf(d.launch.command, sizeof d.launch.command, "%s %s", invoke, parameters);
     else snprintf(d.launch.command, sizeof d.launch.command, "%s", invoke);
+    // COMMAND.COM sets CMDLINE for the program it runs: its path and its
+    // parameters (Windows 98: CMDLINE=C:\MEMLOW.COM D).
+    if (d.via_shell)
+    {
+        char line[400];
+        snprintf(line, sizeof line, "SET CMDLINE=%s%s%s\n", dos_program, parameters[0] ? " " : "", parameters);
+        const size_t used = strlen(d.launch.prelude), length = strlen(line);
+        if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, line, length + 1);
+    }
     // COMMAND.COM uses the DOS machine's shell. Only a bare invocation is
     // interactive: dropping /C would leave CRT _popen waiting forever.
     if (SameText(Leaf(dos_program), "COMMAND.COM"))
@@ -578,15 +598,6 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     // language of its layout handle; DOSBox's names for them.
     {
         static const struct { unsigned language; const char *layout; } layouts[] = {
-    // COMMAND.COM sets CMDLINE for the program it runs: its path and its
-    // parameters (Windows 98: CMDLINE=C:\MEMLOW.COM D).
-    if (d.via_shell)
-    {
-        char line[400];
-        snprintf(line, sizeof line, "SET CMDLINE=%s%s%s\n", dos_program, parameters[0] ? " " : "", parameters);
-        const size_t used = strlen(d.launch.prelude), length = strlen(line);
-        if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, line, length + 1);
-    }
             {0x407, "gr"}, {0x409, "us"}, {0x809, "uk"}, {0x40c, "fr"}, {0x80c, "be"}, {0x410, "it"}, {0x40a, "sp"},
             {0x413, "nl"}, {0x807, "sg"}, {0x41d, "sv"}, {0x414, "no"}, {0x406, "dk"}, {0x40b, "su"}, {0x816, "po"},
             {0x416, "br"}, {0x405, "cz"}, {0x415, "pl"}, {0x40e, "hu"}, {0x419, "ru"}};
@@ -1197,6 +1208,7 @@ unsigned Application::DosVmTrueTypeCells(unsigned (*cells)[2], unsigned capacity
         if (listed) continue;
         cells[written][0] = width;
         cells[written][1] = height;
+        if (asked) asked[written] = heights[i];
         ++written;
     }
     return written;
@@ -1208,7 +1220,6 @@ bool Application::DosVmLoadTrueType()
     auto &d = *dos_vm;
     if (d.truetype_tried) return d.truetype && d.truetype->Ready();
     d.truetype_tried = true;
-        if (asked) asked[written] = heights[i];
     char family[40];
     DosVmTrueTypeFace(family, sizeof family);
     d.truetype = new DosVmTrueType::Face;
@@ -1898,6 +1909,7 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     // A number on the page is written as minimum and maximum alike; Auto is 0 and 640, and the default of the module, 128 and
     // 512, is no limit either.
     const unsigned low = Win98PifMgr::Detail::Word(mem + 6), low_minimum = Win98PifMgr::Detail::Word(mem + 4);
+    l.conventional_top = l.conventional_start = 0;
     if (low == low_minimum && low && low < 640)
     {
         const unsigned top = DosVmConventionalBase + low * 64;
@@ -1909,7 +1921,6 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     }
     // The batch file of the Program page runs before the program.
     char batch[0x51] = {};
-    l.conventional_top = l.conventional_start = 0;
     memcpy(batch, env + 4, 0x50);
     char *b = batch;
     while (*b == ' ') ++b;
@@ -2684,6 +2695,8 @@ bool Application::BindRestoredDosVm(DosVm::Session *session, const DosVm::Launch
     const auto &saved = dos_vm->launch;
     if (strcmp(saved.command, launch.command) || strcmp(saved.directory, launch.directory) ||
         saved.memory_mb != launch.memory_mb || saved.xms != launch.xms || saved.ems != launch.ems ||
+        saved.conventional_top != launch.conventional_top || saved.xms_kb != launch.xms_kb ||
+        saved.dpmi != launch.dpmi || saved.dpmi_kb != launch.dpmi_kb ||
         saved.fullscreen != launch.fullscreen || saved.close_on_exit != launch.close_on_exit ||
         saved.idle_sensitivity != launch.idle_sensitivity || strcmp(saved.keyboard_layout, launch.keyboard_layout) ||
         strcmp(saved.prelude, launch.prelude) || saved.lines != launch.lines || saved.fast_paste != launch.fast_paste ||
@@ -2695,8 +2708,6 @@ bool Application::BindRestoredDosVm(DosVm::Session *session, const DosVm::Launch
     dos_vm->voodoo_read = 0;
 #endif
     return true;
-        saved.conventional_top != launch.conventional_top || saved.xms_kb != launch.xms_kb ||
-        saved.dpmi != launch.dpmi || saved.dpmi_kb != launch.dpmi_kb ||
 }
 void Application::ResumeDosVm()
 {
