@@ -794,11 +794,11 @@ Gdi::SelectObject(dc,MetricFont(0x501));
   else{
    const char*source=MenuText(i);const char*tab=source;while(*tab&&*tab!='\t')++tab;
    const unsigned count=unsigned(tab-source);
-   // USER draws the text after the tab right of the column's origin, in the
-   // room FinishColumn keeps for it: 9 empty pixels after the widest text
-   // before a tab in Notepad's Search and Edit menus of Windows 98, 5 more
-   // than the origin, one less than the menu font's average width of 6.
-   if(*tab){char accelerator[96];MenuLabel(tab+1,accelerator);Label(dc,v.geometry.client_x+i.layout22+settings.menu_cell.average-1,label_y,accelerator,color);}
+   // USER draws the text after the tab at the column's origin plus the menu
+   // font's average width (TextPad), on the label's row: 9 empty pixels
+   // after the widest text before a tab in Notepad's Search and Edit menus
+   // of Windows 98, with the text before the tab at USER's column (above).
+   if(*tab){char accelerator[96];MenuLabel(tab+1,accelerator);Label(dc,v.geometry.client_x+i.layout22+settings.menu_cell.average,label_y,accelerator,color);}
    PrefixLabel(dc,text_x,label_y,source,count,color); // underlined mnemonic
    if(i.state&0x1000)PrefixLabel(dc,text_x+1,label_y,source,count,color); // bold stand-in for the default item
   }
