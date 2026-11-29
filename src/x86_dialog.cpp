@@ -1456,11 +1456,22 @@ bool Application::DialogMessage(unsigned hwnd, User::Message &message)
             }
             else
                 button = User::GetDlgItem(hwnd, id);
-            if ((!button && message.wparam == 27) ||
-                (User::IsEnabled(button) && (User::Style(button) & 0x10000000u)))
+            // USER's Enter sends the command whatever the control is,
+            // also with no control of that ID (lParam 0) or a hidden one;
+            // only a disabled one beeps instead (measured in Windows 98 SE,
+            // tools/dialog_enter_fixture.c).
+            const bool send = message.wparam == 13 ? !button || User::IsEnabled(button)
+                                                   : !button || (User::IsEnabled(button) &&
+                                                                 (User::Style(button) & 0x10000000u));
+            if (send)
             {
                 if (tail) GiveTail(TailRecord);
                 CallWindow(hwnd, 0x111, id, button);
+            }
+            else if (message.wparam == 13)
+            {
+                const unsigned type = 0;
+                Api("MessageBeep", &type);
             }
             return true;
         }
@@ -1688,6 +1699,20 @@ unsigned Application::DialogDefault(unsigned hwnd, unsigned message, unsigned wp
             CallWindow(new_button, 0xf4, 1, 1);
         if (auto *current = FindDialog(hwnd))
             current->default_id = wp;
+        // A dialog that is a control of another dialog (WS_CHILD and
+        // DS_CONTROL, the page of a property sheet) passes its new default
+        // on to that dialog. Measured in Windows 98 SE with
+        // tools/dialog_enter_fixture.c: once the page's push button has the
+        // focus (COMCTL32 then sends the page DM_SETDEFID with its ID) and
+        // after a DM_SETDEFID to the page, the sheet answers the page's
+        // button as its default too, and Enter on the page's check box
+        // presses that button again; Neo98's sheet kept IDOK.
+        if ((User::Style(hwnd) & 0x40000400u) == 0x40000400u)
+        {
+            const unsigned parent = User::Parent(hwnd);
+            if (parent && parent != User::GetDesktopWindow() && FindDialog(parent) && User::IsWindow(hwnd))
+                Send(parent, 0x401, wp, lp);
+        }
         return 1;
     }
     if (message == 0x402)

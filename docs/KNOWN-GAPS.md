@@ -131,7 +131,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Windows Help: the Contents tree draws a grey background with white boxes behind its items; after Index, the Search page keeps two rows of the Index list | `src/x86_tree.cpp` | draws the tree in the window colour; repaints the page | 2 |
 | An embedded Paint picture in WordPad shows an empty box when it is not active | OLE | shows its picture | 2 |
 | WordPad: the lines of Print Preview at Zoom In overlap; Page Setup's sample stays upright in Landscape (not measured) | — | to measure | 3 |
-| After Enter pressed a page's button, a property sheet still reports OK as its default | PROPERTY-SHEET-KEYS.md | reports the page's button | 3 |
 | `GetLargestConsoleWindowSize` answers 80 by 25 | `src/x86_console.inc` | the columns and rows of the console's font that fit the screen: 102 by 37 at 640 by 480 | 3 |
 | A console program's console has no window a program can find by its title (`SetConsoleTitle`, `FindWindow`) | `src/x86_console.inc` | a window of class tty with the title | 3 |
 | The first start's jobs cost about 35 s of the host's processor: each INF section makes some 115,000 16-bit string calls (`lstrcmpi`, `lstrcpy`, `AnsiUpper`), each a trap into the host | FIRST-START.md | runs them as 16-bit code | 3 |

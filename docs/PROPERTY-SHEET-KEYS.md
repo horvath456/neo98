@@ -48,8 +48,16 @@ It now presses the focus window itself.
 
 `tools/test_sheet_enter_host.py` runs the fixture and checks that press.
 
-Left: after that Enter, Windows 98's sheet answers `DM_GETDEFID` with the
-ID of the page's button (534B0064h, the page as well), Neo98's sheet with
-IDOK (534B0001h; the page with the button's). Enter on the page's check box
-then presses the page's button again on Windows 98 and OK here. The
-fixture records both answers.
+Once the page's push button has the focus, COMCTL32 sends the page
+`DM_SETDEFID` with the button's ID, and the page, a dialog that is a control
+of another (`WS_CHILD` and `DS_CONTROL`), passes it on to the sheet: sheet
+and page answer `DM_GETDEFID` with the page's button (534B0064h), before and
+after Enter and with the focus on the check box, and Enter there presses the
+page's button again, not OK. USER's Enter sends `WM_COMMAND` with the default
+ID whatever the control is, also when no control has that ID (lParam 0) or
+the control is hidden; only a disabled one makes it beep instead. Measured in
+Windows 98 SE with `tools/dialog_enter_fixture.c`. Neo98's page kept the
+default for itself, the sheet answered IDOK and Enter on the check box
+pressed OK; and Enter sent nothing for a missing or a hidden control
+(`Application::DialogProcedure`, `DialogMessage`). Test:
+`tools/test_dialog_enter_host.py`.
