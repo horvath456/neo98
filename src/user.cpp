@@ -7661,7 +7661,8 @@ void HandFallbacksOn(void *gone, void *heir)
 {
     if (!gone) return;
     void **fallbacks[] = {&metadata_context, &default_icon_context, &icon_size_context, &scroll_brush_context,
-                          &edit_notify_context, &edit_word_context, &property_context, &control_context,
+                          &edit_notify_context, &edit_word_context, &edit_case_context, &property_context,
+                          &control_context,
                           &guest_paint_context, &guest_frame_context, &common_context, &caret_context, &caret_bracket_context,
                           &clipboard_context, &menu_context, &menu_owner_context, &frame_context, &cursor_context,
                           &capture_context, &win_event_context};
