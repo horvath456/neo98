@@ -34,7 +34,7 @@ their window; Cancel ends the job without a message. The files they wrote
 and the files Neo98 writes for the same document differ in the creation
 date only. Before each line of Notepad's text Windows clips to the line's
 box (`178 294 924 53 rc`), the clip GDI gives every string
-([PRINTING.md](PRINTING.md)); Neo98 clipped to the whole page until that
+([PRINTER-DRAWING.md](PRINTER-DRAWING.md)); Neo98 clipped to the whole page until that
 was built.
 
 `tools/test_print_to_file_host.py` installs Apple LaserWriter Plus on
