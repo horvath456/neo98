@@ -45,7 +45,7 @@ def _runner_font():
 
 
 ROOT=Path(__file__).resolve().parents[4] if 'runtime' in str(Path(__file__).parent) else Path(__file__).resolve().parents[1];OUT=ROOT/'build/shell-509';sys.path.insert(0,str(ROOT));import neo98
-IMPORTS={'KERNEL32':{'GetCommandLineA':0,'LocalAlloc':8,'LocalFree':4,'ExitProcess':4,'GetModuleHandleA':4,'GetProcAddress':8,'GetLastError':0,'SetLastError':4},'ADVAPI32':{'RegCreateKeyExA':36,'RegSetValueExA':24},'SHELL32':{'O505':4,'O506':12,'O507':12,'O508':16,'O509':24,'O510':16,'O511':24},'SHLWAPI':{'SHQueryValueExW':24}}
+IMPORTS={'KERNEL32':{'MultiByteToWideChar':24,'GetCommandLineA':0,'LocalAlloc':8,'LocalFree':4,'ExitProcess':4,'GetModuleHandleA':4,'GetProcAddress':8,'GetLastError':0,'SetLastError':4},'ADVAPI32':{'RegCreateKeyExA':36,'RegSetValueExA':24},'SHELL32':{'O505':4,'O506':12,'O507':12,'O508':16,'O509':24,'O510':16,'O511':24},'SHLWAPI':{'SHQueryValueExW':24}}
 
 def test(source_root=ROOT):
  source_root=Path(source_root).resolve();OUT.mkdir(exist_ok=True);env=neo98.tool_environment();libs=[];dlltool=shutil.which('llvm-dlltool',path=env['PATH']);assert dlltool
