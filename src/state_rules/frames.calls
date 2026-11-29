@@ -83,7 +83,7 @@ restart    X86::Application::ThreadControlEnvironment::WaitSuspend sites=2  # se
 restart    X86::Application::RunMultimediaTimerThread sites=2  # the multimedia thread of the port: saved between two turns, and it begins its loop anew
 
 # Waits and loops a state waits for.
-resumable  X86::Application::RunMenuLoop sites=5  # HostMenu resumes the loop, preserving WM_ENTERIDLE delivery in a; the saved USER session finishes after the loop
+resumable  X86::Application::RunMenuLoop sites=6  # HostMenu resumes the loop, preserving WM_ENTERIDLE delivery in a; the saved USER session finishes after the loop; a timer procedure is called after the tail is handed on, as the message it stands for
 resumable  X86::Application::DefaultKeyMessage sites=4  # HostBarMenu preserves the key-release cleanup; SYSCHAR returns zero after its system command
 resumable  X86::Application::KeyMenuCommand sites=2  # HostBarMenu preserves USER's bar/popup session and consumes the keyboard beep after it closes
 resumable  X86::Application::MenuTrackingApi sites=2  # record HostPopupMenu for the gate; USER's session cleanup runs after the loaded loop returns
