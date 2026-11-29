@@ -572,7 +572,7 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
             const auto mine = User::ActivationQueue();
             User::PostQueueDeactivation(old, 0, 0);
             User::SetForegroundQueue(old);
-            User::WriteActivationQueue(User::ThreadActivation(old).active ? User::ThreadActivation(old) : before);
+            User::WriteActivationQueue(before);
             User::WriteThreadActivation(target, mine);
             return 0;
         }
