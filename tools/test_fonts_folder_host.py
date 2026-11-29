@@ -35,9 +35,10 @@ def main():
     drive, registry = first_logon.clone(out / 'session')
     # Windows 95's Welcome box would stand over the folder.
     test_support.welcome_off(registry)
-    # Arial is the first icon of the folder's window at 64,55: below the
-    # toolbar in Windows 98, in the first row of the window in Windows 95.
-    arial = '107,195' if win98_c.kernel_version() >= (4, 10) else '107,120'
+    # Arial is the first icon of the folder's window, which opens where USER
+    # places a window by default: below the toolbar in Windows 98, in the
+    # first row of the window in Windows 95.
+    arial = ('43,140' if win98_c.kernel_version() >= (4, 10) else '43,65') + '@CabinetWClass|Fonts'
     steps = ['0:wait=Shell_TrayWnd', '1:guestopen=C:\\WINDOWS\\FONTS', '2:wait=CabinetWClass|Fonts', '10:tops=1',
              f'12:dblclick={arial}', '13:wait=#32770|Arial (TrueType)', '20:tops=1']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
