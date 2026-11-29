@@ -701,8 +701,8 @@ static void box_case(void)
     PostMessageA(tty, WM_SYSCOMMAND, SC_RESTORE, 0);
     wait(2500);
     window_state("box", "restored", tty);
-    /* What the shell of a phone-sized screen does: the item set and the
-       window told by a message of another process. */
+    /* What a shell that sizes the window from another process does: the
+       item set and the window told by a message. */
     found_grab = found_box = 0;
     EnumChildWindows(tty, children, 0);
     if (found_box)
