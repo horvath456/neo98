@@ -250,6 +250,22 @@ unsigned Application::ComboBoxMessage(unsigned hwnd,unsigned message,unsigned wp
   b->list=User::CreateWindow("ComboLBox","",ls,0,s.height+6,s.width,s.list_height,(s.flags&2)?User::GetDesktopWindow():hwnd,1000,0,ThreadId(),instance);
   if(b->list&&!(s.flags&2))User::SetExtendedStyle(b->list,User::ExtendedStyle(b->list)|0x200);
   if(b->list&&(s.flags&2))User::SetExtendedStyle(b->list,User::ExtendedStyle(b->list)|0x80);
+  // Windows' combo box makes its list through CreateWindowEx, with the atom
+  // of ComboLBox, WS_VISIBLE in the style it asks for and id 1000, so a
+  // WH_CBT hook of the thread sees HCBT_CREATEWND for it, between the
+  // combo box's own and the end of its creation (Windows 95 and 98,
+  // tools/cbt_create_fixture.c), and may refuse it.
+  if(b->list&&CbtPresent()){
+   Gdi::RECT r{};User::GetWindowRect(b->list,&r);Gdi::POINT at{r.left,r.top};
+   const unsigned parent=(s.flags&2)?User::GetDesktopWindow():hwnd;if(parent!=User::GetDesktopWindow())User::ScreenToClient(parent,&at);
+   const unsigned values[]={0,instance,1000,parent,unsigned(r.bottom-r.top),unsigned(r.right-r.left),unsigned(at.y),unsigned(at.x),
+                            User::Style(b->list)|0x10000000u,0,User::FindClassAtom("ComboLBox"),User::ExtendedStyle(b->list)};
+   const unsigned create=Allocate(sizeof values);
+   if(!create){User::DestroyWindow(b->list);b->list=0;b->building=false;return ~0u;}
+   Store(create,values,sizeof values);
+   const bool made=CbtCreate(b->list,create);Free(create);
+   if(!made){if(User::IsWindow(b->list))CbtDestroyWindow(b->list,true);b->list=0;b->building=false;return ~0u;}
+  }
   if(!b->list||!CallWindow(b->list,0x81,0,0)){b->building=false;return ~0u;}CallWindow(b->list,1,0,0);
   if(!b->hwnd)return ~0u;
   if(!(s.flags&0x10)){b->edit=User::CreateWindow("EDIT","",Win98ComboBox::EditStyle(style,s.flags),3,3,s.width>((s.flags&2)?22u:6u)?s.width-((s.flags&2)?22u:6u):0,s.height,hwnd,1001,0,ThreadId(),instance);if(!b->edit){b->building=false;return ~0u;}CallWindow(b->edit,0x81,0,0);CallWindow(b->edit,1,0,0);}

@@ -22,7 +22,7 @@ unsigned cursor_shape = 0;      // the handle SetCursor last stored
 bool cursor_composited = false; // off by default, so screenshots do not move
 Win98Cursor::Rect cursor_clip = {0, 0, 800, 600};
 bool cursor_clipped = false;
-unsigned cursor_setcursor_window = 0, cursor_setcursor_hit = 0;
+unsigned cursor_setcursor_window = 0;
 // The overlay: where the shape currently sits in the published frame, and the
 // process whose icon table holds the shape.
 void *cursor_owner_context = nullptr;
@@ -325,14 +325,16 @@ void MovePointer()
     }
     ++frame_serial;
 }
-// USER sends WM_SETCURSOR to the window under the pointer on every move, with
-// the hit code in the low half of lParam and the mouse message in the high
-// half. DefWindowProc gives the parent first refusal and then picks.
-//
-// The original repeats both WM_NCHITTEST and WM_SETCURSOR for every pixel the
-// pointer travels. Two synchronous guest callbacks per motion packet would cost
-// more than they buy here, so the native frame answer decides when anything can
-// have changed, and only then does the window procedure get asked.
+// USER sends WM_SETCURSOR to the window under the pointer for every mouse
+// message its queue takes (USER, after WM_MOUSEACTIVATE for a press):
+// for each move, also one to the point the pointer is at already, for each
+// press and each release, with the hit code of the window search in the low
+// half of lParam and the mouse message in the high half, and not while a
+// window of the queue holds the mouse. A disabled window gets HTERROR and no
+// WM_NCHITTEST. DefWindowProc gives the parent first refusal and then picks.
+// Measured in Windows 98 SE and 95 OSR2 (tools/set_cursor_fixture.c). The
+// port sent it only when the hit code or the window changed, asked the
+// window with WM_NCHITTEST a second time for it, and sent none for presses.
 //
 // The cursor belongs to a message queue, and the pointer shows the one of
 // the cursor queue: the queue of the window it comes to. A window whose
@@ -341,14 +343,11 @@ void MovePointer()
 // Explorer over a link) shows it again after the pointer was over a window
 // of another thread. Before, the pointer kept the cursor the other thread
 // had set, and the hand over a link of a folder's web view came only once.
-void PointerMoved(HWND h, int x, int y)
+void PointerOver(HWND h, unsigned hit, unsigned message)
 {
     if (!frame_send || !IsWindow(h)) return;
-    const unsigned native = FrameHitTest(h, x, y);
-    if (cursor_setcursor_window == h && cursor_setcursor_hit == native) return;
     const HWND before = cursor_setcursor_window;
     cursor_setcursor_window = h;
-    cursor_setcursor_hit = native;
     if (queue_cursor && before != h)
         if (const auto *w = Find(h))
             if (const auto *p = Process(w->process); p && p->context)
@@ -357,11 +356,9 @@ void PointerMoved(HWND h, int x, int y)
                     cursor_owner_context = p->context;
                     if (shape != cursor_shape) { cursor_shape = shape; MovePointer(); }
                 }
-    const unsigned hit = HitTest(h, x, y);
-    if (!IsWindow(h)) return;
-    TrackSend(h, 0x20, h, (hit & 0xffff) | (0x200u << 16));
+    TrackSend(h, 0x20, h, (hit & 0xffff) | ((message & 0xffff) << 16));
 }
-void ResetPointerCache() { cursor_setcursor_window = 0; cursor_setcursor_hit = 0; }
+void ResetPointerCache() { cursor_setcursor_window = 0; }
 // Win98 has one cursor object for all processes; the OEM cursors are shared
 // and outlive every program. The port keeps a copy of them per process and
 // draws the shape out of the table of the process that set it last. When that

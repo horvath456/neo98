@@ -56,13 +56,25 @@ closed when the button went down, nothing was chosen, the press then fell
 to the plain list box, which took the focus, and the program lost the
 activation to its own hidden list.
 
-Measured with `tools/combo_list_fixture.c` in Windows 98 SE: the style and
-relations of both lists, the open list, and a press with the mouse on an
-item while the fixture runs MFC's test before every message it dispatches.
-Neo98 agrees in every value but one: `WM_MOUSEACTIVATE` sent to the list
-directly answers 0 where Windows 98 answers 1 (`MA_ACTIVATE`), because the
-port's list box keeps that message from `DefWindowProc`; a real press never
-sends it, the box holds the capture while its list is open.
+Measured with `tools/combo_list_fixture.c` in Windows 98 SE and 95 OSR2:
+the style and relations of both lists, the open list, and a press with the
+mouse on an item while the fixture runs MFC's test before every message it
+dispatches. `WM_MOUSEACTIVATE` sent to the list directly answers 1
+(`MA_ACTIVATE`): the list box hands it to `DefWindowProc`, which asks the
+parent first, here the desktop, whose answer is 1. Neo98's list box kept the
+message from `DefWindowProc` and answered 0; it hands it on now, and
+`WM_SETCURSOR` as well (`src/x86_listbox.cpp`). A real press never sends it,
+the box holds the capture while its list is open.
+
+The box makes its list through `CreateWindowEx`: a `WH_CBT` hook of the
+thread sees `HCBT_CREATEWND` for it between the box's own and the end of the
+box's creation, with the class by its atom, the style 54808041h
+(`WS_VISIBLE` in the style asked for, not yet in `GetWindowLong`'s
+44808041h), `WS_EX_TOOLWINDOW` and the id 1000, for a `CBS_DROPDOWNLIST` box
+made by `CreateWindowEx` and for those of a dialog template, in Windows 95
+and 98 alike (`tools/cbt_create_fixture.c`). The hook may refuse it, and the
+box then fails. Neo98 made the list past the hook; it calls the hook now
+with that `CREATESTRUCT` (`src/x86_combobox.cpp`).
 
 ## Tests
 
@@ -71,3 +83,4 @@ sends it, the box holds the capture while its list is open.
 - `tools/test_combo_savebits_host.py`: the open list saves what it covers.
 - `tools/test_combo_list_host.py`: the list that drops down, and a press on it
   with MFC's test.
+- `tools/test_cbt_create_host.py`: what a `WH_CBT` hook sees of the list.

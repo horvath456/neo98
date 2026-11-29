@@ -399,6 +399,11 @@ bool Application::Runnable(unsigned i)
     auto &t = threads[i];
     if (!t.fiber || t.done || t.suspended)
         return false;
+    if (hold_starter_thread && t.id == hold_starter_thread)
+    {
+        if (Now() < hold_starter_until && !User::ProcessShowsWindow(hold_starter_child)) return false;
+        hold_starter_thread = 0;
+    }
     extern bool CloseProgramThreadRunnable(unsigned);
     if (!CloseProgramThreadRunnable(t.id)) return false;
     TickWaitableTimers();

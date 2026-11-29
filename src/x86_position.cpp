@@ -217,8 +217,18 @@ unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],u
             if (!(n.flags & 0x40)) n.flags |= 8;
         }
         else n.flags &= ~0x40u;
-        // the insertion check marks an unchanged Z-order.
-        if (!(n.flags & 4) && User::OrderUnchanged(n.hwnd, n.after)) n.flags |= 4;
+        // the insertion check marks an unchanged Z-order. USER checks the
+        // request before its owner pass, which then moves the window's
+        // group in the apply loop, each window behind the one before it.
+        // Here the group stands in the batch already: an entry behind the
+        // window of an earlier entry that moves goes with it, even where it
+        // follows that window now. A window whose hidden owned pop-ups stood
+        // right above it (an Explorer window and its tooltips) otherwise
+        // stayed behind and only its pop-ups came to the front.
+        bool follows = false;
+        for (unsigned k = 0; k < i && !follows; ++k)
+            follows = entries[k].hwnd == n.after && !entries[k].dropped && !(entries[k].flags & 4);
+        if (!(n.flags & 4) && !follows && User::OrderUnchanged(n.hwnd, n.after)) n.flags |= 4;
         // nothing to draw when nothing changes or an ancestor hides it.
         const unsigned parent = User::Parent(n.hwnd);
         const bool will_show = (n.flags & 0x40) && (!parent || User::IsVisible(parent));
@@ -272,6 +282,11 @@ unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],u
             // Do not report a second Z-order change for that same move.
             if (!(n.flags & 4) && User::OrderUnchanged(n.hwnd, n.after)) n.flags |= 4;
             if (!(n.flags & 4) && !User::OrderWindow(n.hwnd, n.after, false)) { result = 0; break; }
+            // A window of the top level that changed its place in the order:
+            // USER makes the window under the pointer take a move, as for a
+            // window that appears or moves (User::TakePointerMoveRequest).
+            if (!(n.flags & 4) && (!User::Parent(n.hwnd) || User::Parent(n.hwnd) == User::GetDesktopWindow()))
+                User::RequestPointerMove();
             if (n.flags & 64) User::ShowWindow(n.hwnd, 8, true);
             if (n.flags & 128) User::ShowWindow(n.hwnd, 0, true);
             // USER applies the pending SetWindowRgn entry after the

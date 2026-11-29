@@ -465,7 +465,7 @@ void SetCursorTokenProvider(CursorToken);
 void SetCursorProvider(void *, CursorDraw);
 // The cursor a thread of a process last set (SetCursor, DefWindowProc
 // WM_SETCURSOR), ~0u while it has set none. Win98 keeps it in the message
-// queue and shows the one of the queue under the pointer (PointerMoved).
+// queue and shows the one of the queue under the pointer (PointerOver).
 using QueueCursor = unsigned (*)(void *, unsigned thread);
 void SetQueueCursorProvider(QueueCursor);
 void ShowPointer(bool);        // compose the cursor at all; off by default
@@ -667,10 +667,16 @@ struct InputPacket
     unsigned buttons = 0, changed = 0, milliseconds = 0, extra_info = 0;
     int x = 0, y = 0;
     bool moved = false;
+    // The hot keys and the Windows key were looked at when the key happened
+    // (User::KeyEventHotKeys); the routing does not look again.
+    bool hot_keys_done = false;
     unsigned host_window = 0;
     unsigned char state[256] = {};
 };
 void* InputContext(const InputPacket&);
+// A key as it happens, before any queue takes it: the registered hot keys
+// (WM_HOTKEY) and the Windows key (the Start menu); true swallows the key.
+bool KeyEventHotKeys(InputPacket &);
 InputPacket CaptureKey(unsigned key, unsigned character, bool down, unsigned scan, bool extended);
 InputPacket CaptureMouse(int x, int y, unsigned buttons, unsigned milliseconds);
 InputPacket CaptureWheel(int delta, unsigned milliseconds);
@@ -690,6 +696,12 @@ void NoteQueueRead(unsigned thread, unsigned long long now);
 // the program has not retrieved yet.
 bool HardwareInputUnread(unsigned pid);
 bool MouseMovePending();
+// A window of the top level appeared, went, moved or changed its size since
+// the last call: the input wants a move at the pointer's place.
+bool TakePointerMoveRequest();
+void RequestPointerMove();
+// Whether a window of the top level of the process is visible.
+bool ProcessShowsWindow(unsigned process);
 unsigned long long QueueReadTime(unsigned thread);
 // GetMouseMovePoints, USER over the ring of mouse_event.
 struct MouseMovePoint { int x, y; unsigned time, extra; };

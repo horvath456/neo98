@@ -304,9 +304,10 @@ struct ProcessContext {
 ProcessContext *processes=nullptr;
 unsigned process_count=0;
 // USER's foreground state: ds:0AA6 the foreground queue, 150h the queue that
-// took the last key or button press, 13Ch its time, 1BEh the lock time-out
-// (3A98h = 15 s in the data segment of USER 4.10.2222; the registry value
-// ForegroundLockTimeout would override it, this installation has none).
+// took the last key or button press, 13Ch its time; the lock time-out is
+// the first of the values of the actions from 2000h (Settings::foreground,
+// 15 s unless the registry value ForegroundLockTimeout or
+// SPI_SETFOREGROUNDLOCKTIMEOUT says otherwise).
 unsigned foreground_queue=0,last_input_queue=0,last_input_process=0,last_input_time=0;
 // A foreground request for a window of another queue (Application::
 // QueueForegroundActivation): USER of Windows 95 and 98 makes that queue the
@@ -320,7 +321,6 @@ unsigned requested_foreground=0,foreground_requests=0;
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
 Win98Activation::Globals activation_globals;
-constexpr unsigned ForegroundLockTimeout=15000;
 struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;} thread_queues[256];
 unsigned active_process=0,active_thread=0;
 ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid==pid&&pid)return p;return nullptr;}
@@ -1210,11 +1210,15 @@ HWND HitWindow(HWND parent, int x, int y, unsigned depth = 0)
         // the search goes on to the window below it: the ICW finish page lays
         // a text over the top of its check box.
         if (w->label && w->parent && !(w->style & 0x100)) { h = w->next; continue; }
-        if (Shows(*w) && w->enabled && x >= p.x && y >= p.y &&
+        // A disabled window of the top level is found, with HTERROR (USER
+        // ): its queue takes the press and sends it WM_SETCURSOR, whose
+        // DefWindowProc activates the box that disabled it. A disabled child
+        // is passed over, so its parent takes the press.
+        if (Shows(*w) && (w->enabled || !w->parent) && x >= p.x && y >= p.y &&
             x < p.x + w->width && y < p.y + w->height && RegionHit(*w, x, y))
         {
             const auto client = Client(*w);
-            if (x >= p.x + ClientLeft(*w) && y >= p.y + ClientTop(*w) &&
+            if (w->enabled && x >= p.x + ClientLeft(*w) && y >= p.y + ClientTop(*w) &&
                 x < p.x + ClientLeft(*w) + client.right && y < p.y + ClientTop(*w) + client.bottom)
                 if (auto child = HitWindow(h, x, y, depth + 1)) return child;
             return h;
@@ -3375,6 +3379,19 @@ bool SetNormalWindowRect(HWND h, const Gdi::RECT &r)
     return MoveWindow(h, r.left, r.top, int(width), int(height));
 }
 void FinishWindowPositions() { SettleGeometry(); }
+void RequestPointerMove() { pointer_move_requested = true; }
+bool ProcessShowsWindow(unsigned process)
+{
+    for (unsigned i = 0; i < MaxWindows; ++i)
+        if (windows[i].used && !windows[i].parent && windows[i].visible && windows[i].process == process) return true;
+    return false;
+}
+bool TakePointerMoveRequest()
+{
+    const bool requested = pointer_move_requested;
+    pointer_move_requested = false;
+    return requested;
+}
 bool MoveWindow(HWND h, int x, int y, int width, int height, bool defer_geometry)
 {
     auto *w = Find(h); if (!w || h == Desktop || width < 0 || height < 0 || width > 32767 || height > 32767) return false;
@@ -3716,7 +3733,7 @@ bool ForegroundUnlocked(unsigned pid)
     if (!foreground_queue || !owner || owner == pid) return true;
     auto *p = Process(pid);
     if (p && (p->flags & 0x24)) return true;
-    return MessageClock() - last_input_time > ForegroundLockTimeout;
+    return MessageClock() - last_input_time > settings.foreground[0];
 }
 // at the routing of a hardware message: a key or button press
 // takes the start permission from every process and names the
@@ -3752,8 +3769,37 @@ void NotifyActivation(HWND h)
     // HSHELL_WINDOWACTIVATED with no window, so the taskbar lifts
     // the button that was pressed. Progman, the desktop, is one: minimizing
     // the last folder window left its button pressed.
-    if (w->extended & 0x80) NotifyShellActivation(0);
-    else if (!w->owner) NotifyShellActivation(h);
+    if (!w->owner)
+    {
+        NotifyShellActivation(w->extended & 0x80 ? 0 : h);
+        return;
+    }
+    // An owned window: USER lets the shell hear of it only when the
+    // top owner of the window is a visible window of the top level. A top
+    // owner without a button of the taskbar tells nothing, or, as a tool
+    // window, lifts the pressed button. Otherwise USER names the window
+    // that has the button: the activated one itself (WS_EX_APPWINDOW), or
+    // else the top owner, so a box of a program presses the program's
+    // button. A window whose top owner is hidden (Phone Dialer's, owned by
+    // a hidden window of its own) is told nothing: its button is pressed
+    // only if it was in front when the taskbar added it. Measured in
+    // Windows 98 SE and 95 OSR2. Neo98 told nothing for an owned window,
+    // or lifted the button for an owned tool window.
+    HWND root = h;
+    for (unsigned n = 0; n < MaxWindows; ++n)
+    {
+        const auto *o = Find(root);
+        if (!o || !o->owner || !Find(o->owner)) break;
+        root = o->owner;
+    }
+    const auto *r = Find(root);
+    if (!r || !r->visible || r->parent) return;
+    if (!r->shell_announced)
+    {
+        if (r->extended & 0x80) NotifyShellActivation(0);
+        return;
+    }
+    NotifyShellActivation(w->shell_announced ? h : root);
 }
 void RefreshShellActivation()
 {
@@ -4793,6 +4839,18 @@ bool HotKeyInput(const InputPacket &p)
     if (p.parameter & 0x80000000u) return false; // Windows 98 tests the key-up flag
     HotKeyEnvironment environment;
     return Win98HotKey::DoHotKeyStuff(environment, p.key, Win98HotKey::DeriveModifiers) != 0;
+}
+// USER hands the heads of its hot-key list to the keyboard's VxD, which
+// looks at every key as it happens, before any queue takes it: Explorer's
+// Windows key + R opens the Run box although the program in front reads no
+// messages, also for keys of keybd_event. The routing looked only when
+// the queue that had the focus read the key, so a program that pressed the
+// keys and then waited without reading its messages never had its Run box.
+bool KeyEventHotKeys(InputPacket &p)
+{
+    if (p.kind != 1) return false;
+    p.hot_keys_done = true;
+    return ShellKeyInput(p) || HotKeyInput(p);
 }
 bool NeedsErase(HWND h){auto *w=Find(h);return w&&w->erase_pending;}
 void RememberErase(HWND h,bool handled){if(auto *w=Find(h))w->erase_unhandled=!handled;}
@@ -5909,6 +5967,10 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
 {
     const int x = packet.x, y = packet.y;
     const unsigned buttons = packet.buttons, changed = packet.changed, milliseconds = packet.milliseconds;
+    // A packet that neither moves nor changes a button is no mouse message
+    // (the host's own echo of SetCursorPos is one): USER asks no window
+    // with WM_NCHITTEST for it.
+    if (!packet.moved && !changed) return;
     const bool down = changed & buttons & 1, up = changed & ~buttons & 1;
     const unsigned wp = (buttons & 3) | ((buttons & 4) ? 0x10 : 0) | ((packet.state[0x10] & 128) ? 4 : 0) |
                         ((packet.state[0x11] & 128) ? 8 : 0);
@@ -5991,10 +6053,16 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     }
     const auto target = routed;
     // USER asks the window under the pointer which cursor to show, with the
-    // hit code it just computed. DefWindowProc picks the sizing arrows on a
+    // hit code it just computed and the mouse message, for every move,
+    // press and release its queue takes, unless a window of the queue holds
+    // the mouse (PointerOver). DefWindowProc picks the sizing arrows on a
     // frame and the class cursor in the client area.
-    if (packet.moved && target && !FrameTrackActive())
-        PointerMoved(target, x, y);
+    auto set_cursor = [&](unsigned message)
+    {
+        if (!holder && target && IsWindow(target) && !FrameTrackActive()) PointerOver(target, route_hit, message);
+    };
+    if (packet.moved)
+        set_cursor(0x200);
     // The hot item of a menu bar goes when the pointer leaves the bar.
     if (packet.moved && MenuBarHotWindow() && (routed != MenuBarHotWindow() || route_hit != Win98FrameHit::Menu))
         SetMenuBarHot(0, -1);
@@ -6067,6 +6135,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     {
         const bool press = buttons & 2;
         const unsigned decision = press ? press_decision(target, 0x204) : 3;
+        set_cursor(press ? 0x204 : 0x205);
+        if (!IsWindow(target)) return;
         if (decision != 1 && IsWindow(target))
         {
             right_button_event(target, press ? 0x204 : 0x205);
@@ -6104,6 +6174,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     {
         const bool press = buttons & 4;
         const unsigned decision = press ? press_decision(target, 0x207) : 3;
+        set_cursor(press ? 0x207 : 0x208);
+        if (!IsWindow(target)) return;
         if (decision != 1 && IsWindow(target))
         {
             middle_button_event(target, press);
@@ -6175,6 +6247,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     }
     if (up)
     {
+        set_cursor(0x202);
+        if (!IsWindow(target)) return;
         if (in_client(target)) client_event(target, 0x202);
         else if (target && route_hit != Win98FrameHit::Transparent && route_hit != Win98FrameHit::Nowhere &&
                  route_hit != Win98FrameHit::Error)
@@ -6227,10 +6301,18 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
             route_hit != Win98FrameHit::Error)
         {
             const unsigned decision = activate(context, selected, in_client(selected) ? unsigned(Win98FrameHit::Client) : route_hit, 0x201);
+            set_cursor(0x201);
             if (decision == 1 || !IsWindow(selected))
                 return;
             keep_inactive = decision == 3;
         }
+        else
+            set_cursor(0x201);
+        // A disabled window (HTERROR) gets no press, on its frame, its menu
+        // bar or its client area: USER sends it WM_SETCURSOR with HTERROR,
+        // and its DefWindowProc activates the box that disabled it.
+        if (!IsWindow(selected) || route_hit == Win98FrameHit::Error)
+            return;
         auto *w = Find(selected);
         const auto p = Origin(*w);
         // Only a press in the client area of a class without CS_DBLCLKS drops
@@ -6619,7 +6701,7 @@ void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputA
         return;
     // USER consults the hot-key list before the keystroke is routed and
     // swallows it on a hit.
-    if (ShellKeyInput(p) || HotKeyInput(p) || WindowHotKeyInput(p)) return;
+    if ((!p.hot_keys_done && (ShellKeyInput(p) || HotKeyInput(p))) || WindowHotKeyInput(p)) return;
     if (focus)PostInput(p, focus, p.message, p.key, p.parameter);
 }
 void KeyboardRaw(unsigned vk, unsigned character, bool down, unsigned scan, bool extended)

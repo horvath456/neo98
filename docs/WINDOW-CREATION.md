@@ -31,10 +31,11 @@ Measured in Windows 95 OSR2 and Windows 98 SE, which answer alike, with
 Neo98 named every class by its name, added the two bits before the hook and
 gave a dialog no `DS_3DLOOK`, and a combo box without `WS_BORDER` no edge.
 
-Not the same in Neo98: Windows' combo box makes its list (class `ComboLBox`)
-and the field of a drop-down combo box through `CreateWindowEx`, and a hook
-sees them; Neo98's combo box makes them past the hook
-(`src/x86_combobox.cpp`).
+Windows' combo box makes its list (class `ComboLBox`) through
+`CreateWindowEx`, and a hook sees it, by the class's atom
+([COMBO-BOX.md](COMBO-BOX.md)); Neo98's combo box calls the hook for it.
+Not the same in Neo98: the field of a drop-down combo box (`CBS_DROPDOWN`),
+which Windows makes the same way, Neo98 makes past the hook (not measured).
 
 ## The default button of an inactive dialog
 

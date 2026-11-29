@@ -366,6 +366,16 @@ void mainCRTStartup(void)
             if (w)
                 DestroyWindow(w);
         }
+        /* The list a combo box makes for itself: a child of a CBS_SIMPLE
+           one. */
+        {
+            HWND simple = CreateWindowExA(0, "ComboBox", "", WS_CHILD | CBS_SIMPLE, 0, 0, 60, 60, top, 0,
+                                          GetModuleHandleA(0), 0);
+            HWND list = simple ? FindWindowExA(simple, 0, "ComboLBox", 0) : 0;
+            addf(",ComboLBox:%d", list ? (int)(WORD)GetClassLongA(list, GCW_ATOM) : -1);
+            if (simple)
+                DestroyWindow(simple);
+        }
         flush();
     }
 

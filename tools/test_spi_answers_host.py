@@ -12,8 +12,10 @@ display: the wheel lines, the menu delay, the pointer speed and the running
 screen saver.
 
 The three actions from 2000h (the foreground lock timeout, the time of the
-active window tracking, the flashes of a refused foreground) are answered by
-Windows 98 (15000, 0 and 3) and not by the port; they are left out here.
+active window tracking, the flashes of a refused foreground): Windows 98
+answers 15000, 0 and 3, and its set actions take pvParam itself as the value
+(uiParam is not read, so a value in uiParam alone sets 0); Windows 95 has
+none of them. The port answered FALSE on Windows 98 too.
 
     build/analysis-venv/bin/python tools/test_spi_answers_host.py [--no-build]
 """
@@ -68,6 +70,12 @@ WINDOWS98 = [
     'W get 8196 r=1 err=0 value=00000003',
     'W set 105 r=1 err=0',
     'W set 107 r=1 err=0',
+    'W set 8193 pv r=1 err=0 value=00001388',
+    'W set 8193 ui r=1 err=0 value=00000000',
+    'W set 8195 pv r=1 err=0 value=00000064',
+    'W set 8195 ui r=1 err=0 value=00000000',
+    'W set 8197 pv r=1 err=0 value=00000007',
+    'W set 8197 ui r=1 err=0 value=00000000',
 ]
 WINDOWS95 = [
     'W get 74 r=0 err=0 value=00000000',
@@ -106,8 +114,7 @@ WINDOWS95 = [
     'W set 8193 r=0 err=0',
     'W set 113 r=0 err=0',
 ]
-NOT_DONE = {'8192', '8194', '8196'}
-VALUES = {'104', '106', '112', '114'}
+VALUES = {'104', '106', '112', '114', '8192', '8194', '8196', '8193', '8195', '8197'}
 
 
 def key(line, with_value):
@@ -158,8 +165,6 @@ def main():
     wrong = []
     for got, want in zip(lines, expected):
         action = want.split()[2]
-        if action in NOT_DONE and not windows95:
-            continue
         with_value = action in VALUES or windows95
         if key(got, with_value) != key(want, with_value):
             wrong.append((got, want))

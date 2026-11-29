@@ -318,6 +318,14 @@ bool settling = false;
 bool settle_quietly = false;
 // A window's position, size, visibility, order, or shape changed.
 void GeometryChanged() { ++geometry_serial; }
+// A window of the top level that appears, goes, moves or changes its size:
+// USER makes the queue under the pointer take a move at the point where the
+// pointer stands (WM_MOUSEMOVE, WM_NCHITTEST and WM_SETCURSOR), even where
+// the window was elsewhere, so the cursor of the window that is now under a
+// still pointer shows (measured in Windows 98 SE and 95 OSR2,
+// tools/set_cursor_fixture.c). The next thread that routes input takes the
+// request (TakePointerMoveRequest).
+bool pointer_move_requested = false;
 void DropSaved(ShownRecord &s) { delete[] s.saved; s.saved = nullptr; s.saved_valid = false; s.saved_region.Clear(); }
 // Saved pixels use the framebuffer's format. A depth change at the same
 // size retains their regions and converts the backups with the framebuffer.
@@ -497,10 +505,24 @@ void SettleGeometry()
         // window has a backup of its own. McAfee hides its splash while
         // its error dialog still covers it.
         if (changed) UnderlyingChanged(s.handle, s.window, s.saved ? s.z_order : ~0u);
+        // The same for a window of the top level that another one covers or
+        // uncovers now (its visible region changed), as a change of the
+        // order does: USER makes the move then too.
+        bool region = changed;
+        if (!region && !s.parent && fresh[i].list)
+        {
+            region = fresh[i].list->n != s.count;
+            for (unsigned k = 0; !region && k < s.count; ++k) region = !SameRect(fresh[i].list->r[k], s.rects[k]);
+        }
+        if (region && !s.parent) pointer_move_requested = true;
     }
     for (unsigned i = 0; i < MaxWindows; ++i)
         if (fresh[i].shows && !record_of(i))
-            if (auto *w = ShownWindow(i); w && !SavesBits(ShownHandle(i), *w)) UnderlyingChanged(ShownHandle(i), WindowScreenRect(*w));
+            if (auto *w = ShownWindow(i))
+            {
+                if (!SavesBits(ShownHandle(i), *w)) UnderlyingChanged(ShownHandle(i), WindowScreenRect(*w));
+                if (!w->parent) pointer_move_requested = true;
+            }
     // 3. Copy moving windows before restoring their old backgrounds.
     RectList *valid = new RectList, *old = new RectList;
     CopyBatch batch;

@@ -112,7 +112,7 @@ unsigned Application::CurrentCursor()
     return current;
 }
 // The cursor the thread with this id last set, for the pointer over its
-// windows (User::PointerMoved); ~0u when it has set none yet or is gone.
+// windows (User::PointerOver); ~0u when it has set none yet or is gone.
 unsigned Application::QueueCursor(unsigned thread_id)
 {
     for (unsigned i = 0; thread_id && i < ThreadCapacity; ++i)
@@ -424,6 +424,58 @@ unsigned Application::DefaultSetCursor(unsigned hwnd, unsigned wparam, unsigned 
     if ((User::Style(hwnd) & 0x40000000) && User::Parent(hwnd))
         if (CallWindow(User::Parent(hwnd), 0x20, wparam, lparam)) return 1;
     if (!User::IsWindow(hwnd)) return 1;
+    // HTERROR, the hit code of a disabled window: a left press looks for a
+    // visible, enabled window of the same queue that the window owns, from
+    // the window after it in the z-order round to it again; a window of the
+    // queue that is visible, enabled, neither owned by it nor topmost ends
+    // the search (USER). Unless that pop-up is the first window of
+    // the screen already, the window comes to the front without the
+    // activation and the pop-up is activated (SetActiveWindow). Every left,
+    // right or middle press then beeps (MessageBeep(0)), and the
+    // pointer is the arrow. A click on a window that its modal box disabled
+    // thus activates the box, which comes to the front with its owner.
+    if ((hit & 0xffff) == 0xfffe)
+    {
+        const unsigned message = lparam >> 16;
+        if (message == 0x201)
+        {
+            unsigned popup = 0;
+            const unsigned queue = User::WindowThread(hwnd);
+            for (unsigned at = User::GetWindow(hwnd, 2), n = 0; n < User::WindowCapacity; ++n)
+            {
+                if (!at) at = User::GetWindow(User::GetDesktopWindow(), 5);
+                if (!at || at == hwnd) break;
+                const unsigned style = User::Style(at);
+                if (User::WindowThread(at) == queue && !(style & 0x08000000) && (style & 0x10000000))
+                {
+                    for (unsigned owner = User::Owner(at), m = 0; owner && m < User::WindowCapacity;
+                         owner = User::Owner(owner), ++m)
+                        if (owner == hwnd) { popup = at; break; }
+                    if (popup || !(User::ExtendedStyle(at) & 8)) break;
+                }
+                at = User::GetWindow(at, 2);
+            }
+            if (popup && popup != User::GetWindow(User::GetDesktopWindow(), 5))
+            {
+                unsigned position[1][7] = {{hwnd, 0, 0, 0, 0, 0, 0x13}};
+                PositionWindows(1, position);
+                if (state == Failed || state == Exited) return 0;
+                if (User::IsWindow(popup)) Api("SetActiveWindow", &popup);
+            }
+        }
+        if (message == 0x201 || message == 0x204 || message == 0x207)
+        {
+            const unsigned beep = 0;
+            Api("MessageBeep", &beep);
+        }
+        if (const unsigned arrow = SystemCursor(Win98Cursor::Arrow))
+        {
+            this->cursor = arrow;
+            threads[current_thread].cursor_handle = arrow;
+            User::SetPointerShape(arrow);
+        }
+        return 0;
+    }
     unsigned identifier = Win98Cursor::ForHit(hit);
     unsigned cursor = 0;
     if (!identifier)
