@@ -19,7 +19,12 @@ static U __stdcall proc(U h,U m,U wp,U lp){
  // and its private page, so a synchronous send really crossed the boundary.
  if(m==0x408){check(*secret==0xaabb0000+identity,15323);return 0xfeed0000+identity;}
  if(m==0x409){int p[2];check(identity==2&&GetCursorPos(p)&&p[0]==350&&p[1]==100,15324);check(SetCursorPos(360,110),15325);SetWindowTextA(h,"Bcursor");return 0;}
- if(m==0x40a){int p[2],clip[4]={370,120,380,130};check(identity==1&&GetCursorPos(p)&&p[0]==360&&p[1]==110,15326);mouse_event(1,5,7,0,0);check(GetCursorPos(p)&&p[0]==365&&p[1]==117,15327);check(ClipCursor(clip)&&GetCursorPos(p)&&p[0]==370&&p[1]==120&&ClipCursor(0),15328);SetWindowTextA(h,"Acursor");return 0;}
+ // A relative mouse_event is accelerated as SPI_GETMOUSE says: 2, 0 and 1
+ // where the drive stores no mouse settings, so 5 and 7 mickeys, both above
+ // the first threshold, move 10 and 14 pixels. Windows 98 SE and 95 OSR2
+ // under QEMU, with these calls on setup's drives: 370,124, and the clip,
+ // beyond both axes, puts the pointer at 380,130.
+ if(m==0x40a){int p[2],clip[4]={380,130,390,140};check(identity==1&&GetCursorPos(p)&&p[0]==360&&p[1]==110,15326);mouse_event(1,5,7,0,0);check(GetCursorPos(p)&&p[0]==370&&p[1]==124,15327);check(ClipCursor(clip)&&GetCursorPos(p)&&p[0]==380&&p[1]==130&&ClipCursor(0),15328);SetWindowTextA(h,"Acursor");return 0;}
  if(m==0x401){check(wp==identity&&*secret==0xaabb0000+identity,15301);++count;char title[4]={(char)('A'+identity-1),(char)('0'+count),0};SetWindowTextA(h,title);return 0;}
  if(m==0x402){check(identity==1&&*secret==0xaabb0001,15302);ExitProcess(0);return 0;}
  if(m==0x403){check(identity==2&&OpenClipboard(h),15303);check(EmptyClipboard(),15304);char*p=(char*)GlobalAlloc(0x40,16);check((U)p,15305);p[0]='B';p[1]='-';p[2]='o';p[3]='w';p[4]='n';p[5]='e';p[6]='d';p[7]=0;check(SetClipboardData(1,(U)p)&&CloseClipboard(),15306);SetWindowTextA(h,"Bclipboard");return 0;}

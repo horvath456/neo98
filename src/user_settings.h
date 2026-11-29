@@ -38,8 +38,10 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
     bool typematic = false;
     // The two thresholds and the speed of SPI_GETMOUSE, the lines of one
     // notch of the wheel, the delay of a submenu in milliseconds and DS:1A4h,
-    // whether MessageBeep sounds.
-    unsigned short mouse[3] = {6, 10, 1};
+    // whether MessageBeep sounds. Without stored mouse settings Windows 98 SE
+    // and 95 OSR2 answer SPI_GETMOUSE with 2, 0 and 1 (measured under QEMU
+    // on setup's drives, which store none).
+    unsigned short mouse[3] = {2, 0, 1};
     unsigned short wheel_lines = 3, menu_show_delay = 400, beep = 1;
     // DS:234h, "show window contents while dragging" (it needs the Plus
     // module at DS:264h as well), DS:1A6h, whether minimizing is animated,

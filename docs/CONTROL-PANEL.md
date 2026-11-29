@@ -25,7 +25,7 @@ action when that write succeeded and `SPIF_SENDCHANGE` is given.
 | the 29 colours, `"red green blue"` | `Colors`, under the name of each | none: the Appearance page stores them and calls `SetSysColors` | the built-in table |
 | `KeyboardSpeed`, `KeyboardDelay` | `Keyboard` | 10/11, 22/23 | 15 and 0, and the keyboard is left alone |
 | `DoubleClickSpeed` | `Mouse` | 32, `SetDoubleClickTime` | 500 ms |
-| `MouseThreshold1`, `MouseThreshold2`, `MouseSpeed` | `Mouse` | 3/4 | 6, 10, 1 |
+| `MouseThreshold1`, `MouseThreshold2`, `MouseSpeed` | `Mouse` | 3/4 | 2, 0, 1 |
 | `SwapMouseButtons` | `Mouse` | 33, `SwapMouseButton` | not swapped |
 | `MouseSensitivity` | `Mouse` | 112/113 | 10 |
 | `MouseTrails` | `HKEY_CURRENT_CONFIG\Display\Settings` | 93/94 | 0 |
