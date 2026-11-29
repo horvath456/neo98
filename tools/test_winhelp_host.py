@@ -85,9 +85,13 @@ def main():
     steps.add('key=57', 1.0).add('wait=MS_WINNOTE', 2.0).add('tops=4')
     code, text, run = host(binary, out, 'whats-this', 'C:\\WINDOWS\\NOTEPAD.EXE', 'NOTEPAD.EXE',
                            steps.steps, int(steps.time) + 25, pristine, journal, environment={'NEO98_TRACE_TEXT': '1'})
-    # Win98 menu measurement gives 108 by 21; popup creation adds WS_CLIPSIBLINGS.
+    # Measured in Windows 98 SE and Windows 95 OSR2 under QEMU, the menu of
+    # WINHLP32 at the pointer: 110 by 23, items of 104 by 17 in a frame of
+    # three (docs/POPUP-MENUS.md). Windows gives the window WS_BORDER and
+    # WS_CLIPSIBLINGS (94800000h) and the extended styles 189h; Neo98's
+    # window has WS_CLIPSIBLINGS without WS_BORDER, its frame drawn inside.
     check('a right click in a dialog shows the menu "What\'s This?" at the pointer',
-          'visible=1 frame=426,287,534,308 style=94000000 process=1 props=0 class=#32768' in text)
+          'visible=1 frame=426,287,536,310 style=94000000 process=1 props=0 class=#32768' in text)
     check('What\'s This? shows the popup of Cancel from WINDOWS.HLP',
           'wait=MS_WINNOTE reached' in text and cancel in text)
     check('What\'s This?: no crash or call the host does not carry',
