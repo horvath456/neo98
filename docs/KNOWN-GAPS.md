@@ -103,7 +103,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | The table of loaded locales has no limit | LOCALES.md | about 64 locales per process, then `GetLocaleInfoA` answers nothing for a new one | 3 |
 | A 32-bit program started by a 16-bit one gets an instance word that is no module | PROGRAM-START-ERRORS.md | the instance of the program's 16-bit module | 2 |
 | DirectX 3's DSOUND.DLL plays through its own emulation | DIRECTX-VERSIONS.md | the VxD interface of DSOUND 4.03 with a card's driver | 3 |
-| MS-DOS window: `compact` of the clipboard answers 00FF0000h; the property sheet opens from the system menu; a field's `WM_SETFOCUS` passes no `WH_CALLWNDPROC`; the window's frame cannot make it smaller; INT 12h, XMS and the DPMI host of the machine are not those of Windows; marking works with posted clicks | DOS-WINDOW-CLIPBOARD.md, DOS-WINDOW-HOOKS.md, DOS-WINDOW-START.md, DOS-WINDOW-MENU.md | as the page says | 2 |
+| MS-DOS window: `compact` of the clipboard answers 00FF0000h; the property sheet opens from the system menu; a field's `WM_SETFOCUS` passes no `WH_CALLWNDPROC`; marking works with posted clicks; the bottom edge taken up by the keys of Size does not narrow the window; a PIF of 43 lines opens at another size; the place of a window closed while maximized is not kept; a WIN group written through `PifMgr_SetProperties` is kept | DOS-WINDOW-CLIPBOARD.md, DOS-WINDOW-HOOKS.md, DOS-WINDOW-START.md, DOS-WINDOW-MENU.md | as the page says | 2 |
 | The gates of a process are not shared between processes (2 MB each) | HOST-MEMORY.md | (a cost of the host, not a behaviour) | 3 |
 
 ## Found by going through Windows 98's own programs

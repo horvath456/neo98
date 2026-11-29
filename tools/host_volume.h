@@ -51,6 +51,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace HostVolume
@@ -1087,12 +1088,50 @@ class Drive final : public Volume::Backend
         unlink(path.c_str());
         rename(temporary.c_str(), path.c_str());
         folder.dirty = false;
+        // The folder's change time now counts the writes of this provider;
+        // it is taken as the time of what the records know only when the
+        // folder holds just the entries they know. Another writer (the DOS
+        // machine writes drive C: through its own host directory) may have
+        // made, renamed or removed a file since the records were read: then
+        // the old time stays, and the next look reads the folder again.
+        // Taking the new time there hid a file a DOS program had renamed
+        // while the provider wrote, for good.
         struct stat info;
-        if (!stat(folder.host.c_str(), &info))
+        if (!stat(folder.host.c_str(), &info) && Holds(folder))
         {
             folder.changed = Changed(info);
             folder.inode = info.st_ino;
         }
+    }
+    // Whether the host folder holds exactly the entries the records know,
+    // by name: every file a live record, every live record a file.
+    static bool Holds(const Folder &folder)
+    {
+        std::unordered_set<std::string> known;
+        for (const auto &record : folder.records)
+            if (!record.tombstone && !record.pin)
+                known.insert(Upper(record.name));
+        // Names that differ in case only are one entry, as Enter takes them.
+        std::unordered_set<std::string> present;
+        DIR *directory = opendir(folder.host.c_str());
+        if (!directory)
+            return false;
+        bool holds = true;
+        while (auto *entry = readdir(directory))
+        {
+            const std::string name = entry->d_name;
+            if (name == "." || name == ".." || LegacyData::IsMetadata(name))
+                continue;
+            const std::string upper = Upper(ToGuest(name));
+            if (!known.count(upper))
+            {
+                holds = false;
+                break;
+            }
+            present.insert(upper);
+        }
+        closedir(directory);
+        return holds && present.size() == known.size();
     }
     // Gives one record its 8.3 alias. A preferred alias is kept when the
     // directory still has it free, so a file promoted out of the read-only
