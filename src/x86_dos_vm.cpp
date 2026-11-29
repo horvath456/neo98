@@ -1705,19 +1705,7 @@ void Application::DosVmScale()
             window_height = d.asked_height;
             DosVmFit(window_width, window_height, width, height);
         }
-        else
-        {
-            // No larger than USER's maximized window, the work area with the
-            // frame outside it (Windows 98: 10 x 18 maximized at 640 x 480
-            // was 648 x 460 with both scroll bars, 4 x 6 as large as its text).
-            Gdi::RECT border = {0, 0, 0, 0}, work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
-            User::AdjustWindowRect(&border, User::Style(d.window), 0, User::ExtendedStyle(d.window));
-            User::WorkArea(&work);
-            const int most_width = work.right - work.left - 2 * border.left,
-                      most_height = work.bottom - work.top - 2 * border.left;
-            if (window_width > most_width) window_width = most_width;
-            if (window_height > most_height) window_height = most_height;
-        }
+        else DosVmZoomedSize(width, height, window_width, window_height);
         User::GetWindowRect(d.window, &window);
         const bool self = d.sizing_self;
         d.sizing_self = true;
@@ -1753,6 +1741,27 @@ void Application::DosVmFit(int &width, int &height, unsigned picture_width, unsi
     const int most_height = (int)picture_height + TextMargin + strip + (across ? bar_height : 0) + frame_height;
     if (width > most_width) width = most_width;
     if (height > most_height) height = most_height;
+}
+
+// The maximized window of a picture of picture_width x picture_height, in
+// each direction: as large as the text where the picture fits the
+// maximized area (the work area below the caption and the strip), else
+// USER's maximized size, the work area with the frame outside it, with a
+// scroll bar (measured in Windows 98 SE at 640 x 480: Auto's 8 x 14 gave a
+// client area of 644 x 382, its window 652 wide; 10 x 18 648 x 460 with both
+// bars; 4 x 6 332 x 209, tools/dos_auto_font_fixture.c and
+// tools/dos_window_fixture.c). `width` and `height` come in as the text's.
+void Application::DosVmZoomedSize(unsigned picture_width, unsigned picture_height, int &width, int &height)
+{
+    auto &d = *dos_vm;
+    Gdi::RECT border = {0, 0, 0, 0}, work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
+    User::AdjustWindowRect(&border, d.window ? User::Style(d.window) : WindowStyle, 0,
+                           d.window ? User::ExtendedStyle(d.window) : 0x100u);
+    User::WorkArea(&work);
+    const int caption = border.left - border.top;
+    const int area_width = work.right - work.left, area_height = work.bottom - work.top - caption - d.Strip();
+    if ((int)picture_width > area_width) width = area_width - 2 * border.left;
+    if ((int)picture_height > area_height) height = work.bottom - work.top - 2 * border.left;
 }
 
 // A size asked of the window, by its frame or by SetWindowPos: it is
@@ -3657,12 +3666,8 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         {
             Gdi::RECT frame = {0, 0, (int)width + TextMargin, (int)height + d->Strip() + TextMargin};
             User::AdjustWindowRect(&frame, User::Style(hwnd), 0, User::ExtendedStyle(hwnd));
-            // No larger than USER's maximized size: 10 x 18 maximized at
-            // 640 x 480 was 648 x 460 with both scroll bars in Windows 98.
-            int size[2] = {frame.right - frame.left, frame.bottom - frame.top}, most[2] = {};
-            Read(lp + 8, most, sizeof most);
-            if (most[0] > 0 && size[0] > most[0]) size[0] = most[0];
-            if (most[1] > 0 && size[1] > most[1]) size[1] = most[1];
+            int size[2] = {frame.right - frame.left, frame.bottom - frame.top};
+            DosVmZoomedSize(width, height, size[0], size[1]);
             Store(lp + 8, size, sizeof size); // ptMaxSize
         }
         return result;

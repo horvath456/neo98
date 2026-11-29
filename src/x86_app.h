@@ -2052,6 +2052,7 @@ private:
     void DosVmTitle();
     void DosVmExit(unsigned code);
     void DosVmKeepPlace();
+    void DosVmZoomedSize(unsigned picture_width, unsigned picture_height, int &width, int &height);
     bool DosVmPath(const char *guest, char (&out)[260]);
     unsigned DosVmWindowMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
