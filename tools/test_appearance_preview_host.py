@@ -27,6 +27,9 @@ and the second row covers the client edge the preview drew before. The
 large High Contrast schemes showed that edge as a second sunken line under
 the bar.
 
+Windows 95 OSR2 draws another preview (357 by 195 pixels at 96 dots per inch,
+its own layout), not measured yet: on a drive of Windows 95 the test skips.
+
     build/analysis-venv/bin/python tools/test_appearance_preview_host.py [--no-build]
         [--reference DIR]   pictures of Windows (P96_NN.BMP, P120_NN.BMP) to
                             compare with pixel by pixel; differences go to
@@ -203,6 +206,10 @@ def main():
     parser.add_argument('--reference', type=Path)
     args = parser.parse_args()
     pristine = win98_c.use_pristine()
+    if win98_c.kernel_version(pristine) < (4, 10):
+        print('SKIP: the previews of Windows 95 OSR2 are not measured; WINDOWS98 holds those of Windows 98 SE',
+              flush=True)
+        return 77
     out = neo98.output_directory('appearance-preview')
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
