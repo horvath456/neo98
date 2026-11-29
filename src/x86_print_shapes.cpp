@@ -13,6 +13,8 @@
 #include "x86_print.h"
 #include "gdi.h"
 #include "win98_gdi_path.h"
+#include "win98_gdi_shapes.h"
+#include <new>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,10 +65,11 @@ bool Application::PrintPolyline(PrintDc &dc, const Gdi::POINT *points, unsigned 
 }
 
 // The interior of polygons with the brush, as GDI fills them for a driver
-// that has no PC_POLYPOLYGON: the polygons, cut by the clip region, become
-// scan lines, one Output(OS_SCANLINES) per line between OS_BEGINNSCAN and
-// OS_ENDNSCAN; the first POINT of a call is (0, y), then one (left, right) per
-// segment.
+// that has no PC_POLYPOLYGON: GDI's own edge walk (segment 37, the scan
+// conversion the display's fill uses too) gives the spans of each scan line,
+// cut by the clip region; each line goes to the driver as one
+// Output(OS_SCANLINES) between OS_BEGINNSCAN and OS_ENDNSCAN, the first POINT
+// (0, y), then one (left, right) per span.
 bool Application::PrintFillPolygons(PrintDc &dc, const Gdi::POINT *points, const unsigned *counts,
                                     unsigned polygons, unsigned fill_mode)
 {
@@ -75,25 +78,95 @@ bool Application::PrintFillPolygons(PrintDc &dc, const Gdi::POINT *points, const
         total += counts[i];
     if (!total)
         return false;
-    const unsigned scratch = Allocate(total * 8 + polygons * 4 + 16);
-    if (!scratch)
+    auto *p = static_cast<Win98GdiShapes::Point *>(malloc(total * sizeof(Win98GdiShapes::Point)));
+    auto *edges = static_cast<Win98GdiShapes::Edge *>(malloc((total + polygons) * sizeof(Win98GdiShapes::Edge)));
+    if (!p || !edges)
+    {
+        free(p);
+        free(edges);
         return false;
+    }
+    int bottom = -32768;
     for (unsigned i = 0; i < total; ++i)
     {
-        Write32(scratch + i * 8, unsigned(points[i].x));
-        Write32(scratch + i * 8 + 4, unsigned(points[i].y));
+        p[i] = {points[i].x, points[i].y};
+        if (p[i].y > bottom)
+            bottom = p[i].y;
     }
+    unsigned edge_count = 0, base = 0;
     for (unsigned i = 0; i < polygons; ++i)
-        Write32(scratch + total * 8 + i * 4, counts[i]);
-    const unsigned make[] = {scratch, scratch + total * 8, polygons, fill_mode};
-    const unsigned shape = GdiApi("CreatePolyPolygonRgn", make);
-    Free(scratch);
-    if (!shape)
-        return false;
-    const bool drawn = PrintFillScanlines(dc, Gdi::HGDIOBJ(shape));
-    const unsigned dead[] = {shape};
-    GdiApi("DeleteObject", dead);
-    return drawn;
+    {
+        for (unsigned k = 0; k < counts[i]; ++k)
+            new (edges + edge_count + k) Win98GdiShapes::Edge();
+        edge_count += Win98GdiShapes::BuildEdges(edges + edge_count, p, base, counts[i]);
+        base += counts[i];
+    }
+    Gdi::RECT clips[64];
+    const unsigned rects = PrintClipRects(dc, clips, 64);
+    const unsigned brush_far = dc.brush.Far(), mode = dc.drawmode.Far();
+    auto output = [&](unsigned style, unsigned count, unsigned points_far) {
+        bool ok = false;
+        const unsigned push[] = {dc.pdevice.selector, 0, style, count, points_far >> 16, points_far & 0xffff,
+                                 0, 0, brush_far >> 16, brush_far & 0xffff, mode >> 16, mode & 0xffff, 0, 0};
+        const int answer = short(PrintCall(*dc.driver, DdiOutput, push, 14, ok) & 0xffff);
+        return ok ? answer : 0;
+    };
+    struct Line
+    {
+        Application &app;
+        PrintDc &dc;
+        const Gdi::RECT *clips;
+        unsigned rects;
+        decltype(output) &emit;
+        int y = 0x7fffffff;
+        unsigned pairs = 0;
+        bool drawn = false, begun = false;
+        void Flush()
+        {
+            if (!pairs)
+                return;
+            const unsigned base = dc.work.memory + WorkPoints;
+            app.Win16Word(base, 0);
+            app.Win16Word(base + 2, unsigned(y));
+            if (emit(OsScanlines, pairs + 1, dc.work.Far(WorkPoints)) > 0)
+                drawn = true;
+            pairs = 0;
+        }
+        bool Span(int at, int left, int right)
+        {
+            if (at != y)
+            {
+                Flush();
+                y = at;
+            }
+            if (!begun)
+            {
+                emit(OsBeginNScan, 0, 0);
+                begun = true;
+            }
+            for (unsigned i = 0; i < rects; ++i)
+            {
+                if (at < clips[i].top || at >= clips[i].bottom)
+                    continue;
+                const int l = left > clips[i].left ? left : clips[i].left;
+                const int r = right < clips[i].right ? right : clips[i].right;
+                if (l >= r || pairs >= MaxPoints - 1)
+                    continue;
+                const unsigned base = dc.work.memory + WorkPoints + 4 + pairs * 4;
+                app.Win16Word(base, unsigned(l));
+                app.Win16Word(base + 2, unsigned(r));
+                ++pairs;
+            }
+            return true;
+        }
+    } line{*this, dc, clips, rects, output};
+    Win98GdiShapes::PolygonSpans(line, edges, edge_count, p, bottom, fill_mode == 2 ? 0u : 1u);
+    line.Flush();
+    if (line.begun)
+        output(OsEndNScan, 0, 0);
+    free(p);
+    free(edges);
+    return line.drawn;
 }
 
 // A device region, cut by the clip region, painted with the brush in scan

@@ -386,9 +386,9 @@ unsigned Application::PrinterCreateDC(unsigned driver_text, unsigned device_text
     {
         char text[320];
         snprintf(text, sizeof text, "PRINT dc %08x driver %s device \"%s\" port \"%s\" res %ux%u dpi %ux%u "
-                 "size %dx%d curves %04x lines %04x polygons %04x text %04x raster %04x caps1 %04x", hdc,
+                 "size %dx%d curves %04x lines %04x polygons %04x text %04x raster %04x caps1 %04x version %04x", hdc,
                  driver->name, device, port, word(8), word(10), word(0x58), word(0x5a), short(word(4)),
-                 short(word(6)), word(0x1c), word(0x1e), word(0x20), word(0x22), word(0x26), word(0x5e));
+                 short(word(6)), word(0x1c), word(0x1e), word(0x20), word(0x22), word(0x26), word(0x5e), word(0));
         log(text);
     }
     return hdc;

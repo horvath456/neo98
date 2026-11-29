@@ -1219,10 +1219,13 @@ unsigned DeviceCaps(HDC handle,unsigned index)
             unsigned Word(unsigned index){return index+1<c.device_info_bytes?c.device_info[index]|unsigned(c.device_info[index+1])<<8:0;}
             unsigned BitmapCaps(unsigned){return 0;}
             int Escape(unsigned number,unsigned (&pair)[2]){return c.device_escape?c.device_escape(c.device_context,number,pair):0;}
-            // GDI32 of Windows 98 answers a printer DC through GDI.EXE's
-            // GetDeviceCaps (segment 1, 4932h), which adds RC_GDI20_STATE
-            // to RASTERCAPS: 2A39h for PSCRIPT's 2A19h, measured.
-            unsigned Direct(unsigned index){return Win98DcInformation::Caps16(*this,c.signature,index);}
+            // Measured on Windows 98: PSCRIPT's DC answers RASTERCAPS 2A39h for
+            // its 2A19h, as GDI.EXE's GetDeviceCaps (segment 1, 4932h) adds
+            // RC_GDI20_STATE; the text-only printer (UNIDRV with TTY.DRV)
+            // answers its 0012h as GDI32 reads it from the GDIINFO. GDI32
+            // asks GDI.EXE for a DC with bit 80h of DC+0Fh; which printer DCs
+            // carry it is not traced, the drivers with RC_BITBLT are taken.
+            unsigned Direct(unsigned index){return (Word(0x26)&1)?Win98DcInformation::Caps16(*this,c.signature,index):Win98DcInformation::Caps32(*this,c.signature,0,index);}
         } device{*c};
         return Win98DcInformation::Query(device,index);
     }

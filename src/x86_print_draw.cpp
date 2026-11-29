@@ -986,6 +986,58 @@ bool Application::PrinterDrawApi(ApiName name, const unsigned *a, unsigned &resu
     PrintDc *dc = PrintFind(a[0]);
     if (!dc)
         return false;
+    if (API_IS(name, "CreateCompatibleBitmap"))
+    {
+        // A printer without device bitmaps (RC_DEVBITS) gets a memory bitmap
+        // of its own format, dpPlanes by dpBitsPixel: monochrome for PSCRIPT
+        // and the text-only printer, as Windows 98 makes it.
+        if (!int(a[1]) || !int(a[2]))
+            return false;
+        const unsigned planes = PrintCaps(*dc, 0x0e) & 0xff, bits = PrintCaps(*dc, 0x0c) & 0xff;
+        const unsigned make[] = {a[1], a[2], planes ? planes : 1, bits ? bits : 1, 0};
+        result = GdiApi("CreateBitmap", make);
+        return true;
+    }
+    // FloodFill reads back what was drawn: a driver without RC_FLOODFILL
+    // refuses it before a page records it (0 on Windows 98, measured).
+    if ((API_IS(name, "FloodFill") || API_IS(name, "ExtFloodFill")) && !(PrintCaps(*dc, 0x26) & 0x1000))
+    {
+        result = 0;
+        return true;
+    }
+    // A device without RC_BITBLT (the text-only printer) has no pixels, no
+    // memory DC and no DIBs: GDI refuses those calls before a page records
+    // them (measured on Windows 98: SetPixel -1, SetPixelV 0,
+    // CreateCompatibleDC 0, StretchDIBits and SetDIBitsToDevice 0, a PatBlt
+    // with a pattern brush 0; CreateCompatibleBitmap succeeds).
+    if (!(PrintCaps(*dc, 0x26) & 1))
+        switch (name.id)
+        {
+        case API_ID("SetPixel"):
+            result = ~0u;
+            return true;
+        case API_ID("SetPixelV"):
+        case API_ID("CreateCompatibleDC"):
+        case API_ID("StretchDIBits"):
+        case API_ID("SetDIBitsToDevice"):
+            result = 0;
+            return true;
+        case API_ID("PatBlt"):
+            if (const unsigned logical = Allocate(16))
+            {
+                const unsigned query[] = {unsigned(Gdi::GetCurrentObject(a[0], 2)), 12, logical};
+                const unsigned style = GdiApi("GetObjectA", query) ? Read32(logical) : 0;
+                Free(logical);
+                if (style == 3)
+                {
+                    result = 0;
+                    return true;
+                }
+            }
+            break;
+        default:
+            break;
+        }
     // A page that records keeps the drawing for its bands, and an open path
     // takes the lines and curves it records (GDI tests the path bit of the DC
     // before it draws).
@@ -1125,18 +1177,6 @@ bool Application::PrinterDrawApi(ApiName name, const unsigned *a, unsigned &resu
     // src/x86_print_bitmaps.cpp.
     switch (name.id)
     {
-    case API_ID("CreateCompatibleBitmap"):
-    {
-        // A printer without device bitmaps (RC_DEVBITS) gets a memory bitmap
-        // of its own format, dpPlanes by dpBitsPixel: monochrome for
-        // PSCRIPT, as Windows 98 makes it.
-        if (!int(a[1]) || !int(a[2]))
-            return false;
-        const unsigned planes = PrintCaps(*dc, 0x0e) & 0xff, bits = PrintCaps(*dc, 0x0c) & 0xff;
-        const unsigned make[] = {a[1], a[2], planes ? planes : 1, bits ? bits : 1, 0};
-        result = GdiApi("CreateBitmap", make);
-        return true;
-    }
     case API_ID("RoundRect"):
     case API_ID("Arc"):
     case API_ID("Pie"):

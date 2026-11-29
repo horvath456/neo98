@@ -1719,6 +1719,19 @@ unsigned Application::EnhancedSelect(MetafileSlot &e, unsigned dc, unsigned obje
         last_error = 6;
         return 0;
     }
+    // A pattern brush carries its bits (EMR_CREATEMONOBRUSH,
+    // EMR_CREATEDIBPATTERNBRUSHPT); EnhancedObjectIndex writes them.
+    if (type == 2 && Gdi::PatternBrushDib(object, nullptr, 0))
+    {
+        const unsigned slot = EnhancedObjectIndex(e, object);
+        if (!slot)
+            return 0;
+        unsigned char select[4];
+        Put32(select, slot);
+        if (!EnhancedWrite(e, Win98MetafileEmf::SelectObject, select, 4))
+            return 0;
+        return Gdi::SelectObject(dc, object);
+    }
     unsigned index = 0;
     for (unsigned i = 1; i < MetafileObjects; ++i)
         if (e.object_handles[i] == object)
@@ -2967,6 +2980,41 @@ unsigned Application::EnhancedObjectIndex(MetafileSlot &e, unsigned object)
         last_error = 8;
         return 0;
     }
+    if (type == 2)
+        if (const unsigned dib_bytes = Gdi::PatternBrushDib(object, nullptr, 0))
+        {
+            // EMR_CREATEMONOBRUSH (93) for a monochrome pattern, otherwise
+            // EMR_CREATEDIBPATTERNBRUSHPT (94): ihBrush, iUsage, offBmi, cbBmi,
+            // offBits, cbBits, then the BITMAPINFO and the bits.
+            auto *dib = static_cast<unsigned char *>(malloc(dib_bytes));
+            if (!dib || Gdi::PatternBrushDib(object, dib, dib_bytes) != dib_bytes)
+            {
+                free(dib);
+                return 0;
+            }
+            const unsigned bits = Get16(dib + 14), info = 40 + (bits == 1 ? 8 : 0);
+            auto *payload = static_cast<unsigned char *>(calloc(1, 24 + dib_bytes));
+            bool ok = payload != nullptr;
+            if (ok)
+            {
+                Put32(payload, index);
+                Put32(payload + 4, 0);
+                Put32(payload + 8, 32);
+                Put32(payload + 12, info);
+                Put32(payload + 16, 32 + info);
+                Put32(payload + 20, dib_bytes - info);
+                memcpy(payload + 24, dib, dib_bytes);
+                ok = EnhancedWrite(e, bits == 1 ? 93u : 94u, payload, 24 + dib_bytes);
+            }
+            free(payload);
+            free(dib);
+            if (!ok)
+                return 0;
+            e.object_handles[index] = object;
+            if (index + 1 > e.objects)
+                e.objects = index + 1;
+            return index;
+        }
     if (type == 5)
     {
         // EMR_CREATEPALETTE: ihPal and a LOGPALETTE (version 300h).
@@ -3290,7 +3338,17 @@ bool Application::EnhancedRecordMore(MetafileSlot &e, ApiName name, const unsign
         const unsigned count_query[] = {dc, 0, 0, 0};
         const unsigned count = native("GetPath", count_query);
         if (!count || count == ~0u)
+        {
+            // An empty closed path: TRUE, and nothing to record (measured on
+            // a printer page of Windows 98).
+            if (Gdi::PathClosed(dc))
+            {
+                const unsigned drop[] = {dc};
+                native("AbortPath", drop);
+                result = 1;
+            }
             return true;
+        }
         int box[4] = {0, 0, 0, 0};
         const unsigned scratch = count < 0x10000 ? Allocate(count * 9) : 0;
         if (scratch)
@@ -3637,6 +3695,30 @@ bool Application::EnhancedPlayMore(unsigned dc, unsigned handles, unsigned count
             GdiApi("StretchDIBits", args);
         }
         Free(scratch);
+        result = 1;
+        return true;
+    }
+    case 93: // EMR_CREATEMONOBRUSH
+    case 94: // EMR_CREATEDIBPATTERNBRUSHPT
+    {
+        if (bytes < 24)
+            return true;
+        const unsigned index = Get32(payload), usage = Get32(payload + 4);
+        const unsigned info_at = Get32(payload + 8), info_bytes = Get32(payload + 12);
+        const unsigned bits_at = Get32(payload + 16), bits_bytes = Get32(payload + 20);
+        if (index >= count || info_at < 8 || bits_at < 8 || info_at - 8 + info_bytes > bytes ||
+            bits_at - 8 + bits_bytes > bytes)
+            return true;
+        const unsigned scratch = Allocate(info_bytes + bits_bytes);
+        if (!scratch)
+            return true;
+        Store(scratch, payload + info_at - 8, info_bytes);
+        Store(scratch + info_bytes, payload + bits_at - 8, bits_bytes);
+        const unsigned args[] = {scratch, usage};
+        const unsigned brush = GdiApi("CreateDIBPatternBrushPt", args);
+        Free(scratch);
+        if (brush)
+            Store(handles + index * 4, &brush, 4);
         result = 1;
         return true;
     }
