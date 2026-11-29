@@ -2311,6 +2311,11 @@ private:
     // `record` is the 264-byte record of the shared enumeration
     // (src/x86_font_query.cpp); the 16-bit callback gets ENUMLOGFONT and
     // NEWTEXTMETRIC in their 16-bit forms.
+    // GDI.100, 175, 176, 308, 412 and 493 (src/win16_metafile.cpp).
+    bool Win16GdiRecordCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // The modules TOOLHELP lists (src/win16_toolhelp.cpp).
+    struct ToolhelpModuleRow { unsigned handle, usage; char name[10]; char path[260]; };
+    unsigned ToolhelpModules(ToolhelpModuleRow *rows, unsigned capacity);
     unsigned Win16FontCallback(unsigned far_pointer, const unsigned char *record, unsigned font_type,
                                unsigned parameter);
     // Set while GDI.613, EnumFontFamiliesEx, runs: its callback gets

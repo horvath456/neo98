@@ -5415,6 +5415,10 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         result = 0;
         return true;
     }
+    // The metafile records, LineDDA and the outline metrics of GDI.EXE
+    // (src/win16_metafile.cpp).
+    if (Win16GdiRecordCall(ordinal, frame, result, words))
+        return state != Failed;
     const char *name = nullptr;
     words = Win16GdiWords(ordinal, name);
     if (words == Win16U::Unported)
@@ -5448,9 +5452,13 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         if (ordinal == 122) EndVga();
         result = ordinal == 121 ? 0xffff : 1;
         return true;
-    case 1: { const unsigned a[] = {arg(0), frame.Long(0)}; result = Api("SetBkColor", a); return true; }
+    // SetBkColor, SetTextColor and SelectObject go through GDI32's entry,
+    // where a metafile DC records them (CreatePenIndirect, SelectObject and
+    // SetTextColor records of a 16-bit metafile, measured with EnumMetaFile in
+    // Windows 98 SE).
+    case 1: { const unsigned a[] = {arg(0), frame.Long(0)}; result = GdiApi("SetBkColor", a); return true; }
     case 2: { const unsigned a[] = {arg(0), arg(1)}; result = Api("SetBkMode", a); return true; }
-    case 9: { const unsigned a[] = {arg(0), frame.Long(0)}; result = Api("SetTextColor", a); return true; }
+    case 9: { const unsigned a[] = {arg(0), frame.Long(0)}; result = GdiApi("SetTextColor", a); return true; }
     case 19: { const unsigned a[] = {arg(0), number(1), number(2)}; result = Api("LineTo", a); return true; }
     case 20: // MoveTo answers the previous position in DX:AX.
     {
@@ -5473,7 +5481,7 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         result = Api("FloodFill", a);
         return true;
     }
-    case 45: { const unsigned a[] = {arg(0), arg(1)}; result = Api("SelectObject", a); return true; }
+    case 45: { const unsigned a[] = {arg(0), arg(1)}; result = GdiApi("SelectObject", a); return true; }
     case 154: // GetNearestColor(hdc, colour)
     {
         const unsigned a[] = {arg(0), frame.Long(0)};
