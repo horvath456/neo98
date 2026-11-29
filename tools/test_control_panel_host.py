@@ -43,7 +43,6 @@ import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 from test_support import window_frame, active_caption_pair  # noqa: E402
 import win98_c  # noqa: E402
-import first_logon  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 
@@ -66,11 +65,9 @@ def main():
     def check(name, condition):
         checks[name] = bool(condition)
 
-    # The drive after its first logon (tools/first_logon.py), as the other
-    # tests under Explorer use it: on setup's drive itself Explorer first
-    # runs the jobs Setup left for the first start (Windows Help, PIFMGR's
-    # registry entries, WALIGN), whose windows lie over the folder.
-    drive_c, registry = first_logon.clone(out / 'session')
+    drive_c = out / 'drive-c'
+    shutil.rmtree(drive_c, ignore_errors=True)
+    subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(win98_c.FOLDER.resolve()), str(drive_c)], check=True)
     shot = out / 'folder.ppm'
     shot.unlink(missing_ok=True)
     binary = ROOT / 'build/native-app/neo98-host'
@@ -90,7 +87,7 @@ def main():
     env.pop('NEO98_HOST_ATTACHED', None)
     command = [str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                '--system-tree', '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--quiet',
-               '--drive-c', str(drive_c), '--registry', str(registry),
+               '--drive-c', str(drive_c), '--no-registry-file',
                '--crash-report-dir', str(out / 'reports')]
     log_path = out / 'host.log'
     with log_path.open('w') as log:
