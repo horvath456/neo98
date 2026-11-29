@@ -60,6 +60,11 @@ WINDOWS98 = {
     'journal playback hook': '1',
 }
 KNOWN = {'journal record hook', 'journal playback hook'}
+# Windows 95 OSR2, the same fixture: SystemParametersInfo answers neither
+# switch (the BOOLs keep what the fixture set), USER32 has no AnimateWindow,
+# and every case opens and scrolls in one step as in Windows 98.
+WINDOWS95 = dict(WINDOWS98, **{'was': 'combo=0 list=0', 'pass on': 'combo=-1 list=-1',
+                               'pass off': 'combo=-1 list=-1', 'animate': 'missing'})
 
 
 def summary(lines):
@@ -79,6 +84,8 @@ def summary(lines):
         m = re.match(r'case animate took=\d+ (answer=\d visible=\d)', line)
         if m:
             got['animate'] = m.group(1)
+        if line == 'case animate missing':
+            got['animate'] = 'missing'
         m = re.match(r'(journal record hook|journal playback hook)=(\d)', line)
         if m:
             got[m.group(1)] = m.group(2)
@@ -98,6 +105,7 @@ def main():
     WORK.mkdir(parents=True)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
+    windows95 = win98_c.kernel_version(pristine) < (4, 10)
     subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
@@ -125,7 +133,7 @@ def main():
     (WORK / 'CTLANIM.TXT').write_text('\n'.join(lines) + '\n')
     got = summary(lines)
     checks = {f'the host ran: {result.returncode}': result.returncode == 0 and 'done' in lines}
-    for key, want in WINDOWS98.items():
+    for key, want in (WINDOWS95 if windows95 else WINDOWS98).items():
         if key in KNOWN:
             print(f'known {key}: {got.get(key)} (Windows 98: {want})', flush=True)
             continue
