@@ -62,7 +62,7 @@ def main():
     library = package / 'lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
     binary = OUT / 'test-window-destroy-reentrancy'
     command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,
-               str(ROOT / 'tools/test_window_destroy_reentrancy_native.cpp'),
+               str(ROOT / 'tools/test_window_destroy_reentrancy_native.cpp'), str(ROOT / 'tools/runner_windows_fonts.cpp'),
                str(ROOT / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                *[str(ROOT / 'src' / f'{source}.cpp') for source in sources],
                *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', str(binary)]

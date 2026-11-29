@@ -3,7 +3,7 @@
 #include <cstdio>
 #include "../src/user.cpp"
 #ifdef NEO98_RUNTIME_CONTENT
-#include "runner_windows_data.h"
+#include "runner_windows_fonts.h"
 #endif
 
 namespace {
@@ -37,8 +37,9 @@ unsigned Make()
 int main()
 {
 #ifdef NEO98_RUNTIME_CONTENT
-    // The tables of src/ out of setup's drive C:, which is mounted as well.
-    if (!RunnerWindowsData::Load()) return 1;
+    // The tables of src/ out of setup's drive C:, which is mounted as well,
+    // and its fonts: USER starts here before any program.
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
 #endif
 
     assert(User::Initialize());
