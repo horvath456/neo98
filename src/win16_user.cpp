@@ -1660,6 +1660,19 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     {
         const unsigned a[] = {arg(0), pointer(1), frame.Word(0)};
         result = Api("GetClassNameA", a);
+        // The 16-bit COMMCTRL registers its controls without the "32"; here
+        // they are COMCTL32's (src/user.cpp). An up-down a 16-bit module made
+        // (COMMCTRL.16, its instance a word) is msctls_updown, as Windows 98
+        // SE answers DINDI.DLL's (tools/windows_entries2_win16_fixture.asm).
+        char name[20] = {};
+        unsigned instance = 0;
+        if (result == 15 && pointer(1) && frame.Word(0) > 13 && Read(pointer(1), name, 16) &&
+            !strcmp(name, "msctls_updown32") && (instance = User::WindowInstance(arg(0))) && instance < 0x10000)
+        {
+            const char zero = 0;
+            Store(pointer(1) + 13, &zero, 1);
+            result = 13;
+        }
         return true;
     }
     case 66: result = User::GetDC(arg(0)); return true;

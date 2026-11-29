@@ -1799,6 +1799,36 @@ bool Application::Win16CommonControlCall(unsigned ordinal, const Win16Frame &fra
     case 20: // CreateToolbarEx, fifteen words
         words = 15;
         return Win16CreateToolbarEx(frame, result);
+    case 16: // CreateUpDownControl(style, x, y, cx, cy, parent, id, instance,
+             // buddy, upper, lower, position), thirteen words, as COMMCTRL.DLL
+             // and COMCTL32 make it: CreateWindowEx of the up-down class, then
+             // UDM_SETBUDDY, UDM_SETRANGE and UDM_SETPOS (DINDI.DLL; measured in
+             // Windows 98 SE: the class msctls_updown, the range and the
+             // position given, an error in the position's high word without a
+             // buddy).
+    {
+        words = 13;
+        const unsigned klass = String("msctls_updown32");
+        if (!klass)
+        {
+            last_error = 8;
+            result = 0;
+            return true;
+        }
+        const unsigned arguments[12] = {0, klass, 0, frame.Long(11), unsigned(int(short(frame.Word(10)))),
+                                        unsigned(int(short(frame.Word(9)))), unsigned(int(short(frame.Word(8)))),
+                                        unsigned(int(short(frame.Word(7)))), frame.Word(6), frame.Word(5),
+                                        frame.Word(4), 0};
+        result = CreateWindow(arguments);
+        Free(klass);
+        if (result && state != Failed)
+        {
+            Send(result, 0x469, frame.Word(3), 0);                                    // UDM_SETBUDDY
+            Send(result, 0x465, 0, (frame.Word(1) << 16) | frame.Word(2));            // UDM_SETRANGE
+            Send(result, 0x467, 0, frame.Word(0));                                    // UDM_SETPOS
+        }
+        return state != Failed;
+    }
     case 40: case 41: case 42: case 43: case 44: case 45: case 46: case 49: case 53: case 54:
         // The image lists, src/win16_common_controls.cpp.
         return Win16ImageListCall(ordinal, frame, result, words);
