@@ -309,6 +309,27 @@ control). Where the up-down overlaps its buddy, Windows paints the up-down
 over the edit: it is below the edit in the order and paints after it
 ([WINDOW-ORDER.md](WINDOW-ORDER.md)); Neo98 does the same now.
 
+## WM_SETTEXT and the window text of controls
+
+`DefWindowProc` of Windows 98 answers 0 to `WM_SETTEXT` after it set the
+text, and STATIC, BUTTON and LISTBOX, which hand the message on, answer 0
+too; an EDIT and a combo box with an edit answer 1, and a drop-down list
+answers `CB_ERR` and changes nothing, neither the selection nor its text.
+`SetWindowText` answers TRUE for all but the drop-down list. An EDIT and a
+combo box keep the window text they were created with: they never hand
+`WM_SETTEXT` to `DefWindowProc`, and `GetWindowText` of a window of another
+process reads that text, not what the control shows (an edit that a
+program filled after creating it reads empty from another process, as the
+edits of FindText's and the Print dialog do; `WM_GETTEXT` from there reads
+what it shows, and for a drop-down list its selection). Measured in Windows
+98 SE with `tools/window_text_fixture.c`, in the window's process and from
+another. Neo98 answered 1 for `DefWindowProc` and the controls that hand
+the message on, set the text of a drop-down list as its window text and
+answered TRUE, and copied the text of a combo box's edit into the box's
+window text; it does as Windows now, but for the window text of a
+drop-down list, which keeps the item it shows ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+Test: `tools/test_window_text_host.py`.
+
 ## The messages of controls across processes
 
 A program may send a list box, a combo box or an edit control of another
