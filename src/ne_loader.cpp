@@ -5306,6 +5306,8 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
     default:
         break;
     }
+    if (Win16WindowsEntry("KERNEL", ordinal, frame, result, words))
+        return state != Failed;
     char text[256];
     snprintf(text, sizeof text, "Win16 KERNEL ordinal %u is not ported yet", ordinal);
     Fail(text);

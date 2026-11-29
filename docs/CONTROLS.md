@@ -210,6 +210,55 @@ sorted brackets among the letters, and ended the list box on `LB_ADDFILE`
 `src/x86_dlgdir.cpp`). Measured in Windows 95 OSR2 and Windows 98 SE with
 `tools/cross_process_lists_fixture.c`.
 
+## A list box of a count only
+
+`LB_SETCOUNT` gives a list box its number of items without adding them one
+by one; a list of many thousand rows that its owner draws from its own data
+(`LBS_NODATA`) is made that way. Measured in Windows 98 SE with
+`tools/hook_types_fixture.c` (`tools/test_hook_types_host.py`):
+
+- `LB_SETCOUNT` answers `LB_OKAY` for any list its owner draws without
+  strings, with `LBS_NODATA` or not, sorted, of fixed or of variable height
+  (which measures each new item) and of several selections; a list with
+  strings (`LBS_HASSTRINGS`, or not drawn by its owner, also with
+  `LBS_NODATA`) answers `LB_ERR`.
+- The new items have the item data 0. Windows 98 keeps the items of an
+  `LBS_NODATA` list as those of any list its owner draws: `LB_ADDSTRING`,
+  `LB_INSERTSTRING` and `LB_DELETESTRING` work and change the count,
+  `LB_SETITEMDATA` keeps a value, `LB_GETTEXT` copies the four bytes of the
+  item data, `LB_FINDSTRING` compares the item data.
+- `LB_RESETCONTENT` answers `TRUE`.
+
+Neo98 stopped the run at the creation of an `LBS_NODATA` list ("LBS_NODATA
+storage is not implemented") and at any `LB_SETCOUNT`, and answered 0 for
+`LB_RESETCONTENT` (`src/x86_listbox.cpp`).
+
+## How much a list box holds
+
+Measured in Windows 98 SE with `tools/listbox_limits_win16_fixture.asm` and
+`tools/listbox_limits_fixture.c` (`tools/test_listbox_limits_host.py`):
+
+- A list box holds 32736 items, in a 16-bit and in a 32-bit program alike,
+  with strings or of a count only. `LB_ADDSTRING` and `LB_INSERTSTRING` past
+  that answer `LB_ERR` (not `LB_ERRSPACE`); a deleted item makes room for
+  one again.
+- `LB_SETCOUNT` up to 32767 answers `LB_OKAY` and keeps as many items as
+  the list holds (32767 makes 32736); more answers `LB_ERR` and leaves the
+  list as it was.
+- `LB_INITSTORAGE` of an empty list answers the number of items asked for
+  (100 for 100); more than the list holds (40000) answers `LB_ERRSPACE`.
+- A process makes as many list boxes as it asks for: 300 took an item each.
+- A string pointer to memory that is not there (3039h): `LB_ADDSTRING` and
+  `LB_INSERTSTRING` add an empty item, in a sorted list at its place among
+  the others; `LB_FINDSTRING` with it answers `LB_ERR`, also when the list
+  has empty items. A null pointer adds an empty item too.
+
+Neo98 kept 1024 items in arrays of that size and answered `LB_ERRSPACE` for
+one more, had room for 64 list boxes per process (the 65th answered
+nothing), and ended the program on a pointer it could not read ("Guest read
+violates page protection"). The items and the table of list boxes now grow
+as the list does (`src/x86_listbox.cpp`).
+
 ## The messages of controls across processes
 
 A program may send a list box, a combo box or an edit control of another

@@ -154,6 +154,8 @@ bool Application::Win16KeyboardCall(unsigned ordinal, const Win16Frame &frame, u
         break;
     }
     char text[160];
+    if (Win16WindowsEntry("KEYBOARD", ordinal, frame, result, words))
+        return state != Failed;
     snprintf(text, sizeof text, "Win16 KEYBOARD ordinal %u is not ported yet", ordinal);
     Fail(text);
     return false;
@@ -459,6 +461,8 @@ bool Application::Win16ShellCall(unsigned ordinal, const Win16Frame &frame, unsi
         // (src/win16_property_sheet.cpp).
         if (Win16CollectorCall(ordinal, frame, result, words))
             return true;
+        if (Win16WindowsEntry("SHELL", ordinal, frame, result, words))
+            return state != Failed;
         break;
     }
     char text[200];
@@ -1700,4 +1704,5 @@ bool Application::Win16CommonControlCall(unsigned ordinal, const Win16Frame &fra
     return false;
 }
 #include "win16_dpa.inc"
+#include "win16_windows_entries.inc"
 } // namespace X86

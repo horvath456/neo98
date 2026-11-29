@@ -10,7 +10,11 @@ namespace X86
 {
 struct Application::ListBox
 {
-    static constexpr unsigned Capacity = 1024;
+    // The most items a list holds: 32736 in a 16-bit and in a 32-bit list
+    // alike, with strings or of a count only; one more answers LB_ERR
+    // (measured in Windows 98 SE, tools/listbox_limits_fixture.c). The
+    // blocks below grow with the list.
+    static constexpr unsigned Limit = 32736;
     unsigned hwnd = 0, active = 0, count = 0, version = 0, font = 0, style = 0;
     unsigned current = ~0u, caret = 0, anchor = ~0u, first = 0, height = 13, column_width = 120;
     unsigned extent = 0, horizontal = 0, locale = 0x409;
@@ -24,9 +28,41 @@ struct Application::ListBox
     bool deleting = false, tracking = false;
     // MakeDragList made it a drag list; a drag of an item is under way.
     bool drag_list = false, dragging = false;
-    char *text[Capacity] = {};
-    unsigned data[Capacity] = {};
-    unsigned char selected[Capacity] = {}, heights[Capacity] = {};
+    char **text = nullptr;
+    unsigned *data = nullptr;
+    unsigned char *selected = nullptr, *heights = nullptr;
+    unsigned capacity = 0;
+    // Room for n items; the blocks double, so that a long list costs no
+    // more than its items. Unused places stay zero.
+    void Reserve(unsigned n)
+    {
+        if (n <= capacity)
+            return;
+        unsigned grown = capacity ? capacity : 16;
+        while (grown < n)
+            grown *= 2;
+        if (grown > Limit)
+            grown = Limit;
+        auto *t = new char *[grown]();
+        auto *d = new unsigned[grown]();
+        auto *e = new unsigned char[grown](), *h = new unsigned char[grown]();
+        if (capacity)
+        {
+            memcpy(t, text, capacity * sizeof *t);
+            memcpy(d, data, capacity * sizeof *d);
+            memcpy(e, selected, capacity);
+            memcpy(h, heights, capacity);
+        }
+        delete[] text;
+        delete[] data;
+        delete[] selected;
+        delete[] heights;
+        text = t;
+        data = d;
+        selected = e;
+        heights = h;
+        capacity = grown;
+    }
     bool Multiple() const { return (style & 0x808) && !(style & 0x4000); }
     bool Variable() const { return (style & 0x20) && !(style & 0x210); }
     bool Owner() const { return (style & 0x10) || Variable(); }
@@ -208,22 +244,27 @@ struct Application::ListBox
     };
     ~ListBox()
     {
-        for (auto *s : text)
-            delete[] s;
+        for (unsigned i = 0; i < capacity; ++i)
+            delete[] text[i];
+        delete[] text;
+        delete[] data;
+        delete[] selected;
+        delete[] heights;
     }
 };
 // The rows of every list box, for a test without a screen (step lists=1).
 void Application::DumpListBoxes(void (*line)(const char *))
 {
-    for (auto *box : list_boxes)
+    for (unsigned n = 0; n < list_box_capacity; ++n)
     {
+        auto *box = list_boxes[n];
         if (!box || !box->hwnd)
             continue;
         char text[600];
         snprintf(text, sizeof text, "listbox hwnd=%x rows=%u first=%u horizontal=%u visible=%u", box->hwnd, box->count,
                  box->first, box->horizontal, User::IsVisible(box->hwnd) ? 1u : 0u);
         line(text);
-        for (unsigned i = 0; i < box->count && i < ListBox::Capacity; ++i)
+        for (unsigned i = 0; i < box->count; ++i)
         {
             snprintf(text, sizeof text, "listbox row=%u text=%s", i, box->Strings() && box->text[i] ? box->text[i] : "");
             line(text);
@@ -232,35 +273,55 @@ void Application::DumpListBoxes(void (*line)(const char *))
 }
 Application::ListBox *Application::FindListBox(unsigned hwnd, bool create)
 {
-    for (auto *b : list_boxes)
-        if (b && b->hwnd == hwnd && hwnd)
-            return b;
-    if (create && hwnd)
-        for (auto &b : list_boxes)
-            if (!b || (!b->hwnd && !b->active))
-            {
-                delete b;
-                b = new ListBox;
-                b->hwnd = hwnd;
-                b->style = User::Style(hwnd);
-                return b;
-            }
-    return nullptr;
+    for (unsigned n = 0; n < list_box_capacity; ++n)
+        if (list_boxes[n] && list_boxes[n]->hwnd == hwnd && hwnd)
+            return list_boxes[n];
+    if (!create || !hwnd)
+        return nullptr;
+    unsigned slot = list_box_capacity;
+    for (unsigned n = 0; n < list_box_capacity && slot == list_box_capacity; ++n)
+        if (!list_boxes[n] || (!list_boxes[n]->hwnd && !list_boxes[n]->active))
+            slot = n;
+    if (slot == list_box_capacity)
+    {
+        const unsigned grown = list_box_capacity ? list_box_capacity * 2 : 64;
+        auto **table = new ListBox *[grown]();
+        if (list_box_capacity)
+            memcpy(table, list_boxes, list_box_capacity * sizeof *table);
+        delete[] list_boxes;
+        list_boxes = table;
+        list_box_capacity = grown;
+    }
+    auto *&b = list_boxes[slot];
+    delete b;
+    b = new ListBox;
+    b->hwnd = hwnd;
+    b->style = User::Style(hwnd);
+    return b;
 }
 bool Application::InspectListBox(unsigned hwnd, unsigned &count, unsigned &selection) const
 {
-    for (const auto *box : list_boxes)
-        if (box && box->hwnd == hwnd && hwnd)
+    for (unsigned n = 0; n < list_box_capacity; ++n)
+        if (const auto *box = list_boxes[n]; box && box->hwnd == hwnd && hwnd)
         { count=box->count; selection=box->current; return true; }
     return false;
 }
 void Application::FreeListBoxes()
 {
-    for (auto &b : list_boxes)
-    {
-        delete b;
-        b = nullptr;
-    }
+    for (unsigned n = 0; n < list_box_capacity; ++n)
+        delete list_boxes[n];
+    delete[] list_boxes;
+    list_boxes = nullptr;
+    list_box_capacity = 0;
+}
+// A string pointer of a list box message that leads to memory the program
+// cannot read; null is the empty string.
+bool Application::UnreadableString(unsigned address)
+{
+    if (!address)
+        return false;
+    const unsigned arguments[] = {address, ~0u};
+    return PointerProbeApi("IsBadStringPtrA", arguments) != 0;
 }
 unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
 {
@@ -458,11 +519,10 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     case 0x81:
         return 1;
     case 1:
-        if (b.style & 0x2000)
-        {
-            Fail("LBS_NODATA storage is not implemented");
-            return ~0u;
-        }
+        // LBS_NODATA (2000h) changes nothing at the creation: Windows 98
+        // keeps the items of such a list as those of any list drawn by its
+        // owner without strings, item data included, and answers
+        // LB_SETCOUNT for it (below).
         if (b.Owner() && !b.Variable())
             measure(0, 0);
         // a list that draws its own strings starts with the
@@ -570,13 +630,15 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     {
         if (b.deleting)
             return ~0u;
-        if (b.count == ListBox::Capacity)
-            return ~1u;
+        if (b.count >= ListBox::Limit)
+            return ~0u;
         char *text = nullptr;
         unsigned data = lp;
         if (b.Strings())
         {
-            const char *source = ReadString(lp);
+            // A pointer to memory that is not there adds an empty item
+            // (Windows 98 SE, 3039h).
+            const char *source = UnreadableString(lp) ? "" : ReadString(lp);
             unsigned n = strlen(source);
             text = new char[n + 1];
             memcpy(text, source, n + 1);
@@ -596,9 +658,16 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         if (add)
         {
             index = b.count;
+            // The place in a sorted list: USER searches it by halves, so an
+            // item that compares equal to the new one at a midpoint gets the
+            // new one before it (five equal items: index 2, Windows 98 SE,
+            // tools/hook_types_fixture.c), and an owner gets WM_COMPAREITEM
+            // only for the midpoints.
+            int low = 0, high = int(b.count) - 1;
             if (b.style & 2)
-                for (index = 0; index < b.count; ++index)
+                while (low <= high)
                 {
+                    index = unsigned(low + high) / 2;
                     int order = 0;
                     // USER's comparison of a sorted list: an entry
                     // in brackets (a directory, a drive) comes after one
@@ -639,9 +708,15 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
                         order = order < 0 ? 1 : order > 0 ? -1 : 0;
                     }
                     if (order < 0)
+                        high = int(index) - 1;
+                    else if (order > 0)
+                        low = int(index) + 1;
+                    else
                         break;
+                    index = unsigned(low);
                 }
         }
+        b.Reserve(b.count + 1);
         for (unsigned n = b.count; n > index; --n)
         {
             b.text[n] = b.text[n - 1];
@@ -671,6 +746,7 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     case 0x182:
         return remove(wp);
     case 0x184:
+        // LB_RESETCONTENT answers TRUE (Windows 98 SE).
         if (b.deleting)
             return 0;
         b.deleting = true;
@@ -681,7 +757,7 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         b.caret = b.first = 0;
         b.Settle();
         refresh();
-        return 0;
+        return 1;
     case 0x185:
         if (!b.Multiple() || (lp != ~0u && lp >= b.count))
             return ~0u;
@@ -745,6 +821,10 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         char search[8192] = {};
         if (b.Strings())
         {
+            // A pointer to memory that is not there finds nothing (Windows
+            // 98 SE, 3039h), not even an empty item.
+            if (UnreadableString(lp))
+                return ~0u;
             const char *s = ReadString(lp);
             memcpy(search, s, strlen(s) + 1);
         }
@@ -925,7 +1005,62 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     case 0x1a5:
         return b.locale;
     case 0x1a8:
-        return wp > ListBox::Capacity ? ~1u : ListBox::Capacity;
+        // LB_INITSTORAGE: room for wp more items; more than the list can
+        // hold answers LB_ERRSPACE (measured in Windows 98 SE on an empty
+        // list: 100 answers 100, 40000 LB_ERRSPACE).
+        if (b.count + wp > ListBox::Limit)
+            return ~1u;
+        b.Reserve(b.count + wp);
+        return b.count + wp;
+    case 0x1a7:
+    {
+        // LB_SETCOUNT: the number of items of a list its owner draws without
+        // strings, LBS_NODATA or not, measured in Windows 98 SE: LB_OKAY,
+        // LB_GETCOUNT answers it, the new items have the item data 0 and
+        // draw as any, a list of variable height measures each; adding and
+        // deleting go on from there. A list with strings answers LB_ERR.
+        if (b.Strings())
+            return ~0u;
+        // Up to 32767 the list takes the count and keeps as many items as
+        // it holds; more answers LB_ERR and leaves the list as it was
+        // (measured in Windows 98 SE: 32767 makes 32736 items).
+        if (wp > 32767)
+            return ~0u;
+        if (wp > ListBox::Limit)
+            wp = ListBox::Limit;
+        b.Reserve(wp);
+        const unsigned before = b.count;
+        for (unsigned n = b.count; n < wp; ++n)
+        {
+            b.text[n] = nullptr;
+            b.data[n] = 0;
+            b.selected[n] = 0;
+            b.heights[n] = b.height;
+        }
+        for (unsigned n = wp; n < b.count; ++n)
+        {
+            delete[] b.text[n];
+            b.text[n] = nullptr;
+        }
+        b.count = wp;
+        ++b.version;
+        if (b.Variable())
+            for (unsigned n = before; n < b.count && b.hwnd; ++n)
+                measure(n, 0);
+        if (!b.hwnd)
+            return ~0u;
+        if (b.current != ~0u && b.current >= b.count)
+            b.current = ~0u;
+        if (b.anchor != ~0u && b.anchor >= b.count)
+            b.anchor = ~0u;
+        if (b.caret >= b.count)
+            b.caret = b.count ? b.count - 1 : 0;
+        if (b.first >= b.count)
+            b.first = b.count ? b.count - 1 : 0;
+        b.Settle();
+        refresh();
+        return 0;
+    }
     case 0x1a9: // LB_ITEMFROMPOINT: nearest item in the visible client area.
     {
         const auto s = b.Layout();
@@ -1266,6 +1401,9 @@ void Application::DrawListBox(unsigned hwnd, Gdi::HDC dc, const Gdi::RECT &bound
     auto s = b.Layout();
     for (unsigned i = item==~0u?b.first:item; i < b.count && b.hwnd && (item==~0u||i==item); ++i)
     {
+        // An owner that drew an item may have added items, and the blocks
+        // of the list have moved.
+        s.heights = b.heights;
         Gdi::RECT r;
         Win98ListBox::Rectangle(s, i, r);
         if (r.top >= bounds.bottom || r.left >= bounds.right)

@@ -540,8 +540,15 @@ HWND FrontPosition(const Window &w)
     }
     return previous;
 }
+ShellEvent shell_hooks = nullptr;
 void NotifyShell(unsigned code, HWND hwnd, unsigned parameter = 0)
 {
+    // The WH_SHELL hooks set with SetWindowsHookEx run in the thread that
+    // shows, activates, renames or hides the window (measured in Windows 98
+    // SE, tools/hook_types_fixture.c), the thread's chain before the one of
+    // the session.
+    if (shell_hooks)
+        if (void *context = CurrentContext(nullptr)) shell_hooks(context, code, hwnd, parameter);
     // USER keeps one shell hook for the whole system: the process that
     // registered it hears about every window, not only its own.
     if (shell_event) shell_event(shell_hook_context ? shell_hook_context : CallbackContext(shell_context,hwnd), code, hwnd, parameter);
@@ -2950,6 +2957,7 @@ bool DestroyWindow(HWND h)
     dirty = true; return true;
 }
 void SetShellEvents(void *context, ShellEvent event) { shell_context = context; shell_event = event; }
+void SetShellHooks(ShellEvent event) { shell_hooks = event; }
 void SetShellHookOwner(void *context) { shell_hook_context = context; }
 void *ShellHookOwner() { return shell_hook_context; }
 void ConstrainShellPosition(HWND h,unsigned &after,unsigned &flags) {

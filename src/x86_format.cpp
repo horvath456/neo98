@@ -76,22 +76,9 @@ bool Application::ModuleMessage(unsigned module, unsigned identifier, unsigned l
   return found;
 }
 unsigned Application::FormatMessage(const unsigned *a) {
+  // Bits outside the documented set (4000h, 8000h, 10000h, 40000h measured)
+  // change nothing in Windows 98.
   const unsigned width = Win98FormatMessage::Width(a[0]);
-  // The documented flag set: width mask, allocate, ignore inserts and the
-  // three sources plus the argument array.
-  constexpr unsigned known = Win98FormatMessage::WidthMask | Win98FormatMessage::AllocateBuffer |
-                             Win98FormatMessage::IgnoreInserts | Win98FormatMessage::FromString |
-                             Win98FormatMessage::FromModule | Win98FormatMessage::FromSystem |
-                             Win98FormatMessage::ArgumentArray;
-  if (a[0] & ~known) {
-    Fail("Unsupported FormatMessage flag");
-    return 0;
-  }
-  if (width && width != 0xffffffffu) {
-    // wraps at an explicit width; that core is not implemented.
-    Fail("FormatMessage line width is not implemented");
-    return 0;
-  }
   if (!a[4]) {
     last_error = Win98FormatMessage::InvalidParameter;
     return 0;
@@ -124,24 +111,33 @@ unsigned Application::FormatMessage(const unsigned *a) {
       return 0;
     }
   }
-  unsigned written = 0, arguments = 0, consumed = 0;
+  unsigned written = 0, arguments = 0, consumed = 0, column = 0;
+  // A line width from 1 to 254 (Win98FormatMessage::Wrap) ends the line at
+  // the first space at or past the width.
   auto append = [&](const char *text, unsigned size) {
-    if (size > 8191 - written)
-      return false;
-    memcpy(output + written, text, size);
-    written += size;
+    for (unsigned k = 0; k < size; ++k) {
+      char piece[2];
+      const unsigned n = Win98FormatMessage::Wrap(width, column, text[k], piece);
+      if (n > 8191 - written)
+        return false;
+      memcpy(output + written, piece, n);
+      written += n;
+    }
     return true;
   };
   for (unsigned i = 0; format[i];) {
     if (format[i] != '%') {
-      // Literal CR, LF and CRLF each describe one source line break.
-      // Width 255 replaces each break with a space; it must not collapse
-      // adjacent blank lines or consume an explicit %n insert.
+      // Literal CR, LF and CRLF each describe one source line break. Any
+      // width turns CR LF and a lone CR into a space and keeps a lone LF
+      // as a line break, measured in Windows 98 SE ("The system cannot find
+      // the file specified." with width 12 ends in "specified. "); a break
+      // never collapses with the next or consumes an explicit %n insert.
       bool okay;
       if (format[i] == '\r' || format[i] == '\n') {
         const char first = format[i++];
-        if (first == '\r' && format[i] == '\n') ++i;
-        okay = width == 0xffffffffu ? append(" ", 1) : append("\r\n", 2);
+        const bool pair = first == '\r' && format[i] == '\n';
+        if (pair) ++i;
+        okay = width && (pair || first == '\r') ? append(" ", 1) : append("\r\n", 2);
       } else okay = append(format + i++, 1);
       if (!okay) {
         last_error = 122;

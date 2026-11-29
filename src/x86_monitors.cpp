@@ -26,8 +26,10 @@ struct Display{
  Rect VirtualScreen()const{return{Signed(76),Signed(77),Signed(76)+Signed(78),Signed(77)+Signed(79)};}
  // The original reads the primary name from the display VxD through USER
  // (int 2Fh/1684h, device 0x000A, function 0x8D). That driver call has
- // no counterpart here, so the framebuffer reports the standard first name.
- void Name(U index,char(&out)[32])const{memset(out,0,sizeof out);const char*p="\\\\.\\DISPLAY1";if(!index)memcpy(out,p,strlen(p));}
+ // no counterpart here, so the framebuffer reports the first name the VxD
+ // of Windows 98 SE gives, "\\.\Display1" (measured with QEMU's display;
+ // the port's comparisons of the name ignore case).
+ void Name(U index,char(&out)[32])const{memset(out,0,sizeof out);const char*p="\\\\.\\Display1";if(!index)memcpy(out,p,strlen(p));}
  U Handle(U index)const{return kHandle+index;}
  bool Index(U handle,U&index)const{if(handle<kHandle||handle-kHandle>Count())return false;index=handle-kHandle;return true;}
  U Sequence()const{return 0;} // The native monitor list never changes while a callback runs.

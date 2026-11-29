@@ -15,37 +15,24 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pefile
 import dll_routes
-from native_api_catalog import read_catalog
+from native_api_catalog import read_catalog, read_contracts
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def inventory(exes, directories, forced_native):
     native, data = read_catalog(ROOT)
-    aliases = ROOT/'build/generated/native_module_exports.h'
-    if aliases.exists():
-        for dll, name, ordinal in re.findall(r'\{"([^"]+)", "([^"]+)", (\d+)\}', aliases.read_text()):
-            if (dll, name) in native:
-                native[dll, 'ordinal_'+ordinal] = native[dll, name]
+    aliases, failures = read_contracts(ROOT)
+    for (dll, ordinal), name in aliases.items():
+        if (dll, name) in native:
+            native.setdefault((dll, ordinal), native[dll, name])
+        if (dll, name) in failures:
+            failures.add((dll, ordinal))
     # A DLL counts as native when the route table says so, or when the caller
     # forced it with --native-module; every other one is walked as the original
     # even if our catalogue still carries an implementation.
     native_modules = {dll for dll, _ in native if dll_routes.native(dll)}
-    # These are real failure contracts extracted from Win98, not missing APIs.
-    source = (ROOT/'src/x86_app.cpp').read_text()
-    tables = dict((table, dll) for dll, table in re.findall(
-        r'if\s*\(\s*item\.argc\s*==\s*0xffffffff\s*&&\s*Equal\(\s*dll\s*,\s*"([^"]+)"\s*\)\s*\)\s*'
-        r'for\s*\(\s*const auto\s*&entry\s*:\s*(\w+)\s*\)', source))
-    failures = set()
-    for path in [*ROOT.glob('src/*exports.h'), *ROOT.glob('build/generated/*unsupported.h')]:
-        text = path.read_text()
-        for table, dll in tables.items():
-            match = re.search(r'\b'+table+r'\[\]\s*=\s*\{(.*?)\};', text, re.S)
-            if match:
-                for name, ordinal in re.findall(r'\{\s*(?:"([^"]+)"|nullptr)\s*,\s*(\d+)', match[1]):
-                    failures.add((dll, 'ordinal_'+ordinal))
-                    if name:
-                        failures.add((dll, name))
+    # The failure contracts (read_contracts) are Win98's own answers, not missing APIs.
     cache, rows, modules, seen = {}, [], {}, set()
 
     def read(path):

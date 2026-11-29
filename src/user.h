@@ -137,6 +137,9 @@ using ShellEvent = void (*)(void *, unsigned code, HWND, unsigned parameter);
 void SetShellHookOwner(void *context);
 void *ShellHookOwner(); // the process that registered SHELL's hook, or null
 void SetShellEvents(void *, ShellEvent);
+// The WH_SHELL hooks of the process whose thread causes the event, called
+// before SHELL's own hook hears of it.
+void SetShellHooks(ShellEvent);
 using ShellPosition = void (*)(void *, HWND);
 using ShellMessage = void (*)(void *, HWND, unsigned, unsigned, unsigned);
 unsigned RegisterShellWindow(HWND, void *, ShellPosition, ShellMessage);

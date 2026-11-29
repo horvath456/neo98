@@ -10,7 +10,8 @@ src/dll_routes.h (read through tools/dll_routes.py):
 
   native / native-today
       The symbol must exist in our native catalogue (src/x86_app.cpp ApiSpec,
-      the ordinal aliases of build/generated/native_module_exports.h, the CRT
+      the ordinal aliases of src/interface_native_module_exports.h and
+      src/interface_export_contract.h, the CRT
       and locale data exports) or in one of the original failure contracts we
       reproduce on purpose. Anything else is `missing-native-export` and is
       THE gap at our native edge: a real application asks for it and no
@@ -66,7 +67,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pefile
 
 import dll_routes
-from native_api_catalog import read_catalog
+from native_api_catalog import read_catalog, read_contracts
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path.home()
@@ -113,28 +114,12 @@ class Catalog:
 
     def __init__(self, root=ROOT):
         self.specs, self.data = read_catalog(root)
-        aliases = root / 'build/generated/native_module_exports.h'
-        if aliases.exists():
-            for dll, name, ordinal in re.findall(r'\{"([^"]+)", "([^"]+)", (\d+)\}', aliases.read_text()):
-                if (dll, name) in self.specs:
-                    self.specs[dll, 'ordinal_' + ordinal] = self.specs[dll, name]
-        self.failures = set()
-        source = (root / 'src/x86_app.cpp').read_text()
-        tables = dict((table, dll) for dll, table in re.findall(
-            # The dispatcher spells these blocks with and without spaces, so the
-            # pattern stays whitespace tolerant; otherwise a compactly written
-            # table looks like a gap although the contract is already reproduced.
-            r'if\s*\(\s*item\.argc\s*==\s*0xffffffff\s*&&\s*Equal\(\s*dll\s*,\s*"([^"]+)"\s*\)\s*\)\s*'
-            r'for\s*\(\s*const auto\s*&entry\s*:\s*(\w+)\s*\)', source))
-        for path in [*root.glob('src/*exports.h'), *root.glob('build/generated/*unsupported.h')]:
-            text = path.read_text()
-            for table, dll in tables.items():
-                match = re.search(r'\b' + table + r'\[\]\s*=\s*\{(.*?)\};', text, re.S)
-                if match:
-                    for name, ordinal in re.findall(r'\{\s*(?:"([^"]+)"|nullptr)\s*,\s*(\d+)', match[1]):
-                        self.failures.add((dll, 'ordinal_' + ordinal))
-                        if name:
-                            self.failures.add((dll, name))
+        aliases, self.failures = read_contracts(root)
+        for (dll, ordinal), name in aliases.items():
+            if (dll, name) in self.specs:
+                self.specs.setdefault((dll, ordinal), self.specs[dll, name])
+            if (dll, name) in self.failures:
+                self.failures.add((dll, ordinal))
 
     def status(self, dll, symbol):
         if (dll, symbol) in self.specs or (dll == 'MSVCRT.DLL' and symbol in self.data):
