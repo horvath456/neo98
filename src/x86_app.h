@@ -45,6 +45,7 @@ namespace Win98MessageBox {struct Parameters;struct Buttons;}
 namespace Sound {struct Format;}
 namespace DosVm
 {
+struct ClipboardCall;
 struct Frame;
 struct Launch;
 struct Session;
@@ -2011,6 +2012,7 @@ private:
     void DosVmHoldShiftKeys();
     void DosVmCloseQuestion(char *out, unsigned capacity);
     void DosVmPaste();
+    void DosVmClipboardCall(DosVm::ClipboardCall &call);
     bool DosVmWindowsPath(const char *dos, char (&out)[260]);
     void DosVmRunWindowsProgram(const char *program, const char *arguments, const char *directory, bool wait);
     void DosVmTitle();

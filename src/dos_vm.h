@@ -67,6 +67,17 @@ struct Frame
 // it, still keeps the window: there the setting was chosen.
 void EndWithProgram(bool on);
 bool EndsWithProgram();
+// A call of WINOLDAP's clipboard by the DOS program, INT 2Fh AX=1701h to
+// 170Ah (docs/DOS-WINDOW-CLIPBOARD.md): the function (AL), the format (DX)
+// and the size (SI:CX) of 1703h, whose data lie in `data`; the answer is AX
+// and DX, and for 1705h the data in `data`, `length` bytes.
+struct ClipboardCall
+{
+    unsigned id = 0, function = 0, format = 0, size = 0;
+    char *data = nullptr;
+    unsigned capacity = 0;
+    unsigned ax = 0, dx = 0, length = 0;
+};
 struct Session;
 struct Provider
 {
@@ -121,6 +132,14 @@ struct Provider
     void (*PasteText)(void *owner, Session *, const char *text) = nullptr;
     // Whether text of a paste is still to be typed ("Paste - " in the title).
     bool (*Pasting)(void *owner, Session *) = nullptr;
+    // A paste the program never ended: it read the last key and did not ask
+    // for another. WINOLDAP ends a paste at that question, and the
+    // window of a program that stopped before it stays as it is.
+    bool (*PasteUnended)(void *owner, Session *) = nullptr;
+    // WINOLDAP's clipboard: the call the program waits on, if there is one,
+    // and its answer, which lets the program go on.
+    bool (*TakeClipboardCall)(void *owner, Session *, ClipboardCall &call) = nullptr;
+    void (*AnswerClipboardCall)(void *owner, Session *, const ClipboardCall &call) = nullptr;
     // The Close of the window for a program that asked for it (INT 2Fh
     // AX=168Fh, as EDIT does): whether it did, the request of the window,
     // and the program's answer since the last call: 2 acknowledged, 3

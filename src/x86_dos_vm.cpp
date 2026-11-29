@@ -202,6 +202,13 @@ struct Application::DosVmState
     // asked it ("Closing - " in the title) and waits for its answer; once it
     // acknowledged, the window goes when the program has ended.
     bool closing = false, close_acknowledged = false;
+    // WINOLDAP's clipboard of the DOS program (INT 2Fh AX=1701h): the window
+    // has the clipboard open for it until 1708h.
+    bool clip_open = false;
+    // The program ended at the last key of a paste without asking for
+    // another: WINOLDAP never learns that the paste ended, and the window
+    // stays as it is, with its title, until it is closed.
+    bool paste_unended = false;
     // Something has been on the screen: text other than blanks, or a
     // graphics mode. A program that ends without ever having shown anything
     // closes its window also without "Close on exit", as in Windows 95 and
@@ -710,6 +717,7 @@ bool Application::AttachProcessor()
 void Application::DosVmTitle()
 {
     auto &d = *dos_vm;
+    if (d.paste_unended) return;
     char text[120];
     if (d.finished) snprintf(text, sizeof text, "Finished - %s", d.title);
     else if (d.closing) snprintf(text, sizeof text, "Closing - %s", d.title);
@@ -2085,6 +2093,13 @@ bool Application::DosVmService(bool modal)
            provider->WindowsProgram(provider->owner, d.session, program, sizeof program, arguments, sizeof arguments,
                                     directory, sizeof directory, wait))
         DosVmRunWindowsProgram(program, arguments, directory, wait);
+    DosVm::ClipboardCall clipboard_call;
+    if (provider->TakeClipboardCall && provider->AnswerClipboardCall && d.session &&
+        provider->TakeClipboardCall(provider->owner, d.session, clipboard_call))
+    {
+        DosVmClipboardCall(clipboard_call);
+        if (d.session) provider->AnswerClipboardCall(provider->owner, d.session, clipboard_call);
+    }
     if (d.waiting_process && d.session)
     {
         const unsigned out = Allocate(4);
@@ -2162,6 +2177,27 @@ bool Application::DosVmService(bool modal)
         // same, as WINOLDAP does (tools/dos_title_fixture.c: a program of a
         // PIF of its own with "Close on exit" off that prints a line, or its
         // batch file that echoes one, stays; one that prints nothing goes).
+        // The clipboard a program left open is closed with its end.
+        if (d.clip_open)
+        {
+            const unsigned none[1] = {0};
+            Api("CloseClipboard", none);
+            d.clip_open = false;
+        }
+        // A program that ended at the last key of a paste, without asking
+        // for another: Windows 95 and 98 never end that paste, and
+        // the window stays as it is, neither closed nor "Finished - ",
+        // whatever the PIF says; keys do nothing, Close closes it without a
+        // question (tools/dos_clipboard_fixture.c).
+        if (!crashed && !d.closing && provider->PasteUnended && provider->PasteUnended(provider->owner, d.session))
+        {
+            d.paste_unended = true;
+            if (d.fullscreen) DosVmFullscreen(false);
+            DosVmRestoreCursor();
+            provider->Stop(provider->owner, d.session);
+            d.session = nullptr;
+            return true;
+        }
         if (d.launch.close_on_exit || crashed || d.closing || !d.screen_written) { DosVmExit(code); return false; }
         // Win98 keeps the window with the last screen and "Finished -";
         // a program that ended in the full screen gives the display back to
@@ -2583,6 +2619,106 @@ char *Application::DosVmClipboardGet(unsigned hwnd)
     }
     Api("CloseClipboard", open);
     return text;
+}
+
+// A call of WINOLDAP's clipboard by the DOS program (INT 2Fh AX=1701h to
+// 170Ah, tools/dosbox_pure_clipboard.inc), made with the clipboard functions
+// of USER in the window's name, as WINOLDAP makes it. Measured in Windows 95
+// OSR2 and 98 SE (tools/dos_clipboard_fixture.c, docs/DOS-WINDOW-CLIPBOARD.md):
+// open stays open until close, and a second open of the program answers 1;
+// empty, set, the size and the data need it open (AX=0, a size of 0
+// otherwise); the data is the clipboard's as USER gives it, CF_OEMTEXT made
+// of CF_TEXT and the other way round; a size is that of the block in the
+// global heap of Windows, rounded up to 32 bytes, and the data fills it, its
+// end zero; compact answers 00FF0000h; 170Ah answers GetDeviceCaps of the
+// display.
+void Application::DosVmClipboardCall(DosVm::ClipboardCall &call)
+{
+    auto &d = *dos_vm;
+    auto rounded = [](unsigned n) { return (n + 31u) & ~31u; };
+    const unsigned none[1] = {0};
+    switch (call.function)
+    {
+    case 0x01:
+        if (!d.clip_open)
+        {
+            const unsigned open[] = {d.window};
+            d.clip_open = d.window && Api("OpenClipboard", open) != 0;
+        }
+        call.ax = d.clip_open ? 1 : 0;
+        break;
+    case 0x02:
+        call.ax = d.clip_open && Api("EmptyClipboard", none) ? 1 : 0;
+        break;
+    case 0x03:
+    {
+        if (!d.clip_open || call.size > call.capacity) break;
+        const unsigned alloc[] = {0x2002, call.size ? call.size : 1}; // GMEM_MOVEABLE | GMEM_DDESHARE
+        const unsigned handle = Api("GlobalAlloc", alloc);
+        const unsigned pointer = handle ? Api("GlobalLock", &handle) : 0;
+        bool ok = pointer && (!call.size || Store(pointer, call.data, call.size));
+        if (pointer) Api("GlobalUnlock", &handle);
+        if (ok)
+        {
+            const unsigned set[] = {call.format, handle};
+            ok = Api("SetClipboardData", set) != 0;
+        }
+        if (!ok && handle) Api("GlobalFree", &handle);
+        call.ax = ok ? 1 : 0;
+        break;
+    }
+    case 0x04: case 0x05:
+    {
+        if (!d.clip_open) break;
+        const unsigned format[] = {call.format};
+        const unsigned handle = Api("GetClipboardData", format);
+        if (!handle) break;
+        const unsigned size = Api("GlobalSize", &handle), block = rounded(size);
+        if (call.function == 0x04)
+        {
+            call.ax = block & 0xffff;
+            call.dx = block >> 16;
+            break;
+        }
+        if (block > call.capacity) break;
+        const unsigned pointer = Api("GlobalLock", &handle);
+        memset(call.data, 0, block);
+        const bool ok = !size || (pointer && Read(pointer, call.data, size));
+        if (pointer) Api("GlobalUnlock", &handle);
+        if (!ok) break;
+        call.length = block;
+        call.ax = 1;
+        break;
+    }
+    case 0x08:
+        if (!d.clip_open) break;
+        Api("CloseClipboard", none);
+        d.clip_open = false;
+        call.ax = 1;
+        break;
+    case 0x09:
+        call.ax = 0;
+        call.dx = 0xff;
+        break;
+    case 0x0a:
+    {
+        const unsigned screen[] = {0};
+        const unsigned dc = Api("GetDC", screen);
+        if (!dc) break;
+        const unsigned query[] = {dc, call.format};
+        call.ax = GdiApi("GetDeviceCaps", query) & 0xffff;
+        const unsigned release[] = {0, dc};
+        Api("ReleaseDC", release);
+        break;
+    }
+    }
+    if (log)
+    {
+        char text[120];
+        snprintf(text, sizeof text, "DOSVM clipboard %02xh format=%x size=%u ax=%x dx=%x", call.function, call.format,
+                 call.size, call.ax, call.dx);
+        log(text);
+    }
 }
 
 // The keys the machine holds down go up: the window loses the keyboard, or

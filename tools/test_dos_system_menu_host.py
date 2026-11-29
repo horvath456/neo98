@@ -24,9 +24,9 @@ machine. Not compared:
   block of the real mouse (tools/test_dos_mark_host.py) and the block holds
   the prompt of C:\\, the folder of the fixture, where COMMAND.COM started by
   WinExec starts as in Windows;
-- what follows the "exit" pasted: Windows keeps the window as it is, since
-  COMMAND.COM ends at the last key of the paste (docs/DOS-WINDOW-PASTE.md),
-  Neo98 closes it; either shows that the paste reached the program;
+- what follows the "exit" pasted, other than that COMMAND.COM ended: Windows
+  and Neo98 keep the window as it is, since COMMAND.COM ends at the last key
+  of the paste (docs/DOS-WINDOW-PASTE.md); before, Neo98 closed it;
 - Alt+Space, which opens the system menu unless the Misc page leaves the key
   to the program: the fixture posts it, which is no measure of Windows, and
   only Neo98's answer is checked.
@@ -144,9 +144,13 @@ def main():
     checks[f'Mark and Enter copy the block with the prompt: {clipboard}'] = clipboard.startswith('"C:\\>|/')
     checks[f'the posted drag marks a block: {got.get("selected")}'] = got.get('selected') == f'"Select - {title}"'
     checks[f'the window is "MS-DOS Prompt", as in Windows: {got.get("title")}'] = title == 'MS-DOS Prompt'
-    pasted = got.get('pasted.closed') == '1' or got.get('pasted', '').startswith('"Finished - ')
-    checks[f'Paste typed "exit": the window closed or is finished ({got.get("pasted.closed")}, '
-           f'{got.get("pasted")})'] = pasted
+    # COMMAND.COM ends at the last key of the paste: Windows and Neo98 keep
+    # the window as it is (docs/DOS-WINDOW-PASTE.md); the machine's end in
+    # the log shows that the paste reached the program.
+    log_text = (out / 'log.txt').read_text(errors='replace') if (out / 'log.txt').exists() else ''
+    pasted = got.get('pasted', '') == '"MS-DOS Prompt"' and 'DOSVM finished code=' in log_text
+    checks[f'Paste typed "exit": COMMAND.COM ended and the window stays as it is, as in Windows '
+           f'({got.get("pasted.closed")}, {got.get("pasted")})'] = pasted
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)
     if not all(checks.values()):
