@@ -33,7 +33,16 @@ void mainCRTStartup(void)
     if (IDirectDraw_SetCooperativeLevel(dd, w, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN)) ExitProcess(2);
     if (IDirectDraw_SetDisplayMode(dd, 640, 480, 16)) ExitProcess(3);
     caps.dwSize = sizeof caps;
-    if (IDirectDraw_GetCaps(dd, &caps, NULL)) ExitProcess(4);
+    HRESULT answer = IDirectDraw_GetCaps(dd, &caps, NULL);
+    /* DirectX 3, the one Windows 95 OSR2 installs, takes only its own DDCAPS
+     * (316 bytes) or that of DirectX 1 (172) and answers DDERR_INVALIDPARAMS
+     * for the larger one of a later SDK (docs/DIRECTX-VERSIONS.md). */
+    if (answer == DDERR_INVALIDPARAMS)
+    {
+        caps.dwSize = sizeof(DDCAPS_DX3);
+        answer = IDirectDraw_GetCaps(dd, &caps, NULL);
+    }
+    if (answer) ExitProcess(4);
     d.dwSize = sizeof d;
     d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
