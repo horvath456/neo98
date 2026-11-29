@@ -45,7 +45,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
-| `WH_JOURNALRECORD` and `WH_JOURNALPLAYBACK` are refused | `src/x86_hooks.cpp`, HOOK-TYPES.md | records the input of the system queue, or plays input back instead of the devices, in the thread that set the hook (measured, HOOK-TYPES.md) | NetMeeting's whiteboard records; the run-times of Visual Basic 4 and 5 play back (`SendKeys`), EXPSRV.DLL | 1 |
 | `WH_DEBUG` and `WH_FOREGROUNDIDLE` are set and never called | `src/x86_hooks.cpp` | calls the debug hook before every other one, the idle hook when the foreground thread waits for messages | no caller on the drive | 3 |
 | `SendMessageTimeout` to another thread calls none of the sender's window procedure hooks | `src/x86_windows.cpp` | (not measured; `SendMessage` calls them) | | 3 |
 
@@ -53,18 +52,10 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
-| A `WM_DROPFILES` of a 32-bit program to a 16-bit window keeps the 32-bit handle | `src/win16_user.cpp` (`Win16Deliver`) | copies the drop into a 16-bit block, which SHELL.11 to 13 read (WIN16-ENTRIES.md) | Program Manager, DESKCP16, MSVIDEO, RICHED; needs the memory of the dropping process | 1 |
-| SHELL.400 `SHFormatDrive` | `src/win16_shell.cpp` | the Format dialog of the shell | File Manager, Disk > Format Disk | 1 |
-| SHELL.300 `SHGetFileInfoA` | `src/win16_shell.cpp` | SHELL32's `SHGetFileInfoA` through the thunk | SYSDM.CPL | 1 |
-| SHELL.263 and 264 (drive IOCTL and absolute sectors for 16-bit code) | `src/win16_shell.cpp` | the disk calls through VWIN32 | DSKMAINT.DLL (drive tools) | 1 |
-| GDI.175 `EnumMetaFile`, GDI.176 `PlayMetaFileRecord` | `src/win16_user.cpp` | the records of a 16-bit metafile | OLECLI.DLL, RICHED.DLL | 1 |
-| GDI.308 `GetOutlineTextMetrics`, GDI.412 `IsDCCurrentPalette`, GDI.100 `LineDDA`, GDI.493 `DeleteEnhMetaFile` | `src/win16_user.cpp` | as their 32-bit counterparts | RICHED.DLL, MSVIDEO.DLL (DrawDib), PKPD.DLL, DDEML.DLL | 1 |
-| COMMCTRL.16 `CreateUpDownControl` stops the run | `src/win16_shell.cpp`, `src/x86_updown.cpp` | an up-down control of the 16-bit class `msctls_updown`; the port's own up-down control knows neither the alignment styles nor the `UDM_` messages | DINDI.DLL | 1 |
-| KERNEL.700 | `src/ne_loader.cpp` | the stack of a thunked call | COMPOBJ.DLL (16-bit OLE 2) | 1 |
-| USER.831 `TranslateCharsetInfo` and GDI32's `TranslateCharsetInfo` from a locale (`TCI_SRCLOCALE`) answer 0 | `src/win98_font_charset.h` | the character set of the locale (Russian: 204), from `LOCALE_FONTSIGNATURE`, which Neo98's locale tables do not carry | MAINCP16 (Keyboard properties) | 1 |
-| TOOLHELP `GlobalFirst`, `GlobalNext`, `GlobalEntryHandle`, `ModuleFirst`, `ModuleNext` answer `FALSE`; `TaskFirst` lists the program's own task only | WIN16-TOOLHELP.md | walks KERNEL's global heap, its modules and every task of the session | MSINFO32 (MSISYS.OCX): "16-bit Modules Loaded" is empty | 1 |
-| TOOLHELP 50, 53, 55 to 58, 61, 62, 66 to 72, 77 to 86 (`GlobalInfo`, the local heap walks, `ModuleFindName`, the stack traces, `ClassFirst`, `SystemHeapInfo`, `MemManInfo`, `TerminateApp`, `MemoryRead`, `TimerCount`, `TaskSwitch` and the others) | `src/win16_toolhelp.cpp` | answers them | debuggers and system tools of Windows 3.1 | 2 |
-| KERNEL 26, 28, 31, 32, 35, 66, 67, 104, 138, 168, 196, 201, 311 answer zero (`GlobalFreeAll`, `GlobalMasterHandle`, `PostEvent`, `SetPriority`, `GetTaskQueue`, `AllocResource`, `SetResourceHandler`, `GetCodeInfo`, `GetHeapSpaces`, `DirectResAlloc`, `SelectorAccessRights`, `ReplaceInst`, `GetSetKernelDOSProc`) | `src/ne_loader.cpp` | carries them out | programs of Windows 3.1 (resource meters ask `GetHeapSpaces`) | 2 |
+| TOOLHELP 56 to 58, 66 to 70, 77 to 86 (the local heap walks, the stack traces, `ClassFirst`, `ClassNext`, `TerminateApp`, `MemoryRead`, `MemoryWrite`, `TimerCount`, `TaskSwitch`, the 32-bit local heap walks) | `src/win16_toolhelp.cpp` | answers them | debuggers and system tools of Windows 3.1 | 2 |
+| TOOLHELP's task list has no task database and stack for the tasks of other processes, the global heap walk the blocks of this process only | WIN16-TOOLHELP.md | every task and block of the session | task managers of Windows 3.1 | 3 |
+| MSINFO32's "16-bit Modules Loaded" is empty: MSISYS.OCX walks the global heap for module databases, ModuleFirst and ModuleNext and GetCodeInfo of each module, which all answer now, and reads more of each module (not found yet; its "System Hooks" page reads USER's data segment through MapSL and faults) | WIN16-TOOLHELP.md | the 35 modules of the session with their versions | MSINFO32 | 1 |
+| KERNEL 26, 28, 31, 32, 35, 66, 67, 168, 196, 201, 311 answer zero (`GlobalFreeAll`, `GlobalMasterHandle`, `PostEvent`, `SetPriority`, `GetTaskQueue`, `AllocResource`, `SetResourceHandler`, `DirectResAlloc`, `SelectorAccessRights`, `ReplaceInst`, `GetSetKernelDOSProc`); `GetHeapSpaces` of a program's module and `GetCodeInfo` of a module of our side answer zero | `src/ne_loader.cpp` | carries them out (measured: a queue and a master handle) | programs of Windows 3.1 | 2 |
 | MMSYSTEM 601 to 606, the timer functions (`timeSetEvent`, `timeKillEvent`, `timeBeginPeriod`, `timeEndPeriod`, `timeGetDevCaps`, `timeGetSystemTime`) | `src/win16_shell.cpp` | the multimedia timer for 16-bit callers | 16-bit games and players | 2 |
 | MMSYSTEM 102 to 111, the joystick functions | `src/win16_shell.cpp` | `joyGetPos`, `joyGetDevCaps`, the capture | 16-bit games | 2 |
 | MMSYSTEM 202 to 216, 250, 257, MIDI output; 302 to 313, MIDI input | `src/win16_shell.cpp` | the MIDI devices for 16-bit callers | 16-bit games and sequencers; MSMIXMGR.DLL | 2 |
@@ -88,14 +79,19 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | An unmasked floating-point exception at `FWAIT` | `src/ne_loader.cpp` | delivers it to the program's handler | 16-bit programs | 3 |
 | INT 1Ah functions other than the clock, INT 21h functions, MSCDEX and DPMI calls the port does not carry | `src/ne_loader.cpp` | DOS and the DPMI host answer | 16-bit programs | 2 |
 | Image lists, tree views and list views of the 16-bit COMMCTRL | `src/win16_common_controls.cpp` | the Windows 95 controls for 16-bit callers | 16-bit programs of 1995 and later | 2 |
+| A `WM_DROPFILES` of a 16-bit program to a 32-bit window of another process keeps the 16-bit handle (the other way is carried, WIN16-ENTRIES.md) | `src/win16_windows_entries.inc` (`CarryDrop`) | gives the 32-bit window a block of its own (not measured) | File Manager dragging to Explorer or a 32-bit program | 1 |
+| SHELL.400 shows the Format dialog of a drive it can format | `src/win16_shell.cpp` | dialog 401 of SHELL.DLL with DSKMAINT's options | no drive here can be formatted (a floppy could) | 3 |
+| `META_CREATEPENINDIRECT` of a metafile is 8 words | `src/x86_gdi_metafile.cpp` | 9, the last 0022h (16-bit and 32-bit, measured) | programs that read the records | 3 |
 
 ## 32-bit programs
 
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
-| `GetLocaleInfoA` has no `LOCALE_FONTSIGNATURE` (58h) | `src/x86_font_charset.cpp`, `src/win98_crt_locale.cpp` | the font signature of the locale | `TranslateCharsetInfo` with `TCI_SRCLOCALE` (MAINCP16) | 1 |
 | No lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`; the actions 2000h to 2005h are answered (CONTROL-PANEL.md says otherwise, an earlier state) | `src/x86_user.cpp` | `SetForegroundWindow` of a background process waits for the time without input | programs that bring themselves to the front | 2 |
 | `SendInput` with `INPUT_HARDWARE` | `src/x86_user32_gates.cpp` | posts the hardware message | none found | 3 |
+| `SHGetFileInfoA` with `SHGFI_USEFILEATTRIBUTES` and `SHGFI_TYPENAME` of an extension without a type answers an empty type (SHELL32's own code) | not found yet | "XYZ File" (measured) | SYSDM through SHELL.300; Explorer's Type column (not checked) | 1 |
+| A journal record hook also hears the move USER makes at the pointer when a window of the top level appears elsewhere | `src/x86_app.cpp` (`PointerMoveInPlace`) | records the move after a window goes, not this one (HOOK-TYPES.md) | NetMeeting's whiteboard | 3 |
+| Overlapping sibling windows without `WS_CLIPSIBLINGS`: an up-down aligned with its buddy, where Windows paints the up-down over the edit, is sometimes covered by the edit | `src/user.cpp` | paints the lower sibling last (measured with three alignments, CONTROLS.md) | dialogs with up-downs (DINDI, Date/Time) | 2 |
 | `AlignRects` with more than one rectangle | `src/x86_user32_imports.cpp` | arranges the rectangles | none found | 3 |
 | `SetMagicColors` on a device with a palette | `src/x86_gdi32_gates.cpp` | rewrites the system palette | none found | 3 |
 | `MultiByteToWideChar` and `WideCharToMultiByte` with UTF-7 | `src/win98_nls.cpp` | converts | none found | 3 |
