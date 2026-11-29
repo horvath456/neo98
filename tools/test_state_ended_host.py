@@ -47,7 +47,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
-import first_logon  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-host'
 WORK = ROOT / 'build/state-ended'
@@ -154,25 +153,16 @@ def main():
         if not condition:
             failed.append(name)
 
-    def case(name, options, save_steps, load_steps, logged_on=False):
+    def case(name, options, save_steps, load_steps):
         folder = WORK / name
         folder.mkdir()
         drive, state = folder / 'c', folder / 'machine.state'
-        if logged_on:
-            # The drive after its first logon (tools/first_logon.py): on
-            # setup's drive itself Explorer first runs the jobs Setup left for
-            # the first start, and one of them, PIFMGR's, stops in the port.
-            source, registry = first_logon.session()
-            fresh(source, drive)
-            shutil.copy2(registry, win98_c.journal(drive))
-        else:
-            fresh(pristine, drive)
+        fresh(pristine, drive)
         shutil.copy(fixture, drive / 'ENDED.EXE')
         before = run(args.binary, folder, 'save', drive, save_steps, [*options, '--state-save', str(state)])
         after = ''
         if state.is_file() and saved(before):
-            after = run(args.binary, folder, 'load', drive, load_steps,
-                        [*(['--system-tree'] if logged_on else []), '--state-load', str(state)])
+            after = run(args.binary, folder, 'load', drive, load_steps, ['--state-load', str(state)])
         if not args.keep:
             shutil.rmtree(drive, ignore_errors=True)
             win98_c.journal(drive).unlink(missing_ok=True)
@@ -201,12 +191,11 @@ def main():
         # started; a save waits (each step at most two seconds) until it has
         # ended, and the last state that could be written counts.
         saves = [f'{at}:wstate=save' for at in (14, 18, 22, 26, 30, 34)]
-        before, after = case('explorer', ['--system-tree', '--exe', 'C:\\WINDOWS\\EXPLORER.EXE'],
+        before, after = case('explorer', ['--exe', 'C:\\WINDOWS\\EXPLORER.EXE'],
                              ['0:wait=Shell_TrayWnd', '3:dblclick=30,20', '4:wait=CabinetWClass',
                               '6:click=20,590', '7:type=r', '8:wait=|Run', '9:type=notepad', '9.5:key=0d',
                               '10:wait=Notepad', '12:close=Untitled - Notepad', '13:tops=1', *saves, '36:menu=quit'],
-                             ['1:tops=1', '1.5:pause=0', '2:click=20,590', '3:tops=1', '3.5:key=1b', '5:menu=quit'],
-                             logged_on=True)
+                             ['1:tops=1', '1.5:pause=0', '2:click=20,590', '3:tops=1', '3.5:key=1b', '5:menu=quit'])
         numbers = saved(before) or {}
         check('explorer: the shell is saved after a program it started has ended',
               'NEO98 HOST input wait=Notepad reached' in before and numbers.get('processes', 0) >= 3
