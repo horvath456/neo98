@@ -3742,8 +3742,37 @@ void NotifyActivation(HWND h)
     // HSHELL_WINDOWACTIVATED with no window, so the taskbar lifts
     // the button that was pressed. Progman, the desktop, is one: minimizing
     // the last folder window left its button pressed.
-    if (w->extended & 0x80) NotifyShellActivation(0);
-    else if (!w->owner) NotifyShellActivation(h);
+    if (!w->owner)
+    {
+        NotifyShellActivation(w->extended & 0x80 ? 0 : h);
+        return;
+    }
+    // An owned window: USER lets the shell hear of it only when the
+    // top owner of the window is a visible window of the top level. A top
+    // owner without a button of the taskbar tells nothing, or, as a tool
+    // window, lifts the pressed button. Otherwise USER names the window
+    // that has the button: the activated one itself (WS_EX_APPWINDOW), or
+    // else the top owner, so a box of a program presses the program's
+    // button. A window whose top owner is hidden (Phone Dialer's, owned by
+    // a hidden window of its own) is told nothing: its button is pressed
+    // only if it was in front when the taskbar added it. Measured in
+    // Windows 98 SE and 95 OSR2. Neo98 told nothing for an owned window,
+    // or lifted the button for an owned tool window.
+    HWND root = h;
+    for (unsigned n = 0; n < MaxWindows; ++n)
+    {
+        const auto *o = Find(root);
+        if (!o || !o->owner || !Find(o->owner)) break;
+        root = o->owner;
+    }
+    const auto *r = Find(root);
+    if (!r || !r->visible || r->parent) return;
+    if (!r->shell_announced)
+    {
+        if (r->extended & 0x80) NotifyShellActivation(0);
+        return;
+    }
+    NotifyShellActivation(w->shell_announced ? h : root);
 }
 void RefreshShellActivation()
 {

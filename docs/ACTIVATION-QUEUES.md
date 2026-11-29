@@ -124,6 +124,35 @@ Measured in Windows 98 SE and 95 OSR2 with
 and the window of another process in front; a click on the window's client
 area, caption and menu bar. Test: `tools/test_disabled_click_host.py`.
 
+## The taskbar's pressed button
+
+USER tells the shell hook of an activation (`HSHELL_WINDOWACTIVATED`), and
+the taskbar presses the button of the window it names. For a window of the
+top level without an owner that is the window, or none for a tool window,
+which lifts the pressed button. For an owned window USER goes
+to the window's top owner: unless that is a visible window of the top level
+the shell hears nothing; a top owner without a button tells nothing either,
+or none as a tool window; otherwise USER names the window that has the
+button, the activated one itself (`WS_EX_APPWINDOW`) or else the top owner.
+So a box of a program presses the program's button, whichever button was
+pressed before.
+
+Phone Dialer at its first start shows its window, owned by a hidden window
+of its own and with `WS_EX_APPWINDOW`, and its Location Information box
+over it. Its button is pressed after the box closes because the window was
+in front when the taskbar added the button; its activation, whose top
+owner is hidden, is told nothing. A window of that kind shown without the
+activation and activated later leaves the button that was pressed as it is,
+in Windows 98 as in Neo98.
+
+Neo98 told the shell nothing for an owned window, or lifted the button for
+an owned tool window: a box activated while another window of its program
+was in front left that window's button pressed (`User::NotifyActivation`).
+Measured in Windows 98 SE and 95 OSR2 with `tools/taskbar_button_fixture.c`
+(Phone Dialer's box closed with the mouse; a pop-up of a visible window
+shown without the activation while another window is in front, then
+activated). Test: `tools/test_taskbar_button_host.py`.
+
 ## A program started from the Run box
 
 A program that Explorer starts from Start > Run comes to the front, whether
