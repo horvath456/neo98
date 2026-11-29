@@ -243,6 +243,8 @@ void SetDefaultFont(const unsigned char *, unsigned length);
 HFONT CreateFontVariant(HFONT base, bool italic, bool underline, bool strikeout, bool bold = false);
 bool GetTextMetricsA(HDC, TEXTMETRICA *);
 DibText::Font SelectedFont(HDC);
+// The physical font of a font object.
+DibText::Font FontObjectFont(HGDIOBJ);
 // Outline glyph indices, sharing clipping, mapping and alignment with ANSI output.
 bool ExtTextOutGlyphs(HDC,int,int,unsigned,const RECT*,const unsigned short*,unsigned,const int*);
 bool GetTextExtentGlyphs(HDC,const unsigned short*,int,SIZE*);

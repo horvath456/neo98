@@ -1491,6 +1491,11 @@ HFONT CreateFontResource(unsigned index)
     if (handle) Find(handle, FontObject)->font = font;
     return handle;
 }
+DibText::Font FontObjectFont(HGDIOBJ handle)
+{
+    const auto *o=Find(handle,FontObject);
+    return o?o->font:DibText::Font{};
+}
 bool FontInfo(HFONT handle, unsigned char (&logical)[60])
 {
     const auto *o=Find(handle,FontObject);
