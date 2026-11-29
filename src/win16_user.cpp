@@ -5553,6 +5553,9 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
     // (src/win16_metafile.cpp).
     if (Win16GdiRecordCall(ordinal, frame, result, words))
         return state != Failed;
+    // The entries of src/win16_gdi_entries.cpp.
+    if (Win16GdiEntryCall(ordinal, frame, result, words))
+        return state != Failed;
     const char *name = nullptr;
     words = Win16GdiWords(ordinal, name);
     if (words == Win16U::Unported)

@@ -356,6 +356,20 @@ struct Application::Win16Machine
     // which the gate answers from while the native control sorts.
     static constexpr unsigned SortItems = 512;
     unsigned sort_params[SortItems] = {}, sort_count = 0;
+    // The objects the native EnumObjects found, before the program's
+    // procedure sees them on its own stack.
+    static constexpr unsigned EnumRecords = 256;
+    unsigned enum_records[EnumRecords][4] = {}, enum_count = 0;
+    // GDI.71 EnumObjects of a 16-bit program while it runs: its procedure,
+    // the object type, the gate the native enumeration calls and the block
+    // of the global heap the LOGPEN or LOGBRUSH is shown in
+    // (src/win16_gdi_entries.cpp).
+    unsigned enum_procedure = 0, enum_type = 0, enum_gate = 0, enum_block = 0, enum_selector = 0;
+    // GDI.173 GetClipRgn: a region per context that follows its clip.
+    struct ClipRegion
+    {
+        unsigned dc = 0, region = 0;
+    } clip_regions[16];
     // The ports OpenComm opened (USER.200 to 215, src/win16_comm.inc,
     // ): USER's entry and COMM.DRV's copy of the 25-byte DCB
     // ( + 61h each) for COM1 to COM10, and the event words CEVT hands

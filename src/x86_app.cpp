@@ -7373,6 +7373,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(mmioSetBuffer) API(mmioSetInfo) API(__NEO98_MmioDosIoProc) API(__NEO98_MmioMemIoProc) API(__NEO98_Win16MmioIoProc)
         return MmioApi(name, a);
     API(__NEO98_Win16Compare) return Win16CompareGate(a);
+    API(__NEO98_Win16EnumObjects) return Win16EnumObjectsGate(a);
     API(__NEO98_CryptVerifyImage) return CryptoVerifyImageGate(a);
     API(__NEO98_CryptReturnWindow) return CryptoReturnWindowGate(a);
     // Original COMCTL32 is a bare RET; class setup is part of loading.

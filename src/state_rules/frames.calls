@@ -28,6 +28,7 @@
 transient  X86::Application::CommonMessage::lambda::call sites=1  # TVM_SORTCHILDRENCB: the comparison callback retains the current control operation.
 loop       X86::Application::Run sites=2  # the routine of a thread: a load starts it on a new fiber, and it goes on from the registers (ResumeThread)
 loop       X86::Application::Call sites=4  # a callback of the flat side; its mark keeps the registers below and what the caller has left (call_marks, ResumeCall)
+transient  X86::Application::Win16GdiEntryCall sites=1  # the 16-bit procedure of EnumObjects inside the gate, on the task's stack
 loop       X86::Application::Win16Invoke sites=1  # a window procedure of the 16-bit side; the same mark as Call
 loop       X86::Application::ResumeCall sites=1  # the loop of Call and Win16Invoke for a callback out of a state
 loop       X86::Application::Win16CallPascal sites=1  # a Pascal callback; only the recorded primary Win16 page-release caller has a resumable mark, enumeration/sort remain transient

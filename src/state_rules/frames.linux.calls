@@ -219,6 +219,7 @@ resumable  X86::Application::Win16DialogFrom sites=3  # records creation before 
 transient  X86::Application::Win16DpaCall::lambda::call sites=6  # 16-bit code inside one call (a driver, a library entry, an enumeration)
 transient  X86::Application::Win16EnterLibraries sites=2  # 16-bit code inside one call (a driver, a library entry, an enumeration)
 loop       X86::Application::Win16EnterLibrary sites=2  # LibMain of a 16-bit library; no mark, so no state while it runs
+transient  X86::Application::Win16GdiEntryCall sites=1  # the 16-bit procedure of EnumObjects inside the gate, on the task's stack
 resumable  X86::Application::Win16FileDialog sites=4  # heap Win16OpenFrame plus HostFileDialog; the loaded loop restores the directory and releases staging
 loop       X86::Application::Win16FontCallback sites=1  # the callback of EnumFonts of the 16-bit side; no mark, so no state while it runs
 transient  X86::Application::Win16FontDialog::Hook sites=1  # Font hook returns to the enclosing recorded controller phase.
