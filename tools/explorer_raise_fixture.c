@@ -186,12 +186,29 @@ static void probe(const char *name, HWND list, int x, int y)
     wsprintfA(text, "probe.%s=%d", name, (int)answer);
     line(text);
 }
+static BOOL CALLBACK close_welcome(HWND w, LPARAM unused)
+{
+    char text[64];
+    (void)unused;
+    if (IsWindowVisible(w) && GetWindowTextA(w, text, sizeof text) >= 7 && text[0] == 'W' && text[1] == 'e' &&
+        text[2] == 'l' && text[3] == 'c' && text[4] == 'o' && text[5] == 'm' && text[6] == 'e')
+        PostMessageA(w, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
 static void explorer(void)
 {
     RECT r, l, t;
     HWND list, tree;
     char text[160];
-    int x, y;
+    int x, y, i;
+    /* The Welcome box of the first start, which Windows 95 shows in the
+       middle of the screen, would take the clicks. */
+    for (i = 0; i < 6; ++i)
+    {
+        EnumWindows(close_welcome, 0);
+        pump(500);
+    }
     CreateDirectoryA("C:\\RAISE\\ONE", 0);
     CreateDirectoryA("C:\\RAISE\\TWO", 0);
     CloseHandle(CreateFileA("C:\\RAISE\\ONE\\FIRST.TXT", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0));
