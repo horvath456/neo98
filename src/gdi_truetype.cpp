@@ -22,7 +22,7 @@ struct Glyph
     bool ready = false, ok = false;
     GlyphImage image;
     unsigned char *storage = nullptr;
-    // The grey levels of font smoothing (GGO_GRAY2_BITMAP, 0 to 4 a byte),
+    // The grey levels of font smoothing (rounded to 0 to 4 a byte, FetchGray),
     // fetched when text is first smoothed.
     bool gray_ready = false, gray_ok = false;
     GlyphImage gray;
