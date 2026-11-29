@@ -38,26 +38,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import shell_fixture  # noqa: E402
+import win98_c  # noqa: E402
 
 # Windows 98 SE: the step, the tip shown on the screen, and (where there is
 # a visible tip at the button) whether it stands in front at its middle.
-EXPECTED = {
+WINDOWS98 = {
     'hover': ('1,1,0', True, True),
     'open': ('1,1,1', False, False),
     'later': ('1,1,1', False, False),
     'quick': ('1,1,1', True, True),
+}
+# Windows 95 OSR2: no visible tip while its menu (#32768) is open.
+WINDOWS95 = {
+    'hover': ('1,1,0', True, True),
+    'open': ('0,0,1', None, None),
+    'later': ('0,0,1', None, None),
+    'quick': ('0,0,1', None, None),
 }
 
 
 def main():
     out = neo98.output_directory('start-tip')
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
+    windows95 = win98_c.kernel_version(win98_c.use_pristine()) < (4, 10)
     got, log = shell_fixture.run(out, binary, 'start_tip_fixture.c', 'STARTTIP.EXE', 'STARTTIP')
     lines = dict(line.split('=', 1) for line in got if '=' in line)
     checks = {}
-    for step, (counts, drawn, front) in EXPECTED.items():
+    for step, (counts, drawn, front) in (WINDOWS95 if windows95 else WINDOWS98).items():
         tip = lines.get(f'{step}.tip', '').split(',')
         checks[f'{step}: tips, at the button, menu: {lines.get(step)} (Windows {counts})'] = lines.get(step) == counts
+        if drawn is None:
+            continue
         checks[f'{step}: the tip is {"" if drawn else "not "}on the screen: {tip[:2]}'] = \
             len(tip) > 1 and (tip[0] == '1') == drawn and (tip[1] == 'tooltips_class32') == front
     checks['the fixture ran to its end'] = lines.get('done') == '1'
