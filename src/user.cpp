@@ -3353,6 +3353,12 @@ bool SetNormalWindowRect(HWND h, const Gdi::RECT &r)
 }
 void FinishWindowPositions() { SettleGeometry(); }
 void RequestPointerMove() { pointer_move_requested = true; }
+bool ProcessShowsWindow(unsigned process)
+{
+    for (unsigned i = 0; i < MaxWindows; ++i)
+        if (windows[i].used && !windows[i].parent && windows[i].visible && windows[i].process == process) return true;
+    return false;
+}
 bool TakePointerMoveRequest()
 {
     const bool requested = pointer_move_requested;

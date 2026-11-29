@@ -698,6 +698,8 @@ bool MouseMovePending();
 // the last call: the input wants a move at the pointer's place.
 bool TakePointerMoveRequest();
 void RequestPointerMove();
+// Whether a window of the top level of the process is visible.
+bool ProcessShowsWindow(unsigned process);
 unsigned long long QueueReadTime(unsigned thread);
 // GetMouseMovePoints, USER over the ring of mouse_event.
 struct MouseMovePoint { int x, y; unsigned time, extra; };

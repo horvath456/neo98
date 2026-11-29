@@ -7499,7 +7499,24 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     // 32; CreateProcess returns zero.
     API(WinExec) { const unsigned r = LegacyProcessApi(name, a); if (r < 32) ReportMissingModule(); return r; }
     API(LoadModule) { const unsigned r = LegacyProcessApi(name, a); if (r < 32) ReportMissingModule(); return r; }
-    API(CreateProcessA) { const unsigned r = ProcessApi(name, a); if (!r) ReportMissingModule(); return r; }
+    API(CreateProcessA)
+    {
+        const unsigned r = ProcessApi(name, a);
+        if (!r) ReportMissingModule();
+        // NEO98_TEST_HOLD_STARTER=1, for the tests of a race: the thread that
+        // started the program is not resumed from a wait until a window of
+        // the new process shows, or ten seconds have passed, the way a busy
+        // machine can order the two (Runnable).
+        static const bool hold = getenv("NEO98_TEST_HOLD_STARTER") != nullptr;
+        unsigned information[3] = {};
+        if (r && hold && a[9] && Read(a[9], information, sizeof information))
+        {
+            hold_starter_thread = ThreadId();
+            hold_starter_child = information[2];
+            hold_starter_until = Now() + 10000000ull;
+        }
+        return r;
+    }
     API(GetExitCodeProcess) return ProcessApi(name, a);
     API(CreateThread) return ThreadApi(name, a);
     API(CreateMutexA) return MutexApi(name, a);

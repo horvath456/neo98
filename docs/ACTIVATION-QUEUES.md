@@ -134,6 +134,25 @@ the box with the taskbar's command, fills its field and presses Enter with
 A report of Notepad opening inactive from the Run box, on a busy machine
 with real keys, is not reproduced this way: in its log Notepad showed its
 window before Explorer had ended the Run box, which these runs do not reach.
+`NEO98_TEST_HOLD_STARTER=1`, a hook for tests, brings that order about: the
+thread that started a program is not resumed from a wait until a window of
+the new process shows, or ten seconds have passed (`CreateProcessA`,
+`Application::Runnable`). Explorer's Run thread waits once between
+`CreateProcess` and the end of its box, for the taskbar's answer to a
+`WM_NOTIFY`, and Neo98's threads take turns only at waits, so the new
+program can run its start up to its first `ShowWindow` there. Then the
+program takes the foreground with its start permission; the Run thread sets
+the focus in its box again, which activates the box in Explorer's queue
+without the foreground; Explorer's window hears `WM_ACTIVATEAPP(TRUE)` and
+calls `SetForegroundWindow` for the desktop, which succeeds because
+Explorer's queue took the last input (Enter): the program ends behind the
+desktop, as `tools/test_run_foreground_host.py` shows under the hook.
+Windows 95 and 98 take each of these steps the same way (measured with
+`tools/foreground_return_fixture.c`, test
+`tools/test_foreground_return_host.py`); in Windows the order hardly comes
+up, since Explorer's thread goes on after `CreateProcess` while the new
+program starts. What is left of the race in Neo98 is that order, which
+depends on the turns of the threads, not a step of USER.
 
 ## Hot keys and a program that does not read its messages
 

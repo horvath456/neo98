@@ -1575,6 +1575,10 @@ private:
     // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
     // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
     bool injected_move = false;
+    // NEO98_TEST_HOLD_STARTER: the thread that started a program, the new
+    // process and the end of the hold (CreateProcessA, Runnable).
+    unsigned hold_starter_thread = 0, hold_starter_child = 0;
+    unsigned long long hold_starter_until = 0;
     void FreeWsock2();
     void TickNetwork();
     bool NetworkPending() const;
