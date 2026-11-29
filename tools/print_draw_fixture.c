@@ -7,7 +7,8 @@
    The arguments are separated by '|' (the device names have spaces). The DC
    is CreateDCA(driver, device, NULL, devmode) with the printer's default
    DEVMODE from DocumentPropertiesA, changed by the variant: "letter" keeps
-   it, "landscape" asks for landscape, A4 and two collated copies. The job
+   it, "landscape" asks for landscape, A4 and two collated copies, "fonts"
+   prints one page in TrueType faces the printer has no font for. The job
    goes to `output`, a plain file name, which GDI writes itself without the
    Print To File dialog. Page 1 has a row of shapes, a row of lines and
    curves, a row of regions and pixels, a row of paths and a row of bitmaps;
@@ -246,6 +247,32 @@ static void text(HDC dc)
     SelectClipRgn(dc, 0);
 }
 
+/* The "fonts" variant: TrueType faces the printer has no font of its own for,
+   which a PostScript driver downloads (GetFontData of GDI). */
+static void fonts(HDC dc)
+{
+    static const char *faces[] = {"Tahoma", "Wingdings", "Comic Sans MS", "Verdana"};
+    int i;
+    for (i = 0; i < 4; ++i)
+    {
+        LOGFONTA lf;
+        HFONT font;
+        HGDIOBJ old;
+        char face[64] = "";
+        ZeroMemory(&lf, sizeof lf);
+        lf.lfHeight = -MulDiv(14, dpi_y, 72);
+        lf.lfCharSet = i == 1 ? SYMBOL_CHARSET : ANSI_CHARSET;
+        lstrcpyA(lf.lfFaceName, faces[i]);
+        font = CreateFontIndirectA(&lf);
+        old = SelectObject(dc, font);
+        GetTextFaceA(dc, sizeof face, face);
+        say("face %s -> %s", faces[i], face);
+        say("TextOut %d", TextOutA(dc, X(5), Y(10 + i * 5), "TrueType ABC abc 123", 20));
+        SelectObject(dc, old);
+        DeleteObject(font);
+    }
+}
+
 static void page(HDC dc, int n)
 {
     char head[64];
@@ -259,8 +286,10 @@ static void page(HDC dc, int n)
         paths(dc);
         bitmaps(dc);
     }
-    else
+    else if (n == 2)
         text(dc);
+    else
+        fonts(dc);
     say("EndPage %d", EndPage(dc));
 }
 
@@ -349,8 +378,13 @@ int main_entry(void)
     doc.lpszDocName = "Neo98 drawing calls";
     doc.lpszOutput = output;
     say("StartDoc %d", StartDocA(dc, &doc));
-    page(dc, 1);
-    page(dc, 2);
+    if (!lstrcmpA(variant, "fonts"))
+        page(dc, 3);
+    else
+    {
+        page(dc, 1);
+        page(dc, 2);
+    }
     say("EndDoc %d", EndDoc(dc));
     say("DeleteDC %d", DeleteDC(dc));
     say("PRDRAW done");
