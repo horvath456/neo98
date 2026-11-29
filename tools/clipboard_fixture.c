@@ -5,7 +5,13 @@ U API OpenClipboard(U);U API CloseClipboard(void);U API EmptyClipboard(void);
 U API GetClipboardData(U);U API SetClipboardData(U,U);U API CountClipboardFormats(void);
 U API EnumClipboardFormats(U);I API IsClipboardFormatAvailable(U);I API GetPriorityClipboardFormat(const U*,I);
 U API GetClipboardOwner(void);U API GetOpenClipboardWindow(void);U API GetClipboardViewer(void);
-U API GetClipboardSequenceNumber(void);U API SetClipboardViewer(U);U API ChangeClipboardChain(U,U);
+U API GetProcAddress(U,const char*);U API GetModuleHandleA(const char*);
+/* GetClipboardSequenceNumber is Windows 98's; Windows 95's USER32 has none,
+   and a program that imports it does not start there. Where it is missing,
+   the checks of the number are left out. */
+static U(__stdcall*sequence_number)(void);
+static U sequence_now(void){static U looked;if(!looked){looked=1;sequence_number=(U(__stdcall*)(void))GetProcAddress(GetModuleHandleA("USER32.DLL"),"GetClipboardSequenceNumber");}return sequence_number?sequence_number():0;}
+U API SetClipboardViewer(U);U API ChangeClipboardChain(U,U);
 U API RegisterClipboardFormatA(const char*);I API GetClipboardFormatNameA(U,char*,I);I API GetClipboardFormatNameW(U,unsigned short*,I);
 U API GlobalAlloc(U,U);P API GlobalLock(U);U API GlobalUnlock(U);U API GlobalFree(U);U API GlobalSize(U);
 U API GetLastError(void);void API SetLastError(U);
@@ -52,8 +58,8 @@ int run_clipboard_test(void){
     SetLastError(55);CHECK(!GetClipboardFormatNameW(fmt,(unsigned short*)text,48) && GetLastError()==120,7405);
     CHECK(!CloseClipboard() && !EmptyClipboard() && !GetClipboardData(1),7406);
     CHECK(OpenClipboard(owner) && OpenClipboard(owner) && GetOpenClipboardWindow()==owner && !OpenClipboard(viewer1),7407);
-    U sequence=GetClipboardSequenceNumber();CHECK(EmptyClipboard() && GetClipboardOwner()==owner && !CountClipboardFormats(),7408);
-    CHECK(GetClipboardSequenceNumber()==sequence+1,7409);
+    U sequence=sequence_now();CHECK(EmptyClipboard() && GetClipboardOwner()==owner && !CountClipboardFormats(),7408);
+    CHECK(!sequence_number||sequence_now()==sequence+1,7409);
     U priority[]={9,fmt,1};CHECK(GetPriorityClipboardFormat(priority,3)==0,7410);
     U source=data("first");CHECK(source && SetClipboardData(fmt,source)==source && IsClipboardFormatAvailable(fmt)==(I)fmt,7411);
     char*original=(char*)GlobalLock(source);original[0]='X';GlobalUnlock(source);
@@ -74,15 +80,15 @@ int run_clipboard_test(void){
     CHECK(ChangeClipboardChain(viewer2,viewer1) && GetClipboardViewer()==viewer1,7426);
     CHECK(OpenClipboard(owner) && EmptyClipboard(),7427);
     source=data("ANSI \xe9");CHECK(SetClipboardData(1,source)==source,7428);
-    sequence=GetClipboardSequenceNumber();CHECK(CloseClipboard() && IsClipboardFormatAvailable(7)==7 && IsClipboardFormatAvailable(16)==16,7429);
-    CHECK(GetClipboardSequenceNumber()==sequence+2 && draws>=3,7430);
+    sequence=sequence_now();CHECK(CloseClipboard() && IsClipboardFormatAvailable(7)==7 && IsClipboardFormatAvailable(16)==16,7429);
+    CHECK((!sequence_number||sequence_now()==sequence+2) && draws>=3,7430);
     CHECK(OpenClipboard(owner),7431);copy=GetClipboardData(7);CHECK(copy && ((unsigned char*)GlobalLock(copy))[5]==0x82,7432);GlobalUnlock(copy);
     copy=GetClipboardData(16);CHECK(copy && *(U*)GlobalLock(copy)==0x409,7433);GlobalUnlock(copy);CHECK(CloseClipboard(),7434);
     /* Native EDIT and public API must use the same stored object. */
     U edit=CreateWindowExA(0,"EDIT","",0x80000000,0,0,160,80,0,0,0,0);CHECK(edit,7435);
     SendMessageA(edit,0x302,0,0);CHECK(GetWindowTextA(edit,text,sizeof text)==6 && same(text,"ANSI \xe9"),7436);
     SendMessageA(edit,0xb1,0,4);CHECK(SendMessageA(edit,0x301,0,0)==4,7458);
-    SendMessageA(edit,0xb1,0,0);sequence=GetClipboardSequenceNumber();CHECK(!SendMessageA(edit,0x301,0,0) && GetClipboardSequenceNumber()==sequence,7459);
+    SendMessageA(edit,0xb1,0,0);sequence=sequence_now();CHECK(!SendMessageA(edit,0x301,0,0) && (!sequence_number||sequence_now()==sequence),7459);
     CHECK(OpenClipboard(owner),7437);copy=GetClipboardData(1);CHECK(copy && same((char*)GlobalLock(copy),"ANSI"),7438);GlobalUnlock(copy);CHECK(CloseClipboard(),7439);
     CHECK(OpenClipboard(owner) && EmptyClipboard() && !SetClipboardData(fmt,0) && CloseClipboard(),7440);
     renderall=0;CHECK(DestroyWindow(owner) && renderall==1 && !GetClipboardOwner(),7441);
