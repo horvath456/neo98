@@ -38,7 +38,9 @@ When it drops, it becomes topmost (`WS_EX_TOPMOST`, 88h together) and the
 first window of the screen, and the frame of the box stays the active
 window. Being a child, the list is never activated by a press. The list of
 a `CBS_SIMPLE` box is a child of the box itself (54000000h,
-`WS_EX_CLIENTEDGE`).
+`WS_EX_CLIENTEDGE`). `FindWindowA("ComboLBox", NULL)` finds the open list:
+`FindWindowA` is `FindWindowExA` from the desktop's first child, children
+with `WS_CHILD` included (`User::FindWindow`, `src/user.cpp`).
 
 MFC depends on this. Before it dispatches a press, `AfxCancelModes` closes
 the drop-down of the combo box that has the focus unless the window pressed
