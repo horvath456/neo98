@@ -24,5 +24,13 @@ int main(){Files::Store disk;Files::Session caller(disk);ProfileFiles::Service s
  {auto*oem=service.Acquire("C:\\WINDOWS\\SYSTEM\\OEMINFO.INI",false,8000,caller);assert(oem);
   unsigned char general[]="General",manufacturer[]="Manufacturer",support[]="Support Information",line[]="Line4";
   assert(String(oem->text,oem->size,general,manufacturer,nullptr,out,sizeof out)==5&&!strcmp((char*)out,"NEO98"));
+  // The model is the machine this build of the host is for, not always a Mac.
+  unsigned char model[]="Model";
+#if defined(__APPLE__)
+  const char*machine="ARM64 Mac";
+#else
+  const char*machine="Linux PC";
+#endif
+  assert(String(oem->text,oem->size,general,model,nullptr,out,sizeof out)==strlen(machine)&&!strcmp((char*)out,machine));
   assert(String(oem->text,oem->size,support,line,nullptr,out,sizeof out)==strlen("See README.md for project information.")&&!strcmp((char*)out,"See README.md for project information."));}
  puts("PROFILE Files/cache PASS: private/default routing, two slots, 5s reload, persistence, shared-volume writes, readonly, missing parents, OEM information");}

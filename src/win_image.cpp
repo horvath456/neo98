@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win_image.h"
 #include <stdlib.h>
+#include <string.h>
+#include "win98_animated_cursor.h"
 namespace WinImage {
 void*Image::operator new(__SIZE_TYPE__ n) noexcept{return malloc(n);}
 void Image::operator delete(void*p) noexcept{free(p);}
@@ -126,5 +128,44 @@ bool Image::Draw(Gdi::HDC dc, int x, int y, unsigned flags) const {
     Gdi::DeleteDC(source);
   }
   return result;
+}
+void*Animation::operator new(__SIZE_TYPE__ n) noexcept{return malloc(n);}
+void Animation::operator delete(void*p) noexcept{free(p);}
+Animation::~Animation(){
+  if(images)for(unsigned i=0;i<frames;++i)delete images[i];
+  free(images);free(hot);free(sequence);free(rates);
+}
+bool Animation::Allocate(unsigned frame_count,unsigned step_count){
+  if(!frame_count||!step_count)return false;
+  images=static_cast<Image**>(calloc(frame_count,sizeof(Image*)));
+  hot=static_cast<unsigned*>(calloc(frame_count,sizeof(unsigned)));
+  sequence=static_cast<unsigned*>(calloc(step_count,sizeof(unsigned)));
+  rates=static_cast<unsigned*>(calloc(step_count,sizeof(unsigned)));
+  if(!images||!hot||!sequence||!rates)return false;
+  frames=frame_count;steps=step_count;
+  return true;
+}
+Animation *Animation::Clone() const{
+  auto*copy=new Animation;
+  if(!copy)return nullptr;
+  if(!copy->Allocate(frames,steps)){delete copy;return nullptr;}
+  memcpy(copy->hot,hot,frames*sizeof(unsigned));
+  memcpy(copy->sequence,sequence,steps*sizeof(unsigned));
+  memcpy(copy->rates,rates,steps*sizeof(unsigned));
+  for(unsigned i=0;i<frames;++i){
+    if(!images[i])continue;
+    copy->images[i]=new Image;
+    if(!copy->images[i]||!copy->images[i]->Copy(*images[i])){delete copy;return nullptr;}
+  }
+  return copy;
+}
+unsigned Animation::StepAt(unsigned long long elapsed) const{
+  return Win98AnimatedCursor::StepAt(rates,steps,elapsed);
+}
+const Image *Animation::Frame(unsigned step,unsigned &hot_x,unsigned &hot_y) const{
+  if(step>=steps||sequence[step]>=frames)return nullptr;
+  const unsigned frame=sequence[step];
+  hot_x=hot[frame]&0xffff;hot_y=hot[frame]>>16;
+  return images[frame];
 }
 } // namespace WinImage

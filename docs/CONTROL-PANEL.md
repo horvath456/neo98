@@ -1,0 +1,402 @@
+# The Control Panel of Windows 98
+
+The applets of the Control Panel are Windows' own files and run as ordinary
+x86 code. What they set ends in a few calls of USER, KERNEL32 and the
+registry, and those are Neo98's. This page says, applet by applet, what
+each one does on Windows 98 SE, where the value is kept, and what Neo98 does
+with it. The measure is the installed `USER.EXE` and `KERNEL32.DLL` of
+Windows 98 SE (4.10.2222), and the real Windows 98 SE measured in QEMU with
+the same programs the tests run. Regional Settings, Sounds and Network have
+pages of their own: [REGIONAL-SETTINGS.md](REGIONAL-SETTINGS.md) and
+[LOCALES.md](LOCALES.md), [EVENT-SOUNDS.md](EVENT-SOUNDS.md) and
+[SOUND-MAPPER.md](SOUND-MAPPER.md), [NETWORK-APPLET.md](NETWORK-APPLET.md).
+
+## The plain numbers of USER
+
+USER reads these once, in its start-up code, each as an integer (a `REG_SZ`
+of some length, then its digits) or as a string, under
+`HKEY_CURRENT_USER` and nowhere else: there is no `WIN.INI` behind these
+settings. `SystemParametersInfo` stores a value as a `REG_SZ` of `"%d"` when
+`SPIF_UPDATEINIFILE` is given, and broadcasts `WM_SETTINGCHANGE` with the
+action when that write succeeded and `SPIF_SENDCHANGE` is given.
+
+| Value | Key under `HKCU\Control Panel` | Actions | Default without a value |
+| --- | --- | --- | --- |
+| the 29 colours, `"red green blue"` | `Colors`, under the name of each | none: the Appearance page stores them and calls `SetSysColors` | the built-in table |
+| `KeyboardSpeed`, `KeyboardDelay` | `Keyboard` | 10/11, 22/23 | 15 and 0, and the keyboard is left alone |
+| `DoubleClickSpeed` | `Mouse` | 32, `SetDoubleClickTime` | 500 ms |
+| `MouseThreshold1`, `MouseThreshold2`, `MouseSpeed` | `Mouse` | 3/4 | 6, 10, 1 |
+| `SwapMouseButtons` | `Mouse` | 33, `SwapMouseButton` | not swapped |
+| `MouseSensitivity` | `Mouse` | 112/113 | 10 |
+| `MouseTrails` | `HKEY_CURRENT_CONFIG\Display\Settings` | 93/94 | 0 |
+| `CursorBlinkRate` | `Desktop` | none: the Keyboard page stores it and calls `SetCaretBlinkTime` | 500 ms |
+| `DoubleClickWidth`, `DoubleClickHeight` | `Desktop` | 29, 30 (system metrics 36, 37) | 4 |
+| `DragWidth`, `DragHeight` | `Desktop` | 76, 77 (system metrics 68, 69) | Neo98 keeps its 4 |
+| `MenuDropAlignment` | `Desktop` | 27/28 | 0 |
+| `MenuShowDelay` | `Desktop` | 106/107 | 400 ms |
+| `WheelScrollLines` | `Desktop` | 104/105 | 3 |
+| `DragFullWindows` | `Desktop` | 37/38, `FALSE` without the Plus module | 0 |
+| `UserPreferencemask`, four bytes | `Desktop` | 1000h to 100Fh: an even action answers bit (action - 1000h) / 2, the odd one sets it | what Setup wrote (BEh) |
+| `IconSpacing`, `IconVerticalSpacing`, twips when negative | `Desktop\WindowMetrics` | 13, 24 | 75 pixels at 96 dots per inch |
+| `MinAnimate` | `Desktop\WindowMetrics` | 72/73 (`ANIMATIONINFO`) | 1 |
+| `Beep`, `"Yes"` or `"No"` | `Sound` | 1/2 | on |
+| the pointer scheme | `Cursors`, `Icons` | 87, 88, `SetSystemCursor` | USER's own cursors and icons |
+
+`src/x86_control_panel.inc` reads them when USER starts
+(`Application::LoadControlPanelSettings`) and serves the actions
+(`ControlPanelParameters`); the numbers live in `User::Settings`
+(`src/user_settings.h`). The name of the preferences mask is
+`UserPreferencemask`. An action USER does not have answers `FALSE` and
+leaves the last error as it was.
+
+`NEO98_TRACE_SETTINGS=1` logs every call of `SystemParametersInfo` with its
+answer (`SETTINGS SystemParametersInfo action=... result=...`); the actions
+each applet uses below were found with it.
+
+### The repeat of a held key
+
+A PC keyboard repeats the key that went down last while it is held: after
+the delay, at the rate Windows programs into its controller, from 30
+characters a second to 2. Without a stored speed USER starts with 15 and
+does not program the keyboard. The host's keyboard repeats by the host's
+settings; until Windows has set the keyboard Neo98 lets those repeats pass.
+Once a speed is stored or set, `Application::TypematicKey` drops the
+repeats the host sends and `TypematicPulse` makes its own on the clock of
+the machine. Injected keys (`keybd_event`, `SendInput`) are not touched.
+
+### Colours
+
+`SetSysColors` writes nothing; the Appearance page writes each colour under
+its name and USER reads them at the next start. Popup menus take
+`COLOR_MENU`, `COLOR_MENUTEXT`, `COLOR_HIGHLIGHT`, `COLOR_HIGHLIGHTTEXT`
+and `COLOR_GRAYTEXT` ([POPUP-MENUS.md](POPUP-MENUS.md)).
+
+## Date/Time
+
+A PC keeps what `SetLocalTime` and `SetSystemTime` set in its battery
+clock. Neo98 never sets the host's clock: it keeps the distance between the
+guest clock and the host's local clock, in milliseconds, in a small text
+file beside drive C:, `<drive>.clock` (`tools/clock_file.h`; `--clock FILE`
+names another), and adds it to the host's time at the next start. Removing
+the file, or starting once with `--host-clock`, gives the host's time
+again. The time zone and its daylight state are kept in
+`HKLM\System\CurrentControlSet\Control\TimeZoneInformation`. The page
+sets the clock with every Apply, also when only the zone changed.
+
+## Mouse
+
+### Pointer schemes
+
+The Pointers page writes the file of each cursor under its name in
+`HKEY_CURRENT_USER\Control Panel\Cursors` (the scheme's own name is the
+default value there, its list of files is under `Cursors\Schemes`) and calls
+`SystemParametersInfo` with `SPI_SETCURSORS` and `SPIF_SENDCHANGE`. USER
+then goes through its sixteen cursors, in this order and under these names:
+
+| Name | Cursor | Name | Cursor |
+| --- | --- | --- | --- |
+| `Arrow` | `IDC_ARROW` | `SizeNS` | `IDC_SIZENS` |
+| `IBeam` | `IDC_IBEAM` | `SizeAll` | `IDC_SIZEALL` |
+| `Wait` | `IDC_WAIT` | `No` | `IDC_NO` |
+| `Crosshair` | `IDC_CROSS` | `AppStarting` | `IDC_APPSTARTING` |
+| `UpArrow` | `IDC_UPARROW` | `Help` | `IDC_HELP` |
+| `SizeNWSE` | `IDC_SIZENWSE` | `NWPen` | `IDC_PEN` |
+| `SizeNESW` | `IDC_SIZENESW` | `Hand` | `IDC_HAND` |
+| `SizeWE` | `IDC_SIZEWE` | `Icon` | `IDC_ICON` |
+
+It loads each file it finds with `LoadImage`, `LR_LOADFROMFILE` and
+`LR_DEFAULTSIZE`, a `.cur` or an animated `.ani`, and takes its own cursor
+again where there is no value, an empty one, or a file that does not load.
+What it loaded goes into the cursor itself, not beside it:
+
+- `LoadCursor(NULL, IDC_*)` hands out the same handle as before, to 32-bit
+  and 16-bit programs alike, and that handle now draws the scheme's cursor
+  (`DrawIcon`, `DrawIconEx` with the steps of an animated one), answers
+  `GetIconInfo` with its hot spot and bitmaps, and is what the pointer
+  shows. A cursor on the screen changes at once, without a move of the
+  mouse. `GetCursor` and `GetCursorInfo` answer the same handle as before.
+- `SetSystemCursor(cursor, id)` copies a cursor into one of the sixteen the
+  same way; the cursor passed in stays valid and the caller's. An `id` that
+  is not one of them answers `FALSE`. The next `SPI_SETCURSORS` takes the
+  copy back like any other change.
+- `SPI_SETCURSORS` answers `TRUE` and stores nothing; with
+  `SPIF_SENDCHANGE` it broadcasts `WM_SETTINGCHANGE` with wParam 87.
+- USER reads the stored scheme at its start, so a new session starts with
+  it.
+
+`SPI_SETICONS` does the same for the six system icons (`Application`,
+`Hand`, `Question`, `Exclamation`, `Asterisk`, `Winlogo` under
+`Control Panel\Icons`), with one difference: an icon without a file keeps
+the picture it has; it gets USER's own back only at the next start.
+
+An animated cursor (a RIFF form `ACON`: a header, one icon or cursor file
+per frame, optionally a rate per step and the frame of each step) shows
+each step for its rate in 1/60 s and starts over after the last.
+`DrawIconEx` draws the frame of the step it is given, and answers `FALSE`
+for a step the cursor does not have, without setting an error. A cursor
+that is not animated is drawn whatever the step. `CopyImage` of an animated
+cursor makes a plain cursor of its first frame, and `GetIconInfo` describes
+that frame.
+
+Measured in Windows 98 SE, all of it the same in Neo98
+(`src/x86_cursor.cpp`, `src/win98_animated_cursor.h`,
+`tools/test_pointer_scheme_host.py`). Windows 98 brings one scheme besides
+"Windows Standard": "Animated Hourglasses", which takes `HOURGLAS.ANI` and
+`APPSTART.ANI` for the busy and the working-in-background pointer. The
+other schemes and their cursor files come with the Windows component
+"Mouse Pointers" and are not on a drive that was set up without it.
+
+The pointer shows the picture of the cursor in every host. In the window of
+the desktop, USER draws it into the frame, animated ones step by step; in
+the seamless view of the Linux and the macOS host, the host's own pointer
+takes the picture of the cursor, and of an animated cursor the frame due
+now. A cursor the scheme replaced is never shown as the host's own pointer
+of the same kind.
+
+Before, `SPI_SETCURSORS` and `SPI_SETICONS` answered `FALSE`, a scheme
+chosen on the Pointers page did nothing, `LoadImage` refused animated
+cursors, and `SetSystemCursor` changed the cursor of the calling process
+only.
+
+### Pointer trails
+
+"Show pointer trails" on the Motion page is greyed unless
+`SPI_GETMOUSETRAILS` answers `TRUE`, and USER answers `TRUE` when the
+display driver draws trails; the driver of Windows 98 in QEMU does, and so
+does Neo98 now. `SPI_SETMOUSETRAILS` gives the driver the count, one byte,
+and with `SPIF_UPDATEINIFILE` stores it as `MouseTrails`, a `REG_SZ` of the
+number, in `HKEY_CURRENT_CONFIG\Display\Settings`, where USER reads it at its
+start; with `SPIF_SENDCHANGE` it broadcasts `WM_SETTINGCHANGE` after the
+write. `SPI_GETMOUSETRAILS` answers the count. A count of 0 or 1 is no
+trail. The page sets the count of its slider at once when the box is
+ticked, 0 when it is cleared, and stores it with OK; with none stored its
+slider stands at 7.
+
+How the driver draws them, measured frame by frame in QEMU: at every move
+of the pointer the picture where it was stays behind, up to the count less
+one; at every tick of the PC timer, 55 ms, that finds the pointer where it
+was at the tick before, the oldest picture goes. A pointer moving quickly
+draws the whole trail, a slow one a shorter one, and a resting pointer is
+alone again after a few ticks. Neo98 draws the trail the same way over the
+picture of the desktop (`src/user_cursor.inc`), with the pointer's own
+picture at each place, including animated cursors and those of a scheme.
+In a DirectDraw mode of another size and in the seamless view, where the
+host's own pointer shows the cursor, there is no trail.
+
+Before, `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS` answered `FALSE`
+and the trail could not be switched on.
+
+### Pointer speed and acceleration
+
+The Motion page's "Pointer speed" sets `MouseSensitivity` with
+`SPI_SETMOUSESPEED` (1 to 20, 10 without a value), and the thresholds and
+the speed of the acceleration are `MouseThreshold1`, `MouseThreshold2` and
+`MouseSpeed` (`SPI_SETMOUSE`), all under `HKCU\Control Panel\Mouse`.
+Measured in Windows 98 SE under QEMU with `mouse_event` and a relative
+movement, Windows applies them so, each axis on its own:
+
+1. a movement larger than the first threshold is doubled when the speed is
+   1 or 2, one larger than the second threshold doubled again when the
+   speed is 2; both compared with the mickeys before any doubling;
+2. the pointer speed scales the result: 1/32 at 1, 1/16 at 2, 1/8 at 3 and
+   an eighth more for each step up to 1 at 10, then a quarter more for each
+   step up to 3 1/2 at 20;
+3. what is left below a pixel stays for the next movement of that axis, and
+   the pixels are rounded towards minus infinity.
+
+A movement of more than 127 pixels after the scale wraps around in
+Windows 98, whose driver keeps it in a byte; Neo98 moves the whole way.
+Windows 95 has the doubling alone and answers `FALSE` for
+`SPI_GETMOUSESPEED`.
+
+Neo98 applies this where the guest owns the motion: `mouse_event` without
+`MOUSEEVENTF_ABSOLUTE`, and the relative mode of the Linux and the macOS
+host, which a program gets that puts the pointer back to the middle again
+and again or that holds DirectInput's mouse exclusively: the pointer then
+moves by the hand's distance accelerated, while DirectInput's own data keep
+the mickeys as they came (`src/win98_mouse_acceleration.h`). Everywhere
+else the pointer is the host's and absolute: it stands where the host's
+pointer stands, accelerated already by the host's own settings, and
+Neo98 does not move it a second time, so the two never drift apart. The
+settings are still kept and answered there, and a program that asks for
+them gets them.
+
+## Display, Appearance
+
+The page stores a scheme's colours under `HKCU\Control Panel\Colors` and
+its sizes and fonts with `SPI_SETNONCLIENTMETRICS`, `SPI_SETICONMETRICS` and
+the icon spacing; USER keeps the fonts as `LOGFONT16` of fifty bytes under
+`Desktop\WindowMetrics` (`tools/test_appearance_scheme_host.py`). A program
+started after Apply takes the new colours, menus included.
+
+Its preview is a window of the page's own class: it draws two windows, a
+menu bar, a message box and the desktop with the scheme's colours and
+fonts, the bar with `DrawMenuBarTemp` and the scheme's menu font, the
+captions with `DrawCaptionTemp`. The preview of every scheme and of every
+item of Windows Standard was taken in Windows 98 SE under QEMU and in
+Neo98, at 96 and at 120 dots per inch, and compared pixel by pixel
+(51 pictures each). Before, none of them was the same: the bar's labels
+stood two pixels too far right and the selected item was blue
+(2442 pixels at 96, 3028 at 120 dots per inch in Windows Standard, up to
+5959 in the large schemes), the bar of a large font ran together, and a
+grey ring framed the whole preview where Windows has the dialog's face.
+Now 42 of the 51 pictures at 96 and 50 at 120 dots per inch are the same to
+the pixel ([POPUP-MENUS.md](POPUP-MENUS.md), The menu bar;
+[FRAME-PAINT.md](FRAME-PAINT.md), The colour of a thin border). What is
+left are the High Contrast schemes in their large sizes, and High Contrast
+White: a second line of a sunken edge under the bar, a few hundred pixels
+each.
+
+
+## Display, Effects
+
+"Animate windows, menus and lists" stands for four switches at once:
+`MinAnimate` of `HKCU\Control Panel\Desktop\WindowMetrics`
+(`SPI_SETANIMATION`) and bits 1, 2 and 3 of `UserPreferencemask`, the menu,
+the combo box and the list box (`SPI_SETMENUANIMATION`,
+`SPI_SETCOMBOBOXANIMATION`, `SPI_SETLISTBOXSMOOTHSCROLLING`); the box shows
+greyed when they differ. Without a stored `MinAnimate` USER starts with 1,
+the animation on, as Windows 98 SE does on a display that is not slow; the
+port started with 0.
+
+What each one does, measured in Windows 98 SE under QEMU frame by frame,
+and what Neo98 does:
+
+| Switch | Windows 98 SE | Neo98 |
+| --- | --- | --- |
+| `MinAnimate` | `DrawAnimatedRects` with `IDANI_CAPTION` draws the window's caption (active, icon, text, the gradient when the captions have one), one pixel lower than `SM_CYCAPTION`, over a saved piece of the screen and moves it for 250 ms in a straight line from the first rectangle to the second, its left, its top and its width by the time gone by; a rectangle taller than a caption stands for a window and its caption begins inside the border. It answers `TRUE`; `IDANI_OPEN` and `IDANI_CLOSE` answer `TRUE` and draw nothing. A minimize lets the caption fly to the window's button on the taskbar (`HSHELL_GETMINRECT`) before the window goes, a restore out of the minimized state from the button before it comes. Without the switch `DrawAnimatedRects` answers `FALSE` and nothing flies | the same (`src/x86_animation.cpp`); without a taskbar that answers `HSHELL_GETMINRECT` nothing flies on a minimize |
+| menu | a popup slides in for 175 ms from the side the placement chose, the far edge first: the menu is printed into a bitmap and a growing part of it blitted, width and height by the time gone by. A menu wider than 300 pixels or with an owner-drawn item opens at once | the same (`src/user_menu_tracking.inc`) |
+| combo box | the drop-down list slides down (or up, when it opens above the box) for 175 ms, as `AnimateWindow` with `AW_SLIDE` does | not done: the list opens at once |
+| list box | scrolling goes in steps over about 200 ms (`ScrollWindowEx` with `SW_SMOOTHSCROLL`, a tenth of the distance a step) | not done: the list scrolls at once |
+
+USER also skips these animations within two seconds of a moment it notes
+(a busy system); Neo98 does not.
+
+"Smooth edges of screen fonts" stores `FontSmoothing` and calls
+`SPI_SETFONTSMOOTHING`; Windows 98 then draws TrueType text in grey levels
+at the sizes the font's `gasp` table allows (Arial at 8 pixels and from 18
+on, not between). Neo98 keeps and answers the setting but draws no grey
+levels. "Use large icons" stores `Shell Icon Size` and sets the icon
+spacing (`SPI_ICONHORIZONTALSPACING`, `SPI_ICONVERTICALSPACING`), "Show
+icons using all possible colors" stores `Shell Icon BPP`; Explorer reads
+both, in Neo98 as on Windows.
+
+## Display, Screen Saver
+
+The page stores its choice as `SCRNSAVE.EXE` of `[boot]` in `SYSTEM.INI`
+and the wait with `SPI_SETSCREENSAVETIMEOUT` (`ScreenSaveTimeOut`, seconds)
+and `SPI_SETSCREENSAVEACTIVE` (`ScreenSaveActive`), both under
+`HKCU\Control Panel\Desktop`; "Password protected" is
+`ScreenSaveUsePassword` there, and the password itself is set through
+`PASSWORD.CPL`. The power settings of the page are
+`SPI_SETLOWPOWERTIMEOUT`, `SPI_SETPOWEROFFTIMEOUT` and their switches.
+
+What Windows 98 does and Neo98 does the same way
+(`src/x86_screen_saver.cpp`):
+
+- When no key and no mouse has come for the wait and a saver is chosen,
+  USER posts `WM_SYSCOMMAND` with `SC_SCREENSAVE` to the active window (the
+  desktop window when there is none); `DefWindowProc` starts the saver
+  with `/s`. A program that answers the message itself keeps the saver
+  away. The saver says it runs with `SPI_SETSCREENSAVERRUNNING`, and
+  `SPI_GETSCREENSAVERRUNNING` answers it.
+- The preview of the page starts the saver with `/p` and the handle of the
+  little screen; the saver draws into it as a child window. "Settings"
+  starts it with `/c` and the page's handle, "Preview" with `/s`.
+- The power timeouts put the display to low power and off; in Neo98 the
+  host shows a black picture then, until the next key or movement.
+
+A saver with "Password protected" asks for the password on its way out
+through `VerifyScreenSavePwd` of `PASSWORD.CPL`; that was not driven here.
+
+
+## The context menu of an edit control
+
+USER answers `WM_CONTEXTMENU` of an edit control with menu 3 of its
+resources (Undo, Cut, Copy, Paste, Delete, Select All; the identifiers are
+the messages they send). `src/x86_edit_menu.cpp` has the routine of USER's
+edit segment: which items are greyed, the place of a menu opened from the
+keyboard, `TrackPopupMenuEx` with `TPM_RETURNCMD | TPM_NONOTIFY |
+TPM_RIGHTBUTTON`. The menu is read from the installed `USER.EXE`, like the
+system menus.
+
+## More than twenty processes
+
+The session keeps the processes that hold a session block, those that hold
+a DIB section, and the processes of the session in arrays of 72: the 64
+child processes Neo98 has records for, the first process, and a few that
+are ending. `CreateProcess` asks whether there is room before it makes
+anything of the child and fails with `ERROR_NOT_ENOUGH_MEMORY`; `WinExec`
+answers 8. A process costs about 50 MB of the host's memory.
+
+## Applet by applet
+
+Driven with the input script of `neo98-kms` over private copies of the
+drive, a change made, the host ended, started again and looked at. "Kept"
+means the value was there after the restart.
+
+| Applet | Windows 98 SE in Neo98 |
+| --- | --- |
+| Mouse | left-handed, double-click speed, pointer speed: applied and kept. A pointer scheme ("Animated Hourglasses"): applied at once, kept, and there in a new session. Pointer trails: offered, drawn, kept |
+| Keyboard | repeat delay, repeat rate, cursor blink rate: applied and kept |
+| Display, Appearance | a scheme (Brick): applied, kept, a new program starts in its colours, menus included; its fonts are stored as Windows stores them (`tools/test_appearance_scheme_host.py`). The preview: below |
+| Display, Screen Saver | saver and its switch: kept; the saver starts after the wait, previews in the page and opens its settings (above) |
+| Display, Effects | show window contents while dragging: applied and kept; "Animate windows, menus and lists": the caption and the menu animate, the combo box and the list box do not (above) |
+| Display, Background, Web, Settings | open and draw; not changed in this pass |
+| Date/Time | year, time zone: applied and kept, the clock runs on |
+| Regional Settings | time style: applied and kept, and shown in the list when the page is opened again ([REGIONAL-SETTINGS.md](REGIONAL-SETTINGS.md)) |
+| Sounds | a sound for Asterisk: kept, and it plays ([EVENT-SOUNDS.md](EVENT-SOUNDS.md)) |
+| Accessibility Options | StickyKeys: applied and kept |
+| Multimedia | volume control on the taskbar: kept ([SOUND-MAPPER.md](SOUND-MAPPER.md)) |
+| Passwords | user profiles: kept; "You must restart your computer", as on Windows |
+| Network | OK commits and copies from the cabinets on the drive without a disk; the primary logon is kept ([NETWORK-APPLET.md](NETWORK-APPLET.md)) |
+| Power Management | opens and draws; not changed in this pass |
+| System, Add/Remove Programs, Modems, Internet, ODBC, Scanners and Cameras, Telephony, Game Controllers | open, every page draws; nothing changed in this pass |
+
+Ctrl+Tab in a property sheet goes to the next page when CONTROL is held
+while the program handles the Tab: COMCTL32 asks
+`GetAsyncKeyState(VK_CONTROL)`. The `ctrl=09` step of the input script
+presses and releases CONTROL before the guest has the Tab, so the sheet
+moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
+
+## Limits
+
+- "Animate windows, menus and lists": the combo box's list and the list
+  box's smooth scrolling do not animate, and the two-second rule of a busy
+  system is not kept (Display, Effects).
+- "Smooth edges of screen fonts" is kept and answered; text is drawn
+  without grey levels.
+- Pointer trails are not drawn in a DirectDraw mode of another size and in
+  the seamless view.
+- A movement of more than 127 pixels after the pointer speed does not wrap
+  as in Windows 98.
+- Windows 98 answers the actions 2000h, 2002h and 2004h
+  (`SPI_GETFOREGROUNDLOCKTIMEOUT` with 15000, `SPI_GETACTIVEWNDTRKTIMEOUT`
+  with 0, `SPI_GETFOREGROUNDFLASHCOUNT` with 3); Neo98 answers `FALSE`
+  without an error, as for an action USER does not have, and has no lock
+  of the foreground behind them.
+- The password of a screen saver was not tried.
+- The preview of the High Contrast schemes in large sizes differs (Display,
+  Appearance).
+
+
+## Tests
+
+| Test | What it holds |
+| --- | --- |
+| `tools/test_control_settings_host.py` | the numbers of the table, set, read back, in a second process and in a new session; the repeat of a held key for two settings; the colours of a popup menu |
+| `tools/test_spi_answers_host.py` | which actions `SystemParametersInfo` answers and with what, as Windows 98 SE answered them, the last error of an action USER lacks |
+| `tools/test_guest_clock_host.py` | the clock over a restart, the zone, `--host-clock`, the removed file |
+| `tools/test_locale_settings_host.py`, `tools/test_regional_typed_host.py` | Regional Settings: the values that follow from a time and a date picture, the first day of the week, a new locale; text typed into the real applet, read back in a new session |
+| `tools/test_event_sounds_host.py`, `tools/test_sound_mapper_host.py` | the sounds of events; the wave mapper's names and the mixer's levels over a restart |
+| `tools/test_network_identification_host.py` | Network: OK with and without a change, the copy without a disk, the restart question, the primary logon |
+| `tools/test_edit_menu_host.py` | the context menu of a plain, a read-only and a password edit control, and from the keyboard |
+| `tools/test_process_count_host.py` | 64 processes at once, the error beyond |
+| `tools/test_screen_saver_host.py` | the saver started after the wait with `/s`, its window over the screen, the display off, the picture back after a movement |
+| `tools/test_appearance_scheme_host.py` | a scheme applied on the Appearance page, its fonts stored as Windows stores them |
+| `tools/test_menu_bar_look_host.py`, `tools/test_border_colour_host.py` | the menu bar and `DrawMenuBarTemp` as the preview draws them, and the ring of a thin border, as Windows 98 SE drew them |
+| `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
+| `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest; the Motion page switching the trail off and on |
+| `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |
+| `tools/test_animation_host.py` | `DrawAnimatedRects` with "MinAnimate" on and off: the answers, the time, the caption's path sampled from a second thread; a popup menu sliding in and opening at once |
+| `tools/test_animated_cursor.py` | the chunks, frames, sequence and rates of an animated cursor file, the step shown at a time, the files USER refuses |

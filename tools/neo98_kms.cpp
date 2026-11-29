@@ -113,7 +113,7 @@ int main(int argc, char **argv)
         return session.forwarded ? 0 : 1;
     User::ShowPointer(true);
 
-    const bool german = !(getenv("NEO98_KEYMAP") && !strcmp(getenv("NEO98_KEYMAP"), "US"));
+    const bool german = HostKeymap::German();
     unsigned modifiers = 0, buttons = 0;
     bool numlock = true, running = true;
     double pointer_x = 0, pointer_y = 0;

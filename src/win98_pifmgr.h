@@ -3,6 +3,7 @@
 // handles; preserve existing PIF sections and report unsupported operations
 // through their defined results.
 #pragma once
+#include "win98_apps_inf.h"
 namespace Win98PifMgr
 {
 constexpr unsigned HeaderBytes = 0x171, SectionHeader = 0x16, ImageCapacity = 0x1000;
@@ -648,6 +649,65 @@ inline void DefaultImage(Record &r, Environment &e)
     EnsureVmm40(r);
 }
 
+// The properties of a program without a PIF from its line of APPS.INF
+// (src/win98_apps_inf.h): the defaults with the line's title, icon and other
+// file, and PRGINIT_INFSETTINGS. The settings of its section are not applied.
+inline bool AppsInf(Record &r, Environment &e)
+{
+    using namespace Detail;
+    char windows[PathCapacity], path[PathCapacity];
+    e.WindowsDirectory(windows);
+    CopyN(path, windows, sizeof path);
+    const unsigned n = Length(path);
+    if (n + 14 >= sizeof path) return false;
+    Copy(path + n, "\\INF\\APPS.INF");
+    constexpr unsigned Capacity = 0x20000;
+    unsigned char *text = new unsigned char[Capacity];
+    unsigned size = 0;
+    if (!text || !e.ReadFile(path, text, Capacity, size))
+    {
+        delete[] text;
+        return false;
+    }
+    char folder[PathCapacity];
+    CopyN(folder, r.application, sizeof folder);
+    const unsigned leaf = (unsigned)(Leaf(folder) - folder);
+    folder[leaf] = 0;
+    Win98AppsInf::Entry entry;
+    const bool found = Win98AppsInf::Find(reinterpret_cast<const char *>(text), size, Leaf(r.application),
+                                          [&](const char *other) {
+                                              char beside[PathCapacity];
+                                              CopyN(beside, folder, sizeof beside);
+                                              const unsigned at = Length(beside);
+                                              CopyN(beside + at, other, sizeof beside - at);
+                                              return e.FileExists(beside);
+                                          },
+                                          entry);
+    delete[] text;
+    if (!found) return false;
+    DefaultImage(r, e);
+    if (entry.title[0]) WritePadded(r.image.bytes + 2, entry.title, 0x1e);
+    if (!entry.no_folder)
+    {
+        // The program's folder without its last backslash, "C:\\TEST".
+        unsigned length = Length(folder);
+        if (length > 3 && folder[length - 1] == '\\') --length;
+        Zero(r.image.bytes + 0x65, 0x40);
+        CopyN(r.image.bytes + 0x65, folder, length + 1 < 0x40 ? length + 1 : 0x40);
+    }
+    if (const unsigned vmm = r.image.SectionVmm40())
+    {
+        unsigned char *v = r.image.bytes + vmm;
+        Zero(v + 8, 0x50);
+        CopyN(v + 8, entry.other_file, 0x50);
+        Zero(v + 0x58, 0x50);
+        CopyN(v + 0x58, entry.icon_file[0] ? entry.icon_file : "PROGMAN.EXE", 0x50);
+        PutWord(v + 0xa8, entry.icon_index);
+    }
+    r.flags |= RecordInfSettings | RecordNoFile;
+    return true;
+}
+
 // the file. Nothing to do without a change or with the PIF inhibited.
 inline bool Flush(Record &r, Environment &e, bool discard)
 {
@@ -669,7 +729,7 @@ inline unsigned Open(Record &r, Environment &e, const char *application, const c
                      unsigned flags)
 {
     using namespace Detail;
-    (void)inf; // APPS.INF is not read
+    (void)inf; // APPS.INF is read by AppsInf below, whatever handle the caller passed
     r = Record();
     r.used = true;
     if (flags & OpenRawIo) r.flags |= RecordRawIo;
@@ -745,7 +805,9 @@ inline unsigned Open(Record &r, Environment &e, const char *application, const c
             if (e.ReadFile(path, file, sizeof file, size) && r.image.Load(file, size)) defaults = true;
         }
         CopyN(r.pif, candidate, sizeof r.pif);
-        if (defaults)
+        // A program APPS.INF knows has its line before _DEFAULT.PIF.
+        if (!r.is_pif && AppsInf(r, e)) defaults = false;
+        else if (defaults)
         {
             // the default PIF gets the program's name and path.
             r.flags |= RecordDefaultPif | RecordLoaded;
@@ -756,7 +818,7 @@ inline unsigned Open(Record &r, Environment &e, const char *application, const c
             CopyN(r.image.bytes + 0x24, r.application, 0x3f);
             EnsureVmm40(r);
         }
-        else
+        else if (!(r.flags & RecordInfSettings))
         {
             r.flags |= RecordNoPif | RecordNoFile;
             DefaultImage(r, e);

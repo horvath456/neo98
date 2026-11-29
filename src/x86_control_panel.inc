@@ -179,11 +179,90 @@ void Application::LoadControlPanelSettings()
             mask->size >= 4)
             memcpy(&settings.preferences, mask->data, 4);
     }
+    // The mouse trails: USER asks the display driver for them at its start
+    // with the count of "MouseTrails" in HKEY_CURRENT_CONFIG\Display\Settings,
+    // where SPI_SETMOUSETRAILS stores it (a REG_SZ of "%d"; none is 0).
+    {
+        char trails[24];
+        int count = 0;
+        if (ConfigText("MouseTrails", trails, sizeof trails))
+            for (unsigned at = 0; trails[at] >= '0' && trails[at] <= '9'; ++at)
+                count = count * 10 + (trails[at] - '0');
+        settings.mouse_trails = unsigned(count) & 0xff;
+        User::SetPointerTrails(settings.mouse_trails);
+    }
     // The beep is on unless the value starts with something else than the
     // 'Y' of the built-in "Yes", in either case.
     char beep[4];
     if (ControlText(ControlSound, "Beep", beep, sizeof beep) && beep[0])
         settings.beep = beep[0] == 'Y' || beep[0] == 'y';
+}
+// The pointer scheme: the file of every OEM cursor under its name in
+// HKCU\Control Panel\Cursors, in the order of USER's table of them
+// (Win98Cursor::Identifier), and of every system icon under Control
+// Panel\Icons. USER reads each value as text of any type, up to 260 bytes,
+// and loads the file with LoadImage, LR_LOADFROMFILE and LR_DEFAULTSIZE; a
+// missing or empty value, or a file that does not load, gives the cursor
+// USER's own again and leaves an icon as it is (src/x86_cursor.cpp,
+// Application::SetSchemeCursor). SPI_SETCURSORS and SPI_SETICONS read them
+// again; the first process of a session reads them when it loads its system
+// images.
+void Application::LoadPointerScheme(bool icons)
+{
+    static const char *const cursor_names[16] = {"Arrow",   "IBeam",   "Wait",   "Crosshair", "UpArrow",     "SizeNWSE",
+                                                 "SizeNESW", "SizeWE", "SizeNS", "SizeAll",   "No",          "AppStarting",
+                                                 "Help",    "NWPen",   "Hand",   "Icon"};
+    static const char *const icon_names[6] = {"Application", "Hand", "Question", "Exclamation", "Asterisk", "Winlogo"};
+    const unsigned count = icons ? 6 : 16;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        char path[260];
+        unsigned handle = 0;
+        if (ControlText(icons ? "Control Panel\\Icons" : "Control Panel\\Cursors", icons ? icon_names[i] : cursor_names[i],
+                        path, sizeof path) &&
+            path[0])
+            handle = LoadImageFile(path, icons);
+        if (icons)
+            SetSchemeIcon(i, handle);
+        else
+            SetSchemeCursor(i, handle);
+        if (handle)
+        {
+            const unsigned destroy[] = {handle};
+            ImageApi(icons ? "DestroyIcon" : "DestroyCursor", destroy);
+        }
+    }
+    if (!icons)
+        SchemeCursorsChanged();
+}
+// A value of HKEY_CURRENT_CONFIG\Display\Settings, through the predefined
+// key as a program opens it.
+bool Application::ConfigText(const char *name, char *text, unsigned capacity)
+{
+    text[0] = 0;
+    unsigned handle = 0, node = 0;
+    bool created = false;
+    const Registry::Value *value = nullptr;
+    if (registry.Open(0x80000005u, "Display\\Settings", false, handle, created)) return false;
+    const bool found = !registry.Key(handle, node) && !registry.store.Query(node, name, value) && value &&
+                       value->type == 1 && value->data && value->size && value->size < capacity;
+    if (found)
+    {
+        memcpy(text, value->data, value->size);
+        text[value->size] = 0;
+    }
+    registry.Close(handle);
+    return found;
+}
+bool Application::StoreConfigText(const char *name, const char *text)
+{
+    unsigned handle = 0, node = 0;
+    bool created = false;
+    if (registry.Open(0x80000005u, "Display\\Settings", true, handle, created)) return false;
+    const bool stored = !registry.Key(handle, node) &&
+                        !registry.store.Set(node, name, 1, text, unsigned(strlen(text)) + 1);
+    registry.Close(handle);
+    return stored;
 }
 // The actions of SystemParametersInfo this file serves; false for any other.
 bool Application::ControlPanelParameters(const unsigned *a, unsigned &result)
@@ -362,6 +441,32 @@ bool Application::ControlPanelParameters(const unsigned *a, unsigned &result)
     case 77: // SPI_SETDRAGHEIGHT
         settings.SetWord(0x368, (unsigned short)value);
         return finish(ControlDesktop, "DragHeight", (short)value);
+    case 87: // SPI_SETCURSORS: the scheme's cursors read again. TRUE always;
+    case 88: // SPI_SETICONS: the system icons. Nothing is stored.
+        LoadPointerScheme(action == 88);
+        if (a[3] & 2)
+            BroadcastMessage(Win98Broadcast::Send, 0x1a, action, 0);
+        result = 1;
+        return true;
+    case 93: // SPI_SETMOUSETRAILS: the count, one byte, goes to the display
+    {        // driver, which draws the trail; stored in HKEY_CURRENT_CONFIG.
+        settings.mouse_trails = a[1] & 0xff;
+        User::SetPointerTrails(settings.mouse_trails);
+        bool stored = true;
+        if (store)
+        {
+            char text[12];
+            snprintf(text, sizeof text, "%d", int(a[1]));
+            stored = StoreConfigText("MouseTrails", text);
+        }
+        if (store && stored && (a[3] & 2))
+            BroadcastMessage(Win98Broadcast::Send, 0x1a, action, 0);
+        result = stored ? 1 : 0;
+        return true;
+    }
+    case 94: // SPI_GETMOUSETRAILS: the count, and TRUE, as from a display
+             // driver that draws trails
+        return answer(settings.mouse_trails);
     case 104: // SPI_GETWHEELSCROLLLINES
         return answer(settings.wheel_lines);
     case 105: // SPI_SETWHEELSCROLLLINES

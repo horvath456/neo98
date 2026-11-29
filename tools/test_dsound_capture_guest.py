@@ -58,6 +58,17 @@ RUN = args.source_root.resolve()
 OUT = (args.out or neo98.output_directory('dsound-capture')).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(RUN / 'tools'))
+import pefile  # noqa: E402
+import win98_c  # noqa: E402
+win98_c.use_pristine()
+sound_dll = win98_c.path(r'C:\WINDOWS\SYSTEM\DSOUND.DLL')
+# DirectSoundCapture came with DirectX 5. The DSOUND.DLL of DirectX 3, the one
+# Windows 95 OSR2 installs (4.03.00.1096), exports only DirectSoundCreate,
+# the two enumerations and the COM entries; a tree with it has nothing this
+# test could record through.
+if b'DirectSoundCaptureCreate' not in {e.name for e in pefile.PE(str(sound_dll)).DIRECTORY_ENTRY_EXPORT.symbols}:
+    from test_support import skip  # noqa: E402
+    skip(f'{sound_dll.name} of this Windows has no DirectSoundCaptureCreate (DirectSoundCapture came with DirectX 5)')
 import runner_windows  # noqa: E402
 # The runtime is compiled as the hosts are: the tables of src/ come from
 # setup's drive C: when the runner starts (tools/runner_windows.py), and the
@@ -74,17 +85,6 @@ env['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
 FLAGS = ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
          *runner_windows.FLAGS]
 windows, font = runner_windows.prepare(OUT)
-import pefile  # noqa: E402
-import win98_c  # noqa: E402
-sound_dll = win98_c.path(r'C:\WINDOWS\SYSTEM\DSOUND.DLL')
-# DirectSoundCapture came with DirectX 5: the DSOUND.DLL of Windows 95
-# (4.03.00.1096, DirectX 3) exports no DirectSoundCaptureCreate.
-_dsound = pefile.PE(str(sound_dll), fast_load=True)
-_dsound.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXPORT']])
-_exports = getattr(_dsound, 'DIRECTORY_ENTRY_EXPORT', None)
-if not any(e.name == b'DirectSoundCaptureCreate' for e in (_exports.symbols if _exports else ())):
-    print(f'SKIP: the DSOUND.DLL of this Windows has no DirectSoundCaptureCreate ({sound_dll})', flush=True)
-    sys.exit(77)
 env.update(windows)
 
 

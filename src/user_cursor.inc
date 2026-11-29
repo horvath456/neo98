@@ -6,6 +6,7 @@
 namespace {
 void *cursor_context = nullptr;
 CursorDraw cursor_draw = nullptr;
+CursorToken cursor_token = nullptr;
 QueueCursor queue_cursor = nullptr;
 // USER keeps the ShowCursor level in the message queue, not in one global
 // word: counts at [queue+3Ah] (and the thread's own tally at
@@ -27,10 +28,27 @@ unsigned cursor_setcursor_window = 0, cursor_setcursor_hit = 0;
 void *cursor_owner_context = nullptr;
 bool pointer_drawn = false;
 int pointer_drawn_x = 0, pointer_drawn_y = 0;
-unsigned pointer_drawn_shape = 0;
+unsigned pointer_drawn_shape = 0, pointer_drawn_token = 0;
+// Mouse trails (SPI_SETMOUSETRAILS). The display driver of Windows 98 draws
+// them: with a count of n above one it leaves the pointer's picture behind
+// at every move, up to n - 1 of them, and at each tick of the PC timer (55
+// ms) that finds the pointer where it was at the tick before it takes the
+// oldest away, so the trail runs after a moving pointer and goes once it
+// rests. Measured in Windows 98 SE under QEMU. The port draws them over the
+// published frame like the pointer itself.
+struct TrailImage { int x = 0, y = 0; unsigned shape = 0; void *context = nullptr; };
+constexpr unsigned TrailCapacity = 16;
+unsigned trail_length = 0;                  // n of SPI_SETMOUSETRAILS
+TrailImage trail[TrailCapacity];             // the pictures behind the pointer, oldest first
+unsigned trail_count = 0;
+TrailImage trail_drawn[TrailCapacity];       // what of them is in the published frame now
+unsigned trail_drawn_count = 0;
+bool trail_moved = false;                    // the pointer moved since the last tick
+unsigned trail_tick = 0;                     // the guest time of the last tick
 } // namespace
 
 void SetCursorProvider(void *context, CursorDraw draw) { cursor_context = context; cursor_draw = draw; }
+void SetCursorTokenProvider(CursorToken provider) { cursor_token = provider; }
 void SetQueueCursorProvider(QueueCursor provider) { queue_cursor = provider; }
 void ShowPointer(bool on) { if (cursor_composited != on) { cursor_composited = on; MovePointer(); } }
 bool PointerComposited() { return cursor_composited; }
@@ -148,6 +166,11 @@ void PointerBox(int x, int y, int &left, int &top, int &right, int &bottom)
     ClippedPointerBox(x, y, published_width, published_height, left, top, right, bottom);
 }
 void ResetPointerOverlay() { pointer_drawn = false; }
+unsigned PointerShapeToken()
+{
+    if (!cursor_token || !cursor_shape) return 0;
+    return cursor_token(cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context), cursor_shape);
+}
 // Draw the pointer in every mode, including exclusive DirectDraw, unless the
 // application hides it through ShowCursor or SetCursor. Compose it over a
 // patch of the mode surface and scale it with the underlying image. Republish
@@ -162,8 +185,9 @@ void MoveModePointer()
 {
     const bool want = cursor_composited && cursor_draw && PointerVisible();
     if (!pointer_drawn && !want) return;
+    const unsigned token = want ? PointerShapeToken() : 0;
     if (pointer_drawn && want && pointer_drawn_x == mouse_x && pointer_drawn_y == mouse_y &&
-        pointer_drawn_shape == cursor_shape)
+        pointer_drawn_shape == cursor_shape && pointer_drawn_token == token)
         return;
     int left, top, right, bottom;
     if (pointer_drawn)
@@ -190,6 +214,7 @@ void MoveModePointer()
                     pointer_drawn_x = mouse_x;
                     pointer_drawn_y = mouse_y;
                     pointer_drawn_shape = cursor_shape;
+                    pointer_drawn_token = token;
                 }
                 Gdi::DeleteDC(dc);
             }
@@ -198,6 +223,39 @@ void MoveModePointer()
     ++frame_serial;
 }
 } // namespace
+void SetPointerTrails(unsigned length)
+{
+    trail_length = length < TrailCapacity ? length : TrailCapacity;
+    if (trail_length < 2) trail_count = 0;
+    while (trail_count && trail_count > trail_length - 1)
+    {
+        for (unsigned i = 1; i < trail_count; ++i) trail[i - 1] = trail[i];
+        --trail_count;
+    }
+    MovePointer();
+}
+unsigned PointerTrails() { return trail_length; }
+// A process that ends takes the pictures of its cursors out of the trail.
+void ForgetPointerTrail(void *leaving)
+{
+    unsigned kept = 0;
+    for (unsigned i = 0; i < trail_count; ++i)
+        if (trail[i].context != leaving) trail[kept++] = trail[i];
+    trail_count = kept;
+}
+// The tick of the trail, called with the guest's time once a turn: every 55
+// ms a trail behind a pointer that has not moved since the tick before loses
+// its oldest picture.
+void PointerTrailTick(unsigned now)
+{
+    if (!trail_count) { trail_tick = now; trail_moved = false; return; }
+    if (now - trail_tick < 55) return;
+    trail_tick = now;
+    if (trail_moved) { trail_moved = false; return; }
+    for (unsigned i = 1; i < trail_count; ++i) trail[i - 1] = trail[i];
+    --trail_count;
+    MovePointer();
+}
 void MovePointer()
 {
     if (!published_frame || !framebuffer || rendering) return;
@@ -214,18 +272,47 @@ void MovePointer()
         if (!PublishedDirect(width, height, depth)) { MoveModePointer(); return; }
     }
     const bool want = cursor_composited && cursor_draw && published_dc && PointerVisible();
-    if (!pointer_drawn && !want) return;
-    if (pointer_drawn && want && pointer_drawn_x == mouse_x && pointer_drawn_y == mouse_y &&
-        pointer_drawn_shape == cursor_shape)
-        return;
-    if (pointer_drawn)
+    if (!pointer_drawn && !want && !trail_drawn_count) return;
+    const unsigned token = want ? PointerShapeToken() : 0;
+    // A move leaves the picture where the pointer was as the newest of the
+    // trail.
+    if (pointer_drawn && want && trail_length > 1 && (pointer_drawn_x != mouse_x || pointer_drawn_y != mouse_y))
     {
+        if (trail_count == trail_length - 1)
+        {
+            for (unsigned i = 1; i < trail_count; ++i) trail[i - 1] = trail[i];
+            --trail_count;
+        }
+        trail[trail_count++] = {pointer_drawn_x, pointer_drawn_y, pointer_drawn_shape,
+                                cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context)};
+        trail_moved = true;
+    }
+    if (!want) trail_count = 0;
+    bool trail_same = trail_count == trail_drawn_count;
+    for (unsigned i = 0; trail_same && i < trail_count; ++i)
+        trail_same = trail[i].x == trail_drawn[i].x && trail[i].y == trail_drawn[i].y && trail[i].shape == trail_drawn[i].shape;
+    if (pointer_drawn && want && trail_same && pointer_drawn_x == mouse_x && pointer_drawn_y == mouse_y &&
+        pointer_drawn_shape == cursor_shape && pointer_drawn_token == token)
+        return;
+    const auto restore = [&](int x, int y) {
         int left, top, right, bottom;
-        PointerBox(pointer_drawn_x, pointer_drawn_y, left, top, right, bottom);
+        PointerBox(x, y, left, top, right, bottom);
         for (int row = top; row < bottom; ++row)
             memcpy(published_frame + (row * published_width + left) * 4, framebuffer + (row * published_width + left) * 4,
                    unsigned(right - left) * 4);
+    };
+    for (unsigned i = 0; i < trail_drawn_count; ++i) restore(trail_drawn[i].x, trail_drawn[i].y);
+    trail_drawn_count = 0;
+    if (pointer_drawn)
+    {
+        restore(pointer_drawn_x, pointer_drawn_y);
         pointer_drawn = false;
+    }
+    for (unsigned i = 0; want && i < trail_count; ++i)
+    {
+        const auto &image = trail[i];
+        if (!image.context || !cursor_draw(image.context, published_dc, image.x, image.y, image.shape)) continue;
+        trail_drawn[trail_drawn_count++] = image;
     }
     if (want && cursor_draw(cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context),
                             published_dc, mouse_x, mouse_y, cursor_shape))
@@ -234,6 +321,7 @@ void MovePointer()
         pointer_drawn_x = mouse_x;
         pointer_drawn_y = mouse_y;
         pointer_drawn_shape = cursor_shape;
+        pointer_drawn_token = token;
     }
     ++frame_serial;
 }

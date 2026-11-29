@@ -109,7 +109,17 @@ come back, or a program that plays films all day runs out:
   for it and is freed when that module is unloaded, as KRNL386 does
   (GlobalFreeAll from the last FreeLibrary). AVIFILE.DLL relies on it.
 - The 16-bit stack every thread gets that reaches 16-bit code goes back
-  when the thread ends.
+  when the thread ends, after its DLL_THREAD_DETACH notices and before its
+  handle counts as signalled, as KERNEL32 takes it back. It used to go back
+  with the slot of the thread, and an ended thread's slot is taken again
+  only when a later CreateThread searches that far: MCIAVI starts a thread
+  for every film, and depending on which slots the threads of a round had
+  taken, the stacks of one or two ended threads stayed, a step of two
+  descriptors at some round. A thread of `mmThreadCreate` gives its stack
+  back as soon as its 16-bit procedure has returned, before
+  `mmThreadIsValid` says it has ended; MCIAVI's close waits for that, and
+  otherwise found the stack still there or gone depending on when the
+  thread had its next turn.
 
 A thread identity is a word. After 65535 threads of a session the count
 starts again and passes over the identities still in use; it used to stop
@@ -117,8 +127,16 @@ there, and with it every CreateThread.
 
 `tools/test_reopen_host.py` opens and closes a film, a sound and a 16-bit
 program fifty times each in one process and starts 70000 threads, and
-compares the descriptors (counted with LAR by the program itself) and the
-memory of the host after the second round and after the last.
+compares the descriptors (counted with LAR by the program itself, in the
+lower half of the table, where Neo98 gives out a program's selectors; the
+upper half of the table the processor loads holds the Linux host's copies
+of GDT descriptors, such as the TEB selector of a thread slot, written when
+a thread first runs there) and the memory of the host after the second
+round and after the last. Its mode `thread16` plays the film on a thread of
+its own fifty times, with another thread waiting meanwhile in every other
+round so that the threads of the film take other slots, and requires the
+same descriptors after every round from the second on: 24 on Windows 98
+SE, where the stacks that stayed made it 26 and 27 by turns.
 
 ## Device bitmaps
 

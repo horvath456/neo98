@@ -30,7 +30,8 @@ pixels high. Twice:
   among them and 560 pixels wide when chosen, drawn with Courier New
 
 and both times Auto is the largest raster size whose window fits the work
-area, in the one of the screen and in the smaller one. Windows 95 as
+area, in the one of the screen and in the smaller one. The window's text area
+is four pixels wider and higher than the cells, as WINOLDAP's. Windows 95 as
 installed is the second case (its SYSTEM.INI keeps the cells it measured
 with Courier New), and the test runs it once there.
 
@@ -115,32 +116,36 @@ def main():
         truetype = [(s & 0xff, s >> 8 & 0x7f) for s in sizes if s != 0xffff and s & 0x8000]
         return found, face[-1] if face else ('', '0'), raster, truetype
 
+    # WINOLDAP's text area is four pixels wider and higher than the cells
+    # (docs/DOS-WINDOW-START.md, measured with tools/dos_title_fixture.c).
+    margin = 4
+
     def checks_of(name, found, face, raster, truetype, cells, family, chosen):
-        strip = found.get('truetype height', 0) - 25 * 15
+        strip = found.get('truetype height', 0) - 25 * 15 - margin
         frame = (found.get('frame width', 0), found.get('frame height', 0))
 
         def auto(work_height):
-            fit = [(w, h) for w, h in raster if 80 * w <= found.get('work width', 0) - frame[0]
-                   and 25 * h + strip <= work_height - frame[1]]
+            fit = [(w, h) for w, h in raster if 80 * w + margin <= found.get('work width', 0) - frame[0]
+                   and 25 * h + strip + margin <= work_height - frame[1]]
             w, h = max(fit, default=(0, 0))
-            return 80 * w, 25 * h + strip
+            return 80 * w + margin, 25 * h + strip + margin
         return {
             f'{name}: the MS-DOS window has its size box, with Auto first and raster sizes ({len(raster)})':
                 found.get('box') == 1 and found.get('size 0') == 0xffff and len(raster) >= 4,
             f'{name}: the TrueType sizes are the cells Windows keeps for its heights: {truetype}':
                 truetype == cells,
             f'{name}: the size 15 high is {chosen[0]} x 15 and its picture {80 * chosen[0]} pixels wide, 25 rows high '
-            f'above a strip: {found.get("truetype width")} x {found.get("truetype height")}':
-                chosen in truetype and found.get('truetype width') == 80 * chosen[0] and 0 <= strip <= 40,
+            f'above a strip, with the margin: {found.get("truetype width")} x {found.get("truetype height")}':
+                chosen in truetype and found.get('truetype width') == 80 * chosen[0] + margin and 0 <= strip <= 40,
             f'{name}: it is drawn with {family}: {face}': face == (family, '1'),
             f'{name}: Auto is the largest raster size that fits the work area of '
             f'{found.get("work width")} x {found.get("work height")}: '
             f'{found.get("auto width")} x {found.get("auto height")}, expected {auto(found.get("work height", 0))}':
-                (found.get('auto width'), found.get('auto height')) == auto(found.get('work height', 0)) != (0, strip),
+                (found.get('auto width'), found.get('auto height')) == auto(found.get('work height', 0)) != (margin, strip + margin),
             f'{name}: and in a work area 300 pixels high: {found.get("auto small width")} x '
             f'{found.get("auto small height")}, expected {auto(300)}':
                 found.get('work area set') == 1
-                and (found.get('auto small width'), found.get('auto small height')) == auto(300) != (0, strip)
+                and (found.get('auto small width'), found.get('auto small height')) == auto(300) != (margin, strip + margin)
                 and auto(300) != auto(found.get('work height', 0)),
         }
 

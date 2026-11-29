@@ -37,7 +37,7 @@ unsigned Application::KernelAsyncApi(ApiName name,const unsigned *a){
         const unsigned args[]={1,scratch,0,a[1],a[2]};unsigned result=MultiwaitApi("WaitForMultipleObjectsEx",args);Free(scratch);return result;
     }
     API_CASE("FreeLibraryAndExitThread"){ModuleApi("FreeLibrary",a);return ThreadApi("ExitThread",a+1);}
-    API_CASE("UninitializeCriticalSection")return CriticalApi("DeleteCriticalSection",a);
+    API_CASE("UninitializeCriticalSection")return CriticalApi("UninitializeCriticalSection",a);
     API_CASE("PulseEvent"){
         auto *h=FindKernelHandle(a[0]);if(!h||h->kind!=1||events[h->object].timer){last_error=6;return 0;}
         if(!(h->access&2)){last_error=5;return 0;}

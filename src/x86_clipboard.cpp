@@ -3,6 +3,7 @@
 #include "win98_clipboard.h"
 #include "host_clipboard.h"
 #include "win98_nls.h"
+#include "win98_keyboard_xlat.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
 #else
@@ -132,7 +133,11 @@ struct Application::ClipboardContext final : Win98Clipboard::Environment {
     bool PaletteDisplay()override{return false;}
     Word CreateSystemPalette()override{app.last_error=50;return 0;}
     Word ConvertGraphics(Word,Word,Word)override{app.last_error=50;return 0;}
+    // USER makes CF_OEMTEXT of CF_TEXT and back with AnsiToOem and OemToAnsi
+    // of the keyboard driver, whose tables differ from CharToOem's
+    // (src/win98_keyboard_xlat.h); without them, through the code pages.
     void TranslateText(const unsigned char*src,unsigned char*dst,bool to_oem)override {
+        if(const auto*tables=app.KeyboardDriverTables()){Win98KeyboardXlat::Translate(*tables,src,dst,to_oem);return;}
         const Win98Nls::Table ansi{OriginalCodePage1252,sizeof OriginalCodePage1252};
         const Win98Nls::Table oem=app.system_locale.oem==850 ? Win98Nls::Table{OriginalCodePage850,sizeof OriginalCodePage850} : Win98Nls::Table{OriginalCodePage437,sizeof OriginalCodePage437};
         const auto&from=to_oem?ansi:oem;const auto&to=to_oem?oem:ansi;

@@ -165,20 +165,13 @@ void DBP_Neo98LaunchWindows(const char* program, const char* arguments, bool wai
 }
 unsigned DBP_Neo98WindowsExitCode() { return DBP_Neo98.windows_exit_code; }
 
-// NEO98: before every frame. Paste produces make/break events through IRQ1,
-// bounded by the hardware FIFO and BIOS buffer. The screen feeds Mark/Copy.
+// NEO98: before every frame. Paste types the queued text (neo98_paste.inc).
+// The screen feeds Mark/Copy.
 #include "neo98_paste.inc"
 void DBP_Neo98FrameHook()
 {
 	if (!DBP_Neo98.active) return;
-	const unsigned room = BIOS_Neo98PasteRoom();
-	for (unsigned n = 0; n < DBP_Neo98.paste_rate && n < room && DBP_Neo98.paste_head != DBP_Neo98.paste_tail; n++)
-	{
-		unsigned char c = (unsigned char)DBP_Neo98.paste_text[DBP_Neo98.paste_head % sizeof(DBP_Neo98.paste_text)];
-		if (c == '\\r') { DBP_Neo98.paste_head++; continue; }
-		if (!DBP_Neo98PasteCharacter(c)) break;
-		DBP_Neo98.paste_head++;
-	}
+	DBP_Neo98PasteFrame();
 	// While a 3dfx Voodoo has the monitor, the text mode of the VGA behind
 	// it is not what the screen shows.
 	extern bool voodoo_is_active();
@@ -195,8 +188,27 @@ void DBP_Neo98FrameHook()
 // everything (neo98_files.inc). C: always exists, because the autoexec of
 // DOSBox Pure starts there.
 #include "neo98_files.inc"
+// NEO98: the Close of the window, as Windows 95 and 98 offer it to a DOS
+// program through INT 2Fh AX=168Fh (EDIT asks for it): DH=0 enables (DL=1)
+// or disables it, DH=1 asks whether Close was chosen (AX=0 when it was),
+// DH=2 acknowledges it, DH=3 cancels it; each answers AX=0. The window asks
+// such a program instead of showing its question (src/x86_dos_vm.cpp).
+static bool DBP_Neo98CloseAware()
+{
+	if (reg_ax != 0x168f) return false;
+	switch (reg_dh)
+	{
+	case 0: DBP_Neo98.close_aware = reg_dl != 0; reg_ax = 0; return true;
+	case 1: reg_ax = DBP_Neo98.close_requested ? 0 : 1; return true;
+	case 2: DBP_Neo98.close_acknowledged++; reg_ax = 0; return true;
+	case 3: DBP_Neo98.close_requested = false; DBP_Neo98.close_cancelled++; reg_ax = 0; return true;
+	}
+	return false;
+}
 static void DBP_Neo98Mount()
 {
+	DOS_DelMultiplexHandler(DBP_Neo98CloseAware);
+	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
 	for (unsigned i = 0; i != DBP_Neo98.drive_count && i != Neo98DbpState::DriveCapacity; i++)
 	{
 		const Neo98DbpDrive& d = DBP_Neo98.drives[i];
@@ -299,6 +311,7 @@ static void init_dosbox_load_dosboxconf(''')
     text = replace_once(text, '''	extern const char* RunningProgram;
 	bool was_game_running = dbp_game_running;''', '''	extern const char* RunningProgram;
 	safe_strncpy(DBP_Neo98.running_program, RunningProgram, sizeof(DBP_Neo98.running_program)); // NEO98: for the window title
+	DBP_Neo98.close_aware = false; // NEO98: a program that starts or ends has not asked for Close
 	bool was_game_running = dbp_game_running;''')
     text = replace_once(text, '''	PROGRAMS_MakeFile("XCOPY.COM", DBP_PureXCopyProgram);
 ''', '''	PROGRAMS_MakeFile("XCOPY.COM", DBP_PureXCopyProgram);
@@ -1376,13 +1389,15 @@ def patch_resume_busy(text):
 
 
 def patch_paste_keyboard(text):
-    return text + '\nunsigned KEYBOARD_Neo98Free() { return KEYBUFSIZE - keyb.used; }\n'
+    return text + '\nunsigned KEYBOARD_Neo98Free() { return KEYBUFSIZE - keyb.used; }\nbool KEYBOARD_Neo98Empty() { return keyb.used == 0; }\n'
 
 
 def patch_paste_bios(text):
     return text + """
 unsigned BIOS_Neo98PasteRoom()
 {
+    // Pause (Ctrl+NumLock) drops the keys BIOS_AddKeyToBuffer gets.
+    if (mem_readb(BIOS_KEYBOARD_FLAGS2) & 8) return 0;
     const unsigned start = machine == MCH_PCJR ? 0x1e : mem_readw(BIOS_KEYBOARD_BUFFER_START);
     const unsigned end = machine == MCH_PCJR ? 0x3e : mem_readw(BIOS_KEYBOARD_BUFFER_END);
     const unsigned head = mem_readw(BIOS_KEYBOARD_BUFFER_HEAD), tail = mem_readw(BIOS_KEYBOARD_BUFFER_TAIL);
@@ -1390,11 +1405,22 @@ unsigned BIOS_Neo98PasteRoom()
     return ((head + end - start - tail - 2) % (end - start)) / 2;
 }
 bool BIOS_Neo98CapsLock() { return (mem_readb(BIOS_KEYBOARD_FLAGS1) & 0x40) != 0; }
+bool BIOS_Neo98BufferEmpty() { return mem_readw(BIOS_KEYBOARD_BUFFER_HEAD) == mem_readw(BIOS_KEYBOARD_BUFFER_TAIL); }
 """
 
 
+def patch_paste_int16(text):
+    # Fast pasting fills the BIOS buffer whenever a program asks INT 16h for
+    # a key, so the text comes at the pace the program reads it, the way
+    # Windows' keyboard driver answers INT 16h while it pastes.
+    text = patch_paste_bios(text)
+    return replace_once(text, 'static Bitu INT16_Handler(void) {\n\tBit16u temp=0;\n',
+                        'void DBP_Neo98PasteFill();\nstatic Bitu INT16_Handler(void) {\n\tBit16u temp=0;\n'
+                        '\tif (reg_ah == 0x00 || reg_ah == 0x01 || reg_ah == 0x10 || reg_ah == 0x11) DBP_Neo98PasteFill();\n')
+
+
 PATCHES['src/hardware/keyboard.cpp'] = patch_paste_keyboard
-PATCHES['src/ints/bios_keyboard.cpp'] = patch_paste_bios
+PATCHES['src/ints/bios_keyboard.cpp'] = patch_paste_int16
 PATCHES['src/cpu/callback.cpp'] = chain(PATCHES['src/cpu/callback.cpp'], patch_callback_resume)
 PATCHES['src/dos/dev_con.h'] = patch_console_resume
 PATCHES['src/dos/dos.cpp'] = patch_dos_resume

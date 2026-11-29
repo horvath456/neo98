@@ -20,6 +20,10 @@ public:
     bool Insert(const char *, unsigned count);
     unsigned FitInsertion(const char *, unsigned count, bool multiline, bool horizontal_scroll, bool vertical_scroll) const;
     bool Erase(bool forward);
+    // EM_FMTLINES: a soft line break of the text as it is laid out now gets
+    // CR CR LF (kept as CR LF: a line break is LF here and goes out as CR LF),
+    // or every CR CR LF goes. True when the text changed.
+    bool FormatLines(bool on);
     bool Undo();
     bool CanUndo() const { return can_undo; }
     void ClearUndo() { can_undo = false; }

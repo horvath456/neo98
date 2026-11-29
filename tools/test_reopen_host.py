@@ -25,6 +25,15 @@ and 70000 rounds of
   thread a thread started, waited for and closed: more threads than there
          are thread identities, which are words
 
+and fifty rounds of
+
+  thread16 a thread that plays the film through MCI, so that it and the
+         thread of MCIAVI run 16-bit code on 16-bit stacks of their own,
+         with a thread waiting meanwhile in every other round; checked
+         besides: the descriptors after every round from the second on are
+         the same (KERNEL32 takes the stack back with the thread, whichever
+         place the thread had)
+
 After a round the fixture counts the descriptors of its local descriptor
 table with LAR. Checked for each: every round answered without error; the
 count after the last round is the one after the second (the first round
@@ -60,7 +69,7 @@ import win98_c  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/reopen'
-MODES = ('avi', 'cvid', 'wave', 'sound', 'exec', 'thread')
+MODES = ('avi', 'cvid', 'wave', 'sound', 'exec', 'thread', 'thread16')
 THREADS = 70000
 # What the host may grow by between the second round and the last: the
 # allocator of the host keeps what it once took, and a round of fifty leaves
@@ -156,7 +165,7 @@ def main():
     write_wave(drive / 'SOUND.WAV')
     have_cinepak = write_cinepak(drive / 'CVID.AVI')
     targets = {'avi': 'C:\\FILM.AVI', 'cvid': 'C:\\CVID.AVI', 'wave': 'C:\\SOUND.WAV', 'sound': 'C:\\SOUND.WAV',
-               'exec': 'C:\\WINDOWS\\WINVER.EXE', 'thread': '-'}
+               'exec': 'C:\\WINDOWS\\WINVER.EXE', 'thread': '-', 'thread16': 'C:\\FILM.AVI'}
     logs, checks = [], {}
 
     def session(mode, rounds):
@@ -211,6 +220,10 @@ def main():
                 second is not None and second == last
             checks[f'{mode}: the memory of the host grew by {grown / 1048576:.1f} MB from round 2 to round {rounds}'] = \
                 2 in memory and rounds in memory and grown <= MEMORY_SLACK
+            if mode == 'thread16':
+                each = sorted({found.get(str(i)) for i in range(2, rounds + 1)}, key=str)
+                checks[f'{mode}: the descriptors after every round from the second on are the same ({each})'] = \
+                    len(each) == 1 and None not in each
     finally:
         (WORK / 'log.txt').write_text('\n'.join(logs))
         if not args.keep:

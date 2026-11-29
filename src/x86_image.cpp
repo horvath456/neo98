@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
+#include "user_settings.h"
 #include <string.h>
 #include <stdlib.h>
 #include "win98_image_resource.h"
 #include "win98_image_probe.h"
 #include "win98_image_file.h"
+#include "win98_animated_cursor.h"
 #include "win98_image_copy.h"
 #include "win98_icon_info.h"
 #ifdef NEO98_RUNTIME_CONTENT
@@ -25,7 +27,7 @@ namespace X86 {
 Application::Icon *Application::SharedIcons() {
   struct Store {
     Icon icons[1023];
-    ~Store(){for(auto &icon:icons)delete icon.data;}
+    ~Store(){for(auto &icon:icons){delete icon.data;delete icon.animation;}}
   };
   static Store store;
   return store.icons;
@@ -33,7 +35,7 @@ Application::Icon *Application::SharedIcons() {
 void Application::FreeIcons() {
   auto *icons=SharedIcons();
   for(unsigned i=0;i<1023;++i)if(icons[i].owner==this){
-    auto &icon=icons[i];delete icon.data;
+    auto &icon=icons[i];delete icon.data;delete icon.animation;
     unsigned generation=icon.generation%0x3ffff+1;
     icon=Icon{};icon.generation=generation;
   }
@@ -276,8 +278,11 @@ struct Application::ImageResources final:IR::Environment {
    if(sw&&sh){p->hotspot_x=unsigned(int(Win98ImageDirectory::Read(data.bytes))*int(image->width)/int(sw));p->hotspot_y=unsigned(int(Win98ImageDirectory::Read(data.bytes+2))*int(image->height)/int(sh));}
   }}return h;
  }
+ // A file USER itself loads (a cursor or an icon of the pointer scheme):
+ // its path is a string of the host, not of the guest.
+ const char*host_path=nullptr;
  unsigned LoadFile(IR::Name name,IW type,IW cx,IW cy,IW flags)override{
-  if(!name.text){app.last_error=87;return 0;}const char*path=app.ReadString(name.value);char absolute[260];unsigned id=0;
+  if(!name.text){app.last_error=87;return 0;}const char*path=host_path?host_path:app.ReadString(name.value);char absolute[260];unsigned id=0;
   unsigned error=app.files.FullPath(path,absolute);if(!error)error=app.files.store.Lookup(absolute,id);if(error){app.last_error=error;return 0;}
   const auto*file=app.files.store.Get(id);
   // Bytes: a file of the read-only tree or of a host volume is fetched here.
@@ -290,7 +295,12 @@ struct Application::ImageResources final:IR::Environment {
    if(offset!=14+header+colors*(header==12?3:4)){app.last_error=50;return 0;}
    return CreateBitmap({p+14,size-14},cx,cy,flags);
   }
-  if(size>=4&&Win98ImageProbe::Read32(p)==0x46464952){app.last_error=50;return 0;}
+  if(Win98AnimatedCursor::IsRiff(p,size))return LoadAnimatedFile(p,size,type,cx,cy,flags);
+  return LoadIconFile(p,size,type,cx,cy,flags);
+ }
+ // An .ico or .cur file in memory: the image of the entry its directory
+ // selects for the size asked for.
+ unsigned LoadIconFile(const unsigned char*p,unsigned size,IW type,IW cx,IW cy,IW flags){
   if(size<8||Win98ImageDirectory::Read(p)||!(Win98ImageDirectory::Read(p+2)==1||Win98ImageDirectory::Read(p+2)==2)){app.last_error=13;return 0;}
   const unsigned count=Win98ImageDirectory::Read(p+4);if(!count||count>(size-6)/16||count>4096){app.last_error=13;return 0;}
   auto*dir=static_cast<unsigned char*>(calloc(6+count*14,1));if(!dir){app.last_error=8;return 0;}
@@ -302,6 +312,39 @@ struct Application::ImageResources final:IR::Environment {
   if(type==3)return CreateIcon({p+offset,bytes},true,0,cx,cy,flags);
   auto*cursor=static_cast<unsigned char*>(malloc(bytes+4));if(!cursor){app.last_error=8;return 0;}
   memcpy(cursor,entry+4,4);memcpy(cursor+4,p+offset,bytes);const unsigned h=CreateIcon({cursor,bytes+4},false,0,cx,cy,flags);free(cursor);return h;
+ }
+ // An animated cursor (src/win98_animated_cursor.h): every frame is an icon
+ // or cursor file of its own and is loaded as one, at the size asked for.
+ // The handle is one cursor whose record carries the frames and steps; its
+ // image is the frame of the first step.
+ unsigned LoadAnimatedFile(const unsigned char*p,unsigned size,IW type,IW cx,IW cy,IW flags){
+  namespace AC=Win98AnimatedCursor;
+  AC::Header header;
+  if(!AC::Parse(p,size,header)){app.last_error=13;return 0;}
+  auto*frames=static_cast<AC::Frame*>(calloc(header.frames,sizeof(AC::Frame)));
+  auto*animation=new WinImage::Animation;
+  struct Drop{AC::Frame*f;WinImage::Animation*a;~Drop(){free(f);delete a;}}drop{frames,animation};
+  if(!frames||!animation||!animation->Allocate(header.frames,header.steps)){app.last_error=8;return 0;}
+  if(!AC::Parse(p,size,header,frames,animation->sequence,animation->rates)){app.last_error=13;return 0;}
+  for(unsigned i=0;i<header.frames;++i){
+   const unsigned h=LoadIconFile(frames[i].bytes,frames[i].size,type,cx,cy,flags);
+   auto*record=h?app.FindIcon(h):nullptr;
+   if(!record)return 0;
+   animation->images[i]=new WinImage::Image;
+   const bool copied=animation->images[i]&&animation->images[i]->Copy(*record->data);
+   animation->hot[i]=(record->hotspot_x&0xffff)|record->hotspot_y<<16;
+   FreeImage(h);
+   if(!copied){app.last_error=8;return 0;}
+  }
+  unsigned hot_x=0,hot_y=0;const auto*first=animation->Frame(0,hot_x,hot_y);
+  auto*image=first?new WinImage::Image:nullptr;
+  if(!image||!image->Copy(*first)){delete image;app.last_error=8;return 0;}
+  const unsigned h=app.NewIcon(image);
+  auto*record=h?app.FindIcon(h):nullptr;
+  if(!record)return 0;
+  record->cursor=type!=3;record->hotspot_x=hot_x;record->hotspot_y=hot_y;
+  record->animation=animation;drop.a=nullptr;
+  return h;
  }
  unsigned DrawSystemBitmap(IW id,IW,IW,IW)override{
   // USER maps OEM resource IDs to cells in its cached bitmap strip.
@@ -406,7 +449,7 @@ struct Application::ImageResources final:IR::Environment {
   return bitmap;
  }
  void BeforeDestroy(unsigned h)override{if(app.cursor==h)app.cursor=0;for(auto&t:app.threads)if(t.cursor_handle==h)t.cursor_handle=0;}
- unsigned FreeImage(unsigned h)override{auto*p=app.FindIcon(h);if(!p){app.last_error=6;return h;}delete p->data;p->data=nullptr;p->shared=false;p->generation=(p->generation%0x3ffff)+1;return 0;}
+ unsigned FreeImage(unsigned h)override{auto*p=app.FindIcon(h);if(!p){app.last_error=6;return h;}delete p->data;p->data=nullptr;delete p->animation;p->animation=nullptr;p->shared=false;p->generation=(p->generation%0x3ffff)+1;return 0;}
  void FixSystemImage(unsigned h)override{if(auto*p=app.FindIcon(h)){p->shared=true;if(startup_count<22)startup_images[startup_count++]=h;}else failed=true;}
  // USER keeps the loaded OEM cursors in its own table; the index is the one
  // InitializeSystemImages walks, so entry i is resource 100+i.
@@ -415,13 +458,47 @@ struct Application::ImageResources final:IR::Environment {
   if(index<16)app.system_cursors[index]=h;
   if(!index&&!app.cursor){app.cursor=h;User::SetPointerShape(h);}
  }
- void CustomizeSystemImages(bool)override{} // Registry-supplied themes/ANI are not implemented.
+ // After the system images of a process are loaded: USER applies the
+ // pointer scheme of HKCU\Control Panel\Cursors and Icons here. The scheme
+ // is read once a session, by the first process (Application::
+ // LoadPointerScheme); a later process takes what the session shows into
+ // its own OEM cursors and system icons.
+ void CustomizeSystemImages(bool icon)override{
+  auto&settings=User::SystemSettings();
+  bool&checked=icon?settings.icon_scheme_checked:settings.cursor_scheme_checked;
+  if(!checked){checked=true;pending_scheme|=icon?2:1;}
+  if(icon)app.ApplySchemeIcons();else app.ApplySchemeCursors();
+ }
+ unsigned pending_scheme=0;
 };
 bool Application::InitializeImageResources(){
  if(image_resources)return image_resources->ready||image_resources->initializing;
  void*p=malloc(sizeof(ImageResources));if(!p){last_error=8;return false;}image_resources=new(p)ImageResources(*this);auto&e=*image_resources;e.initializing=true;
  IR::InitializeSystemImages(e,false);IR::InitializeSystemImages(e,true);e.initializing=false;
- if(e.failed||e.startup_count!=22){unsigned handles[22];memcpy(handles,e.startup_images,sizeof(handles));FreeImageResources();for(unsigned h:handles)if(auto*i=FindIcon(h)){delete i->data;i->data=nullptr;i->generation=(i->generation%0x3ffff)+1;}cursor=0;last_error=8;return false;}e.ready=true;return true;
+ if(e.failed||e.startup_count!=22){unsigned handles[22];memcpy(handles,e.startup_images,sizeof(handles));FreeImageResources();for(unsigned h:handles)if(auto*i=FindIcon(h)){delete i->data;i->data=nullptr;i->generation=(i->generation%0x3ffff)+1;}cursor=0;last_error=8;return false;}e.ready=true;
+ // The scheme is loaded once the system images are there: its files are
+ // loaded as images of this process, which needs them.
+ const unsigned pending=e.pending_scheme;e.pending_scheme=0;
+ if(pending){const unsigned error=last_error;if(pending&1)LoadPointerScheme(false);if(pending&2)LoadPointerScheme(true);last_error=error;}
+ return true;
+}
+// A cursor or an icon file by its path, as USER loads those of the pointer
+// scheme: LoadImage with LR_LOADFROMFILE and LR_DEFAULTSIZE, an animated
+// cursor as well.
+unsigned Application::LoadImageFile(const char*path,bool icon){
+ if(!path||!path[0]||!InitializeImageResources())return 0;
+ auto&e=*image_resources;const char*previous=e.host_path;e.host_path=path;
+ const unsigned h=IR::Load(e,0,{1,true},IW(icon?1:2),0,0,0x50);
+ e.host_path=previous;return h;
+}
+// The handle of system icon `index` of this process (USER's resource
+// 100 + index, the order of InitializeSystemImages), zero without one.
+unsigned Application::SystemIconHandle(unsigned index){
+ if(!image_resources||index>=6)return 0;
+ constexpr unsigned short ids[6]={0x7f00,0x7f03,0x7f02,0x7f01,0x7f04,0x7f05};
+ auto&e=*image_resources;
+ for(unsigned h=e.Head(e.SystemTable());h;h=e.Item(h).next){const auto&r=e.Item(h);if(r.module==e.SystemModule()&&r.name==ids[index]&&r.flags==IR::KeyFlags({ids[index],false},true))return r.image;}
+ return 0;
 }
 void Application::FreeImageResources(){if(!image_resources)return;auto&e=*image_resources;
  for(unsigned t=1;t<3;++t)while(e.Head(t))IR::SharedRemove(e,t,0);
@@ -587,18 +664,28 @@ unsigned Application::ImageApi(ApiName name, const unsigned *a) {
     if (!icon)
       return 0;
     unsigned flags = 3, cx = 32, cy = 32, background = 0;
+    // The step of an animated cursor (istepIfAniCur) picks its frame; the
+    // step of any other image is not looked at. A step the animation does
+    // not have draws nothing and answers FALSE, with the last error left as
+    // it was (Windows 98).
+    const WinImage::Image *picture = icon->data;
     if (API_IS(name,"DrawIconEx")) {
       flags = a[8];
-      cx = a[4] ? a[4] : icon->data->width;
-      cy = a[5] ? a[5] : icon->data->height;
       background = a[7];
-      if (a[6] || (flags & ~3u)) {
-        Fail("Unsupported DrawIconEx animation/flags");
+      if (flags & ~3u) {
+        Fail("Unsupported DrawIconEx flags");
         return 0;
       }
+      if (icon->animation) {
+        unsigned hot_x = 0, hot_y = 0;
+        picture = icon->animation->Frame(a[6], hot_x, hot_y);
+        if (!picture) return 0;
+      }
+      cx = a[4] ? a[4] : picture->width;
+      cy = a[5] ? a[5] : picture->height;
     }
     WinImage::Image scaled;
-    if (!scaled.Copy(*icon->data, cx, cy))
+    if (!scaled.Copy(*picture, cx, cy))
       return 0;
     if (background) {
       const unsigned select[] = {a[0], background};

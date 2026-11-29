@@ -155,9 +155,12 @@ unsigned Application::User32GateApi(ApiName name, const unsigned *a)
             User::SetInputBlocked(0);
         return done;
     }
-    // CL 1Dh, USER over : the cursor is copied into
-    // the slot of the OEM cursor `id`; the handle passed in stays the
-    // caller's. The pointer shows the copy at once if the old one was up.
+    // CL 1Dh, USER: the cursor is copied into the OEM cursor `id`, the one
+    // LoadCursor hands out, as the pointer scheme does (src/x86_cursor.cpp);
+    // the handle passed in stays the caller's and stays valid. Every process
+    // sees it, and the pointer shows the copy at once if the cursor is up.
+    // An animated cursor is copied whole. An identifier that is no OEM
+    // cursor answers 0 and leaves the last error alone (Windows 98).
     API_CASE("SetSystemCursor")
     {
         if (!FindIcon(a[0]))
@@ -165,14 +168,9 @@ unsigned Application::User32GateApi(ApiName name, const unsigned *a)
         const unsigned index = Win98Cursor::Index(a[1]);
         if (index >= 16)
             return 0;
-        const unsigned copy_args[5] = {a[0], 2, 0, 0, 0};
-        const unsigned copy = CopyImageApi(copy_args);
-        if (!copy)
+        if (!SetSchemeCursor(index, a[0]))
             return 0;
-        const unsigned old = system_cursors[index];
-        system_cursors[index] = copy;
-        if (User::PointerShape() == old)
-            User::SetPointerShape(copy);
+        SchemeCursorsChanged();
         return 1;
     }
     // CL C5h, USER: the swap word of the input side and

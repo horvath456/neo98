@@ -82,6 +82,18 @@ after the popup the region the popup uncovered in screen coordinates; before
 window that answers `WM_NCPAINT` and `WM_NCACTIVATE` itself has no frame.
 2 of 9 checks with the composition painting every frame, 9 of 9 now.
 
+## The colour of a thin border
+
+`WS_BORDER` is one pixel of `COLOR_WINDOWFRAME`, of a child as of a popup.
+When the window has `WS_EX_CLIENTEDGE` as well, that pixel is
+`COLOR_3DFACE`, outside the sunken client edge; the preview of the
+Appearance page sets both styles in its `WM_NCCREATE` and shows that ring.
+With `WS_EX_STATICEDGE` the static edge lies outside the border. Measured in
+Windows 98 SE and 95 OSR2 under QEMU, both the same, with a colour of its own
+for each system colour a frame could take (`tools/border_colour_fixture.c`,
+`tools/test_border_colour_host.py`, 8 checks). Neo98 drew all of them in a
+fixed grey and the static edge not at all.
+
 ## What it costs
 
 Measured with `NEO98_RENDER_PROFILE=1` over four seconds of a window of 300
@@ -115,20 +127,58 @@ as often, now in the edit's thread.
 
 ## What is left
 
-- The port's other controls (see above) get no `WM_NCPAINT` for the frame
-  the composition paints; a program that subclasses a list box, a combo box,
-  a button or an edit with scroll bars to draw its border keeps it only until
-  the next composition. The list box paints its frame on its thread as well
-  (`PaintControlSurface`) and needs both paths to give way; the scroll bars
-  of an edit would need the paint served inside the loop that tracks their
-  thumb.
-- USER of Windows paints the scroll bars, the pressed caption buttons and
-  the selected item of the menu bar at once, in the calling thread, without
-  `WM_NCPAINT`; here they owe the window a `WM_NCPAINT` for its whole frame,
-  painted when its thread next paints.
-- Windows posts a window of another thread `WM_SYNCPAINT` (88h) when
-  `SetWindowPos` leaves it frame or erase work: USER of Windows 98 looks
-  whether one is already in the window's queue, posts it otherwise and marks
-  the window, and goes on with the children; `DefWindowProc` then sends the
-  `WM_NCPAINT` and the `WM_ERASEBKGND`. Here that frame waits for the
-  thread's next `WM_PAINT`.
+- A list box, a button and a static with a frame of their own, whose
+  window procedure a program put in front of the port's, now paint their
+  frame in their thread as the subclassed edit does (`SubclassedControl`):
+  measured in Windows 98 SE with `tools/control_frame_fixture.c` (each
+  control framed in red by its subclass), Windows sends them `WM_NCPAINT`
+  for the first paint, a part that comes into view and `RDW_FRAME`, none for
+  new content or the focus, and the red border stays;
+  `tools/test_control_frame_host.py`. Left: the combo box, the scroll bar
+  control and an edit with scroll bars keep their frame from the
+  composition (Windows keeps the red border of the latter two; the combo
+  box's own paint covers it there too); a button or static loses the
+  program's border when its text changes; the list box gets no
+  `WM_NCPAINT` for `RDW_FRAME` (its border stays). Windows 95 OSR2 gave
+  other numbers in a run whose screen was disturbed; not used. The owed
+  `WM_NCPAINT` goes out once per paint of the control: a list box painted
+  before its first composition, as Task Manager's, owed its whole frame
+  again at each new start of the paint and got the message without end
+  (`tools/test_taskman_host.py`).
+- USER of Windows paints the scroll bars at once, in the calling thread,
+  without `WM_NCPAINT`; here they owe the window a `WM_NCPAINT` for its whole
+  frame, painted when its thread next paints.
+
+## Painted without WM_PAINT
+
+Measured in Windows 95 OSR2 and Windows 98 SE with
+`tools/frame_direct_fixture.c`, which both answer alike
+(`tools/test_frame_direct_host.py`):
+
+- **WM_SYNCPAINT.** When `SetWindowPos` uncovers a window of another thread,
+  USER posts it `WM_SYNCPAINT` (88h), once while one waits in its queue, and
+  its `DefWindowProc` sends the window `WM_NCPAINT` with the uncovered region
+  and `WM_ERASEBKGND`, and does the same for its children; `WM_PAINT` comes
+  after (88h, 85h, 14h, 0Fh). A window of the calling thread gets
+  `WM_NCPAINT` and `WM_ERASEBKGND` from `SetWindowPos` itself (85h, 14h,
+  0Fh). Neo98 left both to the window's next `BeginPaint`: `WM_PAINT` first,
+  then the frame and the erase inside it. Now `SettleGeometry` marks the
+  windows it uncovers, and the end of `PositionWindows` serves them
+  (`SyncPaints`, `src/x86_position.cpp`); `DefWindowProc` of 88h is in
+  `src/x86_activation.cpp`.
+- **Caption buttons.** A press on a caption button reaches the window as
+  `WM_NCLBUTTONDOWN` with the button's hit code (HTCLOSE...), and USER draws
+  the button pushed and released at once, in the window's DC: the window
+  gets no `WM_NCPAINT`, and what it drew into its caption stays. Neo98 sent
+  no `WM_NCLBUTTONDOWN` for a caption button and owed the window a
+  `WM_NCPAINT` for its whole frame at each change (three for press, leaving
+  and release). The tracking stays the router's (`RouteMouse`); the button
+  is painted alone now (`PaintFramePart`, `src/user.cpp`), and the press is
+  posted to the window like any other on the frame.
+- **The menu bar.** The item the menu selects is drawn at once as well, no
+  `WM_NCPAINT` (Neo98: two for a menu opened and closed), `BarHighlight`
+  in `src/user_menu_tracking.inc`.
+
+The frame signature (`FrameSignature`) no longer counts the pressed caption
+button and the selected item of the menu bar, so neither owes the whole
+frame any more.

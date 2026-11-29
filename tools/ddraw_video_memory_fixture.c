@@ -40,8 +40,18 @@ void mainCRTStartup(void)
         DDCAPS driver, emulation;
         ZeroMemory(&driver, sizeof driver);
         ZeroMemory(&emulation, sizeof emulation);
+        HRESULT answer;
         driver.dwSize = emulation.dwSize = sizeof driver;
-        require(IDirectDraw2_GetCaps(dd, &driver, &emulation) == DD_OK, 10);
+        answer = IDirectDraw2_GetCaps(dd, &driver, &emulation);
+        /* DirectX 3, the one Windows 95 OSR2 installs, takes only its own
+         * DDCAPS (316 bytes) or that of DirectX 1 (172) and answers
+         * DDERR_INVALIDPARAMS for the larger one of a later SDK. */
+        if (answer == DDERR_INVALIDPARAMS)
+        {
+            driver.dwSize = emulation.dwSize = sizeof(DDCAPS_DX3);
+            answer = IDirectDraw2_GetCaps(dd, &driver, &emulation);
+        }
+        require(answer == DD_OK, 10);
         if (driver.dwCaps & DDCAPS_NOHARDWARE)
         {
             OutputDebugStringA("DDRAW VIDEO MEMORY none: DirectDraw has no driver of its own");

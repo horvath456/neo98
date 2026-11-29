@@ -2216,6 +2216,7 @@ Application::~Application()
 {
     RemoveSessionHooks();
     delete[] host_desktop_mask;
+    DeleteKeyboardDriverTables();
     OpenGLRelease();
     GlideRelease();
     delete[] stub_arguments;
@@ -3629,6 +3630,9 @@ void Application::BindUserProviders()
     User::SetCursorProvider(this, [](void *p, Gdi::HDC dc, int x, int y, unsigned cursor) {
         return static_cast<Application *>(p)->DrawCursorShape(dc, x, y, cursor);
     });
+    User::SetCursorTokenProvider([](void *p, unsigned cursor) {
+        return static_cast<Application *>(p)->PointerToken(cursor);
+    });
     User::SetQueueCursorProvider([](void *p, unsigned thread) {
         return static_cast<Application *>(p)->QueueCursor(thread);
     });
@@ -4603,7 +4607,9 @@ void Application::Suspend(State reason)
     // queue. A task that waits there still answers an inter-task send
     // (USER). Kernel object, loader and
     // critical-section waits intentionally do not dispatch them.
-    if(reason==Idle&&(block==0||block==1||block==16||block==7||block==8))ProcessSentMessages();
+    // A foreground activation of another queue waits for a message read
+    // (ProcessSentMessages): the reply wait (8) passes it over.
+    if(reason==Idle&&(block==0||block==1||block==16||block==7||block==8))ProcessSentMessages(block!=8);
 }
 // Win98 gives a runnable thread a quantum of time (VMM, 20 ms by default)
 // and switches when it is used up or the thread waits; an API call that
@@ -4773,6 +4779,7 @@ Application::State Application::Pump(unsigned slices)
     }
     UpdateLaunchFeedback();
     TypematicPulse();
+    if (!parent_process) PointerPulse();
     CaretPulse();
     ScreenSaverTick();
     // MMSOUND.DRV note queues run on the mixer clock. Copy their threshold
@@ -5086,6 +5093,15 @@ void Application::RunEnd()
         // DLL_THREAD_DETACH. The port frees all of them after the last
         // notification, so a detaching DLL can still read another one's block.
         EndThreadStaticTls(current_thread);
+        // KERNEL32 takes the 16-bit stack of a thread back when the thread
+        // ends. The slot of an ended thread is reaped only when a later
+        // CreateThread searches that far (ReleaseThread), so the stack and
+        // its selector stayed until then, longer the higher the slot: MCIAVI
+        // starts a thread for every film, and the descriptors of the process
+        // grew by a stack now and then. It goes after the detach notices,
+        // which may still run 16-bit code, and before the thread counts as
+        // ended, so that whoever waits for its handle finds nothing left.
+        Win16HostedThreadEnded(ThreadId());
         threads[current_thread].done = done;
         if(caret.owner&&User::WindowThread(caret.owner)==ThreadId())CaretWindowDestroyed(caret.owner);
         DetachClipboardThread();
@@ -6378,7 +6394,11 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
     if (User::IsLabel(hwnd) && ((a[3] & 0x1000) || (a[3] & 0x1f) == 0x10 || (a[3] & 0x1f) == 0x11))
         User::SetExtendedStyle(hwnd, a[0] | 0x20000);
     unsigned create_values[] = {a[11], a[10], a[9], a[8], a[7], a[6], a[5], a[4], a[3], a[2], a[1], a[0]};
-    create_values[8] = User::Style(hwnd) | (a[3] & 0x10000000u);
+    // USER adds WS_CLIPSIBLINGS to a window of the top level, and WS_CAPTION
+    // to an overlapped one, only after the CBT hook: the hook finds neither,
+    // in lpcs->style nor in GetWindowLong (measured in Windows 95 and 98).
+    const unsigned late = User::Style(hwnd) & ~a[3] & 0x04c00000u;
+    create_values[8] = (User::Style(hwnd) & ~late) | (a[3] & 0x10000000u);
     const bool edge = (a[0] & 1) || (!(a[0] & 0x20000u) && (a[3] & 0x00440000u));
     create_values[11] = (a[0] & ~0x100u) | (edge ? 0x100u : 0u);
     for (unsigned i = 4; i <= 7; ++i)
@@ -6398,7 +6418,13 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
         Store(create_values[0], mdi, sizeof mdi);
     }
     Store(create, create_values, sizeof create_values);
-    if(!CbtCreate(hwnd,create))
+    if (late) User::SetCreationStyle(hwnd, User::Style(hwnd) & ~late);
+    const bool hooked = CbtCreate(hwnd, create);
+    if (late && User::IsWindow(hwnd)) User::SetCreationStyle(hwnd, User::Style(hwnd) | late);
+    // The EDIT takes a WS_BORDER without WS_EX_CLIENTEDGE out of its style
+    // after the hook, at its WM_NCCREATE (User::EditTakeBorder).
+    if (hooked && User::IsWindow(hwnd)) User::EditTakeBorder(hwnd);
+    if(!hooked)
     {
         // USER -> 1E1A sends WM_NCDESTROY after creation veto,
         // without a second HCBT_DESTROYWND or WM_DESTROY notification.
@@ -6726,6 +6752,48 @@ bool Application::EditDialogKey(unsigned hwnd, unsigned message, unsigned wp, un
     }
     return false;
 }
+namespace {
+// USER keeps a line break of an EDIT as a lone LF; the program counts CR LF.
+// The text of the EDIT, to turn a place in USER's text into the index the
+// program sees (Wire) and back (Native; an index past the end is the end).
+struct EditWireText
+{
+    char *text = nullptr;
+    explicit EditWireText(unsigned hwnd)
+    {
+        const unsigned size = User::TextLength(hwnd) + 1;
+        text = new char[size];
+        if (text)
+        {
+            text[0] = 0;
+            User::GetWindowText(hwnd, text, size);
+        }
+    }
+    ~EditWireText() { delete[] text; }
+    EditWireText(const EditWireText &) = delete;
+    EditWireText &operator=(const EditWireText &) = delete;
+    unsigned Wire(unsigned native) const
+    {
+        unsigned wire = native;
+        for (unsigned i = 0; text && i < native && text[i]; ++i)
+            if (text[i] == '\n')
+                ++wire;
+        return wire;
+    }
+    unsigned Native(unsigned value) const
+    {
+        if (value == ~0u)
+            return value;
+        unsigned wire = 0, native = 0;
+        while (text && text[native] && wire < value)
+        {
+            wire += text[native] == '\n' ? 2 : 1;
+            ++native;
+        }
+        return native;
+    }
+};
+}
 unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
 {
     // A superclass reaches the native edit procedure through CallWindowProc.
@@ -6925,39 +6993,20 @@ unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigne
     }
     if (message == 0xb0 || message == 0xb1)
     {
+        // The whole text: the indices go past the first 4095 characters too.
         unsigned start = 0, end = 0;
-        char text[4096];
-        User::GetWindowText(hwnd, text, sizeof text);
+        const EditWireText text(hwnd);
         User::EditSelection(hwnd, &start, &end);
         if (message == 0xb0)
         {
-            unsigned a = start, b = end;
-            for (unsigned i = 0; text[i]; ++i)
-                if (text[i] == '\n')
-                {
-                    if (i < start)
-                        ++a;
-                    if (i < end)
-                        ++b;
-                }
+            const unsigned a = text.Wire(start), b = text.Wire(end);
             if (wp)
                 Write32(wp, a);
             if (lp)
                 Write32(lp, b);
             return b << 16 | (a & 65535);
         }
-        auto index = [&](unsigned value) {
-            if (value == 0xffffffff)
-                return value;
-            unsigned wire = 0, native = 0;
-            while (text[native] && wire < value)
-            {
-                wire += text[native] == '\n' ? 2 : 1;
-                ++native;
-            }
-            return native;
-        };
-        bool changed = User::SetEditSelection(hwnd, index(wp), index(lp));
+        bool changed = User::SetEditSelection(hwnd, text.Native(wp), text.Native(lp));
         if (changed && log)
         {
             unsigned first = 0, last = 0;
@@ -6975,11 +7024,14 @@ unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigne
     }
     if (message == 0xb3 || message == 0xb4)
     {
+        // EM_SETRECT and EM_SETRECTNP answer 1 for a multi-line EDIT, 0 for a
+        // single-line one, which keeps its rectangle; with no rectangle a
+        // multi-line EDIT takes the one of its client area again (measured
+        // in Windows 95 and 98, tools/test_edit_rect_host.py).
         Gdi::RECT rect{};
-        // Win98 SE ignores a NULL rectangle: the formatting rectangle stays
-        // as it was (edit_default_rect contract).
-        if (lp && Read(lp, &rect, sizeof rect)) User::SetEditFormat(hwnd, rect, message == 0xb3);
-        return 0;
+        if (!lp) return User::DefaultEditFormat(hwnd, message == 0xb3) ? 1 : 0;
+        if (!Read(lp, &rect, sizeof rect)) return 0;
+        return User::SetEditFormat(hwnd, rect, message == 0xb3) ? 1 : 0;
     }
     if (message == 0xc2)
     {
@@ -7014,11 +7066,30 @@ unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigne
         return Win16Process()?Win16ProcedurePointer(answer):answer;
     }
     if(message==0xc5||message==0xd0||message==0xd5)return User::EditMessage(hwnd,message,wp,lp);
+    // EM_FMTLINES (and the 16-bit WM_USER+24): CR CR LF into the text of a
+    // multi-line EDIT at its soft line breaks, or out of it
+    // (User::SetEditFormatLines). The Notepad of Windows 98 sends TRUE in
+    // WM_CREATE when Word Wrap is stored. The answer is the argument for a multi-line
+    // EDIT and 0 for a single-line one (measured in Windows 95 and 98).
+    // The selection keeps its numbers as the program counts them, also where
+    // the text moved under it (measured): EM_GETSEL answers the same after.
     if (message == 0xc8)
     {
-        if (wp)
-            Fail("Unsupported EDIT line-format or limit option");
-        return 0;
+        unsigned start = 0, end = 0;
+        User::EditSelection(hwnd, &start, &end);
+        unsigned a, b;
+        {
+            const EditWireText before(hwnd);
+            a = before.Wire(start);
+            b = before.Wire(end);
+        }
+        const bool multiline = User::SetEditFormatLines(hwnd, wp != 0);
+        if (multiline)
+        {
+            const EditWireText after(hwnd);
+            User::SetEditSelection(hwnd, after.Native(a), after.Native(b));
+        }
+        return multiline && wp ? 1 : 0;
     }
     // In USER.EXE, an EDIT that gains or loses the focus
     // tells its parent with EN_SETFOCUS (100h) and EN_KILLFOCUS (200h), after its own caret and selection work. A ComboBox
@@ -7833,6 +7904,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         return result;
     }
     API(DrawCaption) return DrawCaptionApi(name,a);
+    API(DrawAnimatedRects) return DrawAnimatedRectsApi(a);
     API(DrawCaptionTempA) return DrawCaptionApi(name,a);
     API(DrawTextA) return DrawTextApi(name,a);
     API(DrawTextExA) return DrawTextApi(name,a);
@@ -8677,6 +8749,15 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     }
     API(GetForegroundWindow)
     {
+        // While a request for the window of another queue waits in that
+        // queue, that queue is the foreground and its active window the
+        // answer: none for a window it never activated (measured in Windows
+        // 95 and 98, tools/foreground_send_fixture.c).
+        if (const unsigned requested = User::RequestedForeground(); requested && requested != User::ForegroundQueue())
+        {
+            const unsigned active = User::ThreadActivation(requested).active;
+            return active && User::IsWindow(active) && User::WindowThread(active) == requested ? active : 0;
+        }
         const unsigned active = User::ForegroundActiveWindow();
         return User::WindowThread(active) == User::ForegroundQueue() ? active : 0;
     }
@@ -8941,13 +9022,6 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     }
     API(wsprintfA) return Printf(a[0], a[1], Register(Reg::Esp) + 12);
     API(wvsprintfA) return Printf(a[0], a[1], a[2]);
-    API(DrawAnimatedRects)
-    {
-        last_error = 120;
-        if (log)
-            log("DrawAnimatedRects unavailable; returned FALSE");
-        return 0;
-    }
     API(CreateCaret) return CaretApi(name,a);
     API(DestroyCaret) return CaretApi(name,a);
     API(ShowCaret) return CaretApi(name,a);
@@ -9050,6 +9124,8 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             found = User::PeekMessage(&message, a[1], a[2], a[3], get || (a[4] & 1), current_thread != InputThread() || !InputPending());
         }
         if (state == Failed || state == Exited) return 0;
+        // A WM_SYNCPAINT taken from the queue may be posted again.
+        if (found && message.message == 0x88 && (get || (a[4] & 1))) User::SetSyncPaintPosted(message.hwnd, false);
         if (!found){
             found = TimerMessage(message, a[1], a[2], a[3], get || (a[4] & 1));
             if(found)Win98MessageMetadata::Posted(threads[current_thread].message_metadata,{message.time,Win98MessageMetadata::Pack(message.x,message.y),0},1);

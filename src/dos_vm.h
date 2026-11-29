@@ -114,9 +114,20 @@ struct Provider
     // runs inside the DOS box under Win98 and its exit code is the DOS
     // return code.
     void (*WindowsProgramDone)(void *owner, Session *, unsigned exit_code) = nullptr;
-    // Paste of the toolbar: the text goes into the BIOS keyboard buffer of
-    // the machine a few characters a frame.
+    // Paste of the window: OEM text the machine types (fast pasting fills
+    // the BIOS keyboard buffer as the program reads, without it the
+    // characters come as key presses), any length; CR LF, LF and CR end a
+    // line alike.
     void (*PasteText)(void *owner, Session *, const char *text) = nullptr;
+    // Whether text of a paste is still to be typed ("Paste - " in the title).
+    bool (*Pasting)(void *owner, Session *) = nullptr;
+    // The Close of the window for a program that asked for it (INT 2Fh
+    // AX=168Fh, as EDIT does): whether it did, the request of the window,
+    // and the program's answer since the last call: 2 acknowledged, 3
+    // cancelled, 0 none yet.
+    bool (*CloseAware)(void *owner, Session *) = nullptr;
+    void (*RequestClose)(void *owner, Session *, bool on) = nullptr;
+    unsigned (*CloseAnswer)(void *owner, Session *) = nullptr;
     // The text screen after the last frame, for Mark and Copy: columns, rows
     // and character/attribute words of page 0; false in a graphics mode.
     bool (*ScreenText)(void *owner, Session *, unsigned &columns, unsigned &rows, unsigned short *cells,

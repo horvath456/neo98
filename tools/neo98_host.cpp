@@ -58,6 +58,7 @@
 #include "../src/win98_wininit.h"
 #include "../src/profile_files.h"
 #include <SDL.h>
+#include "host_keymap_machine.h"
 #include <algorithm>
 #include <csignal>
 #include <chrono>
@@ -182,7 +183,7 @@ static unsigned character_for(const SDL_Keysym &k)
     if (shift) {
         static const char *from = "1234567890-=[];'\\,./`", *to_us = "!@#$%^&*()_+{}:\"|<>?~",
                           *to_de = "!\"§$%&/()=?`{}:'|;:_~";
-        const char *to = getenv("NEO98_KEYMAP") && !strcmp(getenv("NEO98_KEYMAP"), "US") ? to_us : to_de;
+        const char *to = HostKeymap::German() ? to_de : to_us;
         if (const char *p = strchr(from, (int)c)) return (unsigned char)to[p - from];
     }
     return c;
@@ -2352,7 +2353,9 @@ int main(int real_argc, char **real_argv)
     if (!games_of.empty()) HostGameMenu::SetAsk(settings.open_ask);
     // USER draws the Win98 cursor as the top layer of its own composition.
     User::ShowPointer(true);
-    const bool german = !(getenv("NEO98_KEYMAP") && !strcmp(getenv("NEO98_KEYMAP"), "US"));
+    // The map follows the keyboard of the Mac: its current input source
+    // (tools/host_keymap_machine.h), after the registry and SDL's video.
+    const bool german = HostKeymap::Machine().German();
     // The guest clock starts at the Mac's local time, as Win98 starts from the
     // battery clock; see StartGuestClock.
     {
@@ -5879,9 +5882,13 @@ int main(int real_argc, char **real_argv)
                     // latest warp instead of reporting that old position as a jump.
                     // The hand's distance is in mickeys, independent of the
                     // display mode and of the size of the host window.
+                    // The guest owns the motion: accelerated as Windows 98
+                    // does; DirectInput keeps the mickeys as they are.
                     Gdi::POINT at{};
                     User::CursorPosition(&at);
-                    mx = at.x + motion.x; my = at.y + motion.y;
+                    int dx = motion.x, dy = motion.y;
+                    User::AccelerateMouse(dx, dy);
+                    mx = at.x + dx; my = at.y + dy;
                     User::ConfinePointer(mx, my);
                     gx = mx; gy = my;
                     GuestToCanvas(gx, gy);

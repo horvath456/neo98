@@ -9,6 +9,13 @@
 //                                     WinExec, WM_CLOSE to the window of the
 //                                     new process, wait until it has ended
 //   REOPEN.EXE thread - N             a thread started and waited for
+//   REOPEN.EXE thread16 C:\FILM.AVI N
+//                                     a thread that plays the film through
+//                                     MCI, so it and MCIAVI's thread run
+//                                     16-bit code on 16-bit stacks, waited
+//                                     for and closed; in every other round
+//                                     a thread waits meanwhile, so the
+//                                     threads of the film take other slots
 //
 // After a round it counts the descriptors of the local descriptor table
 // with LAR, the way a program finds out whether a selector is valid, and
@@ -33,12 +40,18 @@ static void save(void)
     WriteFile(file, text, used, &written, 0);
     CloseHandle(file);
 }
-// The selectors of the local descriptor table that name a descriptor.
+// The selectors of the local descriptor table that name a descriptor. The
+// program's own are in the lower half: Neo98 gives out no selector from
+// 8000h on. The upper half of the table the processor loads holds the Linux
+// host's copies of descriptors of the GDT, such as the TEB selector of a
+// thread slot, written the first time a thread runs in that slot; when that
+// happens depends on the order of the threads, and they are nothing a round
+// leaves behind.
 static int descriptors(void)
 {
     int count = 0;
     unsigned index;
-    for (index = 1; index < 8192; ++index)
+    for (index = 1; index < 4096; ++index)
     {
         unsigned selector = index * 8 + 7, rights = 0;
         unsigned char valid = 0;
@@ -83,6 +96,17 @@ static DWORD WINAPI thread_body(void *given)
 {
     return (DWORD)given;
 }
+static int once(const char *mode, const char *file);
+static DWORD WINAPI film_body(void *file)
+{
+    return (DWORD)once("avi", (const char *)file);
+}
+static HANDLE parked;
+static DWORD WINAPI park_body(void *unused)
+{
+    (void)unused;
+    return WaitForSingleObject(parked, 30000) == WAIT_OBJECT_0 ? 0 : 1;
+}
 // One round; zero when everything answered as it should.
 static int once(const char *mode, const char *file)
 {
@@ -105,6 +129,37 @@ static int once(const char *mode, const char *file)
     }
     if (!lstrcmpA(mode, "sound"))
         return sndPlaySoundA(file, SND_SYNC | SND_NODEFAULT) ? 0 : 1;
+    if (!lstrcmpA(mode, "thread16"))
+    {
+        // KERNEL32 takes the 16-bit stack of a thread back when the thread
+        // ends: once it has ended and its handle is closed, nothing of it is
+        // left, whichever place it had among the threads of the process.
+        static int round;
+        DWORD identity = 0, code = 0;
+        HANDLE waiting = 0, thread;
+        if (++round & 1)
+        {
+            parked = CreateEventA(0, TRUE, FALSE, 0);
+            waiting = CreateThread(0, 0, park_body, 0, 0, &identity);
+            if (!parked || !waiting)
+                return GetLastError() ? GetLastError() : 1;
+        }
+        thread = CreateThread(0, 0, film_body, (void *)file, 0, &identity);
+        if (!thread)
+            return GetLastError() ? GetLastError() : 1;
+        if (WaitForSingleObject(thread, 30000) != WAIT_OBJECT_0 || !GetExitCodeThread(thread, &code))
+            code = 2;
+        CloseHandle(thread);
+        if (waiting)
+        {
+            SetEvent(parked);
+            if (WaitForSingleObject(waiting, 30000) != WAIT_OBJECT_0)
+                code = 3;
+            CloseHandle(waiting);
+            CloseHandle(parked);
+        }
+        return code;
+    }
     if (!lstrcmpA(mode, "thread"))
     {
         DWORD identity = 0, code = 0;

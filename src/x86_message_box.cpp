@@ -143,16 +143,18 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
  const int frame_x=in.frame_x,frame_y=in.frame_y,caption_height=in.caption_height;
  const Win98MessageBoxLayout::Rect r=Win98MessageBoxLayout::Area(across(outer.left+frame_x,0),down(outer.top+frame_y+caption_height,0),
   across(outer.right-outer.left-2*frame_x,0)+2*frame_x,down(outer.bottom-outer.top-2*frame_y-caption_height,0)+2*frame_y+caption_height);
- unsigned klass=String("#32770"),caption_string=String(title);
+ // USER's template names the classes by ordinal, and the dialog manager
+ // hands a CBT hook their atoms (measured in Windows 95 and 98).
+ unsigned klass=User::FindClassAtom("#32770"),caption_string=String(title);
  unsigned style=((p.style&0x3000)==0x1000?0x80c80347:0x80c801c5)|((p.style&0x10000)?0x200:0);
  unsigned args[]={0x101,klass,caption_string,style,unsigned(r.left),unsigned(r.top),unsigned(r.right-r.left),unsigned(r.bottom-r.top),p.owner,0,p.instance,0};
- unsigned previous_focus=User::GetFocus();frame.previous_focus=previous_focus;frame.hwnd=CreateWindow(args);Free(klass);Free(caption_string);if(!frame.hwnd)return 0;
+ unsigned previous_focus=User::GetFocus();frame.previous_focus=previous_focus;frame.hwnd=CreateWindow(args);Free(caption_string);if(!frame.hwnd)return 0;
  *dialog=Dialog{};dialog->hwnd=frame.hwnd;dialog->owner=p.owner;dialog->font=frame.font;dialog->previous_focus=previous_focus;dialog->xunit=in.dialog_base_x;dialog->yunit=in.dialog_base_y;
  unsigned first=0;bool controls=true;
  for(unsigned i=0;i<buttons.count;++i){
-  unsigned id=buttons.ids[i];const auto&b=frame.layout.buttons[i];unsigned type=String("BUTTON"),label=String(BoxLabels[buttons.labels[i]-1]);
+  unsigned id=buttons.ids[i];const auto&b=frame.layout.buttons[i];unsigned type=User::FindClassAtom("Button"),label=String(BoxLabels[buttons.labels[i]-1]);
   unsigned a[]={0,type,label,0x50010000u|(i==0?0x20000u:0u)|(i==buttons.selected?1u:0u),unsigned(across(b.left,0)),unsigned(down(b.top,0)),unsigned(across(b.right-b.left,0)),unsigned(down(b.bottom-b.top,0)),frame.hwnd,id,p.instance,0};
-  unsigned button=CreateWindow(a);Free(type);Free(label);if(!button){controls=false;break;}Send(button,0x30,frame.font,0);if(i==buttons.selected){first=button;dialog->default_id=id;}
+  unsigned button=CreateWindow(a);Free(label);if(!button){controls=false;break;}Send(button,0x30,frame.font,0);if(i==buttons.selected){first=button;dialog->default_id=id;}
  }
  // After the buttons the template has a STATIC with SS_ICON for the icon,
  // id 10, at 7,7 dialog units and of no size (the control takes the icon's),
@@ -165,7 +167,7 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
  // itself only its face. Programs and hooks find the text by GetDlgItem,
  // EnumChildWindows and GetWindowText.
  if(controls&&state!=Failed&&state!=Exited){
-  unsigned type=String("STATIC");
+  unsigned type=User::FindClassAtom("Static");
   auto child=[&](unsigned name,unsigned style,int x,int y,int cx,int cy,unsigned id){
    unsigned a[]={0,type,name,style,unsigned(x),unsigned(y),unsigned(cx),unsigned(cy),frame.hwnd,id,p.instance,0};
    const unsigned hwnd=CreateWindow(a);if(hwnd)Send(hwnd,0x30,frame.font,0);return hwnd;};
@@ -179,7 +181,7 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
    const auto&t=frame.layout.text;
    if(!child(frame.text,0x50022080,across(t.left,0),down(t.top,0),across(t.right-t.left,1),down(t.bottom-t.top,1),0xffff))controls=false;
   }
-  if(!type)controls=false;else Free(type);
+  if(!type)controls=false;
  }
  if(!controls||state==Failed||state==Exited){EndDialog(frame.hwnd,0);*dialog=Dialog{};return 0;}
  // USER runs here, in the box's own WM_INITDIALOG, after the dialog
@@ -190,8 +192,10 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
  if(unsigned lookup=Win98MessageBox::Lookup(p.style))
   if(unsigned okay=User::GetDlgItem(frame.hwnd,lookup)){
    unsigned renumbered=Win98MessageBox::ActualButton(p.style,lookup);
+   // The dialog's default id stays IDOK, which no control has now: DM_GETDEFID
+   // answers it, and the button gives up BS_DEFPUSHBUTTON while the box is
+   // inactive (measured in Windows 95 and 98).
    User::SetControlID(okay,renumbered);
-   if(dialog->default_id==lookup)dialog->default_id=renumbered;
   }
  if((p.style&0x40000)||(p.style&0x3000)==0x1000){unsigned a[]={frame.hwnd,~0u,0,0,0,0,0x13};Api("SetWindowPos",a);}
  unsigned*disabled=frame.disabled;unsigned&disabled_count=frame.disabled_count;

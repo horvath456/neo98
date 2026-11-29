@@ -39,6 +39,7 @@ namespace PcVga { struct Device; }
 namespace Gpu { class Backend; struct Surface; }
 namespace MachineState { struct Machine; }
 namespace Win98Nls { struct Table; }
+namespace Win98KeyboardXlat { struct Tables; }
 namespace OpenGL { class Context; struct Picture; }
 namespace Win98MessageBox {struct Parameters;struct Buttons;}
 namespace Sound {struct Format;}
@@ -376,7 +377,12 @@ class Application final : private Pe32::AddressSpace
     unsigned SendFromNative(unsigned hwnd,unsigned message,unsigned wp,unsigned lp);
     unsigned SendCrossProcess(unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr);
     unsigned SendCrossProcessRaw(Application*other,unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr,bool activation=false);
-    unsigned QueueForegroundActivation(unsigned hwnd, unsigned flags);
+    // request: the number of the foreground request (User::
+    // BeginForegroundRequest) the record carries to the other queue.
+    unsigned QueueForegroundActivation(unsigned hwnd, unsigned flags, unsigned request);
+    // The request a synchronous activation record carries
+    // (SendCrossProcessRaw with activation), set just before the call.
+    unsigned activation_request = 0;
     // SwitchForeground flag of ShowWindow (USER): change the foreground
     // queue without activating another window of that queue yet. Distinct
     // from the activation codes (2, and 3 for a mouse click) passed through.
@@ -408,6 +414,11 @@ class Application final : private Pe32::AddressSpace
     // process; this port has none and takes a word per process instead, above
     // 32, not 42 and apart from the low selectors of a 16-bit program.
     static unsigned Win32InstanceStandIn(unsigned process) { return 0xe007u | ((process & 0x1ffu) << 3); }
+    // The 32-bit program whose stand-in that word is, or null; and the
+    // stand-in for a window of another, 32-bit process (0 otherwise), which
+    // the 16-bit GetWindowWord and GetWindowLong answer for GWW_HINSTANCE.
+    static Application *Win32StandInProcess(unsigned word);
+    unsigned Win16ForeignInstance(unsigned hwnd) const;
     unsigned Win16StartError(const char *command);
     // The selector of the task database of a 16-bit program's process, or 0,
     // and the instance of its program.
@@ -1299,6 +1310,7 @@ private:
     bool MouseKey(unsigned key, bool extended, bool down, bool repeat);
     bool FilterKey(User::InputPacket &packet, bool down, bool repeat);
     bool ApplyAppearanceScheme(const char *name);
+    void HighContrastScheme(bool on);
     bool WriteSystemProfile(const char *section, const char *key, const char *value);
     // USER HWND_BROADCAST. Mode is the original delivery selector.
     unsigned BroadcastMessage(unsigned mode, unsigned message, unsigned wp, unsigned lp);
@@ -1427,7 +1439,7 @@ private:
     // EnumDisplaySettings walks and the change ChangeDisplaySettings applies.
     //
     void InstallScreenLease();
-    bool DisplayModeOf(unsigned devmode, int &width, int &height, int &depth);
+    bool DisplayModeOf(unsigned devmode, int &width, int &height, int &depth, bool test);
     unsigned ApplyDisplayMode(int width, int height, int depth, unsigned flags);
     // USER: the flags CDS_TEST, CDS_UPDATEREGISTRY and CDS_NORESET
     // around the change, and a null DEVMODE for the registry mode.
@@ -1435,6 +1447,8 @@ private:
     // HKCC\Display\Settings, "Resolution" and "BitsPerPixel" (USER
     // writes them, Windows 98 reads them). Without usable values: 800x600x32.
     void RegistryDisplayMode(int &width, int &height, int &depth);
+    void AskedRegistryDisplayMode(int &width, int &height, int &depth, bool test);
+    void GuestRegistryWrite(unsigned key, const char *name);
     void StoredDisplayMode(int &width, int &height, int &depth);
     bool WriteRegistryDisplayMode(int width, int height, int depth);
     // The display comes up in the registry mode once per desktop session.
@@ -1991,7 +2005,11 @@ private:
     void DosVmMachineSettings(Win98PifMgr::Record &record, const unsigned char *prg, const unsigned char *mem,
                               const unsigned char *vid);
     bool DosVmClipboardSet(unsigned hwnd, const char *text);
-    bool DosVmClipboardGet(unsigned hwnd, char *out, unsigned capacity);
+    char *DosVmClipboardGet(unsigned hwnd);
+    void DosVmPasteState();
+    void DosVmReleaseKeys();
+    void DosVmCloseQuestion(char *out, unsigned capacity);
+    void DosVmPaste();
     bool DosVmWindowsPath(const char *dos, char (&out)[260]);
     void DosVmRunWindowsProgram(const char *program, const char *arguments, const char *directory, bool wait);
     void DosVmTitle();
@@ -2129,6 +2147,12 @@ private:
     unsigned win16_gate_depth = 0;
     // The SHELL, KEYBOARD and WIN87EM gates, src/win16_shell.cpp.
     bool Win16KeyboardCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // The ANSI and OEM tables of the tree's KEYBOARD.DRV (src/win98_keyboard_xlat.h),
+    // read once; null when the driver has none or SYSTEM.INI loads others.
+    const Win98KeyboardXlat::Tables *KeyboardDriverTables();
+    void DeleteKeyboardDriverTables();
+    Win98KeyboardXlat::Tables *keyboard_xlat = nullptr;
+    bool keyboard_xlat_tried = false;
     bool Win16ShellCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
     unsigned Win16Shell32(const char *name, unsigned ordinal, const unsigned *a, unsigned count, bool &found);
     bool Win16SoundCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
@@ -2709,7 +2733,11 @@ private:
         GdiObject *end() { return entries ? entries + capacity : nullptr; }
     } gdi_objects;
     unsigned NewIcon(WinImage::Image *,unsigned resource=0,bool shared=false);
-    struct Icon {WinImage::Image *data=nullptr;unsigned generation=1,resource=0;bool shared=false,cursor=false;unsigned hotspot_x=0,hotspot_y=0;Application *owner=nullptr;};
+    // An animated cursor keeps its frames in `animation`; `data` is a copy
+    // of the frame of its first step, which is what the paths that know no
+    // animation take: GetIconInfo, CopyImage (whose copy is a plain cursor,
+    // as on Windows 98), DrawIcon.
+    struct Icon {WinImage::Image *data=nullptr;unsigned generation=1,resource=0;bool shared=false,cursor=false;unsigned hotspot_x=0,hotspot_y=0;Application *owner=nullptr;WinImage::Animation *animation=nullptr;};
     static Icon *SharedIcons();
     void FreeIcons();
     Icon *FindIcon(unsigned);
@@ -2751,6 +2779,11 @@ private:
     void ReleaseCrtThreadData(unsigned index);
     void FreeThreadCrt();
     unsigned SystemMetric(unsigned);
+    // src/x86_animation.cpp: the caption that flies (DrawAnimatedRects,
+    // minimize and restore with "MinAnimate").
+    int CaptionInset(unsigned style, unsigned extended);
+    bool AnimateCaption(unsigned hwnd, const Gdi::RECT &from, const Gdi::RECT &to);
+    unsigned DrawAnimatedRectsApi(const unsigned *a);
     struct CrtLocale;
     CrtLocale *crt_locale = nullptr;
     unsigned LocaleApi(ApiName, const unsigned *);
@@ -2803,7 +2836,9 @@ private:
     unsigned ActivateWindow(unsigned, bool mouse = false);
     bool ForegroundPermission();
     unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags);
-    unsigned SwitchForeground(unsigned hwnd, unsigned flags);
+    // carried: the number of a request another queue posted to this one,
+    // which this call carries out; 0 for a new request.
+    unsigned SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried = 0);
     unsigned SendActivation(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned SetForegroundApi(unsigned hwnd);
     void HandForegroundOn();
@@ -3034,6 +3069,8 @@ private:
     unsigned DialogCode(unsigned hwnd, User::Message &);                 // WM_GETDLGCODE with the MSG
     void DialogSetFocus(unsigned hwnd);                                  //
     bool EditDialogKey(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    void DialogRemoveDefault(unsigned dialog, unsigned from);
+    void SyncPaints();
     void DialogDefaultButton(unsigned dialog, unsigned old, unsigned now); //
     unsigned DialogFindMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //
     unsigned DialogGotoMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //
@@ -3174,7 +3211,7 @@ private:
     bool SentWaitGate() const { return SentWaitGate(pending); }
     unsigned FinishSendTimeout(unsigned output, unsigned result, bool completed);
     unsigned FinishSendCopy(unsigned process, unsigned block, unsigned result, unsigned output = 0, unsigned capacity = 0);
-    void ProcessSentMessages();
+    void ProcessSentMessages(bool activations = true);
     unsigned SendCrossThread(unsigned,unsigned,unsigned,unsigned,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr);
     // SendNotifyMessage to a window of another thread: queued, no wait.
     unsigned SendNotify(unsigned hwnd,unsigned message,unsigned wp,unsigned lp);
@@ -3219,6 +3256,12 @@ private:
         Win98Critical::Mutex &data;
         Critical *next = nullptr;
         unsigned waiters[16] = {}, waiting = 0;
+        // The process list of KERNEL32's record: the processes that made the
+        // section (InitializeCriticalSection) or joined it
+        // (ReinitializeCriticalSection), by session process identity.
+        // UninitializeCriticalSection takes the caller out and deletes the
+        // section when none is left.
+        unsigned members[16] = {}, member_count = 0;
         explicit Critical(Win98Critical::Mutex *record = nullptr) : data(record ? *record : own) {}
         Critical(const Critical &) = delete;
         Critical &operator=(const Critical &) = delete;
@@ -3259,6 +3302,8 @@ private:
     unsigned ThunkLockCount();
     void ThunkLockCount(unsigned);
     void PromoteCritical(unsigned);
+    void JoinCritical(unsigned id);
+    bool LeaveCritical(Critical *record, unsigned process);
     Critical *FindCritical(unsigned);
     bool CriticalReady(unsigned, unsigned);
     bool HoldsCriticalSection();
@@ -4326,6 +4371,24 @@ private:
     unsigned default_application_icon = 0; // IDI_APPLICATION, USER entry 0
     unsigned SystemCursor(unsigned identifier);
     bool DrawCursorShape(Gdi::HDC, int x, int y, unsigned cursor);
+    // The pointer scheme (src/x86_cursor.cpp): the cursors SPI_SETCURSORS
+    // loads from HKCU\Control Panel\Cursors and SetSystemCursor copies go
+    // into the OEM cursors of every process, and the system icons
+    // SPI_SETICONS loads from Control Panel\Icons into its system icons.
+    struct PointerPicture { const WinImage::Image *image = nullptr; unsigned hot_x = 0, hot_y = 0, token = 0; bool replaced = false; };
+    bool ResolvePointer(unsigned cursor, PointerPicture &picture);
+    unsigned PointerToken(unsigned cursor);
+    bool SetSchemeCursor(unsigned index, unsigned handle);
+    void ApplySchemeCursors();
+    void SchemeCursorsChanged();
+    bool SetSchemeIcon(unsigned index, unsigned handle);
+    void ApplySchemeIcons();
+    void LoadPointerScheme(bool icons);
+    bool ConfigText(const char *name, char *text, unsigned capacity);
+    bool StoreConfigText(const char *name, const char *text);
+    unsigned LoadImageFile(const char *path, bool icon);
+    unsigned SystemIconHandle(unsigned index);
+    void PointerPulse();
     unsigned DefaultSetCursor(unsigned hwnd, unsigned wparam, unsigned lparam);
     // IDC_APPSTARTING feedback: the process we are waiting for and its deadline.
     unsigned feedback_process = 0, feedback_deadline = 0;

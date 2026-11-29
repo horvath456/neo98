@@ -39,6 +39,10 @@ void ProtectStockBrush(unsigned handle,bool on);
 unsigned NativeClassError();
 void OwnClassMenu(HWND,HMENU);
 unsigned ClassAtomName(unsigned atom,char *out,unsigned capacity);
+unsigned FindClassAtom(const char *name);
+unsigned TakeSyncPaints(unsigned *out, unsigned capacity);
+bool SyncPaintPosted(HWND);
+void SetSyncPaintPosted(HWND, bool);
 const char *ClassMenuName(unsigned token);
 unsigned ClassAccess(HWND,int index,unsigned value,unsigned flags);
 // Project-owned shared desktop process/task routing. PID0 is standalone native USER.
@@ -47,6 +51,9 @@ unsigned ProcessContextCount();
 void* ProcessContextAt(unsigned index);
 void NoteHostPress(HWND h); // a start from the host counts as the last press, on this window
 void* ProcessContextOf(unsigned pid); // the Application bound to a process id
+// The Applications of every process of the session, at most `capacity`;
+// the answer is how many there are.
+unsigned ProcessContexts(void **contexts, unsigned capacity);
 void BindTask(unsigned pid,unsigned tid);
 void ReleaseProcessWindows(unsigned pid);
 void DestroyProcessWindows(unsigned pid);
@@ -157,6 +164,7 @@ unsigned Procedure(HWND);
 unsigned SetProcedure(HWND, unsigned);
 unsigned Style(HWND);
 unsigned SetStyle(HWND, unsigned);
+void SetCreationStyle(HWND, unsigned);
 // SetWindowLong stores GWL_STYLE/GWL_EXSTYLE without recalculating geometry.
 // SetWindowPos with SWP_FRAMECHANGED triggers RelayoutFrame.
 unsigned SetStyleWords(HWND, unsigned style, bool extended);
@@ -185,6 +193,9 @@ bool EditInDialog(HWND,bool mark=false);
 bool GetEditFormat(HWND,Gdi::RECT&);
 bool SetEditFormat(HWND,const Gdi::RECT&,bool repaint);
 bool ResetEditFormat(HWND,bool repaint);
+bool DefaultEditFormat(HWND,bool repaint);
+bool SetEditFormatLines(HWND, bool on);
+void EditTakeBorder(HWND);
 bool SetEditTabStops(HWND,const int*,unsigned count);
 bool EditCaretInfo(HWND,Gdi::POINT&,unsigned&,bool&);
 bool IsButton(HWND);
@@ -317,6 +328,14 @@ void WriteActivationQueue(const Win98Activation::Queue &);
 // Win98 gives every Win32 thread its own input queue. The queue is named by
 // the thread id; 0 means there is no foreground queue.
 unsigned ForegroundQueue();
+// A request for the foreground (Application::SwitchForeground): queue is the
+// other queue it is posted to, or 0 for one carried out at once. The
+// number tells whether a request is still the latest when its queue reads
+// it; RequestedForeground is the queue of the latest while it waits.
+unsigned BeginForegroundRequest(unsigned queue);
+bool ForegroundRequestCurrent(unsigned request);
+void EndForegroundRequest(unsigned request);
+unsigned RequestedForeground();
 Win98Activation::Globals &ActivationGlobals(); // USER's activation globals, one set per session
 void SetForegroundQueue(unsigned thread);
 Win98Activation::Queue ThreadActivation(unsigned thread);   // the foreground record for the foreground queue
@@ -436,6 +455,11 @@ bool BeginScrollTrack(HWND, unsigned vertical, int x, int y);
 // The drawn Win98 cursor. It lies over the published frame; the
 // provider rasters the original USER.EXE AND/XOR masks at the hotspot.
 using CursorDraw = bool (*)(void *, Gdi::HDC, int x, int y, unsigned cursor);
+// A number that changes whenever the picture of a cursor does: the step of
+// an animated cursor, a new pointer scheme. The drawn pointer is drawn again
+// when it changes.
+using CursorToken = unsigned (*)(void *, unsigned cursor);
+void SetCursorTokenProvider(CursorToken);
 void SetCursorProvider(void *, CursorDraw);
 // The cursor a thread of a process last set (SetCursor, DefWindowProc
 // WM_SETCURSOR), ~0u while it has set none. Win98 keeps it in the message
@@ -461,6 +485,13 @@ bool PointerVisible();
 // driver moves it over the screen: it restores the pixels the old position
 // covered and draws the shape at the new one. No composition, no guest thread.
 void MovePointer();
+// Mouse trails: n pictures of the pointer, the pointer itself among them
+// (SPI_SETMOUSETRAILS); fewer than two is none. PointerTrailTick takes the
+// guest's time once a turn and lets the trail of a resting pointer go.
+void SetPointerTrails(unsigned length);
+unsigned PointerTrails();
+void PointerTrailTick(unsigned now);
+void ForgetPointerTrail(void *leaving);
 // A move the clip forces is routed at once, or with moved_x/moved_y given,
 // handed back to the caller to queue as input.
 bool ClipPointer(const Gdi::RECT *, int *moved_x = nullptr, int *moved_y = nullptr);
@@ -525,6 +556,9 @@ unsigned GetAsyncKeyState(unsigned);
 // USER.186 SwapMouseButton : exchanges the swap flag of the input data
 // and SM_SWAPBUTTON, answers the previous flag.
 unsigned SwapMouseButtons(unsigned value);
+// The pixels of a relative movement of the mouse in mickeys, accelerated as
+// Windows 98 does (src/win98_mouse_acceleration.h).
+void AccelerateMouse(int &dx, int &dy);
 unsigned KeyboardState(unsigned char *buffer, bool set);
 unsigned EditMessage(HWND, unsigned message, unsigned wparam, unsigned lparam);
 void AskEditColors(HWND);
@@ -588,6 +622,12 @@ using MenuMeasure=void(*)(void*,unsigned owner,unsigned id,unsigned data,int*cx,
 using MenuDrawItem=void(*)(void*,unsigned owner,const unsigned*fields);
 void SetMenuOwnerCallbacks(void*,MenuMeasure,MenuDrawItem);
 bool MeasureMenuObject(HMENU,HWND owner,int bar_width,int&width,int&height);
+// The hot item of a menu bar (src/user_menu_tracking.inc): DefWindowProc's
+// WM_NCMOUSEMOVE on HTMENU with the point on the screen.
+void MenuBarHotTrack(HWND h,int x,int y);
+void SetMenuBarHot(HWND h,int item);
+HWND MenuBarHotWindow();
+
 unsigned MenuCheckMarkSize(); // packed check-mark width and height
 unsigned TrackPopup(HMENU,unsigned flags,int x,int y,HWND,const Gdi::RECT*exclude=nullptr);
 unsigned FinishPopupTracking(unsigned result, unsigned flags);
