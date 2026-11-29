@@ -280,6 +280,8 @@ void TrackPress(bool pressed)
         }
         else scroll_press = Win98Scroll::Press{};
     }
+    // USER draws the change on the bar at once (PaintScrollBars).
+    if (!track.control) PaintScrollBars(track.window, track.vertical ? 2u : 1u);
     dirty = true;
 }
 void TrackStep()
@@ -305,6 +307,10 @@ void EndTrack(bool cancel)
     scroll_press = Win98Scroll::Press{};
     arrow_window = 0; arrow_part = Win98ScrollTrack::None;
     scroll_thumb_active = false;
+    // USER draws the thumb at the bar's own position again at the end of a
+    // drag (what SB_THUMBPOSITION makes of it the program draws itself).
+    if (kind == TrackScroll && part == Win98ScrollTrack::Thumb && !track.control)
+        PaintScrollBars(window, track.vertical ? 2u : 1u);
     // Erase the outline, release pointer clipping, then unlock the screen.
     if (kind != TrackScroll) { OutlineErase(); ClipDragPointer(nullptr); OutlineUnlock(); }
     // The release runs where the input is routed; the capture is in the
@@ -387,10 +393,18 @@ void TrackScrollTo(int x, int y)
         scroll_thumb_vertical = track.vertical;
         scroll_thumb_position = position;
         dirty = true;
-        if (position == track.track_position) return;   //
-        track.track_position = position;
-        scroll_record.position = position;
-        TrackScrollMessage(S::SbThumbTrack, position);
+        // USER sends SB_THUMBTRACK for a new position first and draws the
+        // thumb at its new place after the owner answered: the first message
+        // of a drag finds the thumb where it was (measured in Windows 98 SE
+        // and 95 OSR2, tools/frame_direct_fixture.c).
+        if (position != track.track_position)
+        {
+            track.track_position = position;
+            scroll_record.position = position;
+            TrackScrollMessage(S::SbThumbTrack, position);
+            if (!IsWindow(track.window) || track.kind != TrackScroll) return;
+        }
+        if (!track.control) PaintScrollBars(track.window, track.vertical ? 2u : 1u);
         return;
     }
     // USER. The stored region shrinks against the live thumb, so a page

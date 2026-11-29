@@ -1883,11 +1883,10 @@ static unsigned FrameSignature(HWND h, const Window &w)
             for (const char *t = MenuText(m->items[i]); *t; ++t) mix(unsigned(char(*t)));
             rect(w.menu_item[i]);
         }
-    if (w.scroll_allocated)
-    {
-        const auto *bytes = reinterpret_cast<const unsigned char *>(&w.scroll);
-        for (unsigned i = 0; i < sizeof w.scroll; ++i) mix(bytes[i]);
-    }
+    // The scroll bars are not part of it: USER draws them at once where they
+    // change (PaintScrollBars), and a bar a program set without redrawing it
+    // shows its new state at the next WM_NCPAINT, as on Windows. Which bars
+    // the frame has is in the style, the client rectangle and the flags.
     const unsigned *colors = Win98Frame::SystemColors();
     for (unsigned i = 0; i < Win98Frame::ColorCount; ++i) mix(colors[i]);
     mix(MetricFont(0x502)); mix(MetricFont(0x503)); mix(MetricFont(0x501));
@@ -1895,7 +1894,7 @@ static unsigned FrameSignature(HWND h, const Window &w)
 }
 // The frame alone, clipped to the window's visible region and to region (a
 // GDI region in screen coordinates; 0 or 1 for the whole frame).
-static void PaintVisibleFrame(HWND h, Window &w, unsigned region)
+static void PaintVisibleFrame(HWND h, Window &w, unsigned region, bool keep = true)
 {
     SurfaceTarget target(h);
     auto *visible = new RectList;
@@ -1917,7 +1916,7 @@ static void PaintVisibleFrame(HWND h, Window &w, unsigned region)
             PaintFrame(h, w, p);
             // A frame painted for the window (WM_NCPAINT, WM_NCACTIVATE)
             // is the one the composition keeps.
-            w.frame_signature = FrameSignature(h, w);
+            if (keep) w.frame_signature = FrameSignature(h, w);
         }
         Gdi::RestoreDC(screen, save);
     }
@@ -1980,6 +1979,46 @@ static bool SharesPixels(HWND h, const Window &w)
         s = o->next;
     }
     return false;
+// USER draws the scroll bars of a window at once, in the calling thread, with
+// the window's DC: when SetScrollInfo, SetScrollPos or SetScrollRange redraw a
+// bar, EnableScrollBar changes its arrows, and while the tracker pushes an
+// arrow, inverts a page or moves the thumb. The window gets no WM_NCPAINT for
+// any of it, and what it drew over its frame elsewhere stays (measured in
+// Windows 98 SE and 95 OSR2 with tools/frame_direct_fixture.c). Here that is a
+// window whose thread paints its frame (ThreadFrame); the composition draws
+// the bars of the others anyway. bars: bit 0 the horizontal bar, bit 1 the
+// vertical one.
+static void PaintScrollBars(HWND h, unsigned bars)
+{
+    auto *w = Find(h);
+    dirty = true;
+    if (!w || !ThreadFrame(h, *w) || !ShowsTree(h)) return;
+    const auto c = w->client;
+    const auto p = Origin(*w);
+    for (unsigned vertical = 0; vertical < 2; ++vertical)
+    {
+        if (!(bars & (1u << vertical)) || !(w->nonclient_flags & (vertical ? 2u : 4u))) continue;
+        const Gdi::RECT part = vertical ? Gdi::RECT{c.right, c.top, c.right + int(settings.Word(0x2e2)), c.bottom}
+                                        : Gdi::RECT{c.left, c.bottom, c.right, c.bottom + int(settings.Word(0x2e4))};
+        if (part.right <= part.left || part.bottom <= part.top) continue;
+        // Within the composition or under LockWindowUpdate nothing is
+        // painted now: the bar is owed to the window's frame instead, so it
+        // does not stay as it was.
+        if (rendering || Locked(h))
+        {
+            w->frame_update.Add({part.left - c.left, part.top - c.top, part.right - c.left, part.bottom - c.top});
+            OweFrame(*w, false);
+            continue;
+        }
+        const auto region = Gdi::CreateRegionRect(p.x + part.left, p.y + part.top, p.x + part.right, p.y + part.bottom);
+        if (!region) continue;
+        // The bar alone; what else the frame owes stays owed.
+        PaintVisibleFrame(h, *w, region, false);
+        Gdi::DeleteObject(region);
+        w = Find(h);
+        if (!w) return;
+    }
+}
 }
 void PaintWindow(HWND h, Window &w)
 {
