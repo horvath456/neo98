@@ -29,3 +29,31 @@ thread without its timers (`Application::TimerSlotFree`, `ReleaseThread` in
 `tools/test_timer_slots_host.py` runs the fixture in Neo98 and expects the
 answers of Windows 98 SE, but for the number: Neo98's table has 64 places
 for a process, Windows 98 gives a thousand and more. That is left.
+
+## The tray clock
+
+The clock of Explorer's taskbar (`TrayClockWClass`, a child of the tray
+without a frame) draws itself at each minute from a timer: it reads the
+time, sets it as its window text with `SetWindowTextA`, draws through
+`GetDC` and sets the timer for the next minute. On `WM_PAINT` it asks
+`GetClipBox` of `BeginPaint`'s DC; when that is `NULLREGION` it takes itself
+for hidden and kills the timer, to be started again by the next paint that
+shows something.
+
+In Neo98 the clock stood still after its first minute. The composition
+noticed that the text had changed (the text was part of `FrameSignature`)
+and owed the window a `WM_NCPAINT` for the whole frame
+(`src/user.cpp`); the clock has no frame, the `WM_PAINT` that carried it
+had nothing in its update region, `BeginPaint` clipped everything, and the
+clock killed its timer. Windows 98 sends no `WM_PAINT` for `SetWindowText`
+of a window without a caption: `DefWindowProc` of `WM_SETTEXT` redraws the
+caption of a window with `WS_CAPTION` and nothing of another one
+([FRAME-PAINT.md](FRAME-PAINT.md)). The text now counts in the frame's
+signature only for a window with a caption, and a window whose client area
+is the whole window is owed no frame at all.
+
+`tools/test_settext_paint_host.py` (`tools/settext_paint_fixture.c`) sets
+the text of a child without a frame, of one with `WS_BORDER` and of their
+captioned parent ten times and counts the `WM_PAINT`s: none for the
+children, as on Windows 98 SE; Neo98 had sent each child ten, all of them
+clipped to nothing.

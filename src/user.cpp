@@ -1874,7 +1874,10 @@ static unsigned FrameSignature(HWND h, const Window &w)
     // the hot item where its own thread changes it (SetMenuBarHot).
     mix(w.button_slots);
     for (unsigned i = 0; i < w.button_slots && i < 4; ++i) { mix(w.button_slot[i].state); rect(w.button_slot[i].cell); }
-    for (const char *t = w.title; *t; ++t) mix(unsigned(char(*t)));
+    // The text shows in the frame only in a caption; DefWindowProc of
+    // WM_SETTEXT redraws nothing of a window without WS_CAPTION.
+    if ((w.style & 0x00c00000u) == 0x00c00000u)
+        for (const char *t = w.title; *t; ++t) mix(unsigned(char(*t)));
     mix(w.menu); mix(w.menu_items);
     if (const auto *m = (w.nonclient_flags & 1) ? FindMenu(w.menu) : nullptr)
         for (unsigned i = 0; i < m->count && i < w.menu_items; ++i)
@@ -2058,10 +2061,16 @@ void PaintWindow(HWND h, Window &w)
                 if (ThreadFrame(h, w))
                 {
                     const unsigned signature = FrameSignature(h, w);
+                    // A window without a frame (client and window the same)
+                    // owes no WM_NCPAINT: the paint it would get had nothing
+                    // to update, and Explorer's tray clock, which sets its
+                    // text each minute, stops its timer on a WM_PAINT whose
+                    // BeginPaint clips everything (docs/USER-TIMERS.md).
                     if (signature != w.frame_signature)
                     {
                         w.frame_signature = signature;
-                        OweFrame(w, true);
+                        if (ClientLeft(w) || ClientTop(w) || w.client.right != w.width || w.client.bottom != w.height)
+                            OweFrame(w, true);
                     }
                 }
                 else PaintFrame(h, w, p);
