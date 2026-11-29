@@ -3627,6 +3627,19 @@ void Application::BindUserProviders()
     User::SetInstanceVersionProvider([](void *p, unsigned instance) {
         return static_cast<Application *>(p)->InstanceVersion(instance);
     });
+    // KERNEL32 marks STARTF_USEPOSITION and STARTF_USESIZE of the new
+    // process's STARTUPINFO, and USER clears each mark when it uses the
+    // value, for the first window of the top level that asks for a default
+    // place or a default size. A 16-bit program has none.
+    User::SetStartupPlacementProvider([](void *p, unsigned what, int *a, int *b) {
+        auto &app = *static_cast<Application *>(p);
+        bool &used = what == 1 ? app.startup_position_used : app.startup_size_used;
+        if (app.Win16Process() || used || !(app.startup_info[11] & (what == 1 ? 4u : 2u))) return false;
+        used = true;
+        *a = int(app.startup_info[what == 1 ? 4 : 6]);
+        *b = int(app.startup_info[what == 1 ? 5 : 7]);
+        return true;
+    });
     User::SetCursorProvider(this, [](void *p, Gdi::HDC dc, int x, int y, unsigned cursor) {
         return static_cast<Application *>(p)->DrawCursorShape(dc, x, y, cursor);
     });

@@ -2336,8 +2336,56 @@ void ApplyNonClientMetrics(Win98Metrics::NonClient sizes)
                                       settings.menu_cell.height) & ~1) - 1);
     settings.metrics[71] = settings.metrics[72] = (unsigned short)check;
 }
-namespace { InstanceVersion instance_version = nullptr; }
+namespace { InstanceVersion instance_version = nullptr; StartupPlacement startup_placement = nullptr; }
 void SetInstanceVersionProvider(InstanceVersion provider) { instance_version = provider; }
+void SetStartupPlacementProvider(StartupPlacement provider) { startup_placement = provider; }
+namespace {
+// USER's counter of the windows it placed by default: one for each monitor
+// in Windows 98 (the one monitor here), one in all in Windows 95.
+unsigned short default_count = 0;
+int MulDivRound(int a, int b, int c)
+{
+    const long long n = (long long)a * b;
+    return int(n >= 0 ? (n + c / 2) / c : -((-n + c / 2) / c));
+}
+// USER, CreateWindowEx: where the next window of the top level placed by
+// default goes. The area is the work area less one row of minimized
+// windows at the corner they are arranged from (SM_ARRANGE without
+// ARW_HIDE: a row of SM_CYMINSPACING at the bottom or the top, a column of
+// SM_CXMINSPACING at the left or the right). The window is moved down and
+// right by the counter times a caption button and a sizing frame
+// (SM_CXSIZE + SM_CXFRAME, SM_CYSIZE + SM_CYFRAME); once that is more than
+// a quarter of the area's width or height the counter starts again at
+// zero. A class with CS_BYTEALIGNCLIENT puts the client area on a multiple
+// of eight. The window is three quarters of the area wide and high, and
+// the counter goes up by one. At 640 by 480 with the taskbar: 480 by 321
+// at 0,0, 22,22, 44,44, 66,66 and 88,88, then at 0,0 again.
+Gdi::RECT NextDefaultRect(unsigned class_style)
+{
+    const auto &m = settings.metrics;
+    Gdi::RECT area{settings.work[0], settings.work[1], settings.work[2], settings.work[3]};
+    switch (m[56] & ~8u)
+    {
+    case 0: case 1: area.bottom -= m[48]; break;
+    case 2: case 3: area.top += m[48]; break;
+    case 4: case 6: area.left += m[47]; break;
+    case 5: case 7: area.right -= m[47]; break;
+    default: break;
+    }
+    const int width = area.right - area.left, height = area.bottom - area.top;
+    int x = short((m[30] + m[32]) * default_count), y = short((m[31] + m[33]) * default_count);
+    if (width / 4 < x || height / 4 < y)
+    {
+        default_count = 0;
+        x = y = 0;
+    }
+    x += area.left;
+    y += area.top;
+    if (class_style & 0x1000u) x = ((x + m[32] + 7) & ~7) - m[32];
+    ++default_count;
+    return {x, y, x + MulDivRound(width, 3, 4), y + MulDivRound(height, 3, 4)};
+}
+}
 void ConfigureVersion(unsigned version) { settings.expected = version;if(auto*p=Process(active_process))p->version=version; }
 
 namespace {
@@ -2592,8 +2640,64 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
         // although SHELL32 had inserted its five items.
         w.common=(!c||(class_fields[2]&0xffff0000u)==0x71000000u)?common:0; // a token, not a guest DLL at 71xxxxxxh
         if(w.common&&!w.procedure)w.procedure=0x71000000+w.common;
-        w.x = x == (int)0x80000000 ? 64 : x; w.y = x == (int)0x80000000 || y == (int)0x80000000 ? 55 : y;
-        w.width = width == (int)0x80000000 ? ((style&0xc00000)?672:0) : width; w.height = height == (int)0x80000000 || (width == (int)0x80000000 && (style&0xc00000)) ? 480 : height;
+        // USER, CreateWindowEx. A child or a pop-up asking for the default
+        // place gets 0,0, for the default size 0 by 0. A window of the top
+        // level takes its place and its size from the next default
+        // rectangle (NextDefaultRect, which every such window advances;
+        // one at a place of its own takes the step back), or from
+        // STARTUPINFO's position and size, which only the first window
+        // asking for them uses. With a default size the window reaches to
+        // the right and bottom of that rectangle from where it is; a
+        // window placed by default with a size of its own is moved left and
+        // up to stay on the monitor. y is then the show command (the
+        // caller's), and a default y or height with a place or a size of
+        // the caller's stays as it is.
+        const int use_default = int(0x80000000u);
+        // The 16-bit USER sees CW_USEDEFAULT as 8000h.
+        const auto narrow = [](int value) { return value == int(0x80000000u) ? -32768 : value; };
+        int place_x = narrow(x), place_y = narrow(y), place_width = narrow(width), place_height = narrow(height);
+        if (style & 0xc0000000u)
+        {
+            if (x == use_default) place_x = place_y = 0;
+            if (width == use_default) place_width = place_height = 0;
+        }
+        else
+        {
+            void *context = CurrentContext(nullptr);
+            const Gdi::RECT next = NextDefaultRect(c ? class_fields[1] : 0);
+            bool placed = false;
+            if (x == use_default)
+            {
+                int a = 0, b = 0;
+                if (startup_placement && context && startup_placement(context, 1, &a, &b)) place_x = a, place_y = b;
+                else place_x = next.left, place_y = next.top;
+                placed = true;
+            }
+            else if (default_count)
+                --default_count;
+            if (width == use_default)
+            {
+                int a = 0, b = 0;
+                if (startup_placement && context && startup_placement(context, 2, &a, &b))
+                    place_width = a, place_height = b;
+                else place_width = next.right - place_x, place_height = next.bottom - place_y;
+            }
+            else if (placed)
+            {
+                const short *monitor = settings.monitor;
+                if (place_x + place_width > monitor[2])
+                {
+                    place_x = monitor[2] - place_width;
+                    if (place_x < monitor[0]) place_x = monitor[0];
+                }
+                if (place_y + place_height > monitor[3])
+                {
+                    place_y = monitor[3] - place_height;
+                    if (place_y < monitor[1]) place_y = monitor[1];
+                }
+            }
+        }
+        w.x = place_x; w.y = place_y; w.width = place_width; w.height = place_height;
         if (!(style&0xc0000000u)) {
             if(w.width<int(settings.Word(0x322)))w.width=settings.Word(0x322);
             if(w.height<int(settings.Word(0x324)))w.height=settings.Word(0x324);

@@ -37,6 +37,51 @@ Windows' combo box makes its list (class `ComboLBox`) through
 Not the same in Neo98: the field of a drop-down combo box (`CBS_DROPDOWN`),
 which Windows makes the same way, Neo98 makes past the hook (not measured).
 
+## Where a window goes by default
+
+A window of the top level that asks for `CW_USEDEFAULT` gets its place and
+size from USER's counter of default windows (in Windows 98 one for each
+monitor, in Windows 95 one in all; `User::CreateWindow`,
+`NextDefaultRect` in `src/user.cpp`):
+
+- The area is the work area less one row of minimized windows at the corner
+  they are arranged from: `SM_ARRANGE` without `ARW_HIDE` names the corner,
+  `SM_CYMINSPACING` is taken off the bottom (or the top), `SM_CXMINSPACING`
+  off the left or right for an arrangement up the screen.
+- The window goes down and right from the area's corner by the counter times
+  `SM_CXSIZE + SM_CXFRAME` (and `SM_CYSIZE + SM_CYFRAME`), 22 pixels at
+  small fonts; once that step is more than a quarter of the area's width or
+  height, the counter starts again at zero. It is three quarters of the
+  area wide and high (rounded), and the counter goes up by one. A class
+  with `CS_BYTEALIGNCLIENT` puts the client area on a multiple of eight.
+  At 640 by 480 with the taskbar: 480 by 321 at 0,0, 22,22, 44,44, 66,66 and
+  88,88, then 0,0 again.
+- Every window of the top level moves the counter on: a hidden one, a
+  visible one, an owned one alike. A window with a place of its own takes
+  the step back, and when the step would not have fit it leaves the counter
+  at zero. Pop-ups and children never touch it: a default place is 0,0
+  for them, a default size 0 by 0.
+- `x` alone default: the place, with the size given; the window is then
+  moved left and up to stay on the monitor. `cx` alone default: the window
+  reaches from its place to the right and bottom of the next default
+  rectangle. A default `y` or `cy` with `x` and `cx` of the caller's stays
+  8000h (-32768); `cy` is then the height `WM_GETMINMAXINFO` allows at least.
+  `y` is the show command when `x` is default.
+- `STARTUPINFO`'s position (`STARTF_USEPOSITION`) goes to the first window
+  of the top level that asks for a default place, its size
+  (`STARTF_USESIZE`) to the first that asks for a default size; a window
+  with a place of its own that asks for a default size takes the size.
+  A pop-up asking for defaults uses neither.
+
+Measured in Windows 98 SE and 95 OSR2, which answer alike, with
+`tools/default_position_fixture.c` at 640 by 480, 800 by 600 and 1024 by
+768, with work areas lower, inset, higher than wide and below a bar at the
+top, minimized windows arranged from every corner and with other spacing.
+On a screen of 720 by 1560 with a taskbar of 28 the default window is 540
+by 1131. Neo98 put every default window at 64,55, 672 by 480, and its
+`CreateProcess` refused `STARTF_USEPOSITION` and `STARTF_USESIZE` (error 50).
+Test: `tools/test_default_position_host.py`.
+
 ## The default button of an inactive dialog
 
 A dialog that loses the activation saves the control with the focus and

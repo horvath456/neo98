@@ -362,11 +362,14 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     // STARTF_FORCEONFEEDBACK (0x40) and STARTF_FORCEOFFFEEDBACK (0x80) select
     // the launch cursor; KERNEL32 reads them out of the new process's
     // own STARTUPINFO and passes the answer to USER's signal proc.
+    // STARTF_USESIZE (2) and STARTF_USEPOSITION (4) give the first window of
+    // the top level that asks for a default size or place its size or place
+    // (User::SetStartupPlacementProvider).
     // lpDesktop names a window station and desktop, which Windows 98 does
     // not have; the creation service never reads it. MSI passes
     // "WinSta0\Default" for the EXE of a custom action. The child's
     // copy gets no pointer into the creator's memory.
-    if(s->startup[1]||(startup_flags&~0xfc1u)){if(log){char text[200];snprintf(text,sizeof text,"CreateProcess rejected: STARTUPINFO reserved=%08x desktop=%08x flags=%08x show=%08x cbReserved2=%08x std=%08x,%08x,%08x",s->startup[1],s->startup[2],s->startup[11],s->startup[12],s->startup[13],s->startup[14],s->startup[15],s->startup[16]);log(text);}last_error=50;return 0;}
+    if(s->startup[1]||(startup_flags&~0xfc7u)){if(log){char text[200];snprintf(text,sizeof text,"CreateProcess rejected: STARTUPINFO reserved=%08x desktop=%08x flags=%08x show=%08x cbReserved2=%08x std=%08x,%08x,%08x",s->startup[1],s->startup[2],s->startup[11],s->startup[12],s->startup[13],s->startup[14],s->startup[15],s->startup[16]);log(text);}last_error=50;return 0;}
     s->reserved_size=s->startup[12]>>16;
     if(s->reserved_size&&!e.Span(s->startup[13],s->reserved,s->reserved_size)){last_error=998;return 0;}
     if(use_std_handles){

@@ -4136,6 +4136,9 @@ public:
     unsigned trace_from = 0; // APITRACE only from this call count on
     bool input_idle = false; // set at the first GetMessage/PeekMessage (WaitForInputIdle)
     bool startup_show_used = false; // STARTF_USESHOWWINDOW applies to the first captioned top-level show
+    // STARTF_USEPOSITION and STARTF_USESIZE apply to the first window of the
+    // top level that asks for a default place or size (User::StartupPlacement).
+    bool startup_position_used = false, startup_size_used = false;
     Application *parent_process = nullptr; // set for child processes; only the root composes the screen
     unsigned long long last_compose = 0;
     // Set while ComposeQuiet asks who else is runnable; see ComposeDue.

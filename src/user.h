@@ -84,6 +84,12 @@ void ConfigureVersion(unsigned expected_version);
 // of the new window. Zero means unknown; the process version applies then.
 using InstanceVersion = unsigned (*)(void *, unsigned instance);
 void SetInstanceVersionProvider(InstanceVersion);
+// STARTUPINFO's place (what 1, STARTF_USEPOSITION: dwX, dwY) or size (what
+// 2, STARTF_USESIZE: dwXSize, dwYSize) of the process, for the first window
+// of the top level that asks CreateWindowEx for a default one. True hands
+// it over once; the process has used it then.
+using StartupPlacement = bool (*)(void *, unsigned what, int *a, int *b);
+void SetStartupPlacementProvider(StartupPlacement);
 void Shutdown();
 unsigned RegisterClass(const char *name, unsigned procedure, unsigned menu, unsigned background,unsigned extra=0);
 bool WindowLong(HWND,int index,unsigned &value,bool write);

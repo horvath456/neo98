@@ -38,6 +38,7 @@ var User::(anonymous namespace)::menu_measure host # compiled provider installed
 var User::(anonymous namespace)::menu_draw host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::property_cleanup host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::instance_version host # compiled provider installed before loading saved contexts
+var User::(anonymous namespace)::startup_placement host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::cursor_draw host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::frame_send host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::frame_rect host # compiled provider installed before loading saved contexts
