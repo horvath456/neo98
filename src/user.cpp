@@ -1122,7 +1122,7 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
     if (w.nonclient_flags & 8)
         PaintCaption(h, w, p);
     if (w.nonclient_flags & 1)
-        PaintMenuBar(w, p);
+        PaintMenuBar(h, w, p);
     if (w.nonclient_flags & 0x00800000)
     {
         auto edge = w.client;
