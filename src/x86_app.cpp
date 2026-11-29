@@ -3630,6 +3630,9 @@ void Application::BindUserProviders()
     User::SetCursorProvider(this, [](void *p, Gdi::HDC dc, int x, int y, unsigned cursor) {
         return static_cast<Application *>(p)->DrawCursorShape(dc, x, y, cursor);
     });
+    User::SetCursorTokenProvider([](void *p, unsigned cursor) {
+        return static_cast<Application *>(p)->PointerToken(cursor);
+    });
     User::SetQueueCursorProvider([](void *p, unsigned thread) {
         return static_cast<Application *>(p)->QueueCursor(thread);
     });
@@ -4776,6 +4779,7 @@ Application::State Application::Pump(unsigned slices)
     }
     UpdateLaunchFeedback();
     TypematicPulse();
+    if (!parent_process) PointerPulse();
     CaretPulse();
     ScreenSaverTick();
     // MMSOUND.DRV note queues run on the mixer clock. Copy their threshold
@@ -7900,6 +7904,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         return result;
     }
     API(DrawCaption) return DrawCaptionApi(name,a);
+    API(DrawAnimatedRects) return DrawAnimatedRectsApi(a);
     API(DrawCaptionTempA) return DrawCaptionApi(name,a);
     API(DrawTextA) return DrawTextApi(name,a);
     API(DrawTextExA) return DrawTextApi(name,a);
@@ -9017,13 +9022,6 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     }
     API(wsprintfA) return Printf(a[0], a[1], Register(Reg::Esp) + 12);
     API(wvsprintfA) return Printf(a[0], a[1], a[2]);
-    API(DrawAnimatedRects)
-    {
-        last_error = 120;
-        if (log)
-            log("DrawAnimatedRects unavailable; returned FALSE");
-        return 0;
-    }
     API(CreateCaret) return CaretApi(name,a);
     API(DestroyCaret) return CaretApi(name,a);
     API(ShowCaret) return CaretApi(name,a);

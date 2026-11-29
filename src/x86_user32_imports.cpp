@@ -221,7 +221,15 @@ unsigned Application::User32ImportApi(ApiName name, const unsigned *a)
                 x = int((unsigned long long)(a[1] & 0xffffu) * SystemMetric(0) / 65536);
                 y = int((unsigned long long)(a[2] & 0xffffu) * SystemMetric(1) / 65536);
             }
-            else { x += int(a[1]); y += int(a[2]); }
+            else
+            {
+                // A relative movement is accelerated as the mouse's own
+                // (src/win98_mouse_acceleration.h); an absolute one is not.
+                int dx = int(a[1]), dy = int(a[2]);
+                User::AccelerateMouse(dx, dy);
+                x += dx;
+                y += dy;
+            }
         }
         unsigned buttons = User::PhysicalMouseButtons();
         if (a[0] & MouseLeftDown) buttons |= 1;

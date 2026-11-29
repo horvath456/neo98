@@ -1,0 +1,105 @@
+# Popup menus and the menu bar
+
+A popup menu is drawn by USER in a window of its own, the class `#32768`;
+the menu bar in the frame of its window. This page says how Windows 98 SE
+draws them and ends a menu where a program can see the difference, as
+measured in Windows 98 SE and Windows 95 OSR2 under QEMU with the same
+programs the tests run; both behave the same unless the page says otherwise.
+
+## The frame
+
+The frame of a popup is three pixels on every side: a raised edge of two
+(`COLOR_3DLIGHT` and `COLOR_3DHILIGHT` at the top and the left,
+`COLOR_3DSHADOW` and `COLOR_3DDKSHADOW` at the bottom and the right) and one
+pixel of `COLOR_3DFACE` inside it. The items begin three pixels in, the
+client area of the window begins there too, and the window is six pixels
+wider and higher than its items. Neo98 drew a frame of two pixels, so every
+popup was two pixels smaller than on Windows and its items one pixel nearer
+the edge.
+
+## Owner-drawn items
+
+USER puts `COLOR_MENUTEXT` and `COLOR_MENU` into the DC before
+`WM_DRAWITEM` of an item of a popup, whatever the item's state: a selected
+item and a greyed one get the same colours, and the owner, which sees the
+state in `itemState`, sets its own. Owners such as the shell's file menus
+set colours only for the selected item and paint the others in what they
+find. Neo98 put the highlight colours into the DC of a selected item and
+the grey text into that of a greyed one.
+
+An owner-drawn item that opens a submenu gets the submenu's arrow after
+`WM_DRAWITEM`, drawn by USER over what the owner drew: seven rows and four
+columns, its first column ten pixels from the item's right edge, its top
+row `(height - 9) / 2` below the item's top; white when the item is
+selected and black otherwise, for a greyed owner-drawn item too. The arrow
+of a text item sits at the same place; Neo98 drew it one pixel to the left
+and one lower, and drew none after an owner-drawn item.
+
+## What ends a menu
+
+`WM_CANCELMODE` ends the open menu when it reaches the menu's owner, sent
+from the thread of the menu, from another thread or from another process,
+or posted. Sent to another top-level window of the same thread, to a child
+of the owner or to the menu window itself it does nothing to the menu, and
+neither does a change of the display mode: the menu stays open in the new
+mode. Neo98 does the same in every one of these cases.
+
+## The menu bar
+
+The label of a bar item begins the menu font's average character width
+into the item (6 pixels for MS Sans Serif 8 at 96 dots per inch; that is
+where the underline of its mnemonic starts, the letter itself one further)
+and is centred in the item less its last row. Neo98 drew it two pixels
+further right and always two rows down.
+
+A selected bar item, the one whose menu is open (by the mouse, by Alt and
+a letter, or by Alt alone, which selects the first item) or one hilited
+with `HiliteMenuItem`, keeps the menu's colours in Windows 98 and gets a
+sunken border of one pixel: `COLOR_3DSHADOW` on its top row and left
+column, `COLOR_3DHILIGHT` on its bottom row and right column; its label
+moves one pixel right and down. While no menu is open, the item under a
+resting pointer is raised (the colours the other way round), in an
+inactive window as in the active one, and is flat again once the pointer
+has left it; that is hot tracking, bit 7 of the preferences mask
+(`SPI_SETHOTTRACKING`). The system bitmaps of an MDI bar carry no border.
+Neo98 drew a selected item in the highlight colours and had no hot item.
+Windows 95 does draw the selected item in the highlight colours, without a
+border and without moving its label, and has no hot item.
+
+The decision is that of USER's routine (`Win98MenuDraw::ItemColors` and
+`ItemEdge`): bit 0 of the menu record's flags marks a popup, whose selected
+item takes the highlight colours; Neo98 had read that bit as "a bar" and
+so drew the bar like a popup. The hot item carries bit 8 of its state,
+which `GetMenuState` shows as Windows does, and `WM_DRAWITEM` of an
+owner-drawn bar item reports it as `ODS_HOTLIGHT`; `DefWindowProc` sets it
+for `WM_NCMOUSEMOVE` on `HTMENU`, the pointer leaving the bar or a menu
+opening clears it.
+
+`DrawMenuBarTemp`, with which the Appearance page draws the bar of its
+preview, lays the menu out for the caller's rectangle with the caller's
+font: USER puts the font and its metrics in the place of the menu font for
+that layout, so an item is as wide as its label in that font and twice
+the font's average width; it is as high as the rectangle less one row, but
+not lower than `SM_CYEDGE` and the font's height with its external leading.
+The items' strip is filled with `COLOR_MENU`, the last row of the
+rectangle is left as it was, the items are drawn as the bar draws them,
+and the answer is the height of the rectangle. Neo98 laid the menu out
+with its own menu font, so the labels of a larger font ran into each
+other, filled the whole rectangle, and answered the menu's height before
+the call. In Windows 98 the layout stays in the menu afterwards, so the bar
+of a window whose menu was drawn this way is laid out wrongly until it is
+measured again; Neo98 keeps a window's bar as it was.
+
+Two differences remain. Windows 98 draws a greyed bar item of an inactive
+window in one grey, without the white copy of its etched label; Neo98 keeps
+the etched label. And the glyphs of Arial at 24 pixels stand one row
+higher in Neo98, whose ascent of that font is 21 where Windows has 22
+(the text metrics of TrueType fonts, not the menu).
+
+
+## Tests
+
+| Test | What it holds |
+| --- | --- |
+| `tools/test_menu_bar_look_host.py` | a bar item plain, hilited, open from the keyboard and by a click, hot under the pointer in an active and an inactive window, after the pointer left, in the mode of Alt alone; `DrawMenuBarTemp` with the menu font and with Arial of 24 pixels: every border, the place of every label, the strip and the answer as Windows 98 SE gave them (`tools/menu_bar_look_fixture.c`) |
+| `tools/test_menu_owner_arrow_host.py` | the frame and its colours, the arrow of an owner-drawn submenu item unselected, selected and greyed, the arrow of a text item, the colours of the owner's DC, `WM_CANCELMODE` to the owner and the screen after it |

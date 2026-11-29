@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win98_draw_text_gdi.h"
 #include "user.h"
+#include "win98_mouse_acceleration.h"
 #include <new>
 #include "gdi_truetype.h"
 #include "../sdk/lib/neo98_touch_abi.h"
@@ -1096,12 +1097,26 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
             { Gdi::RECT edge = outer; Win98Draw::DrawEdge(screen, &edge, 2, 15); }
         else
         {
-            const unsigned border = Equal(w.class_name, "ComboLBox")
-                ? Win98Frame::SystemColors()[6] : 0x808080;
-            Fill({outer.left, outer.top, outer.right, outer.top + 1}, border);
-            Fill({outer.left, outer.bottom - 1, outer.right, outer.bottom}, border);
-            Fill({outer.left, outer.top, outer.left + 1, outer.bottom}, border);
-            Fill({outer.right - 1, outer.top, outer.right, outer.bottom}, border);
+            // WS_BORDER, measured in Windows 98 SE and 95 OSR2 with a
+            // distinct colour for every system colour a frame could take
+            // (tools/test_border_colour_host.py): one pixel of
+            // COLOR_WINDOWFRAME, of a child as of a popup; with
+            // WS_EX_CLIENTEDGE as well that pixel is COLOR_3DFACE outside the
+            // client edge, and with WS_EX_STATICEDGE the static edge lies
+            // outside it. Neo98 drew a fixed grey.
+            Gdi::RECT ring = outer;
+            if (w.extended & 0x20000)
+            {
+                Gdi::RECT edge = outer;
+                Win98Draw::DrawEdge(screen, &edge, 2, 15);
+                ring = {outer.left + 1, outer.top + 1, outer.right - 1, outer.bottom - 1};
+            }
+            const unsigned *colors = Win98Frame::SystemColors();
+            const unsigned border = (w.extended & 0x200) ? colors[15] : colors[6];
+            Fill({ring.left, ring.top, ring.right, ring.top + 1}, border);
+            Fill({ring.left, ring.bottom - 1, ring.right, ring.bottom}, border);
+            Fill({ring.left, ring.top, ring.left + 1, ring.bottom}, border);
+            Fill({ring.right - 1, ring.top, ring.right, ring.bottom}, border);
         }
     }
     if (w.nonclient_flags & 8)
@@ -2116,6 +2131,7 @@ void* CallbackContext(void*fallback,HWND h){auto*p=Process(WindowProcess(h));ret
 unsigned ProcessContextCount(){return process_count;}
 void* ProcessContextAt(unsigned index){auto*p=processes;while(p&&index--)p=p->next;return p?p->context:nullptr;}
 void* ProcessContextOf(unsigned pid){auto*p=Process(pid);return p?p->context:nullptr;}
+unsigned ProcessContexts(void**contexts,unsigned capacity){unsigned n=0;for(auto*p=processes;p;p=p->next)if(p->context){if(n<capacity)contexts[n]=p->context;++n;}return n;}
 // a registering process gets flags 5, bit 4 is the one-time
 // permission to take the foreground.
 bool AttachProcess(unsigned pid,void*context)
@@ -2227,6 +2243,34 @@ void RealizeMetricFonts()
             metric_fonts[3] = metric_font_provider(logfont);
         }
     }
+}
+void SwapMenuFont(MenuFontSwap &saved, Gdi::HFONT font, int strip)
+{
+    saved.fonts[0] = metric_fonts[2];
+    saved.fonts[1] = metric_fonts[3];
+    saved.cell = settings.menu_cell;
+    saved.bar_height = settings.Word(0x34c);
+    if (font)
+    {
+        metric_fonts[2] = font;
+        metric_fonts[3] = 0;          // a default item takes the same font
+        settings.menu_cell = MeasureCell(font);
+    }
+    // The bar is the strip less one row, and never lower than the font
+    // needs: SM_CYEDGE and the font's height with its external leading, as
+    // for the menu height of the metrics (Win98Metrics::HoldNonClient).
+    int height = strip - 1;
+    const int least = short(settings.Word(0x33a)) + settings.menu_cell.height + settings.menu_cell.external;
+    if (height < least)
+        height = least;
+    settings.SetWord(0x34c, (unsigned short)height);
+}
+void RestoreMenuFont(const MenuFontSwap &saved)
+{
+    metric_fonts[2] = saved.fonts[0];
+    metric_fonts[3] = saved.fonts[1];
+    settings.menu_cell = saved.cell;
+    settings.SetWord(0x34c, saved.bar_height);
 }
 void ReleaseMetricFonts()
 {
@@ -5102,6 +5146,19 @@ unsigned GetAsyncKeyState(unsigned key) { return input.Async(key); }
 // WORD it was given with it and stores the same WORD as SM_SWAPBUTTON (DS:30Ch
 // of USER's data); nothing normalizes it to 0 or 1.
 static unsigned short mouse_swap;
+// The acceleration of a relative movement of the mouse, where the guest owns
+// the motion: mouse_event without MOUSEEVENTF_ABSOLUTE, and the hosts'
+// relative mode for a program that recentres the pointer or holds
+// DirectInput's mouse exclusively (src/win98_mouse_acceleration.h). The
+// thresholds and the speed of SPI_SETMOUSE, the pointer speed of
+// SPI_SETMOUSESPEED, and what is left below a pixel on each axis.
+void AccelerateMouse(int &dx, int &dy)
+{
+    static int remainder_x = 0, remainder_y = 0;
+    const int t1 = settings.mouse[0], t2 = settings.mouse[1], speed = settings.mouse[2];
+    dx = Win98MouseAcceleration::Axis(dx, t1, t2, speed, settings.mouse_speed, remainder_x);
+    dy = Win98MouseAcceleration::Axis(dy, t1, t2, speed, settings.mouse_speed, remainder_y);
+}
 unsigned SwapMouseButtons(unsigned value)
 {
     const unsigned short previous = mouse_swap;
@@ -5873,6 +5930,9 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     // frame and the class cursor in the client area.
     if (packet.moved && target && !FrameTrackActive())
         PointerMoved(target, x, y);
+    // The hot item of a menu bar goes when the pointer leaves the bar.
+    if (packet.moved && MenuBarHotWindow() && (routed != MenuBarHotWindow() || route_hit != Win98FrameHit::Menu))
+        SetMenuBarHot(0, -1);
     if (!IsWindow(target)) return;
     // A move outside the client area is WM_NCMOUSEMOVE (00A0h) with the hit
     // code in wParam and the point on the screen in lParam: USER takes

@@ -324,6 +324,61 @@ bool PaintBarBitmap(const Win98Menu::Item &item, Gdi::RECT box, unsigned flags)
     Win98Frame::DrawFrameControl(screen, &button, Win98Frame::Caption, kind);
     return true;
 }
+// The face of one menu bar item, after its background: the label and, on
+// Windows 98, the three dimensional border of Win98MenuDraw::ItemEdge, sunken
+// while the item is selected (open, or hilited with HiliteMenuItem) and raised
+// while it is hot. The label starts the menu font's average character width
+// into the item, as the layout padded it, and is centred in the item less its
+// last row; a sunken item's label moves one pixel right and down.
+// tools/test_menu_bar_look_host.py
+void PaintBarLabel(Gdi::HDC dc, Gdi::RECT box, const char *source, const Settings::FontCell &cell,
+                   const unsigned *colors, const Win98MenuDraw::Colors &choice, bool sunken)
+{
+    if (*source == '\b')
+        ++source;
+    const unsigned count = Length(source);
+    const int x = box.left + cell.average + (sunken ? 1 : 0);
+    const int y = box.top + (box.bottom - box.top - 1 - cell.height) / 2 + (sunken ? 1 : 0);
+    // hands its renderer a DrawState style, and USER obeys it.
+    // DSS_DISABLED, 20h, and the whole-menu gray of 100h are the etched
+    // pair: the string once in COLOR_3DHILIGHT one pixel down and right,
+    // then once in COLOR_3DSHADOW. DSS_UNION, 10h, is the dithered gray a
+    // scheme whose menu, shadow and highlight are one colour falls back to.
+    // The text keeps its '&': the letter after it is underlined.
+    if (choice.flags & 0x120)
+    {
+        PrefixLabel(dc, x + 1, y + 1, source, count, colors[Win98MenuDraw::ColorBtnHighlight]);
+        PrefixLabel(dc, x, y, source, count, colors[Win98MenuDraw::ColorBtnShadow]);
+    }
+    else if (choice.flags & 0x10)
+        PrefixLabel(dc, x, y, source, count, colors[Win98MenuDraw::ColorGrayText]);
+    else
+        PrefixLabel(dc, x, y, source, count, colors[choice.text]);
+}
+struct BarEdgePainter
+{
+    Gdi::HDC dc;
+    const unsigned *colors;
+    void Begin(const Win98MenuDraw::Edge &) {}
+    void Middle(const Win98MenuDraw::Edge &) {}
+    void Edge(int x, int y, int cx, int cy, unsigned color)
+    {
+        if (cx > 0 && cy > 0)
+            Fill(dc, Gdi::RECT{x, y, x + cx, y + cy}, colors[color]);
+    }
+};
+// Draws the border of a bar item; answers whether it is the sunken one.
+bool PaintBarEdge(Gdi::HDC dc, const Win98MenuDraw::Settings &menu_settings, const Win98MenuDraw::Item &entry,
+                  const Win98MenuDraw::Menu &record)
+{
+    unsigned edge_state = 0;
+    const auto edge = Win98MenuDraw::ItemEdge(menu_settings, entry, record, edge_state);
+    if (!edge.draw)
+        return false;
+    BarEdgePainter painter{dc, menu_settings.colors};
+    Win98MenuDraw::DrawItemEdge(painter, entry, edge);
+    return edge.top_left == Win98MenuDraw::ColorBtnShadow;
+}
 void PaintMenuBar(const Window &w, Gdi::POINT p)
 {
     const auto *menu = FindMenu(w.menu);
@@ -337,7 +392,7 @@ void PaintMenuBar(const Window &w, Gdi::POINT p)
     menu_settings.marker_x = settings.Word(0x366);
     menu_settings.marker_y = settings.Word(0x368);
     Win98MenuDraw::Menu record;
-    record.flags4 = 1;                     // this is a menu bar
+    record.flags4 = 0;                     // bit 0 marks a popup; this is a bar
     for (unsigned i = 0; i < w.menu_items && i < menu->count; ++i)
     {
         const auto box = At(w.menu_item[i], p);
@@ -349,67 +404,73 @@ void PaintMenuBar(const Window &w, Gdi::POINT p)
         // The original reads MFS_GRAYED and MFS_HILITE out of the item's third
         // byte; MF_DISABLED alone leaves the item drawn in its normal color.
         entry.state = MenuFlags(menu->items[i]) & 0x81;
+        entry.state3 = (menu->items[i].state >> 8) & 1;   // hot
         entry.x = box.left;
         entry.y = box.top;
         entry.cx = box.right - box.left;
         entry.cy = box.bottom - box.top;
         const auto choice = Win98MenuDraw::ItemColors(menu_settings, entry, record, 0);
+        // The system bitmaps of an MDI bar carry no border.
+        entry.bitmap = menu->items[i].type & 0x100 ? 0 : menu->items[i].bitmap;
         const bool button = !(menu->items[i].type & 0x100) && menu->items[i].bitmap >= 2 && menu->items[i].bitmap <= 7;
         if (choice.fill && !button)
             Fill(box, colors[choice.background]);
         if(menu->items[i].type&0x100){
             PaintOwnerBarItem(w,p,box);
+            PaintBarEdge(screen, menu_settings, entry, record);
             Gdi::RestoreDC(screen,-1);
             continue;
         }
         if(menu->items[i].bitmap==0xffff)PaintOwnerBarItem(w,p,box);
-        if(PaintBarBitmap(menu->items[i],box,choice.flags)){Gdi::RestoreDC(screen,-1);continue;}
+        if(PaintBarBitmap(menu->items[i],box,choice.flags)){
+            PaintBarEdge(screen, menu_settings, entry, record);
+            Gdi::RestoreDC(screen,-1);continue;}
+        const bool sunken = PaintBarEdge(screen, menu_settings, entry, record);
         // USER: a menu bar item skips a leading 08h, the old
         // right-alignment mark, and draws the rest.
-        const char *source = MenuText(menu->items[i]);
-        if (*source == '\b')
-            ++source;
-        // hands its renderer a DrawState style, and USER obeys it.
-        // DSS_DISABLED, 20h, and the whole-menu gray of 100h are the etched
-        // pair: the string once in COLOR_3DHILIGHT one pixel down and right,
-        // then once in COLOR_3DSHADOW. DSS_UNION, 10h, is the dithered gray a
-        // scheme whose menu, shadow and highlight are one colour falls back to.
-        // The text keeps its '&': the letter after it is underlined.
-        const unsigned count = Length(source);
-        if (choice.flags & 0x120)
-        {
-            PrefixLabel(screen, box.left + 9, box.top + 3, source, count, colors[Win98MenuDraw::ColorBtnHighlight]);
-            PrefixLabel(screen, box.left + 8, box.top + 2, source, count, colors[Win98MenuDraw::ColorBtnShadow]);
-        }
-        else if (choice.flags & 0x10)
-            PrefixLabel(screen, box.left + 8, box.top + 2, source, count, colors[Win98MenuDraw::ColorGrayText]);
-        else
-            PrefixLabel(screen, box.left + 8, box.top + 2, source, count, colors[choice.text]);
+        PaintBarLabel(screen, box, MenuText(menu->items[i]), settings.menu_cell, colors, choice, sunken);
         Gdi::RestoreDC(screen, -1);
     }
 }
 
-// DrawMenuBarTemp, USER over : the menu is laid out again for
-// the width of the caller's rectangle, the strip is filled with the
-// menu colour and the top-level items are drawn into the
-// caller's DC, with the caller's font when there is one. The answer is the
-// height the menu had remembered before. The layout measures with USER's own
-// menu font; the original measures with the swapped metrics of the font
-// passed in.
+// The menu font, its cell and the bar height, put aside while
+// DrawMenuBarTemp lays a menu out with the caller's font (src/user.cpp).
+struct MenuFontSwap
+{
+    Gdi::HFONT fonts[2] = {};
+    Settings::FontCell cell;
+    unsigned short bar_height = 0;
+};
+void SwapMenuFont(MenuFontSwap &saved, Gdi::HFONT font, int strip);
+void RestoreMenuFont(const MenuFontSwap &saved);
+// DrawMenuBarTemp, USER: the menu is laid out again for the caller's
+// rectangle, with the caller's font when there is one: USER puts the font
+// and its metrics in the place of the menu font for this one layout, and the
+// height of a bar item is the rectangle's, less one row, but not less than
+// the font needs. The strip the items
+// cover is filled with the menu colour, the last row of the rectangle is left
+// as it was, and the top-level items are drawn into the caller's DC as a bar
+// draws them. The answer is the height of the rectangle. Measured in Windows
+// 98 SE: tools/test_menu_bar_look_host.py.
 int DrawMenuBarTempBody(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU handle, Gdi::HFONT font)
 {
-    auto *menu = FindMenu(handle);
-    if (!menu)
+    if (!FindMenu(handle))
         return 0;
-    const int previous = menu->height;
+    const int strip = rect.bottom - rect.top;
+    MenuFontSwap saved;
+    SwapMenuFont(saved, font, strip);
+    const auto cell = settings.menu_cell;
     int width = 0, height = 0;
-    if (!MeasureMenuObject(handle, owner, rect.right - rect.left, width, height))
-        return 0;
-    menu = FindMenu(handle);
-    if (!menu)
+    const bool measured = MeasureMenuObject(handle, owner, rect.right - rect.left, width, height);
+    RestoreMenuFont(saved);
+    auto *menu = FindMenu(handle);
+    if (!measured || !menu)
         return 0;
     const unsigned *colors = Win98Frame::SystemColors();
-    Fill(dc, rect, colors[Win98MenuDraw::ColorMenu]);
+    Gdi::RECT covered = rect;
+    if (covered.top + height < covered.bottom)
+        covered.bottom = covered.top + height;
+    Fill(dc, covered, colors[Win98MenuDraw::ColorMenu]);
     const int save = Gdi::SaveDC(dc);
     Gdi::SelectObject(dc, font ? font : MetricFont(0x501));
     Win98MenuDraw::Settings menu_settings;
@@ -417,7 +478,7 @@ int DrawMenuBarTempBody(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU handle, G
     menu_settings.marker_x = settings.Word(0x366);
     menu_settings.marker_y = settings.Word(0x368);
     Win98MenuDraw::Menu record;
-    record.flags4 = 1;
+    record.flags4 = 0;                     // a bar
     for (unsigned i = 0; i < menu->count && i < 48; ++i)
     {
         const auto &item = menu->items[i];
@@ -425,29 +486,20 @@ int DrawMenuBarTempBody(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU handle, G
                       rect.top + item.y + item.height};
         Win98MenuDraw::Item entry;
         entry.state = MenuFlags(item) & 0x81;
+        entry.state3 = (item.state >> 8) & 1;
         entry.x = box.left;
         entry.y = box.top;
         entry.cx = box.right - box.left;
         entry.cy = box.bottom - box.top;
         const auto choice = Win98MenuDraw::ItemColors(menu_settings, entry, record, 0);
+        entry.bitmap = item.type & 0x100 ? 0 : item.bitmap;
         if (choice.fill)
             Fill(dc, box, colors[choice.background]);
-        const char *source = MenuText(item);
-        if (*source == '\b')
-            ++source;
-        const unsigned count = Length(source);
-        if (choice.flags & 0x120)
-        {
-            PrefixLabel(dc, box.left + 9, box.top + 3, source, count, colors[Win98MenuDraw::ColorBtnHighlight]);
-            PrefixLabel(dc, box.left + 8, box.top + 2, source, count, colors[Win98MenuDraw::ColorBtnShadow]);
-        }
-        else if (choice.flags & 0x10)
-            PrefixLabel(dc, box.left + 8, box.top + 2, source, count, colors[Win98MenuDraw::ColorGrayText]);
-        else
-            PrefixLabel(dc, box.left + 8, box.top + 2, source, count, colors[choice.text]);
+        const bool sunken = PaintBarEdge(dc, menu_settings, entry, record);
+        PaintBarLabel(dc, box, MenuText(item), cell, colors, choice, sunken);
     }
     if (save)
         Gdi::RestoreDC(dc, save);
-    return previous;
+    return strip;
 }
 

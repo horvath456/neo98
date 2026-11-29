@@ -2,7 +2,10 @@
 // Native window, drawing and queue providers for the implemented USER menu code.
 namespace {
 namespace MT=Win98MenuTracking;namespace MG=Win98MenuGeometry;
-struct PopupView {bool used=false;MT::Session*session=nullptr;MT::Popup popup;MG::Window geometry;unsigned parent=0,bar_menu=0,bar_index=0;int width=0,height=0;unsigned char*pixels=nullptr;int pixel_width=0,pixel_height=0;unsigned painted_generation=0;bool painting=false;};
+struct PopupView {bool used=false;MT::Session*session=nullptr;MT::Popup popup;MG::Window geometry;unsigned parent=0,bar_menu=0,bar_index=0;int width=0,height=0;unsigned char*pixels=nullptr;int pixel_width=0,pixel_height=0;unsigned painted_generation=0;bool painting=false;
+ // The slide of a popup that opens (PaintPopupMenus): its directions and
+ // the time it began; asked once, when its first picture is there.
+ bool slide_checked=false;unsigned short slide=0;unsigned slide_start=0;};
 PopupView popup_views[16];MT::Session popup_sessions[8];unsigned popup_depth=0;
 struct PopupInputNode {InputPacket packet;PopupInputNode*next=nullptr;};
 struct PopupInputQueue {PopupInputNode*head=nullptr,*tail=nullptr;};
@@ -90,16 +93,18 @@ struct MenuOwnerEnvironment final : OD::Environment {
   menu_draw(CallbackContext(menu_owner_context,window),window,fields);
  }
 } menu_owner_environment;
-// USER selects the item's colours into the DC before WM_DRAWITEM. Owners such
+// USER selects the menu's colours into the DC before WM_DRAWITEM. Owners such
 // as the shell's file menus (Send To) only set colours for the selected item
 // and otherwise paint with ETO_OPAQUE in what they find, so a fresh DC's
-// white background and black text would show. On the menu bar a highlighted
-// item keeps the menu colours.
-void OwnerItemColors(Gdi::HDC dc,unsigned short state,bool highlighted){
+// white background and black text would show. On the menu bar a greyed item
+// gets the grey text. In a popup every item gets COLOR_MENUTEXT on
+// COLOR_MENU, the selected and the greyed one too (measured in Windows 98
+// and 95); the owner looks at the state and sets its own colours.
+void OwnerItemColors(Gdi::HDC dc,unsigned short state,bool popup){
  const unsigned*colors=Win98Frame::SystemColors();
- Gdi::SetBkColor(dc,colors[highlighted?Win98MenuDraw::ColorHighlight:Win98MenuDraw::ColorMenu]);
- Gdi::SetTextColor(dc,colors[(state&1)?Win98MenuDraw::ColorGrayText:   // MF_GRAYED
-                             highlighted?Win98MenuDraw::ColorHighlightText:Win98MenuDraw::ColorMenuText]);
+ Gdi::SetBkColor(dc,colors[Win98MenuDraw::ColorMenu]);
+ Gdi::SetTextColor(dc,colors[(!popup&&(state&1))?Win98MenuDraw::ColorGrayText:   // MF_GRAYED
+                             Win98MenuDraw::ColorMenuText]);
 }
 #include "user_menu_owner_bar.inc"
 void MeasurePopup(PopupView&v){auto*m=FindMenu(v.popup.menu);if(!m){v.width=v.height=0;return;}
@@ -118,7 +123,11 @@ void MeasurePopup(PopupView&v){auto*m=FindMenu(v.popup.menu);if(!m){v.width=v.he
 // HWND_TOPMOST of Win98's menu code puts it: below the taskbar, which is
 // topmost too, the menu's part over it was never in its visible region, its
 // saved bits did not restore it, and it stayed on the taskbar when it closed.
-void PlacePopup(PopupView&v,MT::Point p,int width,int height){v.geometry={{p.x,p.y,MG::S(p.x+width),MG::S(p.y+height)},MG::S(p.x+2),MG::S(p.y+2),true};auto*w=Find(v.popup.window);if(w){w->x=p.x;w->y=p.y;w->width=width;w->height=height;w->visible=true;w->style|=0x10000000;Layout(v.popup.window);OrderWindow(v.popup.window,~0u);}dirty=true;}
+// The frame of a popup is three pixels on every side, as in Windows 98 and
+// 95: a raised edge of two and one of COLOR_3DFACE inside it
+// (PopupFrame); the items begin inside it.
+constexpr int PopupFrame=3;
+void PlacePopup(PopupView&v,MT::Point p,int width,int height){v.geometry={{p.x,p.y,MG::S(p.x+width),MG::S(p.y+height)},MG::S(p.x+PopupFrame),MG::S(p.y+PopupFrame),true};auto*w=Find(v.popup.window);if(w){w->x=p.x;w->y=p.y;w->width=width;w->height=height;w->visible=true;w->style|=0x10000000;Layout(v.popup.window);OrderWindow(v.popup.window,~0u);}dirty=true;}
 void ReleasePopupPixels(PopupView&v){delete[] v.pixels;v.pixels=nullptr;v.pixel_width=v.pixel_height=0;}
 void RemovePopupView(PopupView&v){if(auto*m=FindMenu(v.popup.menu))if(v.popup.selected>=0&&unsigned(v.popup.selected)<m->count)m->items[v.popup.selected].state&=~0x80u;unsigned h=v.popup.window;ReleasePopupPixels(v);v.used=false;DestroyWindow(h);dirty=true;}
 struct PopupGeometry : MG::Environment {
@@ -127,7 +136,7 @@ struct PopupGeometry : MG::Environment {
  MG::Window*FindWindow(unsigned h)override{if(auto*v=PopupForWindow(h))return &v->geometry;auto*w=Find(h);if(!w)return nullptr;auto p=Origin(*w);normal={{MG::S(p.x),MG::S(p.y),MG::S(p.x+w->width),MG::S(p.y+w->height)},MG::S(p.x+ClientLeft(*w)),MG::S(p.y+ClientTop(*w)),false};return &normal;}
  unsigned PopupWindow(unsigned owner,unsigned menu)override{if(auto*m=User::FindMenu(menu)){if(m->flags&1){if(auto*v=PopupForMenu(menu))return v->popup.window;return 0;}}return owner;}
  void LayoutBar(unsigned owner,unsigned menu)override{auto*w=Find(owner);auto*m=User::FindMenu(menu);if(!w||!m)return;Layout(owner);for(unsigned n=0;n<w->menu_items&&n<m->count;++n){auto&r=w->menu_item[n];auto&i=m->items[n];i.x=r.left;i.y=r.top;i.width=r.right-r.left;i.height=r.bottom-r.top;}m->width=w->menu_bar.right-w->menu_bar.left;m->height=w->menu_bar.bottom-w->menu_bar.top;}
- MG::S BorderX()override{return 2;}MG::S BorderY()override{return 2;}
+ MG::S BorderX()override{return PopupFrame;}MG::S BorderY()override{return PopupFrame;}
 } popup_geometry;
 struct PopupEnvironment : MT::Environment {
  unsigned creating_bar=0,creating_index=0;
@@ -166,7 +175,7 @@ struct PopupEnvironment : MT::Environment {
  unsigned CaptureOwner()override{return CaptureOperation(8);}void SetCapture(MT::Popup&p)override{CaptureOperation(4,p.owner);}void ReleaseCapture()override{CaptureOperation(5);}
  unsigned WindowMenu(unsigned h)override{return User::GetMenu(h);}bool MenuAnimationEnabled()override{return false;}void StartMenuAnimation(MT::Popup&)override{}
  void Accessibility(MT::W,unsigned)override{}MT::Rect WorkArea(MT::Point)override{return {0,0,short(settings.metrics[0]),short(settings.metrics[1])};}
- MT::S BorderX()override{return 2;}MT::S BorderY()override{return 2;}void AnimationSetting(MT::W)override{}
+ MT::S BorderX()override{return PopupFrame;}MT::S BorderY()override{return PopupFrame;}void AnimationSetting(MT::W)override{}
  void PositionPopup(MT::Popup&p,MT::Point at,MT::S width,MT::S height,bool)override{if(auto*v=PopupForCore(p))PlacePopup(*v,at,width,height);}
  void UpdatePopup(MT::Popup&)override{dirty=true;}
  MT::W DispatchLoop(MT::Session&s,MT::Popup&p)override{s.flags|=4;
@@ -191,7 +200,7 @@ void OpenPopupChild(PopupView&opener,bool keyboard){PopupView*parent=&opener;aut
  // parent geometry above are taken from the snapshot, the view from the table.
  v=PopupForWindow(child_window);if(!v)return;p=&v->popup;
  MT::Rect avoid{parent_outer.left,MT::S(parent_client_y+item.y),parent_outer.right,MT::S(parent_client_y+item.y+item.height)};MT::Point at{parent_outer.right,avoid.top};MT::W animation=0x400;
- at=Win98MenuPlacement::Place({0,0,short(settings.metrics[0]),short(settings.metrics[1])},at,v->width+4,v->height+4,&avoid,0x40,animation);p->animation=animation;PlacePopup(*v,at,v->width+4,v->height+4);if(keyboard)if(auto*sub=FindMenu(p->menu))popup_environment.Select(*p,MG::Next(*sub,-1,1,0));
+ at=Win98MenuPlacement::Place({0,0,short(settings.metrics[0]),short(settings.metrics[1])},at,v->width+2*PopupFrame,v->height+2*PopupFrame,&avoid,0x40,animation);p->animation=animation;PlacePopup(*v,at,v->width+2*PopupFrame,v->height+2*PopupFrame);if(keyboard)if(auto*sub=FindMenu(p->menu))popup_environment.Select(*p,MG::Next(*sub,-1,1,0));
 }
 
 void ClosePopupParent(PopupView&v){if(!v.parent){MT::End(popup_environment);return;}auto*parent=PopupForWindow(v.parent);if(auto*s=PopupSession())popup_environment.CloseSubmenus(*s,parent?parent->popup:v.popup);if(parent)dirty=true;}
@@ -413,8 +422,38 @@ void PrepareSystemMenu(HWND h){
  SetMenuFlags(menu,0xf010,move,false,3);
  SetMenuDefault(menu,chosen,false);
 }
+// The hot item of a menu bar, Windows 98: while no menu is open and hot
+// tracking (bit 7 of the preferences mask, SPI_SETHOTTRACKING) is on, the
+// bar item under the pointer carries the hot bit of its state (100h) and is
+// drawn raised (Win98MenuDraw::ItemEdge), in an inactive window as in the
+// active one; it is flat again once the pointer has left it. DefWindowProc
+// sets it for WM_NCMOUSEMOVE on HTMENU (MenuBarHotTrack); the routing of the
+// pointer clears it (RouteMouse). tools/test_menu_bar_look_host.py
+namespace { HWND bar_hot_window=0; int bar_hot_item=-1; }
+void SetMenuBarHot(HWND h,int item){
+ if(h==bar_hot_window&&item==bar_hot_item)return;
+ auto mark=[](HWND window,int index,bool on){
+  auto*w=Find(window);if(!w||index<0)return;auto*m=FindMenu(w->menu);
+  if(!m||unsigned(index)>=m->count||unsigned(index)>=w->menu_items)return;
+  if(on)m->items[index].state|=0x100u;else m->items[index].state&=~0x100u;};
+ mark(bar_hot_window,bar_hot_item,false);
+ bar_hot_window=item>=0?h:0;bar_hot_item=item>=0?item:-1;
+ mark(bar_hot_window,bar_hot_item,true);
+ dirty=true;
+}
+HWND MenuBarHotWindow(){return bar_hot_window;}
+void MenuBarHotTrack(HWND h,int x,int y){
+ auto*w=Find(h);int item=-1;
+ if(w&&w->menu&&(settings.preferences&0x80)&&!bar_session.active&&!PopupSession()){
+  const auto p=Origin(*w);
+  for(unsigned i=0;i<w->menu_items&&i<48;++i){const auto box=At(w->menu_item[i],p);
+   if(x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom){item=int(i);break;}}
+ }
+ SetMenuBarHot(h,item);
+}
 unsigned RunBarSession(HWND owner,HMENU bar,HMENU system,int index,bool keyboard,bool open,unsigned character){
  if(bar_session.active||PopupSession()||!menu_loop||!User::IsWindow(owner))return 0;
+ SetMenuBarHot(0,-1);
  if(bar&&!FindMenu(bar))bar=0;if(system&&!FindMenu(system))system=0;
  if(!bar&&!system)return 0;
  if(system)PrepareSystemMenu(owner);
@@ -627,6 +666,24 @@ bool PendingPopupPaint(){
   if(v.painted_generation!=dirty.generation)return true;
  }return false;
 }
+// "Animate windows, menus and lists" (bit 1 of the preferences mask,
+// SPI_SETMENUANIMATION): Windows 98 lets a popup slide in. It prints the
+// menu into a bitmap and, for 175 ms, blits a growing part of it, width and
+// height by the time gone by, in the directions the placement chose: from
+// the left (or the right with 800h), from the top (or the bottom with 2000h),
+// the far edge of the menu first. A menu wider than 300 pixels, or one with
+// an owner-drawn item, opens at once, and so does every menu with the switch
+// off. Measured in Windows 98 SE under QEMU, frame by frame; Windows 95 has
+// no menu animation.
+constexpr unsigned PopupSlideTime=175;
+void StartPopupSlide(PopupView&v){
+ v.slide=0;
+ if(!(settings.preferences&2)||!(v.popup.animation&0x3c00))return;
+ const auto&r=v.geometry.outer;if(r.right-r.left>300)return;
+ const auto*m=FindMenu(v.popup.menu);if(!m)return;
+ for(unsigned n=0;n<m->count;++n)if(m->items[n].type&0x100)return;
+ v.slide=v.popup.animation&0x3c00;v.slide_start=MessageClock();
+}
 unsigned ServePopupPaints(){
  unsigned painted=0;
  for(auto&v:popup_views){auto*w=v.used?Find(v.popup.window):nullptr;
@@ -650,6 +707,9 @@ unsigned ServePopupPaints(){
   // Display Properties never reached the menus.
   const unsigned*const system_colors=Win98Frame::SystemColors();
   Fill(dc,{r.left,r.top,r.right,r.bottom},system_colors[4]);Edge(dc,{r.left,r.top,r.right,r.bottom});
+  {const int f=PopupFrame;const unsigned face=system_colors[15];
+   Fill(dc,{r.left+2,r.top+2,r.right-2,r.top+f},face);Fill(dc,{r.left+2,r.bottom-f,r.right-2,r.bottom-2},face);
+   Fill(dc,{r.left+2,r.top+f,r.left+f,r.bottom-f},face);Fill(dc,{r.right-f,r.top+f,r.right-2,r.bottom-f},face);}
   MenuOwnerEnvironment environment;
 Gdi::SelectObject(dc,MetricFont(0x501));
  const unsigned popup_window=v.popup.window;
@@ -658,15 +718,15 @@ Gdi::SelectObject(dc,MetricFont(0x501));
  // guest, and AppendMenu there frees and reallocates the item array.
  for(unsigned n=0;n<m->count;++n){const auto i=m->items[n];
   const int x=v.geometry.client_x+i.x,y=v.geometry.client_y+i.y;
-  const int right=i.width?x+i.width:r.right-2;
-  if(y>=r.bottom-2)break;
+  const int right=i.width?x+i.width:r.right-PopupFrame;
+  if(y>=r.bottom-PopupFrame)break;
   // The owner paints the whole item into the private popup surface.
   if((i.type&0x100)||i.bitmap==0xffff){
    const int saved=Gdi::SaveDC(dc);
    Gdi::SetViewportOrgEx(dc,v.geometry.client_x-r.left,v.geometry.client_y-r.top);
    const auto kept_dc=menu_surface_dc;const auto kept_window=menu_surface_window;
    menu_surface_dc=dc;menu_surface_window=popup_window;
-   OwnerItemColors(dc,i.state,int(n)==v.popup.selected);
+   OwnerItemColors(dc,i.state,true);
    OD::DrawOwnerItem(environment,m,v.popup.menu,i,!(i.type&0x100),
       (i.type&0x100)?0:4+((m->flags&8)?0:environment.CheckWidth()),1,v.popup.owner,dc);
    menu_surface_dc=kept_dc;menu_surface_window=kept_window;
@@ -675,7 +735,14 @@ Gdi::SelectObject(dc,MetricFont(0x501));
    // view and the menu again before the next item is read.
    if(!v.used||v.popup.window!=popup_window)break;
    m=FindMenu(v.popup.menu);if(!m)break;
-   if(i.type&0x100)continue;}
+   // USER draws the arrow of a submenu after WM_DRAWITEM, over what the owner
+   // drew: in COLOR_HIGHLIGHTTEXT when the item is selected and in
+   // COLOR_MENUTEXT otherwise, a greyed item's as well (Windows 98 and 95
+   // alike). The owner draws the rest.
+   if(i.type&0x100){
+    if(i.submenu)MenuGlyph(dc,right-10,y+(int(i.height)-9)/2,MenuArrow,
+                           int(n)==v.popup.selected?system_colors[14]:system_colors[7]);
+    continue;}}
 
   if(i.type&0x800){Fill(dc,{x+5,y+3,right-5,y+4},system_colors[16]);Fill(dc,{x+5,y+4,right-5,y+5},system_colors[20]);continue;}
   const bool selected=int(n)==v.popup.selected;
@@ -696,7 +763,9 @@ Gdi::SelectObject(dc,MetricFont(0x501));
    PrefixLabel(dc,text_x,y+2,source,count,color); // underlined mnemonic
    if(i.state&0x1000)PrefixLabel(dc,text_x+1,y+2,source,count,color); // bold stand-in for the default item
   }
-  if(i.submenu)MenuGlyph(dc,right-11,y+(int(i.height)-7)/2,MenuArrow,color);
+  // The arrow's first column is ten pixels from the item's right edge, its
+  // seven rows one above the middle of the item, as Windows 98 draws it.
+  if(i.submenu)MenuGlyph(dc,right-10,y+(int(i.height)-9)/2,MenuArrow,color);
  }
 
   Gdi::DeleteDC(dc);
@@ -709,6 +778,7 @@ Gdi::SelectObject(dc,MetricFont(0x501));
       v.geometry.outer.right==r.right&&v.geometry.outer.bottom==r.bottom){
     ReleasePopupPixels(v);v.pixels=pixels;pixels=nullptr;
     v.pixel_width=width;v.pixel_height=height;
+    if(!v.slide_checked){v.slide_checked=true;StartPopupSlide(v);}
     const bool changed=dirty.generation!=generation;
     dirty.Mark();v.painted_generation=changed?generation:dirty.generation;++painted;
    }
@@ -717,19 +787,34 @@ Gdi::SelectObject(dc,MetricFont(0x501));
  }return painted;
 }
 void PaintPopupMenus(){
- for(const auto&v:popup_views)if(v.used&&v.pixels&&User::IsVisible(v.popup.window)){
+ bool sliding=false;
+ for(auto&v:popup_views)if(v.used&&v.pixels&&User::IsVisible(v.popup.window)){
   const auto previous=screen;if(host_window_surfaces)screen=HostFrameDC(v.popup.window);
   const auto r=v.geometry.outer;const int saved=Gdi::SaveDC(screen);if(!saved){screen=previous;continue;}
   Gdi::IntersectClipRect(screen,r.left,r.top,r.right,r.bottom);
-  Gdi::CopySurface(screen,r.left,r.top,{v.pixels,v.pixel_width,v.pixel_height,v.pixel_width*4,32});
+  const int width=v.pixel_width,height=v.pixel_height;
+  const unsigned elapsed=v.slide?MessageClock()-v.slide_start:PopupSlideTime;
+  if(elapsed>=PopupSlideTime){v.slide=0;Gdi::CopySurface(screen,r.left,r.top,{v.pixels,width,height,width*4,32});}
+  else{
+   const int shown_x=(v.slide&0xc00)?int((long long)width*elapsed/PopupSlideTime):width;
+   const int shown_y=(v.slide&0x3000)?int((long long)height*elapsed/PopupSlideTime):height;
+   const int source_x=(v.slide&0x800)?0:width-shown_x,target_x=(v.slide&0x800)?width-shown_x:0;
+   const int source_y=(v.slide&0x2000)?0:height-shown_y,target_y=(v.slide&0x2000)?height-shown_y:0;
+   if(shown_x>0&&shown_y>0)
+    Gdi::CopySurface(screen,r.left+target_x,r.top+target_y,
+                     {v.pixels+(size_t(source_y)*width+source_x)*4,shown_x,shown_y,width*4,32});
+   sliding=true;
+  }
   Gdi::RestoreDC(screen,saved);
   screen=previous;
  }
+ // The next frame goes on with the slide.
+ if(sliding)dirty=true;
 }
 
 namespace {
 struct PopupBarInformation : Win98MenuBarInfo::Environment {
- bool GetWindow(unsigned h,Win98MenuBarInfo::Window&out)override{auto*w=Find(h);if(!w)return false;auto p=Origin(*w);out={};out.outer={MT::S(p.x),MT::S(p.y),MT::S(p.x+w->width),MT::S(p.y+w->height)};out.client={MT::S(p.x+ClientLeft(*w)),MT::S(p.y+ClientTop(*w)),MT::S(p.x+w->client.right),MT::S(p.y+w->client.bottom)};out.menu=w->menu;out.system=GetSubMenu(w->system_menu,0);out.child=w->style&0x40000000;out.system_style=w->style&0x80000;out.system_button=out.system_style&&(w->style&0xc00000);out.frame_x=p.x+w->caption.left;out.frame_y=p.y+w->caption.top;out.caption_height=w->caption.bottom-w->caption.top;out.button_width=out.button_height=out.caption_height;if(auto*v=PopupForWindow(h)){out.popup_menu=v->popup.menu;out.client={v->geometry.client_x,v->geometry.client_y,MT::S(v->geometry.outer.right-2),MT::S(v->geometry.outer.bottom-2)};}return true;}
+ bool GetWindow(unsigned h,Win98MenuBarInfo::Window&out)override{auto*w=Find(h);if(!w)return false;auto p=Origin(*w);out={};out.outer={MT::S(p.x),MT::S(p.y),MT::S(p.x+w->width),MT::S(p.y+w->height)};out.client={MT::S(p.x+ClientLeft(*w)),MT::S(p.y+ClientTop(*w)),MT::S(p.x+w->client.right),MT::S(p.y+w->client.bottom)};out.menu=w->menu;out.system=GetSubMenu(w->system_menu,0);out.child=w->style&0x40000000;out.system_style=w->style&0x80000;out.system_button=out.system_style&&(w->style&0xc00000);out.frame_x=p.x+w->caption.left;out.frame_y=p.y+w->caption.top;out.caption_height=w->caption.bottom-w->caption.top;out.button_width=out.button_height=out.caption_height;if(auto*v=PopupForWindow(h)){out.popup_menu=v->popup.menu;out.client={v->geometry.client_x,v->geometry.client_y,MT::S(v->geometry.outer.right-PopupFrame),MT::S(v->geometry.outer.bottom-PopupFrame)};}return true;}
  Win98Menu::Menu*Menu(unsigned h)override{return FindMenu(h);}
  Win98MenuBarInfo::Focus Tracking(unsigned h,bool popup)override{Win98MenuBarInfo::Focus f;auto*s=PopupSession();if(!s||!s->current)return f;f.valid=true;if(popup){auto*v=PopupForWindow(h);if(!v)return f;f.popup_matches=v->popup.owner==s->current->owner;f.selected=v->popup.selected;for(auto&child:popup_views)if(child.used&&child.parent==h)f.child=child.popup.window;}else{auto&p=*s->current;f.menu_bar=(p.flags&2)&&p.owner==h;f.system=p.flags&4;f.selected=p.selected;for(auto&child:popup_views)if(child.used&&child.parent==p.window)f.child=child.popup.window;}return f;}
 } popup_bar_information;

@@ -150,6 +150,8 @@ field Sound::Input::owner host                                   # the host's mi
 field X86::(anonymous namespace)::Driver@win16_sound.cpp::owner auto # a process
 field TextEdit::word_context auto                                # a process
 field User::(anonymous namespace)::ProcessContext@user.cpp::context auto # a process
+field User::(anonymous namespace)::TrailImage@user.cpp::context auto # a process; ForgetPointerTrail drops its pictures when it ends
+var X86::(anonymous namespace)::animation_shown@x86_cursor.cpp skip # only compared with the animation shown; after a load it starts at its first step
 field Win98Draw::Painter::context auto                           # a process
 field Win98Frame::Environment::context auto                      # a process
 field X86::(anonymous namespace)::PropertyPageGuard@x86_common.cpp::app auto # a process

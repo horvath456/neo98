@@ -29,6 +29,7 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
     };
     FontCell caption_cell = {13, 7, 0, 0, 11}, small_cell, menu_cell;
     unsigned mouse_speed = 10;
+    unsigned mouse_trails = 0; // SPI_SETMOUSETRAILS, src/user_cursor.inc
     // DS:D8h: the typematic word of the keyboard, the speed in the low five
     // bits (31 the fastest) and the delay in bits 5 and 6. USER starts with
     // 15 and leaves the keyboard alone when no speed is stored; `typematic`
@@ -44,7 +45,7 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
     // module at DS:264h as well), DS:1A6h, whether minimizing is animated,
     // and DS:1B6h, the switches of "UserPreferencemask": bit n is the pair
     // of actions 1000h + 2n (get) and 1001h + 2n (set).
-    unsigned short drag_full = 0, min_animate = 0;
+    unsigned short drag_full = 0, min_animate = 1;
     unsigned preferences = 0;
     bool gradient_captions = true;
     // DS:264h, the COOL.DLL module USER loads at start.
@@ -56,6 +57,9 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
     // USER-owned wallpaper, independent of the process applying SPI.
     unsigned wallpaper_bitmap = 0, wallpaper_style = 0;
     bool wallpaper_checked = false;
+    // The pointer scheme (HKCU\Control Panel\Cursors and Icons) is loaded
+    // once a session, by the first process that loads its system images.
+    bool cursor_scheme_checked = false, icon_scheme_checked = false;
     explicit Settings(unsigned version = 0x400) : expected(version)
     {
         metrics[0] = metrics[78] = 800;

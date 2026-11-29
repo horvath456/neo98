@@ -125,15 +125,207 @@ unsigned Application::SystemCursor(unsigned identifier)
     const unsigned index = Win98Cursor::Index(identifier);
     return index < 16 ? system_cursors[index] : 0;
 }
+// The pointer scheme. SPI_SETCURSORS loads, for each of the sixteen OEM
+// cursors, the file HKCU\Control Panel\Cursors names under the cursor's
+// name, or USER's own cursor again when there is none, and puts what it
+// loaded into the OEM cursor itself: LoadCursor(NULL, IDC_*) keeps handing
+// out the same handle to every program, 32-bit and 16-bit, and that handle
+// now draws, answers GetIconInfo and animates as the cursor of the scheme,
+// also where it is on the screen already. SetSystemCursor copies a cursor
+// into an OEM cursor the same way and leaves the handle passed in to the
+// caller. Measured in Windows 98 SE (tools/test_pointer_scheme_host.py,
+// docs/CONTROL-PANEL.md). The port keeps an OEM cursor per process
+// (system_cursors); the session keeps here what each of the sixteen shows,
+// as pictures of their own that outlive the process that loaded them, and
+// every process takes them into its own, those that start later as well
+// (Application::ApplySchemeCursors).
+namespace {
+struct SchemePicture
+{
+    WinImage::Image *image = nullptr;
+    WinImage::Animation *animation = nullptr;
+    unsigned hot_x = 0, hot_y = 0;
+    void Clear()
+    {
+        delete image;
+        delete animation;
+        *this = SchemePicture{};
+    }
+};
+// What each OEM cursor shows when the scheme names nothing for it: USER's
+// own, taken from the first process that loaded them.
+SchemePicture original_cursors[Win98Cursor::Count];
+SchemePicture scheme_cursors[Win98Cursor::Count];
+// The system icons of Control Panel\Icons: SPI_SETICONS puts the picture of
+// a file into the icon it loaded at start, so every handle LoadIcon(NULL,
+// IDI_*) has handed out shows it; an icon without a file keeps the picture
+// it has, as on Windows.
+WinImage::Image *scheme_icons[6] = {};
+// Counts every change of the scheme, so that the drawn pointer knows when
+// to draw again.
+unsigned scheme_generation = 1;
+// The animation the pointer shows and since when: a newly shown animated
+// cursor starts with its first step.
+const void *animation_shown = nullptr;
+unsigned long long animation_since = 0;
+bool pointer_animated = false;
+bool CopyPicture(SchemePicture &to, const WinImage::Image &image, const WinImage::Animation *animation, unsigned hot_x,
+                 unsigned hot_y)
+{
+    auto *copy = new WinImage::Image;
+    if (!copy || !copy->Copy(image)) { delete copy; return false; }
+    WinImage::Animation *frames = nullptr;
+    if (animation && !(frames = animation->Clone())) { delete copy; return false; }
+    to.Clear();
+    to = SchemePicture{copy, frames, hot_x, hot_y};
+    return true;
+}
+} // namespace
+// What the pointer shows for a cursor handle of this process: its picture,
+// of an animated cursor the frame of the step due now. The token changes
+// whenever the picture does.
+bool Application::ResolvePointer(unsigned cursor, PointerPicture &picture)
+{
+    picture = PointerPicture{};
+    auto *record = FindIcon(cursor);
+    if (!record || !record->data) return false;
+    const WinImage::Image *image = record->data;
+    const WinImage::Animation *animation = record->animation;
+    unsigned hot_x = record->hotspot_x, hot_y = record->hotspot_y;
+    for (unsigned i = 0; i < Win98Cursor::Count; ++i)
+        if (system_cursors[i] == cursor && scheme_cursors[i].image) picture.replaced = true;
+    unsigned step = 0;
+    pointer_animated = animation != nullptr;
+    if (animation)
+    {
+        const unsigned long long now = Now();
+        if (animation_shown != animation) { animation_shown = animation; animation_since = now; }
+        step = animation->StepAt(now - animation_since);
+        unsigned frame_x = 0, frame_y = 0;
+        if (const auto *frame = animation->Frame(step, frame_x, frame_y))
+        {
+            image = frame;
+            hot_x = frame_x;
+            hot_y = frame_y;
+        }
+    }
+    picture.image = image;
+    picture.hot_x = hot_x;
+    picture.hot_y = hot_y;
+    picture.token = scheme_generation << 12 | (step & 0xfff);
+    return true;
+}
+// The OEM cursors of this process take what the session shows for them: the
+// scheme's cursor, or USER's own. The first process to come here keeps its
+// own as the originals.
+void Application::ApplySchemeCursors()
+{
+    for (unsigned i = 0; i < Win98Cursor::Count; ++i)
+    {
+        auto *record = system_cursors[i] ? FindIcon(system_cursors[i]) : nullptr;
+        if (!record || !record->data) continue;
+        auto &original = original_cursors[i];
+        if (!original.image &&
+            !CopyPicture(original, *record->data, record->animation, record->hotspot_x, record->hotspot_y))
+            continue;
+        const auto &source = scheme_cursors[i].image ? scheme_cursors[i] : original;
+        auto *image = new WinImage::Image;
+        if (!image || !image->Copy(*source.image)) { delete image; continue; }
+        WinImage::Animation *animation = nullptr;
+        if (source.animation && !(animation = source.animation->Clone())) { delete image; continue; }
+        delete record->data;
+        delete record->animation;
+        record->data = image;
+        record->animation = animation;
+        record->hotspot_x = source.hot_x;
+        record->hotspot_y = source.hot_y;
+    }
+}
+// The scheme changed: every process takes it, and the pointer is drawn again.
+void Application::SchemeCursorsChanged()
+{
+    ++scheme_generation;
+    animation_shown = nullptr;
+    ApplySchemeCursors();
+    void *contexts[128];
+    const unsigned count = User::ProcessContexts(contexts, 128);
+    for (unsigned i = 0; i < count && i < 128; ++i)
+        if (contexts[i] != this) static_cast<Application *>(contexts[i])->ApplySchemeCursors();
+    User::MovePointer();
+}
+// One OEM cursor of the scheme: a copy of the cursor `handle` of this
+// process, or USER's own again for a zero handle. The caller tells every
+// process afterwards (SchemeCursorsChanged).
+bool Application::SetSchemeCursor(unsigned index, unsigned handle)
+{
+    if (index >= Win98Cursor::Count) return false;
+    if (!handle) { scheme_cursors[index].Clear(); return true; }
+    auto *record = FindIcon(handle);
+    if (!record || !record->data) return false;
+    if (!CopyPicture(scheme_cursors[index], *record->data, record->animation, record->hotspot_x, record->hotspot_y))
+    {
+        last_error = 8;
+        return false;
+    }
+    return true;
+}
+// One system icon of the scheme: the picture of the icon `handle` goes into
+// the system icon `index` of every process. A zero handle changes nothing.
+bool Application::SetSchemeIcon(unsigned index, unsigned handle)
+{
+    if (index >= 6) return false;
+    if (!handle) return true;
+    auto *record = FindIcon(handle);
+    if (!record || !record->data) return false;
+    auto *image = new WinImage::Image;
+    if (!image || !image->Copy(*record->data)) { delete image; last_error = 8; return false; }
+    delete scheme_icons[index];
+    scheme_icons[index] = image;
+    void *contexts[128];
+    const unsigned count = User::ProcessContexts(contexts, 128);
+    for (unsigned i = 0; i < count && i < 128; ++i)
+        static_cast<Application *>(contexts[i])->ApplySchemeIcons();
+    return true;
+}
+// The system icons of this process take the pictures of the scheme.
+void Application::ApplySchemeIcons()
+{
+    for (unsigned index = 0; index < 6; ++index)
+    {
+        if (!scheme_icons[index]) continue;
+        auto *record = FindIcon(SystemIconHandle(index));
+        if (!record) continue;
+        auto *image = new WinImage::Image;
+        if (!image || !image->Copy(*scheme_icons[index])) { delete image; continue; }
+        delete record->data;
+        delete record->animation;
+        record->animation = nullptr;
+        record->data = image;
+        record->hotspot_x = image->width / 2;
+        record->hotspot_y = image->height / 2;
+    }
+}
+// Once a turn of the first process: an animated pointer goes on to its next
+// step.
+void Application::PointerPulse()
+{
+    if (pointer_animated) User::MovePointer();
+    User::PointerTrailTick(unsigned(Now() / 1000));
+}
 // The compositor's top layer. The image carries the original AND and XOR
 // planes; Draw's mode 3 applies them in that order, which is what USER's own
 // blit does. The hotspot moves the image so that the point the user aims with
 // lands on the pixel the guest asked for.
 bool Application::DrawCursorShape(Gdi::HDC dc, int x, int y, unsigned cursor)
 {
-    auto *record = FindIcon(cursor);
-    if (!record || !record->data) return false;
-    return record->data->Draw(dc, x - int(record->hotspot_x), y - int(record->hotspot_y), 3);
+    PointerPicture picture;
+    if (!ResolvePointer(cursor, picture)) return false;
+    return picture.image->Draw(dc, x - int(picture.hot_x), y - int(picture.hot_y), 3);
+}
+unsigned Application::PointerToken(unsigned cursor)
+{
+    PointerPicture picture;
+    return ResolvePointer(cursor, picture) ? picture.token : 0;
 }
 bool Application::HostPointer(unsigned &identifier, unsigned &handle, int &width, int &height, int &hot_x, int &hot_y,
                               unsigned *argb, unsigned capacity)
@@ -146,14 +338,19 @@ bool Application::HostPointer(unsigned &identifier, unsigned &handle, int &width
     handle = cursor;
     for (unsigned i = 0; i < Win98Cursor::Count; ++i)
         if (owner->system_cursors[i] == cursor) { identifier = Win98Cursor::Identifier(i); break; }
-    auto *record = owner->FindIcon(cursor);
-    if (!record || !record->data || !record->data->color || !record->data->mask) return identifier != 0;
-    const auto &image = *record->data;
+    // A cursor the scheme replaces is shown with its picture, not as the
+    // host's counterpart of the OEM cursor; of an animated cursor the host
+    // gets the frame due now and asks again.
+    PointerPicture picture;
+    if (!owner->ResolvePointer(cursor, picture)) return identifier != 0;
+    if (picture.replaced) identifier = 0;
+    if (!picture.image->color || !picture.image->mask) return identifier != 0;
+    const auto &image = *picture.image;
     if (!image.width || !image.height || image.width * image.height > capacity) return identifier != 0;
     width = int(image.width);
     height = int(image.height);
-    hot_x = int(record->hotspot_x);
-    hot_y = int(record->hotspot_y);
+    hot_x = int(picture.hot_x);
+    hot_y = int(picture.hot_y);
     for (unsigned i = 0; i < image.width * image.height; ++i)
     {
         // The AND plane keeps the screen where it is set; the XOR plane then
@@ -281,6 +478,7 @@ void Application::UpdateLaunchFeedback()
 // heir's arrow until the next WM_SETCURSOR asks the window under the pointer.
 void Application::HandOffPointer()
 {
+    User::ForgetPointerTrail(this);
     if (User::PointerOwner() != this) return;
     auto *heir = static_cast<Application *>(User::PointerHeir(this));
     if (!heir) { User::ForgetPointerOwner(this); return; }

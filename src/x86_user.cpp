@@ -451,6 +451,14 @@ unsigned Application::SystemParametersService(const unsigned *a)
     if (a[0] == 0x0f || a[0] == 0x11 || a[0] == 0x51 || a[0] == 0x52 || a[0] == 0x55 || a[0] == 0x56 ||
         a[0] == 0x61)
         return ScreenSaveParameters(a);
+    // SPI_GETSCREENSAVERRUNNING (114): whether a screen saver runs, the flag
+    // SPI_SETSCREENSAVERRUNNING sets.
+    if (a[0] == 0x72)
+    {
+        const unsigned running = User::SystemSettings().saver_running ? 1 : 0;
+        if (!a[2] || !virtual_memory.Access(a[2], 4, true)) { last_error = 87; return 0; }
+        return Store(a[2], &running, 4);
+    }
     auto &provider = User::SystemSettings();
     unsigned char data[340] = {};
     unsigned written = 0;
@@ -472,11 +480,10 @@ unsigned Application::SystemParametersService(const unsigned *a)
         return 0;
     const int result =
         Win98Parameters::Query(provider, a[0], a[1], a[2] ? data : nullptr, sizeof data, written);
+    // An action USER does not have answers FALSE and leaves the last error
+    // as it was (Windows 98 and 95 alike, measured).
     if (result < 0)
-    {
-        last_error = 120;
         return 0;
-    }
     if (written && !metrics)
     {
         // Widen internal WORD arrays to the public Win32 INT/BOOL/RECT format.

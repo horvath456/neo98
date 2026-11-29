@@ -26,8 +26,10 @@ win98_c.use_pristine()  # tests start from setup's C:, never the user's
 FIRST, SECOND = b'abc', b'z'
 MENU_GREY, HIGHLIGHT, BLACK = 0xc0c0c0, 0x000080, 0x000000
 # Notepad's window stands at the same place in every run: the F of File and
-# the item Help of its menu bar in screen pixels.
-UNDERLINE_ROW, UNDERLINE_X = 92, range(76, 82)
+# the item Help of its menu bar in screen pixels. File begins at x 68, and
+# Windows 98 starts its label, the underline of the F included, the menu
+# font's average width (6) into the item (tools/test_menu_bar_look_host.py).
+UNDERLINE_ROW, UNDERLINE_X = 92, range(74, 80)
 HELP_PIXEL = (190, 84)
 
 
