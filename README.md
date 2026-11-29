@@ -120,6 +120,7 @@ Some limits you should know about:
 - Only the English and the German Windows 98 Second Edition CD can be installed for now. The German one is new and has seen little testing.
 - Saving a game's state doesn't work in every situation yet.
 - The Linux version is newer than the Mac version and has seen fewer programs so far.
+- [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md) lists what Windows 98 SE does and Neo98 does not do yet, one line each.
 
 ## Building from source
 
