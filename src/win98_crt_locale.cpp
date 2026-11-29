@@ -46,7 +46,7 @@ const unsigned *Signature(unsigned locale)
 {
     if (!locale || locale == 9 || locale == 0x400 || locale == 0x800) locale = 0x409;
     for (const auto &entry : OriginalLocaleSignatures)
-        if (entry.locale == locale) return entry.signature;
+        if (entry.locale && entry.locale == locale) return entry.signature;
     return nullptr;
 }
 const char *const *Formats(unsigned locale, unsigned list, unsigned &count)

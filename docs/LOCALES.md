@@ -160,7 +160,9 @@ has, whatever the table of its code page, and also with
 `LOCALE_RETURN_NUMBER`. A size of 0 answers 32; a smaller buffer gets one
 byte more than it holds and error 122 (measured in Windows 98 SE for the 99
 locales of the registry, `tools/windows_entries3_fixture.c`). Neo98 reads
-the signatures out of LOCALE.NLS with the other data. `TranslateCharsetInfo`
+the signatures out of LOCALE.NLS with the other data; the LOCALE.NLS of
+Windows 95 has records of an older shape without them, and there the
+locales have none. `TranslateCharsetInfo`
 with `TCI_SRCLOCALE` reads it: the character set and code page of the bit of
 lsCsbDefault[0], fsUsb zero and fsCsb[0] lsCsbSupported[0] (US English 0,
 1252, 003F00FFh; Arabic 178, 1256, 40h); before, it answered 0.
