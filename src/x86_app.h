@@ -2935,6 +2935,8 @@ private:
     bool ValidCodePage(unsigned page);
     const char *LocaleValue(unsigned,unsigned);
     const char *LocaleOverride(unsigned,unsigned);
+    void LoadLocaleOverrides();
+    void NoteLocaleOverride(const char *name,const char *text);
     unsigned DateTimeFormatApi(ApiName, const unsigned *);
     unsigned NumberFormatApi(ApiName,const unsigned *);
     void FreeLocale();
