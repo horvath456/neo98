@@ -68,6 +68,91 @@ stayed behind Home. It keeps the queue of the latest request
 (`User::BeginForegroundRequest`) and drops a request a later one
 overtook. Test: `tools/test_foreground_send_host.py`.
 
+## SetFocus and the order of the windows
+
+A window of a queue that is not the foreground takes the foreground through
+`SetFocus` when its queue may (a press routed to it gives it that), and
+USER's foreground switch activates the top-level window of the new focus.
+`SetFocus` hands the switch flag 8: the window activated in the caller's
+own queue gets no focus of its own, since `SetFocus` gives it to the window
+it names. For a window of the caller's queue the switch hands the activation
+0 for flag 8 and 2 without it, never the 8 with which the activation leaves
+the window in its place in the order. Neo98 handed the 8 on
+(`Application::SwitchForeground`). A click on the file list of an Explorer
+window behind another one, where DefView answers `WM_MOUSEACTIVATE` with
+`MA_NOACTIVATE` and the list view takes the focus in its `WM_LBUTTONDOWN`,
+made the window active, with its caption and its taskbar button, but left
+it behind the other one.
+
+Measured in Windows 98 SE and 95 OSR2 with `tools/explorer_raise_fixture.c`:
+an Exploring window and a folder window, each on its own thread of
+Explorer, the folder window in front. A click on the Exploring window's
+caption, on the empty part of its file list, on an item and on its folder
+tree each brings it to the front; DefView answers `MA_NOACTIVATE` for the
+list. Neo98 does the same now. A caption click also stayed behind, because
+of the owner pass of the order ([WINDOW-ORDER.md](WINDOW-ORDER.md)). Test:
+`tools/test_explorer_raise_host.py`.
+
+## A click on a disabled window
+
+A window that its modal box disabled answers the window search of a press
+with `HTERROR`, without being asked `WM_NCHITTEST`: its queue takes the
+press, the window gets `WM_SETCURSOR` with `HTERROR` (for the move, the
+press and the release) and nothing else, neither `WM_MOUSEACTIVATE` nor the
+press, on its client area, its caption and its menu bar alike. Its
+`DefWindowProc` looks for a visible, enabled window of the same queue that
+the window owns, from the window after it in the order round to it again (a
+window of the queue that is visible and enabled, neither owned by it nor
+topmost, ends the search); unless that pop-up is the first window of the
+screen already, it brings the disabled window to the front without the
+activation (`SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE`) and activates the
+pop-up (`SetActiveWindow`), which takes the foreground with the queue's
+press. Then every left, right or middle press beeps (`MessageBeep(0)`); the
+box does not flash.
+
+Neo98 passed over a disabled window of the top level in its search for the
+queue of a press: the press went to the window below, the box's queue got
+no right to the foreground, and `WM_SETCURSOR` came with the hit code of a
+`WM_NCHITTEST` the window answered itself. A press on the menu bar of the
+disabled window even reached it: the window became active over its box and
+opened its menu. Now the search finds the disabled window
+(`User::HitWindow`), the router delivers no press to it, and
+`Application::DefaultSetCursor` does what `DefWindowProc` does.
+
+Measured in Windows 98 SE and 95 OSR2 with
+`tools/disabled_click_fixture.c`: a window with a menu bar, its modal box,
+and the window of another process in front; a click on the window's client
+area, caption and menu bar. Test: `tools/test_disabled_click_host.py`.
+
+## The taskbar's pressed button
+
+USER tells the shell hook of an activation (`HSHELL_WINDOWACTIVATED`), and
+the taskbar presses the button of the window it names. For a window of the
+top level without an owner that is the window, or none for a tool window,
+which lifts the pressed button. For an owned window USER goes
+to the window's top owner: unless that is a visible window of the top level
+the shell hears nothing; a top owner without a button tells nothing either,
+or none as a tool window; otherwise USER names the window that has the
+button, the activated one itself (`WS_EX_APPWINDOW`) or else the top owner.
+So a box of a program presses the program's button, whichever button was
+pressed before.
+
+Phone Dialer at its first start shows its window, owned by a hidden window
+of its own and with `WS_EX_APPWINDOW`, and its Location Information box
+over it. Its button is pressed after the box closes because the window was
+in front when the taskbar added the button; its activation, whose top
+owner is hidden, is told nothing. A window of that kind shown without the
+activation and activated later leaves the button that was pressed as it is,
+in Windows 98 as in Neo98.
+
+Neo98 told the shell nothing for an owned window, or lifted the button for
+an owned tool window: a box activated while another window of its program
+was in front left that window's button pressed (`User::NotifyActivation`).
+Measured in Windows 98 SE and 95 OSR2 with `tools/taskbar_button_fixture.c`
+(Phone Dialer's box closed with the mouse; a pop-up of a visible window
+shown without the activation while another window is in front, then
+activated). Test: `tools/test_taskbar_button_host.py`.
+
 ## A program started from the Run box
 
 A program that Explorer starts from Start > Run comes to the front, whether
@@ -78,3 +163,42 @@ the box with the taskbar's command, fills its field and presses Enter with
 A report of Notepad opening inactive from the Run box, on a busy machine
 with real keys, is not reproduced this way: in its log Notepad showed its
 window before Explorer had ended the Run box, which these runs do not reach.
+`NEO98_TEST_HOLD_STARTER=1`, a hook for tests, brings that order about: the
+thread that started a program is not resumed from a wait until a window of
+the new process shows, or ten seconds have passed (`CreateProcessA`,
+`Application::Runnable`). Explorer's Run thread waits once between
+`CreateProcess` and the end of its box, for the taskbar's answer to a
+`WM_NOTIFY`, and Neo98's threads take turns only at waits, so the new
+program can run its start up to its first `ShowWindow` there. Then the
+program takes the foreground with its start permission; the Run thread sets
+the focus in its box again, which activates the box in Explorer's queue
+without the foreground; Explorer's window hears `WM_ACTIVATEAPP(TRUE)` and
+calls `SetForegroundWindow` for the desktop, which succeeds because
+Explorer's queue took the last input (Enter): the program ends behind the
+desktop, as `tools/test_run_foreground_host.py` shows under the hook.
+Windows 95 and 98 take each of these steps the same way (measured with
+`tools/foreground_return_fixture.c`, test
+`tools/test_foreground_return_host.py`); in Windows the order hardly comes
+up, since Explorer's thread goes on after `CreateProcess` while the new
+program starts. What is left of the race in Neo98 is that order, which
+depends on the turns of the threads, not a step of USER.
+
+## Hot keys and a program that does not read its messages
+
+USER hands its list of hot keys to the keyboard's VxD, which looks at every
+key as it happens, before a queue takes it: the hot keys of `RegisterHotKey`
+(Explorer's Windows key + R, + E, + F and the others) and the Windows key
+alone (the Start menu) work whatever the program in front does, also for
+keys of `keybd_event`. Neo98 looked only when the queue that had the focus
+read the key, so a program that pressed Windows key + R and then waited
+without reading its messages never had its Run box
+(`User::KeyEventHotKeys`, called from `Application::RawKey`). Explorer then
+activates the Run box, which deactivates the program's window: the
+activation sends that window `WM_NCACTIVATE` and `WM_ACTIVATE` only while its
+thread reads sent messages, and a thread in `Sleep` reads none, as one in
+`WaitForSingleObject` (`Application::SendActivation`).
+
+Measured in Windows 98 SE and 95 OSR2 with `tools/windows_key_fixture.c`:
+Windows key + R with `keybd_event` opens the Run box with no window of the
+program there, and with the program's window in front while its thread
+sleeps. Test: `tools/test_windows_key_host.py`.

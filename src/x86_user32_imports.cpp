@@ -237,7 +237,9 @@ unsigned Application::User32ImportApi(ApiName name, const unsigned *a)
         if (a[0] & MouseMiddleDown) buttons |= 4;
         // A single event can contain both transitions. Deliver the press
         // before applying the release bits, as the Win98 driver does.
+        injected_move = (a[0] & MouseMove) != 0;
         MouseButtons(x, y, buttons);
+        injected_move = false;
         const unsigned pressed=buttons;
         if (a[0] & MouseLeftUp) buttons &= ~1u;
         if (a[0] & MouseRightUp) buttons &= ~2u;

@@ -11,7 +11,8 @@ instead, so a program's timer callbacks stopped as long as a menu was open
 tools/menu_place_fixture.c tracks a popup menu with a submenu three times
 (near the right edge, near the bottom right corner, in the middle of the
 screen); a timer callback presses Down, Down and Right to open the submenu,
-records the rectangles of both menu windows and calls EndMenu. Without the
+records the rectangles of both menu windows and ends the menu (EndMenu, or
+Escape twice on Windows 95, whose USER32 has no EndMenu). Without the
 callbacks the first TrackPopupMenu never returns.
 
 Where the submenu goes, as Windows 98 SE placed it (the same fixture under

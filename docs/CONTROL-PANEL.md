@@ -37,6 +37,7 @@ action when that write succeeded and `SPIF_SENDCHANGE` is given.
 | `WheelScrollLines` | `Desktop` | 104/105 | 3 |
 | `DragFullWindows` | `Desktop` | 37/38, `FALSE` without the Plus module | 0 |
 | `UserPreferencemask`, four bytes | `Desktop` | 1000h to 100Fh: an even action answers bit (action - 1000h) / 2, the odd one sets it | what Setup wrote (BEh) |
+| `ForegroundLockTimeout`, `ActiveWndTrkTimeout`, `ForegroundFlashCount`, four bytes each | `Desktop` | 2000h/2001h, 2002h/2003h, 2004h/2005h: the get action writes the value, the set action takes `pvParam` itself (not `uiParam`) and writes it as `REG_BINARY`, as the preferences mask | 15000 ms, 0, 3 |
 | `IconSpacing`, `IconVerticalSpacing`, twips when negative | `Desktop\WindowMetrics` | 13, 24 | 75 pixels at 96 dots per inch |
 | `MinAnimate` | `Desktop\WindowMetrics` | 72/73 (`ANIMATIONINFO`) | 1 |
 | `Beep`, `"Yes"` or `"No"` | `Sound` | 1/2 | on |
@@ -47,7 +48,14 @@ action when that write succeeded and `SPIF_SENDCHANGE` is given.
 (`ControlPanelParameters`); the numbers live in `User::Settings`
 (`src/user_settings.h`). The name of the preferences mask is
 `UserPreferencemask`. An action USER does not have answers `FALSE` and
-leaves the last error as it was.
+leaves the last error as it was. The three actions from 2000h are Windows
+98's (Windows 95 answers `FALSE` for them, `tools/test_spi_answers_host.py`);
+the first of them is the time after the user's last key or click in which
+no other program may take the foreground
+([ACTIVATION-QUEUES.md](ACTIVATION-QUEUES.md)). They are read with the
+others (`Application::LoadUserStartSettings`, `src/x86_user.cpp`) and
+served in `Application::SystemParametersService`; Neo98 answered `FALSE`
+for them before.
 
 `NEO98_TRACE_SETTINGS=1` logs every call of `SystemParametersInfo` with its
 answer (`SETTINGS SystemParametersInfo action=... result=...`); the actions
@@ -205,7 +213,13 @@ movement, Windows applies them so, each axis on its own:
    the pixels are rounded towards minus infinity.
 
 A movement of more than 127 pixels after the scale wraps around in
-Windows 98, whose driver keeps it in a byte; Neo98 moves the whole way.
+Windows 98, which keeps the scaled value in a signed byte (-12 mickeys at
+speed 20 with both doublings are -168 pixels, and the pointer goes 88 to
+the right); at the speed of 10, which scales by 1, nothing wraps (40
+mickeys doubled twice move 160). Neo98 does the same; it moved the whole
+way before. Two of the nine numbers of the fixture that leave the byte
+come out otherwise in Windows (156 as the byte, where the wrap gives 140 and
+154), for a reason the measurement does not show.
 Windows 95 has the doubling alone and answers `FALSE` for
 `SPI_GETMOUSESPEED`.
 
@@ -266,17 +280,32 @@ and what Neo98 does:
 | --- | --- | --- |
 | `MinAnimate` | `DrawAnimatedRects` with `IDANI_CAPTION` draws the window's caption (active, icon, text, the gradient when the captions have one), one pixel lower than `SM_CYCAPTION`, over a saved piece of the screen and moves it for 250 ms in a straight line from the first rectangle to the second, its left, its top and its width by the time gone by; a rectangle taller than a caption stands for a window and its caption begins inside the border. It answers `TRUE`; `IDANI_OPEN` and `IDANI_CLOSE` answer `TRUE` and draw nothing. A minimize lets the caption fly to the window's button on the taskbar (`HSHELL_GETMINRECT`) before the window goes, a restore out of the minimized state from the button before it comes. Without the switch `DrawAnimatedRects` answers `FALSE` and nothing flies | the same (`src/x86_animation.cpp`); without a taskbar that answers `HSHELL_GETMINRECT` nothing flies on a minimize |
 | menu | a popup slides in for 175 ms from the side the placement chose, the far edge first: the menu is printed into a bitmap and a growing part of it blitted, width and height by the time gone by. A menu wider than 300 pixels or with an owner-drawn item opens at once | the same (`src/user_menu_tracking.inc`) |
-| combo box | the drop-down list slides down (or up, when it opens above the box) for 175 ms, as `AnimateWindow` with `AW_SLIDE` does | not done: the list opens at once |
-| list box | scrolling goes in steps over about 200 ms (`ScrollWindowEx` with `SW_SMOOTHSCROLL`, a tenth of the distance a step) | not done: the list scrolls at once |
+| combo box | the drop-down list slides down (or up, when it opens above the box) for 175 ms, as `AnimateWindow` with `AW_SLIDE` does; `CB_SHOWDROPDOWN` shows it whole about 170 ms later than without the switch, and USER keeps the thread of a program that samples the screen meanwhile waiting until it is down (`tools/control_animation_fixture.c`) | not done: the list opens at once |
+| list box | `WM_VSCROLL` by a page or a line scrolls with `ScrollWindowEx` and `SW_SMOOTHSCROLL`: USER prints the window's new picture (`WM_PRINT`), scrolls a tenth of the distance first, at least a pixel, and then sizes each step by the time the first one took so that the whole scroll lasts 200 ms (the high word of the flags, 0 for that); a page of 11 rows took about 210 ms in 11 steps, a line of 13 rows about 150 ms in steps of a pixel. `LB_SETTOPINDEX` jumps | not done: the list scrolls at once |
 
-USER also skips these animations within two seconds of a moment it notes
-(a busy system); Neo98 does not.
+USER skips the animations of menus, combo boxes and list boxes, and
+`DrawAnimatedRects`, and draws captions without their gradient, while a
+journal playback hook (`WH_JOURNALPLAYBACK`) is installed and for 2048 ms
+after one was removed: unhooking one notes the time. Measured with the
+combo box: with a journal record hook installed the list still slides; with
+a playback hook installed, right after it is removed and a second after,
+it opens at once; two and a half seconds after, it slides again. Neo98
+offers no journal hooks (`SetWindowsHookEx` refuses them), so the rule
+never applies there. (This page called it a two-second rule of a busy
+system before.)
 
 "Smooth edges of screen fonts" stores `FontSmoothing` and calls
 `SPI_SETFONTSMOOTHING`; Windows 98 then draws TrueType text in grey levels
 at the sizes the font's `gasp` table allows (Arial at 8 pixels and from 18
-on, not between). Neo98 keeps and answers the setting but draws no grey
-levels. "Use large icons" stores `Shell Icon Size` and sets the icon
+on, not between). `SPI_GETFONTSMOOTHING` answers 16 for the switch on, in
+Windows 98 as in Neo98. Called alone, without `SPIF_UPDATEINIFILE`, the
+switch drew no grey level at all in Windows 98 under QEMU: Arial from 6 to
+40 pixels, Times New Roman and Courier New, black on white and red on blue,
+on the screen and in a DIB section of 32 bits, at 8, 16 and 24 bits per
+pixel (`ChangeDisplaySettings`), with `ANTIALIASED_QUALITY` too
+(`tools/text_metrics_fixture.c`). Where it does, from the stored setting or
+after a restart, was not measured; Neo98 keeps and answers the setting but
+draws no grey levels. Windows 95 OSR2 without Plus! answers 0. "Use large icons" stores `Shell Icon Size` and sets the icon
 spacing (`SPI_ICONHORIZONTALSPACING`, `SPI_ICONVERTICALSPACING`), "Show
 icons using all possible colors" stores `Shell Icon BPP`; Explorer reads
 both, in Neo98 as on Windows.
@@ -362,14 +391,15 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 ## Limits
 
 - "Animate windows, menus and lists": the combo box's list and the list
-  box's smooth scrolling do not animate, and the two-second rule of a busy
-  system is not kept (Display, Effects).
+  box's smooth scrolling do not animate (Display, Effects). The rule that
+  skips them after a journal playback hook cannot apply: Neo98 has no
+  journal hooks.
 - "Smooth edges of screen fonts" is kept and answered; text is drawn
-  without grey levels.
+  without grey levels (where Windows 98 draws them was not found yet).
 - Pointer trails are not drawn in a DirectDraw mode of another size and in
   the seamless view.
-- A movement of more than 127 pixels after the pointer speed does not wrap
-  as in Windows 98.
+- Two numbers of a movement that leaves the byte after the pointer speed
+  come out otherwise than in Windows 98 (Mouse, Pointer speed).
 - Windows 98 answers the actions 2000h, 2002h and 2004h
   (`SPI_GETFOREGROUNDLOCKTIMEOUT` with 15000, `SPI_GETACTIVEWNDTRKTIMEOUT`
   with 0, `SPI_GETFOREGROUNDFLASHCOUNT` with 3); Neo98 answers `FALSE`

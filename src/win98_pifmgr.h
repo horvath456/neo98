@@ -46,6 +46,8 @@ struct Environment
     virtual void FullPath(const char *path, char (&out)[PathCapacity]) = 0;
     // "C:\WINDOWS".
     virtual void WindowsDirectory(char (&out)[PathCapacity]) = 0;
+    // The folders of PATH of the process, separated by semicolons.
+    virtual void SearchPath(char (&out)[PathCapacity]) { out[0] = 0; }
     // The file name of COMSPEC; the default PIF closes on exit only for it.
     virtual const char *ComSpecName() { return "COMMAND.COM"; }
     virtual void Log(const char *) {}
@@ -760,25 +762,54 @@ inline unsigned Open(Record &r, Environment &e, const char *application, const c
     if (!(flags & OpenNoPifSearch))
     {
         r.flags |= RecordFileNamed;
-        // Beside the program, or the PIF itself.
-        if ((has_directory || r.is_pif) && e.ReadFile(candidate, file, sizeof file, size)) found = true;
-        // WINDOWS\PIF\<name>.PIF.
-        if (!found && !r.is_pif)
+        // The PIF itself.
+        if (r.is_pif) found = e.ReadFile(candidate, file, sizeof file, size);
+        // <name>.PIF where Windows 95 and 98 look for it, in this order
+        // (measured with tools/dos_pif_search_fixture.c): the current
+        // folder, the program's folder, WINDOWS\PIF, the Windows folder, its
+        // SYSTEM folder, the folders of PATH. Not beside the program that
+        // starts it, nor in the root of the drive unless one of these is it.
+        else
         {
             char windows[PathCapacity], path[PathCapacity];
             e.WindowsDirectory(windows);
-            CopyN(path, windows, sizeof path);
-            const unsigned n = Length(path);
-            if (n + 5 + Length(name) < sizeof path)
+            const auto attempt = [&](const char *folder, const char *below) {
+                if (found || !folder[0]) return false;
+                CopyN(path, folder, sizeof path);
+                unsigned n = Length(path);
+                if (n && path[n - 1] == '\\') path[--n] = 0;
+                if (n + Length(below) + 2 + Length(name) >= sizeof path) return false;
+                Copy(path + n, below);
+                n += Length(below);
+                path[n++] = '\\';
+                Copy(path + n, name);
+                if (!e.ReadFile(path, file, sizeof file, size)) return false;
+                found = true;
+                CopyN(candidate, path, sizeof candidate);
+                return true;
+            };
+            char current[PathCapacity];
+            e.FullPath(name, current);
+            if (e.ReadFile(current, file, sizeof file, size))
             {
-                Copy(path + n, "\\PIF\\");
-                Copy(path + n + 5, name);
-                if (e.ReadFile(path, file, sizeof file, size))
-                {
-                    found = true;
-                    r.flags |= RecordFromPifDirectory;
-                    CopyN(candidate, path, sizeof candidate);
-                }
+                found = true;
+                CopyN(candidate, current, sizeof candidate);
+            }
+            if (!found && has_directory) found = e.ReadFile(candidate, file, sizeof file, size);
+            if (attempt(windows, "\\PIF")) r.flags |= RecordFromPifDirectory;
+            attempt(windows, "");
+            attempt(windows, "\\SYSTEM");
+            char search[PathCapacity];
+            e.SearchPath(search);
+            for (char *folder = search; !found && *folder;)
+            {
+                char *end = folder;
+                while (*end && *end != ';') ++end;
+                const char kept = *end;
+                *end = 0;
+                attempt(folder, "");
+                if (!kept) break;
+                folder = end + 1;
             }
         }
         if (found)

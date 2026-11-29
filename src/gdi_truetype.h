@@ -70,6 +70,7 @@ struct Font
     unsigned short index[256] = {};   // glyph index of each ANSI code
     Glyph *glyphs[256] = {};          // text output cache by code
     Glyph **by_index = nullptr;       // cache of IndexGlyph
+    U references = 0;                 // GDI font objects over it (Retain)
 };
 // The logical request: LOGFONT height, width, weight, italic, underline and
 // strikeout. The same request answers the same Font object. `describe` builds
@@ -79,6 +80,14 @@ struct Font
 const Font *Realize(const Face *, int height, int width, U weight, bool italic, bool underline, bool strikeout,
                     bool describe = false, int escapement = 0);
 inline const Font *FontOf(const DibText::Font &view) { return static_cast<const Font *>(view.outline); }
+// A GDI font object holds the realized font it was made of
+// (Gdi::CreateFontOutline) until the object is freed. Realize keeps a table
+// of realized fonts; when it is full, a font no object holds any more is
+// given up for the new one, as GDI of Windows frees a realization nobody
+// uses. Without that, the 257th size a session asked for was refused and the
+// program drew in a raster font.
+void Retain(const Font *);
+void Release(const Font *);
 // Transform integer boundaries (not pixel centers) about the text origin.
 inline void Rotate(int angle, int &x, int &y)
 {

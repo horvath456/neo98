@@ -16,9 +16,11 @@ tools/mouse_acceleration_fixture.c in neo98-kms writes the lines the same
 program wrote in Windows 98 SE and 95 OSR2 under QEMU at 640 by 480; they
 must be the same, the absolute movement to the middle of the screen at the
 middle of the port's 800 by 600. A movement of more than 127 pixels after
-the scale is the one exception: Windows 98 keeps it in a byte, so it wraps
-around and the pointer stops at the edge of the screen; the port moves the
-whole way, and does not reproduce the overflow.
+the scale wraps around: Windows 98's mouse driver keeps it in a signed byte
+(-12 mickeys at speed 20 with both doublings are -168 pixels, and the
+pointer goes 88 to the right). The port moved the whole way and the test
+let every such number differ; now 7 of the 9 that leave the byte are the
+same as in Windows, and only those numbers may differ (same()).
 
     build/analysis-venv/bin/python tools/test_mouse_acceleration_host.py [--no-build]
 """
@@ -123,12 +125,46 @@ def numbers(line):
     return [int(n) for n in re.findall(r'-?\d+', line)]
 
 
-def same(port, measured):
-    """Every number the same, but for a movement of more than 127 pixels."""
-    a, b = numbers(port), numbers(measured)
-    if len(a) != len(b) or port.split(':')[0].split('>')[0] != measured.split(':')[0].split('>')[0]:
+SCALE = [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112]
+
+
+def overflows(line, mickeys):
+    """Whether the movement of `mickeys` in a K line leaves the byte: doubled
+    by the thresholds and the speed of t=, scaled by the pointer speed of
+    sens= (0 is the default 10)."""
+    m = re.search(r't=(\d+),(\d+),(\d+) sens=(\d+)', line)
+    if not m:
         return False
-    return all(x == y or abs(x) > 127 for x, y in zip(a, b))
+    t1, t2, speed, sens = (int(g) for g in m.groups())
+    value = abs(mickeys)
+    if speed >= 1 and value > t1:
+        value *= 2
+    if speed >= 2 and value > t2:
+        value *= 2
+    scale = SCALE[(sens or 10) - 1]
+    return scale != 32 and value * scale // 32 > 127
+
+
+def same(port, measured):
+    """Every number the same. Where the scaled movement leaves the byte,
+    Windows 98 wraps it around, and so does Neo98; two of those numbers come
+    out otherwise in Windows (156 as the byte where the wrap gives 140 and
+    154) for a reason the measurement does not show, and only there a
+    difference is let pass."""
+    if port == measured:
+        return True
+    if port.split(':')[0] != measured.split(':')[0] or ':' not in port:
+        return False
+    a, b = port.split(':', 1)[1].split(), measured.split(':', 1)[1].split()
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        if x == y:
+            continue
+        mickeys = int(x.split('>')[0])
+        if x.split('>')[0] != y.split('>')[0] or not overflows(port, mickeys):
+            return False
+    return True
 
 
 def main():
@@ -170,7 +206,6 @@ def main():
                 for line in (MEASURED[:WINDOWS95_LINES] if windows95 else MEASURED)]
     (WORK / 'lines.txt').write_text('\n'.join(lines) + '\n')
     wrong = [(got, want) for got, want in zip(lines, expected) if not same(got, want)]
-    wrapped = [got for got, want in zip(lines, expected) if got != want and same(got, want)]
     checks = {
         f'the host ran: {result.returncode}': result.returncode == 0,
         f'every case written: {len(lines)} of {len(expected)} lines': len(lines) == len(expected),
@@ -178,8 +213,6 @@ def main():
     }
     for name, passed in checks.items():
         print(('ok  ' if passed else 'FAIL'), name, flush=True)
-    if wrapped:
-        print(f'note: {len(wrapped)} lines differ only where Windows 98 kept the movement in a byte', flush=True)
     print(f'Lines in {WORK}', flush=True)
     if not all(checks.values()):
         raise SystemExit(f'{sum(not v for v in checks.values())} of {len(checks)} checks failed')

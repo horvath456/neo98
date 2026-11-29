@@ -15,7 +15,8 @@ sixteen sizes with the widths of that face. A Windows without that file (a
 Windows 95 without Plus!) was offered sizes it could not draw: "9 x 15" came
 out in the raster size of the nearest height, 12 x 16. And "Auto" took the
 largest size that fits the screen less 28 pixels for a taskbar, whatever
-the work area was.
+the work area was; later the largest raster size whose window fitted the
+work area.
 
 tools/dos_font_fixture.c on neo98-kms over a private copy of drive C:
 starts the MS-DOS prompt, reads the sizes of the box in its toolbar, chooses
@@ -29,11 +30,13 @@ pixels high. Twice:
   the cells that Windows measures with Courier New): eight sizes, 7 x 15
   among them and 560 pixels wide when chosen, drawn with Courier New
 
-and both times Auto is the largest raster size whose window fits the work
-area, in the one of the screen and in the smaller one. The window's text area
-is four pixels wider and higher than the cells, as WINOLDAP's. Windows 95 as
-installed is the second case (its SYSTEM.INI keeps the cells it measured
-with Courier New), and the test runs it once there.
+and both times Auto is PIFMGR's choice for the window USER makes in the work
+area (docs/DOS-WINDOW-START.md, measured in Windows 95 and 98 with
+tools/dos_auto_font_fixture.c), in the one of the screen and in the smaller
+one, a raster or a TrueType size. The window's text area is four pixels
+wider and higher than the cells, as WINOLDAP's. Windows 95 as installed is
+the second case (its SYSTEM.INI keeps the cells it measured with Courier
+New), and the test runs it once there.
 
     build/analysis-venv/bin/python tools/test_dos_font_host.py [--no-build] [--keep] [--kms KMS]
 """
@@ -125,9 +128,28 @@ def main():
         frame = (found.get('frame width', 0), found.get('frame height', 0))
 
         def auto(work_height):
-            fit = [(w, h) for w, h in raster if 80 * w + margin <= found.get('work width', 0) - frame[0]
-                   and 25 * h + strip + margin <= work_height - frame[1]]
-            w, h = max(fit, default=(0, 0))
+            # PIFMGR's choice for WINOLDAP (docs/DOS-WINDOW-START.md): the
+            # area is the client area of USER's default window in the work
+            # area (three quarters of its width, at least 492, three quarters
+            # of its height less 18; WINOLDAP's frame of 4 and caption of 19)
+            # with the strip, at most 348 high, less the strip and the
+            # margin; every size scored by how 80 x 25 cells fill it.
+            width = max(found.get('work width', 0) * 3 // 4, 492) - 8 - margin
+            client = min(work_height * 3 // 4 - 18 - 27 + strip, 348)
+            height = client - strip - margin
+
+            def score(text, area):
+                if text == area:
+                    return 0
+                if text > area:
+                    return 6000 - (1000 * area + text // 2) // text
+                return 1000 - (1000 * text + area // 2) // area
+            best, best_score = (0, 0), 0x7fff
+            for w, h, tt in [(w, h, 0) for w, h in raster] + [(w, h, 1) for w, h in truetype]:
+                value = tt + score(80 * w, width) + score(25 * h, height)
+                if value <= best_score:
+                    best, best_score = (w, h), value
+            w, h = best
             return 80 * w + margin, 25 * h + strip + margin
         return {
             f'{name}: the MS-DOS window has its size box, with Auto first and raster sizes ({len(raster)})':
@@ -138,7 +160,7 @@ def main():
             f'above a strip, with the margin: {found.get("truetype width")} x {found.get("truetype height")}':
                 chosen in truetype and found.get('truetype width') == 80 * chosen[0] + margin and 0 <= strip <= 40,
             f'{name}: it is drawn with {family}: {face}': face == (family, '1'),
-            f'{name}: Auto is the largest raster size that fits the work area of '
+            f'{name}: Auto is PIFMGR\'s choice for the window of a work area of '
             f'{found.get("work width")} x {found.get("work height")}: '
             f'{found.get("auto width")} x {found.get("auto height")}, expected {auto(found.get("work height", 0))}':
                 (found.get('auto width'), found.get('auto height')) == auto(found.get('work height', 0)) != (margin, strip + margin),

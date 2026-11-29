@@ -11,16 +11,20 @@
      click    a click has opened File
      hot      the pointer rests over Edit, nothing open
      left     the pointer has left the bar again
+     hotgrey  the pointer rests over the greyed item
      inactive the pointer rests over Edit while another window is active
+     inactivegrey the same over the greyed item
      alt      Alt alone has put the bar into menu mode
      after    the menu mode has ended
 
    For each item it writes "item STATE N edge=TLBR inside=C ink=L,T,R,B": the
    colour class of the item's top row, left column, bottom row and right
    column (M menu, S button shadow, H button highlight, L highlight, X
-   other), of the pixel one in from its top left corner, and the box of
-   what is not the menu colour inside the item's border, relative to the
-   item, -1 when there is nothing.
+   other), of the pixel one in from its top left corner, the box of what is
+   not the menu colour inside the item's border, relative to the item, -1
+   when there is nothing, and the system colours of the label ("colours=":
+   T menu text, G grey text, S button shadow, H button highlight, W
+   highlight text, X other).
 
    Then DrawMenuBarTemp draws the bar into a 300 by 20 strip with the menu
    font and into a 300 by 40 strip with Arial of 24 pixels, Edit hilited,
@@ -99,6 +103,30 @@ static char kind(COLORREF c)
     if (c == GetSysColor(COLOR_HIGHLIGHT)) return 'L';
     return 'X';
 }
+/* The colours of the label: T menu text, G grey text, S button shadow,
+   H button highlight, W highlight text, X other; each once, in that order. */
+static void label_colours(const Cap *c, int l, int t, int r, int b, char *out)
+{
+    static const char names[] = "TGSHWX";
+    int seen[6] = {0}, x, y, n = 0, i;
+    COLORREF menu = GetSysColor(COLOR_MENU), hilite = GetSysColor(COLOR_HIGHLIGHT);
+    for (y = t + 2; y < b - 2; ++y)
+        for (x = l + 2; x < r - 2; ++x)
+        {
+            const COLORREF p = pixel(c, x, y);
+            if (p == menu || p == hilite) continue;
+            if (p == GetSysColor(COLOR_MENUTEXT)) seen[0] = 1;
+            else if (p == GetSysColor(COLOR_GRAYTEXT)) seen[1] = 1;
+            else if (p == GetSysColor(COLOR_BTNSHADOW)) seen[2] = 1;
+            else if (p == GetSysColor(COLOR_BTNHIGHLIGHT)) seen[3] = 1;
+            else if (p == GetSysColor(COLOR_HIGHLIGHTTEXT)) seen[4] = 1;
+            else seen[5] = 1;
+        }
+    for (i = 0; i < 6; ++i)
+        if (seen[i]) out[n++] = names[i];
+    if (!n) out[n++] = '-';
+    out[n] = 0;
+}
 /* the class of a run when all its pixels share one, else X */
 static char run(const Cap *c, int x, int y, int dx, int dy, int n)
 {
@@ -144,11 +172,13 @@ static void describe(const char *state)
         int l, t, r, b;
         GetMenuItemRect(owner, bar, i, &item);
         l = item.left - w.left; t = item.top - w.top; r = item.right - w.left; b = item.bottom - w.top;
+        char colours[8];
         ink(&c, l, t, r, b, &box);
-        say("item %s %d rect=%d,%d,%d,%d edge=%c%c%c%c inside=%c ink=%d,%d,%d,%d", state, i, l, t, r, b,
+        label_colours(&c, l, t, r, b, colours);
+        say("item %s %d rect=%d,%d,%d,%d edge=%c%c%c%c inside=%c ink=%d,%d,%d,%d colours=%s", state, i, l, t, r, b,
             run(&c, l, t, 1, 0, r - l - 1), run(&c, l, t, 0, 1, b - t - 1), run(&c, l, b - 1, 1, 0, r - l - 1),
             run(&c, r - 1, t, 0, 1, b - t), kind(pixel(&c, l + 1, t + 1)), box.left - l, box.top - t,
-            box.right - l, box.bottom - t);
+            box.right - l, box.bottom - t, colours);
     }
     cap_free(&c);
 }
@@ -297,6 +327,14 @@ void mainCRTStartup(void)
     away();
     rest(500);
     describe("left");
+    /* The greyed item under the pointer, in the active window. */
+    GetMenuItemRect(owner, bar, 2, &item);
+    SetCursorPos((item.left + item.right) / 2, (item.top + item.bottom) / 2);
+    rest(800);
+    describe("hotgrey");
+    away();
+    rest(500);
+    GetMenuItemRect(owner, bar, 1, &item);
     {
         HWND other = CreateWindowA("BarLook", "Other", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 400, 300, 200, 150, 0, 0,
                                    k.hInstance, 0);
@@ -305,6 +343,13 @@ void mainCRTStartup(void)
         SetCursorPos((item.left + item.right) / 2, (item.top + item.bottom) / 2);
         rest(800);
         describe("inactive");
+        {
+            RECT grey;
+            GetMenuItemRect(owner, bar, 2, &grey);
+            SetCursorPos((grey.left + grey.right) / 2, (grey.top + grey.bottom) / 2);
+            rest(800);
+            describe("inactivegrey");
+        }
         away();
         DestroyWindow(other);
         SetForegroundWindow(owner);

@@ -11,10 +11,17 @@ What Windows 98 SE does, measured under QEMU with the same fixture
     right column. Its label moves one pixel right and down.
   - The label of an item begins the menu font's average character width
     into the item (6 pixels for MS Sans Serif 8, the underline of its
-    mnemonic there, the letter one further) and is centred in the item
-    less its last row.
-  - Under a resting pointer the item of the active window's bar is raised:
-    COLOR_3DHILIGHT above and left, COLOR_3DSHADOW below and right.
+    mnemonic there, the letter one further).
+  - Under a resting pointer the item of the bar is raised: COLOR_3DHILIGHT
+    above and left, COLOR_3DSHADOW below and right; a greyed item too, and
+    an item of a window that is not active.
+  - The bar of a window that is not active is grey: every item drawn once
+    in COLOR_3DSHADOW, a greyed one without the white copy of its etched
+    label (USER marks the menu before it draws such a bar).
+  - The label's top is the font's external leading below the item's top,
+    plus half of what is left of the item after that leading, one border
+    row and the font's height: Arial of 24 pixels (external leading 1)
+    stands one row lower than (height - 1 - cell) / 2 would put it.
   - DrawMenuBarTemp lays the menu out for the caller's rectangle with the
     caller's font: an item is the rectangle's height less one, as wide as
     its label in that font and twice the font's average width. It fills the
@@ -22,7 +29,9 @@ What Windows 98 SE does, measured under QEMU with the same fixture
     rectangle's height.
 
 The port drew a selected bar item in the highlight colours, its label two
-pixels to the right, and laid DrawMenuBarTemp out with its own menu font.
+pixels to the right, and laid DrawMenuBarTemp out with its own menu font;
+later the bar of an inactive window as an active one, its greyed item
+etched, and the label of a font with external leading one row too high.
 
 tools/menu_bar_look_fixture.c in neo98-kms at 640 by 480.
 
@@ -56,33 +65,39 @@ WORK = ROOT / 'build/menu-bar-look'
 # The fixture's lines as Windows 98 SE wrote them (the rectangles are the
 # items relative to the window, at 640 by 480 with Windows Standard).
 WINDOWS98 = '''
-item plain 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14
-item plain 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14
-item plain 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13
-item hilite 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14
-item hilite 1 rect=32,23,62,41 edge=SSHH inside=M ink=7,5,24,15
-item hilite 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13
-item open 0 rect=4,23,32,41 edge=SSHH inside=M ink=7,5,22,15
-item open 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14
-item open 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13
-item click 0 rect=4,23,32,41 edge=SSHH inside=M ink=7,5,22,15
-item click 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14
-item click 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13
-item hot 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14
-item hot 1 rect=32,23,62,41 edge=HHSS inside=M ink=6,4,23,14
-item hot 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13
-item left 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14
-item left 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14
-item left 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13
-item inactive 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14
-item inactive 1 rect=32,23,62,41 edge=HHSS inside=M ink=6,4,23,14
-item inactive 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,46,12
-item alt 0 rect=4,23,32,41 edge=SSHH inside=M ink=7,5,22,15
-item alt 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14
-item alt 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13
-item after 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14
-item after 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14
-item after 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13
+item plain 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14 colours=T
+item plain 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=T
+item plain 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
+item hilite 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14 colours=T
+item hilite 1 rect=32,23,62,41 edge=SSHH inside=M ink=7,5,24,15 colours=T
+item hilite 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
+item open 0 rect=4,23,32,41 edge=SSHH inside=M ink=7,5,22,15 colours=T
+item open 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=T
+item open 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
+item click 0 rect=4,23,32,41 edge=SSHH inside=M ink=7,5,22,15 colours=T
+item click 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=T
+item click 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
+item hot 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14 colours=T
+item hot 1 rect=32,23,62,41 edge=HHSS inside=M ink=6,4,23,14 colours=T
+item hot 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
+item left 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14 colours=T
+item left 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=T
+item left 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
+item hotgrey 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14 colours=T
+item hotgrey 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=T
+item hotgrey 2 rect=62,23,115,41 edge=HHSS inside=M ink=7,4,47,13 colours=GH
+item inactive 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14 colours=G
+item inactive 1 rect=32,23,62,41 edge=HHSS inside=M ink=6,4,23,14 colours=G
+item inactive 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,46,12 colours=G
+item inactivegrey 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14 colours=G
+item inactivegrey 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=G
+item inactivegrey 2 rect=62,23,115,41 edge=HHSS inside=M ink=7,4,46,12 colours=G
+item alt 0 rect=4,23,32,41 edge=SSHH inside=M ink=7,5,22,15 colours=T
+item alt 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=T
+item alt 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
+item after 0 rect=4,23,32,41 edge=MMMM inside=M ink=6,4,21,14 colours=T
+item after 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=T
+item after 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
 temp 0 answer=20 filled=19 shadow=28,56 light=18:28,57 ink=6,4,21,14
 temp 1 answer=40 filled=39 shadow=67,135 light=38:67,136 ink=14,10,51,28
 '''
@@ -91,9 +106,9 @@ temp 1 answer=40 filled=39 shadow=67,135 light=38:67,136 ink=14,10,51,28
 def parse(lines):
     items, temps = {}, {}
     for line in lines:
-        m = re.match(r'item (\w+) (\d) rect=([-\d,]+) edge=(\w+) inside=(\w) ink=([-\d,]+)', line)
+        m = re.match(r'item (\w+) (\d) rect=([-\d,]+) edge=(\w+) inside=(\w) ink=([-\d,]+) colours=(\S+)', line)
         if m:
-            items[(m.group(1), int(m.group(2)))] = (m.group(3), m.group(4), m.group(5), m.group(6))
+            items[(m.group(1), int(m.group(2)))] = (m.group(3), m.group(4), m.group(5), m.group(6), m.group(7))
             continue
         m = re.match(r'temp (\d) (.*)', line)
         if m:
@@ -158,18 +173,18 @@ def main():
         f'a click on File: the same: {show("click", 0)}': same('click', 0, 1, 2),
         f'the pointer resting over Edit raises it: {show("hot", 1)}': same('hot', 0, 1, 2),
         f'and it is flat again once the pointer has left: {show("left", 1)}': same('left', 0, 1, 2),
-        # Windows 98 draws the greyed item of an inactive window without the
-        # white copy of its etched label; Neo98 keeps the etched label
-        # (docs/POPUP-MENUS.md, The menu bar).
-        f'over the bar of a window that is not active: {show("inactive", 1)}': same('inactive', 0, 1),
+        f'the pointer resting over the greyed item raises it as well: {show("hotgrey", 2)}':
+            same('hotgrey', 0, 1, 2),
+        f'the bar of a window that is not active is grey, the hot item raised: {show("inactive", 1)}':
+            same('inactive', 0, 1, 2),
+        f'and its greyed item one grey, without the white copy: {show("inactivegrey", 2)}':
+            same('inactivegrey', 0, 1, 2),
         f'Alt alone: {show("alt", 0)}': same('alt', 0, 1, 2),
         f'after the menu mode: {show("after", 0)}': same('after', 0, 1, 2),
         f'DrawMenuBarTemp with the menu font: {got_temps.get(0)} (Windows 98: {want_temps[0]})':
             got_temps.get(0) == want_temps[0],
-        # The glyphs of Arial at 24 pixels stand one row higher in Neo98,
-        # whose ascent of that font is 21 where Windows has 22.
-        f'and with Arial of 24 pixels, laid out with it: {got_temps.get(1)} (Windows 98: {want_temps[1]})':
-            got_temps.get(1, '').split(' ink=')[0] == want_temps[1].split(' ink=')[0],
+        f'and with Arial of 24 pixels, its label one row lower for the external leading: {got_temps.get(1)} '
+        f'(Windows 98: {want_temps[1]})': got_temps.get(1) == want_temps[1],
     }
     failed = [name for name, passed in checks.items() if not passed]
     for name, passed in checks.items():

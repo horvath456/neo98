@@ -5,7 +5,10 @@
    SPIANS.EXE asks each action with a buffer of CDh bytes and the last error
    set to 0, and writes "W get N r=R err=E value=V" to C:\SPIANS.TXT, then
    sets 105 and 107 to their own values ("W set N r=R err=E"), and on
-   Windows 95 the set actions of the preferences mask and 113 as well. The
+   Windows 95 the set actions of the preferences mask and 113 as well; on
+   Windows 98 the set actions of the foreground lock, with the value in
+   pvParam and then in uiParam ("W set N pv|ui r=R err=E value=V", V what
+   the get action answers afterwards). The
    same lines the program wrote in Windows 98 SE and 95 OSR2 under QEMU. */
 #include <windows.h>
 #include <stdarg.h>
@@ -54,6 +57,28 @@ void mainCRTStartup(void)
             SetLastError(0);
             r = SystemParametersInfoA(sets[i], 0, 0, 0);
             say("W set %u r=%d err=%lu", sets[i], r, GetLastError());
+        }
+    }
+    else
+    {
+        /* The three set actions of the foreground lock: the new value in
+           pvParam, then in uiParam, each followed by what the get action
+           answers; the first value comes back last. */
+        static const UINT sets[] = {0x2001, 0x2003, 0x2005};
+        static const DWORD values[] = {5000, 100, 7};
+        for (i = 0; i < (int)(sizeof sets / sizeof *sets); ++i)
+        {
+            DWORD before = 0xcdcdcdcd, after = 0xcdcdcdcd, then = 0xcdcdcdcd;
+            SystemParametersInfoA(sets[i] - 1, 0, &before, 0);
+            SetLastError(0);
+            r = SystemParametersInfoA(sets[i], 0, (PVOID)values[i], 0);
+            SystemParametersInfoA(sets[i] - 1, 0, &after, 0);
+            say("W set %u pv r=%d err=%lu value=%08lx", sets[i], r, GetLastError(), after);
+            SetLastError(0);
+            r = SystemParametersInfoA(sets[i], values[i] + 1, 0, 0);
+            SystemParametersInfoA(sets[i] - 1, 0, &then, 0);
+            say("W set %u ui r=%d err=%lu value=%08lx", sets[i], r, GetLastError(), then);
+            SystemParametersInfoA(sets[i], 0, (PVOID)before, 0);
         }
     }
     CloseHandle(out);

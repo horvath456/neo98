@@ -59,7 +59,8 @@ static unsigned DBP_Neo98PasteScan(unsigned char character)
 }
 
 // Fast pasting: fills the BIOS buffer. Called before INT 16h looks for a key
-// and at every frame.
+// and at every frame. The last key of the text in the buffer leaves the
+// paste unended until the program asks INT 16h for a key once more.
 void DBP_Neo98PasteFill()
 {
     if (!DBP_Neo98.active || !DBP_Neo98.paste_fast) return;
@@ -69,7 +70,22 @@ void DBP_Neo98PasteFill()
         if (!BIOS_AddKeyToBuffer((Bit16u)(DBP_Neo98PasteScan(character) << 8 | character))) break;
         DBP_Neo98PasteTaken();
         DBP_Neo98.paste_waiting = true;
+        DBP_Neo98.paste_unended = !DBP_Neo98PasteNext(character);
     }
+}
+
+// INT 16h is asked for a key (AH=00h, 01h, 10h, 11h). Windows ends a paste
+// when the program asks for a key after it has read the last one; a
+// program that ends at that last key leaves its paste unended, and WINOLDAP
+// leaves the window as it is (docs/DOS-WINDOW-PASTE.md). The same holds for
+// a paste without fast pasting, whose last key went through the keyboard
+// controller.
+void DBP_Neo98PasteAsked()
+{
+    unsigned char next;
+    if (DBP_Neo98.paste_unended && !DBP_Neo98PasteNext(next) && BIOS_Neo98BufferEmpty() && KEYBOARD_Neo98Empty())
+        DBP_Neo98.paste_unended = false;
+    DBP_Neo98PasteFill();
 }
 
 static bool DBP_Neo98PasteCharacter(unsigned char character)
@@ -126,5 +142,6 @@ static void DBP_Neo98PasteFrame()
         if (!DBP_Neo98PasteCharacter(character)) break;
         DBP_Neo98PasteTaken();
         DBP_Neo98.paste_waiting = true;
+        DBP_Neo98.paste_unended = !DBP_Neo98PasteNext(character);
     }
 }

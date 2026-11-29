@@ -304,9 +304,10 @@ struct ProcessContext {
 ProcessContext *processes=nullptr;
 unsigned process_count=0;
 // USER's foreground state: ds:0AA6 the foreground queue, 150h the queue that
-// took the last key or button press, 13Ch its time, 1BEh the lock time-out
-// (3A98h = 15 s in the data segment of USER 4.10.2222; the registry value
-// ForegroundLockTimeout would override it, this installation has none).
+// took the last key or button press, 13Ch its time; the lock time-out is
+// the first of the values of the actions from 2000h (Settings::foreground,
+// 15 s unless the registry value ForegroundLockTimeout or
+// SPI_SETFOREGROUNDLOCKTIMEOUT says otherwise).
 unsigned foreground_queue=0,last_input_queue=0,last_input_process=0,last_input_time=0;
 // A foreground request for a window of another queue (Application::
 // QueueForegroundActivation): USER of Windows 95 and 98 makes that queue the
@@ -320,7 +321,6 @@ unsigned requested_foreground=0,foreground_requests=0;
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
 Win98Activation::Globals activation_globals;
-constexpr unsigned ForegroundLockTimeout=15000;
 struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;} thread_queues[256];
 unsigned active_process=0,active_thread=0;
 ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid==pid&&pid)return p;return nullptr;}
@@ -1079,13 +1079,41 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
     // sizing or dialog frame has that body too (an MDI child, the group
     // windows of Program Manager): unfilled, its inner border and the line
     // under its caption kept the pixels of a window that had covered it.
+    //
+    // The body is COLOR_3DFACE of the scheme, and a sizing frame
+    // (WS_THICKFRAME) has a ring of COLOR_ACTIVEBORDER, or
+    // COLOR_INACTIVEBORDER while the frame is not active, just inside its
+    // window edge, as wide as the border width of Display Properties (USER's
+    // border units, Win98Nonclient::BorderUnits) times SM_CXBORDER; what is
+    // left inside it, one pixel with a caption or a dialog frame, is the
+    // face again. Measured in Windows 98 SE with a colour of its own for
+    // every system colour a frame could take (tools/border_colour_fixture.c);
+    // the port filled the body with a fixed grey, whatever the scheme.
+    const unsigned *frame_colors = Win98Frame::SystemColors();
     if (!w.parent || (w.style & 0x440000))
     {
         const Gdi::RECT inner = At(w.client, p);
-        Fill({outer.left, outer.top, outer.right, inner.top}, 0xc0c0c0);
-        Fill({outer.left, inner.bottom, outer.right, outer.bottom}, 0xc0c0c0);
-        Fill({outer.left, inner.top, inner.left, inner.bottom}, 0xc0c0c0);
-        Fill({inner.right, inner.top, outer.right, inner.bottom}, 0xc0c0c0);
+        const unsigned face = frame_colors[15];
+        Fill({outer.left, outer.top, outer.right, inner.top}, face);
+        Fill({outer.left, inner.bottom, outer.right, outer.bottom}, face);
+        Fill({outer.left, inner.top, inner.left, inner.bottom}, face);
+        Fill({inner.right, inner.top, outer.right, inner.bottom}, face);
+        if ((w.style & 0x40000) && !(w.style & 0x20000000u))
+        {
+            const int edge = (w.extended & 0x100) ? 2 : (w.extended & 0x20000) ? 1 : 0;
+            const int units = short(settings.Word(0x1014));
+            const int ex = edge * settings.Word(0x2e8), ey = edge * settings.Word(0x2ea);
+            const int bx = units * settings.Word(0x2e8), by = units * settings.Word(0x2ea);
+            const unsigned band = frame_colors[CaptionActive(h, w) ? 10 : 11];
+            const Gdi::RECT r = {outer.left + ex, outer.top + ey, outer.right - ex, outer.bottom - ey};
+            if (bx > 0 && by > 0 && r.right - r.left > 2 * bx && r.bottom - r.top > 2 * by)
+            {
+                Fill({r.left, r.top, r.right, r.top + by}, band);
+                Fill({r.left, r.bottom - by, r.right, r.bottom}, band);
+                Fill({r.left, r.top + by, r.left + bx, r.bottom - by}, band);
+                Fill({r.right - bx, r.top + by, r.right, r.bottom - by}, band);
+            }
+        }
     }
     if ((w.extended & 0x20101) || (w.style & 0xc40000))
     {
@@ -1111,8 +1139,7 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
                 Win98Draw::DrawEdge(screen, &edge, 2, 15);
                 ring = {outer.left + 1, outer.top + 1, outer.right - 1, outer.bottom - 1};
             }
-            const unsigned *colors = Win98Frame::SystemColors();
-            const unsigned border = (w.extended & 0x200) ? colors[15] : colors[6];
+            const unsigned border = (w.extended & 0x200) ? frame_colors[15] : frame_colors[6];
             Fill({ring.left, ring.top, ring.right, ring.top + 1}, border);
             Fill({ring.left, ring.bottom - 1, ring.right, ring.bottom}, border);
             Fill({ring.left, ring.top, ring.left + 1, ring.bottom}, border);
@@ -1122,7 +1149,7 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
     if (w.nonclient_flags & 8)
         PaintCaption(h, w, p);
     if (w.nonclient_flags & 1)
-        PaintMenuBar(w, p);
+        PaintMenuBar(h, w, p);
     if (w.nonclient_flags & 0x00800000)
     {
         auto edge = w.client;
@@ -1141,7 +1168,7 @@ void PaintFrame(HWND h, const Window &w, Gdi::POINT p)
     {
         const Gdi::RECT client = At(w.client, p);
         Fill({client.right, client.bottom, client.right + settings.Word(0x2e2), client.bottom + settings.Word(0x2e4)},
-             0xc0c0c0);
+             frame_colors[15]);
     }
 }
 void PaintWindow(HWND h, Window &w);
@@ -1183,11 +1210,15 @@ HWND HitWindow(HWND parent, int x, int y, unsigned depth = 0)
         // the search goes on to the window below it: the ICW finish page lays
         // a text over the top of its check box.
         if (w->label && w->parent && !(w->style & 0x100)) { h = w->next; continue; }
-        if (Shows(*w) && w->enabled && x >= p.x && y >= p.y &&
+        // A disabled window of the top level is found, with HTERROR (USER
+        // ): its queue takes the press and sends it WM_SETCURSOR, whose
+        // DefWindowProc activates the box that disabled it. A disabled child
+        // is passed over, so its parent takes the press.
+        if (Shows(*w) && (w->enabled || !w->parent) && x >= p.x && y >= p.y &&
             x < p.x + w->width && y < p.y + w->height && RegionHit(*w, x, y))
         {
             const auto client = Client(*w);
-            if (x >= p.x + ClientLeft(*w) && y >= p.y + ClientTop(*w) &&
+            if (w->enabled && x >= p.x + ClientLeft(*w) && y >= p.y + ClientTop(*w) &&
                 x < p.x + ClientLeft(*w) + client.right && y < p.y + ClientTop(*w) + client.bottom)
                 if (auto child = HitWindow(h, x, y, depth + 1)) return child;
             return h;
@@ -3348,6 +3379,19 @@ bool SetNormalWindowRect(HWND h, const Gdi::RECT &r)
     return MoveWindow(h, r.left, r.top, int(width), int(height));
 }
 void FinishWindowPositions() { SettleGeometry(); }
+void RequestPointerMove() { pointer_move_requested = true; }
+bool ProcessShowsWindow(unsigned process)
+{
+    for (unsigned i = 0; i < MaxWindows; ++i)
+        if (windows[i].used && !windows[i].parent && windows[i].visible && windows[i].process == process) return true;
+    return false;
+}
+bool TakePointerMoveRequest()
+{
+    const bool requested = pointer_move_requested;
+    pointer_move_requested = false;
+    return requested;
+}
 bool MoveWindow(HWND h, int x, int y, int width, int height, bool defer_geometry)
 {
     auto *w = Find(h); if (!w || h == Desktop || width < 0 || height < 0 || width > 32767 || height > 32767) return false;
@@ -3689,7 +3733,7 @@ bool ForegroundUnlocked(unsigned pid)
     if (!foreground_queue || !owner || owner == pid) return true;
     auto *p = Process(pid);
     if (p && (p->flags & 0x24)) return true;
-    return MessageClock() - last_input_time > ForegroundLockTimeout;
+    return MessageClock() - last_input_time > settings.foreground[0];
 }
 // at the routing of a hardware message: a key or button press
 // takes the start permission from every process and names the
@@ -3725,8 +3769,37 @@ void NotifyActivation(HWND h)
     // HSHELL_WINDOWACTIVATED with no window, so the taskbar lifts
     // the button that was pressed. Progman, the desktop, is one: minimizing
     // the last folder window left its button pressed.
-    if (w->extended & 0x80) NotifyShellActivation(0);
-    else if (!w->owner) NotifyShellActivation(h);
+    if (!w->owner)
+    {
+        NotifyShellActivation(w->extended & 0x80 ? 0 : h);
+        return;
+    }
+    // An owned window: USER lets the shell hear of it only when the
+    // top owner of the window is a visible window of the top level. A top
+    // owner without a button of the taskbar tells nothing, or, as a tool
+    // window, lifts the pressed button. Otherwise USER names the window
+    // that has the button: the activated one itself (WS_EX_APPWINDOW), or
+    // else the top owner, so a box of a program presses the program's
+    // button. A window whose top owner is hidden (Phone Dialer's, owned by
+    // a hidden window of its own) is told nothing: its button is pressed
+    // only if it was in front when the taskbar added it. Measured in
+    // Windows 98 SE and 95 OSR2. Neo98 told nothing for an owned window,
+    // or lifted the button for an owned tool window.
+    HWND root = h;
+    for (unsigned n = 0; n < MaxWindows; ++n)
+    {
+        const auto *o = Find(root);
+        if (!o || !o->owner || !Find(o->owner)) break;
+        root = o->owner;
+    }
+    const auto *r = Find(root);
+    if (!r || !r->visible || r->parent) return;
+    if (!r->shell_announced)
+    {
+        if (r->extended & 0x80) NotifyShellActivation(0);
+        return;
+    }
+    NotifyShellActivation(w->shell_announced ? h : root);
 }
 void RefreshShellActivation()
 {
@@ -4465,6 +4538,17 @@ void ClipAncestorUpdates(HWND h)
         w = parent;
     }
 }
+// The whole client area valid, the frame left as it is: ValidateRect of
+// Windows validates the client area, and a WM_NCPAINT the window is owed
+// stays owed. The list box answers WM_PAINT with this: a subclass that
+// RDW_FRAME reached gets its WM_NCPAINT afterwards (ServeControlPaints), as
+// Windows sends it from the list box's BeginPaint; validated with the frame,
+// it got none (tools/test_control_frame_host.py).
+void ValidateClient(HWND h)
+{
+    auto *w=Find(h);if(!w)return;
+    w->update.Clear();w->erase_pending=false;
+}
 bool ValidateRect(HWND h,const Gdi::RECT *rect)
 {
     auto *w=Find(h);if(!w)return false;
@@ -4756,6 +4840,18 @@ bool HotKeyInput(const InputPacket &p)
     HotKeyEnvironment environment;
     return Win98HotKey::DoHotKeyStuff(environment, p.key, Win98HotKey::DeriveModifiers) != 0;
 }
+// USER hands the heads of its hot-key list to the keyboard's VxD, which
+// looks at every key as it happens, before any queue takes it: Explorer's
+// Windows key + R opens the Run box although the program in front reads no
+// messages, also for keys of keybd_event. The routing looked only when
+// the queue that had the focus read the key, so a program that pressed the
+// keys and then waited without reading its messages never had its Run box.
+bool KeyEventHotKeys(InputPacket &p)
+{
+    if (p.kind != 1) return false;
+    p.hot_keys_done = true;
+    return ShellKeyInput(p) || HotKeyInput(p);
+}
 bool NeedsErase(HWND h){auto *w=Find(h);return w&&w->erase_pending;}
 void RememberErase(HWND h,bool handled){if(auto *w=Find(h))w->erase_unhandled=!handled;}
 unsigned EraseToken(HWND h){auto *w=Find(h);return w?w->erase_serial:0;}
@@ -4763,6 +4859,20 @@ void Erased(HWND h,unsigned token){auto *w=Find(h);if(w&&token==w->erase_serial)
 void KeepErase(HWND h){if(auto *w=Find(h)){w->erase_pending=true;++w->erase_serial;}}
 unsigned Background(HWND h){auto *w=Find(h);return w?(w->class_record?class_store.HandleValue(class_store.Read16(Win98Classes::Body(class_store,w->class_record)+16)):w->background):0;}
 void PaintThreadFrame(HWND h) { DefaultFramePaint(h, 1); }
+// DefWindowProc of WM_SETTEXT redraws the caption of a window with
+// WS_CAPTION, its text and what lies behind it up to the caption buttons, and
+// nothing of a window without one: a subclassed button or static keeps the
+// border its program drew over its frame when its text changes (Windows 98
+// SE, tools/control_frame_fixture.c). The port painted the whole frame.
+void PaintThreadCaption(HWND h)
+{
+    auto *w = Find(h);
+    if (!w || (w->style & 0x00c00000u) != 0x00c00000u || !(w->nonclient_flags & 8)) return;
+    Gdi::RECT band = w->caption;
+    for (unsigned i = 0; i < w->button_slots && i < 4; ++i)
+        if (w->button_slot[i].cell.left < band.right) band.right = w->button_slot[i].cell.left;
+    PaintFramePart(h, *w, band);
+}
 // The wParam of the WM_NCPAINT the window is owed, or 0 for none. Windows
 // passes the update region of the window in screen coordinates, frame and
 // client, and 1 when the whole window is to be painted. The region is the
@@ -4838,6 +4948,19 @@ Gdi::HDC BeginPaint(HWND h,Paint &paint)
     const auto dc=Acquire(h,*w,true);if(!dc){consume();return 0;}
     if(!Gdi::IntersectClipRegion(dc,w->update.rectangles,w->update.count))
     {Release(*w,dc,true);consume();return 0;}
+    // A control of the port's own (a label, a button) owes its frame to the
+    // paint of its thread (PaintWindow), and the composition leaves the
+    // frame alone meanwhile; a child without WS_CLIPSIBLINGS it paints only
+    // when it is invalid. When that paint comes through the queue, as
+    // WM_PAINT to the class procedure and its BeginPaint, the frame is
+    // painted here, the first time and whenever it is owed, as BeginPaint
+    // sends WM_NCPAINT and DefWindowProc paints it on Windows. It waited for
+    // a paint of the other kind (PaintControlSurface) that never came: a
+    // STATIC with WS_BORDER or WS_EX_CLIENTEDGE showed no frame at all
+    // (tools/border_colour_fixture.c).
+    if((w->frame_owed||!w->drawn)&&ControlContent(*w)&&!ThreadFrame(h,*w)&&
+       (ClientLeft(*w)||ClientTop(*w)||w->client.right!=w->width||w->client.bottom!=w->height))
+    {w->frame_owed=false;PaintVisibleFrame(h,*w,1);w=Find(h);if(!w)return 0;}
     // USER clears bit 4 only when bit 2 requests an erase.
     // Windows 98 returns bit 4 even on later paints without that request.
     if(w->erase_pending)w->erase_unhandled=false;
@@ -5844,6 +5967,10 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
 {
     const int x = packet.x, y = packet.y;
     const unsigned buttons = packet.buttons, changed = packet.changed, milliseconds = packet.milliseconds;
+    // A packet that neither moves nor changes a button is no mouse message
+    // (the host's own echo of SetCursorPos is one): USER asks no window
+    // with WM_NCHITTEST for it.
+    if (!packet.moved && !changed) return;
     const bool down = changed & buttons & 1, up = changed & ~buttons & 1;
     const unsigned wp = (buttons & 3) | ((buttons & 4) ? 0x10 : 0) | ((packet.state[0x10] & 128) ? 4 : 0) |
                         ((packet.state[0x11] & 128) ? 8 : 0);
@@ -5926,10 +6053,16 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     }
     const auto target = routed;
     // USER asks the window under the pointer which cursor to show, with the
-    // hit code it just computed. DefWindowProc picks the sizing arrows on a
+    // hit code it just computed and the mouse message, for every move,
+    // press and release its queue takes, unless a window of the queue holds
+    // the mouse (PointerOver). DefWindowProc picks the sizing arrows on a
     // frame and the class cursor in the client area.
-    if (packet.moved && target && !FrameTrackActive())
-        PointerMoved(target, x, y);
+    auto set_cursor = [&](unsigned message)
+    {
+        if (!holder && target && IsWindow(target) && !FrameTrackActive()) PointerOver(target, route_hit, message);
+    };
+    if (packet.moved)
+        set_cursor(0x200);
     // The hot item of a menu bar goes when the pointer leaves the bar.
     if (packet.moved && MenuBarHotWindow() && (routed != MenuBarHotWindow() || route_hit != Win98FrameHit::Menu))
         SetMenuBarHot(0, -1);
@@ -6002,6 +6135,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     {
         const bool press = buttons & 2;
         const unsigned decision = press ? press_decision(target, 0x204) : 3;
+        set_cursor(press ? 0x204 : 0x205);
+        if (!IsWindow(target)) return;
         if (decision != 1 && IsWindow(target))
         {
             right_button_event(target, press ? 0x204 : 0x205);
@@ -6039,6 +6174,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     {
         const bool press = buttons & 4;
         const unsigned decision = press ? press_decision(target, 0x207) : 3;
+        set_cursor(press ? 0x207 : 0x208);
+        if (!IsWindow(target)) return;
         if (decision != 1 && IsWindow(target))
         {
             middle_button_event(target, press);
@@ -6110,6 +6247,8 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
     }
     if (up)
     {
+        set_cursor(0x202);
+        if (!IsWindow(target)) return;
         if (in_client(target)) client_event(target, 0x202);
         else if (target && route_hit != Win98FrameHit::Transparent && route_hit != Win98FrameHit::Nowhere &&
                  route_hit != Win98FrameHit::Error)
@@ -6162,10 +6301,18 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
             route_hit != Win98FrameHit::Error)
         {
             const unsigned decision = activate(context, selected, in_client(selected) ? unsigned(Win98FrameHit::Client) : route_hit, 0x201);
+            set_cursor(0x201);
             if (decision == 1 || !IsWindow(selected))
                 return;
             keep_inactive = decision == 3;
         }
+        else
+            set_cursor(0x201);
+        // A disabled window (HTERROR) gets no press, on its frame, its menu
+        // bar or its client area: USER sends it WM_SETCURSOR with HTERROR,
+        // and its DefWindowProc activates the box that disabled it.
+        if (!IsWindow(selected) || route_hit == Win98FrameHit::Error)
+            return;
         auto *w = Find(selected);
         const auto p = Origin(*w);
         // Only a press in the client area of a class without CS_DBLCLKS drops
@@ -6554,7 +6701,7 @@ void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputA
         return;
     // USER consults the hot-key list before the keystroke is routed and
     // swallows it on a hit.
-    if (ShellKeyInput(p) || HotKeyInput(p) || WindowHotKeyInput(p)) return;
+    if ((!p.hot_keys_done && (ShellKeyInput(p) || HotKeyInput(p))) || WindowHotKeyInput(p)) return;
     if (focus)PostInput(p, focus, p.message, p.key, p.parameter);
 }
 void KeyboardRaw(unsigned vk, unsigned character, bool down, unsigned scan, bool extended)

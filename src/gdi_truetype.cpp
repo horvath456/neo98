@@ -370,6 +370,56 @@ const Face *Install(const char *name)
     return &f;
 }
 
+namespace
+{
+void Discard(Font *font)
+{
+    for (Glyph *g : font->glyphs)
+        if (g)
+        {
+            free(g->storage);
+            delete g;
+        }
+    if (font->by_index)
+    {
+        for (U i = 0; i < font->face->glyphs; ++i)
+            if (Glyph *g = font->by_index[i])
+            {
+                free(g->storage);
+                delete g;
+            }
+        free(font->by_index);
+    }
+    free(font->fnt);
+    delete font;
+}
+// The oldest realized font no GDI object holds makes room in the table.
+bool Evict()
+{
+    for (U i = 0; i < font_count; ++i)
+        if (!fonts[i]->references)
+        {
+            Discard(fonts[i]);
+            for (U j = i + 1; j < font_count; ++j)
+                fonts[j - 1] = fonts[j];
+            --font_count;
+            return true;
+        }
+    return false;
+}
+} // namespace
+
+void Retain(const Font *font)
+{
+    if (font)
+        ++const_cast<Font *>(font)->references;
+}
+void Release(const Font *font)
+{
+    if (font && font->references)
+        --const_cast<Font *>(font)->references;
+}
+
 const Font *Realize(const Face *face, int height, int width, U weight, bool italic, bool underline, bool strikeout,
                     bool describe, int escapement)
 {
@@ -393,7 +443,7 @@ const Font *Realize(const Face *face, int height, int width, U weight, bool ital
             f.underline == underline && f.strikeout == strikeout && f.escapement == escapement)
             return &f;
     }
-    if (font_count == FontCapacity)
+    if (font_count == FontCapacity && !describe && !Evict())
         return nullptr;
     const unsigned char *h = face->header;
     // a negative height is the em in pixels. A positive one is

@@ -49,6 +49,14 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
     // of actions 1000h + 2n (get) and 1001h + 2n (set).
     unsigned short drag_full = 0, min_animate = 1;
     unsigned preferences = 0;
+    // DS:1BEh, 1C6h and 1CEh, the values of the actions from 2000h (get
+    // 2000h + 2n, set 2001h + 2n): the time-out of the foreground lock in
+    // milliseconds, the time-out of active window tracking and how often the
+    // taskbar flashes the button of a program refused the foreground. USER
+    // reads them at start from HKCU\Control Panel\Desktop
+    // (ForegroundLockTimeout, ActiveWndTrkTimeout, ForegroundFlashCount, four
+    // bytes each).
+    unsigned foreground[3] = {15000, 0, 3};
     bool gradient_captions = true;
     // DS:264h, the COOL.DLL module USER loads at start.
     unsigned short plus = 0;

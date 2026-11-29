@@ -105,6 +105,36 @@ of the 120 set drawn twice as large. `PROOF_QUALITY` in the `LOGFONT` asks
 for the sizes of the file only. The other penalties of GDI's table (family,
 pitch, width) are not weighed: a face is found by its name.
 
+## TrueType sizes
+
+A TrueType font is realized at the em its request comes to, and the
+TrueType driver of Windows 98 hints by the em; a point size at 144 dots per
+inch is the same em as a larger point size at 96 (12 points at 144 is 24
+pixels, 18 points at 96). Measured in Windows 98 SE and Windows 95 OSR2
+under QEMU with `tools/text_metrics_fixture.c`: Arial, Times New Roman and
+Courier New at every em and every cell height from 6 to 50 pixels, their
+`TEXTMETRIC`, the rows of ink of "H", "g" and A ring drawn with `TA_TOP` and
+of "H" with `TA_BASELINE`, the rows an opaque run fills, the glyph origin
+of `GetGlyphOutline` and every pixel of the three letters. Neo98 gave every
+line as Windows 98 (Arial of 24 pixels: height 27, ascent 21, descent 6, the
+"H" four rows below the reference point, in both). Windows 95 gives the
+same but for `tmMaxCharWidth`, which both take from the width of the font's
+bounding box: the font files of Windows 95 are older and their boxes
+narrower.
+
+Neo98 kept every TrueType font it had realized, in a table of 256, and
+refused the next: from the 257th size of a session on, `CreateFont` gave a
+raster font instead (Courier New of 44 pixels and more, after Arial and
+Times New Roman at every size). A GDI font object holds its realization
+now, and when the table is full the oldest one no object holds makes room
+(`src/gdi_truetype.cpp`). `tools/test_text_metrics_host.py`: 256 of 270
+before, 270 of 270 now.
+
+"Smooth edges of screen fonts" drew no grey levels in Windows 98 under
+QEMU with `SPI_SETFONTSMOOTHING` alone, at 8, 16 and 24 bits per pixel, on
+the screen and in a DIB section, nor with `ANTIALIASED_QUALITY`
+([CONTROL-PANEL.md](CONTROL-PANEL.md), Display, Effects).
+
 ## In the source
 
 | File | What it does |
@@ -115,10 +145,12 @@ pitch, width) are not weighed: a face is found by its name.
 | `src/x86_user.cpp`, `LoadWindowMetrics` | the sizes and fonts of a window's parts at the start |
 | `src/x86_parameters_write.inc` | stores them for `SystemParametersInfo` |
 | `src/user.cpp`, `ApplyNonClientMetrics` | makes the caption and menu fonts and holds the sizes to them |
+| `src/gdi_truetype.cpp` | realizes a TrueType font through the driver of Windows 98, keeps the realizations a GDI font object holds |
 
 `tools/test_font_size_host.py` sets 120 and 144 the way Display Properties
-does and compares what Windows programs are told at each size; it needs an
-installed Windows.
+does and compares what Windows programs are told at each size;
+`tools/test_text_metrics_host.py` compares 270 TrueType realizations with
+Windows 98 and 95. Both need an installed Windows.
 
 ## Limits
 

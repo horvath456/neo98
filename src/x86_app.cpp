@@ -5801,11 +5801,12 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     // A focus that belongs to another process is that process's input, so the
     // packet goes to the queue below and reaches its owner; swallowing it into
     // this console would lose a keystroke Win98 delivers.
+    // The hot keys and the Windows key as the key happens, before any
+    // queue (and a console) takes it (User::KeyEventHotKeys).
+    if (User::KeyEventHotKeys(packet)) return;
     if(console && !User::WindowProcess(User::GetFocus()))
     {
-        // Registered thread hotkeys precede console delivery, including a
-        // console process that owns no GUI window.
-        if(!User::HotKeyInput(packet))ConsoleKey(key,character,down,scan,extended);
+        ConsoleKey(key,character,down,scan,extended);
         return;
     }
     EnqueueInput(packet);
@@ -5886,7 +5887,19 @@ void Application::MouseButtons(int x, int y, unsigned buttons, const Gdi::POINT 
     auto packet = User::CaptureMouse(x, y, buttons, SystemTime());
     // SetCursorPos also requests a mouse message at an unchanged position;
     // the newly exposed window/tool under that position must see the move.
-    if (dinput_warping) packet.moved = true;
+    if (dinput_warping || injected_move) packet.moved = true;
+    EnqueueInput(packet);
+}
+// The move USER makes when the windows change under a still pointer: no
+// input of the hand (DINPUT does not see it, the screen saver keeps its
+// time), only the position the pointer has.
+void Application::PointerMoveInPlace()
+{
+    if (MachinePaused()) return;
+    Gdi::POINT at{};
+    User::CursorPosition(&at);
+    auto packet = User::CaptureMouse(at.x, at.y, User::PhysicalMouseButtons(), SystemTime());
+    packet.moved = true;
     EnqueueInput(packet);
 }
 void Application::Mouse(int x, int y, bool down, bool up)
@@ -7486,7 +7499,24 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     // 32; CreateProcess returns zero.
     API(WinExec) { const unsigned r = LegacyProcessApi(name, a); if (r < 32) ReportMissingModule(); return r; }
     API(LoadModule) { const unsigned r = LegacyProcessApi(name, a); if (r < 32) ReportMissingModule(); return r; }
-    API(CreateProcessA) { const unsigned r = ProcessApi(name, a); if (!r) ReportMissingModule(); return r; }
+    API(CreateProcessA)
+    {
+        const unsigned r = ProcessApi(name, a);
+        if (!r) ReportMissingModule();
+        // NEO98_TEST_HOLD_STARTER=1, for the tests of a race: the thread that
+        // started the program is not resumed from a wait until a window of
+        // the new process shows, or ten seconds have passed, the way a busy
+        // machine can order the two (Runnable).
+        static const bool hold = getenv("NEO98_TEST_HOLD_STARTER") != nullptr;
+        unsigned information[3] = {};
+        if (r && hold && a[9] && Read(a[9], information, sizeof information))
+        {
+            hold_starter_thread = ThreadId();
+            hold_starter_child = information[2];
+            hold_starter_until = Now() + 10000000ull;
+        }
+        return r;
+    }
     API(GetExitCodeProcess) return ProcessApi(name, a);
     API(CreateThread) return ThreadApi(name, a);
     API(CreateMutexA) return MutexApi(name, a);
@@ -9094,6 +9124,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         // PM_NOREMOVE leaves the old move in USER's queue. Refresh it from
         // consecutive motion packets before selecting a message; transitions
         // still wait until retrieval so capture can change on a button press.
+        // A window that appeared, went or moved: the window under the
+        // still pointer hears of it as if the mouse moved there (USER).
+        if (current_thread == InputThread() && User::TakePointerMoveRequest()) PointerMoveInPlace();
         if(current_thread==InputThread()&&User::MouseMovePending()&&!User::HardwareInputUnread(process_id))
             for(unsigned n=0;n<256&&input_count&&state!=Failed&&state!=Exited;++n){
                 const auto &packet=input_packets[input_head];

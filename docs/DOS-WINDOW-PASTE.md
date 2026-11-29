@@ -35,11 +35,15 @@ the BIOS ticks the paste took. The two versions agree in every point:
   text: the Alt of Alt+Space is not held for the program.
 - EDIT gets the pasted lines (Windows 98's screen shows them).
 
-Not copied from Windows: a program that ends at the very last key of a paste
-leaves its window as it is in Windows, neither closed nor "Finished -" (the
-paste never ends; a program that asks for one more key, or a slow one, ends
-the paste and its window closes, `docs/DOS-WINDOW-START.md`). Neo98 ends
-such a window as after any end of its program.
+A program that ends at the very last key of a paste leaves its window as it
+is: Windows ends a paste when the program asks INT 16h for a key after it
+has read the last one, and a program that stopped before that leaves it
+unended. Measured with `tools/dos_clipboard_fixture.c` (PASTEDOS.COM, which
+ends at "~", and the MS-DOS prompt with "exit" pasted): the window keeps its
+title ("PASTEDOS", "MS-DOS Prompt"), neither closed nor "Finished -", eight
+seconds later and after a key typed; Close closes it at once, without a
+question. A program that asks for one more key, or a slow one, ends the
+paste and its window closes ([DOS-WINDOW-START.md](DOS-WINDOW-START.md)).
 
 ## In Neo98
 
@@ -62,7 +66,16 @@ queue of any length and moves it, before every frame, into a ring of the core
   keys from the port.
 
 The paste lasts while text is queued or pasted keys wait in the BIOS buffer
-or the controller (`Pasting`); the window says "Paste - " meanwhile.
+or the controller (`Pasting`); the window says "Paste - " meanwhile. The
+core also notes when the last key of the text is in the BIOS buffer or the
+controller, until the program asks INT 16h for a key with both empty
+(`paste_unended`, `DBP_Neo98PasteAsked`): when the machine stops with the
+paste unended, the window keeps its title and stays (`PasteUnended`,
+`DosVmService`); before, it closed or said "Finished -" as after any end.
+Windows 98 kept the window also after a paste without fast pasting
+(`tools/dos_settings_effect_fixture.c`, case "fast").
+"Fast pasting" changed in the sheet of the running window takes effect at
+the next paste, as in Windows 98 (`PasteMode`).
 
 Before, the window gave the text in a buffer of 4096 bytes (a longer text was
 cut), dropped a lone CR, typed every character as key presses with the shift

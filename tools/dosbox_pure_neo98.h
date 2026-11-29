@@ -145,6 +145,26 @@ struct Neo98DbpState
     // keyboard controller for the program to read them. The paste lasts
     // until it has ("Paste - " in the title, as in WINOLDAP).
     volatile bool paste_waiting = false;
+    // Written by the core: a paste has put its last key into the BIOS buffer
+    // (fast pasting) or the keyboard controller, and the program has not
+    // asked INT 16h for a key since it read that one. WINOLDAP ends a paste
+    // only at that question; a program that ends at the last key of a paste
+    // leaves it unended.
+    volatile bool paste_unended = false;
+    // WINOLDAP's clipboard for DOS programs, INT 2Fh AX=1701h to 170Ah
+    // (tools/dosbox_pure_clipboard.inc): each call goes to the Windows side,
+    // which makes it with the clipboard functions of USER as WINOLDAP does,
+    // and the program waits for the answer. The core writes the call, its
+    // data into `clip_buffer` for 1703h, and then raises `clip_request`; the
+    // host reads it at the next frame, answers with `clip_ax`, `clip_dx`,
+    // the data for 1705h and `clip_answered`. The buffer is the host's, set
+    // before retro_load_game.
+    unsigned clip_request = 0;
+    volatile unsigned clip_answered = 0;
+    unsigned clip_function = 0, clip_format = 0, clip_size = 0;
+    volatile unsigned clip_ax = 0, clip_dx = 0, clip_length = 0;
+    char *clip_buffer = nullptr;
+    unsigned clip_capacity = 0;
     // The text screen after each frame, when the machine is in a text mode:
     // columns, rows and the character/attribute words of page 0, for Mark
     // and Copy of the toolbar. Zero columns in a graphics mode.

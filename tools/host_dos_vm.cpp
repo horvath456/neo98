@@ -479,6 +479,10 @@ class Machine
         close_acknowledged_seen = close_cancelled_seen = 0;
         state->paste_fast = launch.fast_paste;
         state->paste_rate = 1;
+        // WINOLDAP's clipboard: the buffer of the calls' data (1703h, 1705h).
+        clip_buffer.assign(ClipCapacity, 0);
+        state->clip_buffer = clip_buffer.data();
+        state->clip_capacity = (unsigned)clip_buffer.size();
         {
             std::lock_guard<std::mutex> guard(lock);
             paste_pending.clear();
@@ -759,6 +763,40 @@ class Machine
         std::lock_guard<std::mutex> guard(lock);
         return !state->finished && (paste_offset < paste_pending.size() || state->paste_waiting ||
                                     __atomic_load_n(&state->paste_head, __ATOMIC_ACQUIRE) != state->paste_tail);
+    }
+    // A fast paste whose last key the program read without asking INT 16h
+    // for another (tools/dosbox_pure_paste.inc).
+    bool PasteUnended() { return core.state()->paste_unended; }
+    // "Fast pasting" of the running window; the core reads it every frame.
+    void PasteMode(bool fast) { __atomic_store_n(&core.state()->paste_fast, fast, __ATOMIC_RELAXED); }
+    // WINOLDAP's clipboard (INT 2Fh AX=1701h to 170Ah,
+    // tools/dosbox_pure_clipboard.inc): the program's call waits in the
+    // state until the Windows side answers it; the DOS thread does not touch
+    // it meanwhile. The data of the call and of its answer lie in the buffer.
+    static constexpr unsigned ClipCapacity = 1u << 20;
+    std::vector<char> clip_buffer;
+    bool TakeClipboardCall(DosVm::ClipboardCall &call)
+    {
+        auto *state = core.state();
+        const unsigned request = __atomic_load_n(&state->clip_request, __ATOMIC_ACQUIRE);
+        if (!state->clip_buffer || request == __atomic_load_n(&state->clip_answered, __ATOMIC_ACQUIRE)) return false;
+        call.id = request;
+        call.function = state->clip_function;
+        call.format = state->clip_format;
+        call.size = state->clip_size;
+        call.data = state->clip_buffer;
+        call.capacity = state->clip_capacity;
+        call.ax = call.dx = call.length = 0;
+        return true;
+    }
+    void AnswerClipboardCall(const DosVm::ClipboardCall &call)
+    {
+        auto *state = core.state();
+        if (call.id != state->clip_request) return;
+        state->clip_ax = call.ax;
+        state->clip_dx = call.dx;
+        state->clip_length = call.length < state->clip_capacity ? call.length : state->clip_capacity;
+        __atomic_store_n(&state->clip_answered, call.id, __ATOMIC_RELEASE);
     }
     // The Close of the window (INT 2Fh AX=168Fh, tools/build_dosbox_pure.py).
     unsigned close_acknowledged_seen = 0, close_cancelled_seen = 0;
@@ -2292,6 +2330,16 @@ void ProviderWindowsProgramDone(void *, DosVm::Session *session, unsigned exit_c
 }
 void ProviderPasteText(void *, DosVm::Session *session, const char *text) { reinterpret_cast<Machine *>(session)->PasteText(text); }
 bool ProviderPasting(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->Pasting(); }
+bool ProviderPasteUnended(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->PasteUnended(); }
+void ProviderPasteMode(void *, DosVm::Session *session, bool fast) { reinterpret_cast<Machine *>(session)->PasteMode(fast); }
+bool ProviderTakeClipboardCall(void *, DosVm::Session *session, DosVm::ClipboardCall &call)
+{
+    return reinterpret_cast<Machine *>(session)->TakeClipboardCall(call);
+}
+void ProviderAnswerClipboardCall(void *, DosVm::Session *session, const DosVm::ClipboardCall &call)
+{
+    reinterpret_cast<Machine *>(session)->AnswerClipboardCall(call);
+}
 bool ProviderCloseAware(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->CloseAware(); }
 void ProviderRequestClose(void *, DosVm::Session *session, bool on) { reinterpret_cast<Machine *>(session)->RequestClose(on); }
 unsigned ProviderCloseAnswer(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->CloseAnswer(); }
@@ -2376,6 +2424,10 @@ void Install(Logger log, const Drive *drives, unsigned count)
     provider.WindowsProgramDone = ProviderWindowsProgramDone;
     provider.PasteText = ProviderPasteText;
     provider.Pasting = ProviderPasting;
+    provider.PasteUnended = ProviderPasteUnended;
+    provider.PasteMode = ProviderPasteMode;
+    provider.TakeClipboardCall = ProviderTakeClipboardCall;
+    provider.AnswerClipboardCall = ProviderAnswerClipboardCall;
     provider.CloseAware = ProviderCloseAware;
     provider.RequestClose = ProviderRequestClose;
     provider.CloseAnswer = ProviderCloseAnswer;

@@ -45,6 +45,7 @@ namespace Win98MessageBox {struct Parameters;struct Buttons;}
 namespace Sound {struct Format;}
 namespace DosVm
 {
+struct ClipboardCall;
 struct Frame;
 struct Launch;
 struct Session;
@@ -284,6 +285,7 @@ class Application final : private Pe32::AddressSpace
     void KeyboardModifiers(unsigned usb_mask);
     void Mouse(int x, int y, bool down, bool up);
     void MouseButtons(int x, int y, unsigned buttons, const Gdi::POINT *motion = nullptr);
+    void PointerMoveInPlace();
     // Win98 moves the real pointer when a program calls SetCursorPos, and the
     // mouse driver measures the next movement from the new place. A host that
     // only feeds absolute window coordinates has to move its own pointer along,
@@ -1571,6 +1573,13 @@ private:
     static void DinputForget();
     static unsigned DosVmSoundQueued();
     bool dinput_warping = false;
+    // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
+    // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
+    bool injected_move = false;
+    // NEO98_TEST_HOLD_STARTER: the thread that started a program, the new
+    // process and the end of the hold (CreateProcessA, Runnable).
+    unsigned hold_starter_thread = 0, hold_starter_child = 0;
+    unsigned long long hold_starter_until = 0;
     void FreeWsock2();
     void TickNetwork();
     bool NetworkPending() const;
@@ -1991,9 +2000,13 @@ private:
     bool DosVmTextPicture();
     bool DosVmZoomed() const;
     unsigned DosVmFace(unsigned columns,unsigned rows,bool zoomed);
-    static unsigned DosVmAutoCell(const unsigned (*cells)[2], unsigned count, unsigned columns, unsigned rows, int strip,
-                                  bool zoomed);
-    bool DosVmAutoFor(const unsigned (*cells)[2], unsigned count, bool toolbar, unsigned &width, unsigned &height);
+    static unsigned DosVmAutoCell(const unsigned (*cells)[3], unsigned count, unsigned columns, unsigned rows,
+                                  int area_width, int area_height);
+    void DosVmAutoArea(int strip, bool zoomed, int &width, int &height);
+    unsigned DosVmAutoCells(unsigned (*cells)[3], unsigned capacity, unsigned flags);
+    bool DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, unsigned &width, unsigned &height, bool &truetype);
+    bool DosVmAutoFor(const unsigned (*cells)[3], unsigned count, bool toolbar, unsigned &width, unsigned &height,
+                      bool &truetype);
     bool DosVmPictureSize(bool zoomed,unsigned &width,unsigned &height);
     bool DosVmTextCells(const unsigned short *cells, unsigned columns, unsigned rows, const void *raster, unsigned fw,
                         unsigned fh);
@@ -2001,15 +2014,17 @@ private:
     void DosVmReleaseMouse();
     // The PIF groups the window applies itself (Misc page) and the ones the
     // machine gets at its start; src/x86_dos_vm.cpp.
-    void DosVmLiveSettings(Win98PifMgr::Record &record);
+    void DosVmLiveSettings(Win98PifMgr::Record &record, bool starting);
     void DosVmMachineSettings(Win98PifMgr::Record &record, const unsigned char *prg, const unsigned char *mem,
                               const unsigned char *vid);
     bool DosVmClipboardSet(unsigned hwnd, const char *text);
     char *DosVmClipboardGet(unsigned hwnd);
     void DosVmPasteState();
     void DosVmReleaseKeys();
+    void DosVmHoldShiftKeys();
     void DosVmCloseQuestion(char *out, unsigned capacity);
     void DosVmPaste();
+    void DosVmClipboardCall(DosVm::ClipboardCall &call);
     bool DosVmWindowsPath(const char *dos, char (&out)[260]);
     void DosVmRunWindowsProgram(const char *program, const char *arguments, const char *directory, bool wait);
     void DosVmTitle();

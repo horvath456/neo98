@@ -21,8 +21,10 @@ class key of the driver, and the old instance gone.
   DEFAULT, which named the files of the Cirrus driver, go: the driver is
   part of the port. drv and vdd name the files of Win98 it stands in for
   (framebuf.drv over the DIB engine, the virtual display devices), so the
-  page Driver lists files the folder has. The list of modes under MODES
-  stays as it is; nothing of the port reads it.
+  page Driver lists files the folder has. MODES lists the port's modes
+  (DisplayModes), as a display INF lists those of its card: Windows 95's
+  Settings page (DESKCP16) offers the colour palettes and desktop areas it
+  finds there; the modes of the old card that the port does not offer go.
 - Every CD-ROM drive under Enum\\SCSI becomes
   Enum\\SCSI\\NEO98___CD-ROM__________1\\<instance> with the values of the
   old instance (drive letter, class key CDROM\\0000) and the port's inquiry
@@ -31,6 +33,9 @@ class key of the driver, and the old instance gone.
 - The sound card (Enum\\Root\\*NEO9810\\0000, class MEDIA) and the monitor
   (Enum\\MONITOR\\NEO9830 below the display adapter) come new: Setup found
   neither on its machine. The network card is named in tools/network_setup.py.
+- The monitor Setup found (Enum\\MONITOR\\Default_Monitor\\0001, "(Unknown
+  Monitor)" on a card without DDC) goes; the port's monitor takes its driver
+  key Monitor\\0000, without the INF and the modes of the old one.
 - The floppy disk controller and its drive go with their driver keys: there
   is no floppy disk drive here.
 - The marks of the old instances under Control\\ASD\\Prob go with them.
@@ -139,9 +144,20 @@ def replaced(hive_tree):
             out.append(('display', enumerator, device, full, values))
         elif kind == 'cdrom' and enumerator.lower() == 'scsi' and device.lower() != hardware['CdId'].lower():
             out.append(('cdrom', enumerator, device, full, values))
+        elif kind == 'monitor' and enumerator.lower() == 'monitor' and device.lower() != hardware['MonitorId'].lower():
+            out.append(('monitor', enumerator, device, full, values))
         elif kind == 'fdc' or enumerator.lower() == 'flop':
             out.append(('floppy', enumerator, device, full, values))
     return out
+
+
+def display_modes():
+    """[(bits, 'width,height')] of DisplayModes."""
+    return [tuple(mode.split(',', 1)) for mode in names()['DisplayModes'].split()]
+
+
+def monitor_driver(values):
+    return (_text(values, 'Driver') or '').lower() == names()['MonitorDriver'].lower()
 
 
 def additions(hive_tree, user_tree=None):
@@ -181,6 +197,8 @@ def additions(hive_tree, user_tree=None):
             text(DISPLAY_CLASS + '\\INFO', 'ChipType', hardware['DisplayChip'], source)
             text(DISPLAY_CLASS + '\\INFO', 'DACType', hardware['DisplayDac'], source)
             text(DISPLAY_CLASS + '\\INFO', 'Revision', hardware['DisplayRevision'], source)
+            for bits, size in display_modes():
+                text(DISPLAY_CLASS + '\\MODES\\' + bits + '\\' + size, '', '', source)
         elif kind == 'cdrom':
             node = hardware['CdDevice'] + '\\' + full.rsplit('\\', 1)[1]
             renamed = {'devicedesc': hardware['CdName'], 'manufacturer': hardware['CdVendor'],
@@ -246,8 +264,23 @@ def removals(hive_tree):
                      for lowered in hive_tree)
         out.append(('SYSTEM.DAT', full if others else device, 'device of the installation machine'))
     for kind, _enumerator, _device, _full, values in gone:
-        if kind == 'floppy' and _text(values, 'Driver'):
+        if (kind == 'floppy' or (kind == 'monitor' and not monitor_driver(values))) and _text(values, 'Driver'):
             out.append(('SYSTEM.DAT', CLASS + '\\' + _text(values, 'Driver'), 'driver of a device that is not there'))
+    offered = display_modes()
+    if any(kind == 'display' for kind, *_ in gone):
+        modes = DISPLAY_CLASS + '\\MODES'
+        for lowered, (path, name, parent, _values) in hive_tree.items():
+            if parent.lower() == modes.lower() and not any(bits == name for bits, _size in offered):
+                out.append(('SYSTEM.DAT', path, 'modes of the old card'))
+            elif parent.lower().startswith(modes.lower() + '\\') and parent.count('\\') == modes.count('\\') + 1:
+                bits = parent.rsplit('\\', 1)[1]
+                if any(b == bits for b, _size in offered) and (bits, name) not in offered:
+                    out.append(('SYSTEM.DAT', path, 'mode of the old card'))
+    if any(kind == 'monitor' and monitor_driver(values) for kind, _e, _d, _f, values in gone):
+        modes = CLASS + '\\' + names()['MonitorDriver'] + '\\MODES'
+        for lowered, (path, name, parent, _values) in hive_tree.items():
+            if parent.lower() == modes.lower() and name.lower() != names()['MonitorMaxResolution'].lower():
+                out.append(('SYSTEM.DAT', path, 'modes of the old monitor'))
     return out
 
 
@@ -263,6 +296,9 @@ def value_removals(hive_tree):
         for name in ('InfPath', 'InfSection'):
             out.append(('SYSTEM.DAT', DISPLAY_CLASS, name, 'INF of the old display driver'))
         out.append(('SYSTEM.DAT', DISPLAY_CLASS + '\\DEFAULT', 'minivdd', 'file of the old display driver'))
+    if any(kind == 'monitor' and monitor_driver(values) for kind, _e, _d, _f, values in gone):
+        for name in ('InfPath', 'InfSection'):
+            out.append(('SYSTEM.DAT', CLASS + '\\' + names()['MonitorDriver'], name, 'INF of the old monitor'))
     return out
 
 

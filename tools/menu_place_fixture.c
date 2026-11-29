@@ -40,6 +40,26 @@ static void key(BYTE vk)
     keybd_event(vk, (BYTE)MapVirtualKeyA(vk, 0), 0, 0);
     keybd_event(vk, (BYTE)MapVirtualKeyA(vk, 0), KEYEVENTF_KEYUP, 0);
 }
+/* EndMenu is a function of Windows 98's USER32; Windows 95's has none, and a
+   program that imports it does not start there. Where it is missing, Escape
+   twice ends the menu, as a user would. */
+static void end_menu(void)
+{
+    static BOOL(WINAPI * end)(void);
+    static int looked;
+    if (!looked)
+    {
+        looked = 1;
+        end = (BOOL(WINAPI *)(void))GetProcAddress(GetModuleHandleA("USER32.DLL"), "EndMenu");
+    }
+    if (end)
+        end();
+    else
+    {
+        key(VK_ESCAPE);
+        key(VK_ESCAPE);
+    }
+}
 /* The menu of Notepad's Search: open for a while, so that the test can take
    a picture of it (C:\MENUOPEN.TXT says it is up). */
 static void CALLBACK hold(HWND w, UINT m, UINT_PTR id, DWORD t)
@@ -60,7 +80,7 @@ static void CALLBACK hold(HWND w, UINT m, UINT_PTR id, DWORD t)
         CloseHandle(f);
     }
     if (step == 40)
-        EndMenu();
+        end_menu();
 }
 static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t)
 {
@@ -82,7 +102,7 @@ static void CALLBACK tick(HWND w, UINT m, UINT_PTR id, DWORD t)
             wsprintfA(name, "menu%d.right", i); put(name, found[i].right);
             wsprintfA(name, "menu%d.bottom", i); put(name, found[i].bottom);
         }
-        EndMenu();
+        end_menu();
     }
 }
 static void track(const char *name, int x, int y)
