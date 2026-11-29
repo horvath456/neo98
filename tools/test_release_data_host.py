@@ -28,7 +28,7 @@ def main():
         args.source = win98_c.use_pristine()
     out = args.output; out.mkdir(exist_ok=True)
     imports = {
-        'KERNEL32': dict(ExitProcess=4, FormatMessageA=28, MultiByteToWideChar=24, GlobalAlloc=8, GlobalLock=4, GlobalUnlock=4, GetDefaultCommConfigA=12, CommConfigDialogA=12, GetLastError=0),
+        'KERNEL32': dict(ExitProcess=4, FormatMessageA=28, MultiByteToWideChar=24, GetVersion=0, GlobalAlloc=8, GlobalLock=4, GlobalUnlock=4, GetDefaultCommConfigA=12, CommConfigDialogA=12, GetLastError=0),
         'USER32': dict(OpenClipboard=4, EmptyClipboard=0, SetClipboardData=8, GetClipboardData=4, CloseClipboard=0,
                        LoadCursorA=8, LoadIconA=8, CreateWindowExA=48, GetSystemMenu=8, GetMenuItemCount=4, GetMenuStringA=20, DestroyWindow=4, MessageBoxA=16, TrackPopupMenu=28),
     }
