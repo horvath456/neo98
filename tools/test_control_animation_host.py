@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The combo box and list box animations of "Animate windows, menus and lists".
+
+tools/control_animation_fixture.c switches the combo box animation and the
+smooth scrolling of list boxes on and then off, and samples the screen from
+a second thread while a drop-down list opens below and above its box, a
+list box scrolls by a page, by a line and to an item, and AnimateWindow
+slides a popup in. Then, with the combo box animation on, it opens the list
+with a journal record and a journal playback hook installed and after they
+went. WINDOWS98 is Windows 98 SE under QEMU (docs/CONTROL-PANEL.md,
+Display, Effects).
+
+Compared: the switches, and every case with them off, which opens and
+scrolls in one step in Windows and in Neo98. Listed as known: the steps of
+the animations themselves (Neo98 opens and scrolls at once), the list of a
+combo box near the bottom of the screen, which Windows opens above the box,
+and the journal hooks, which Neo98 does not offer, so that USER's rule of
+skipping the animations after a playback hook never applies.
+
+    build/analysis-venv/bin/python tools/test_control_animation_host.py [--no-build]
+"""
+import sys as _sys
+from test_support import skip as _skip
+if _sys.platform != 'linux':
+    _skip('this test requires the Linux host')
+if __name__ == '__main__':
+    import shutil as _shutil
+    if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture is built with it; docs/BUILDING.md
+        print('SKIP: needs i686-w64-mingw32-gcc')
+        _sys.exit(77)
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
+import native_app  # noqa: E402
+import win98_c  # noqa: E402
+
+BINARY = ROOT / 'build/native-app/neo98-kms'
+WORK = ROOT / 'build/control-animation'
+# What Windows 98 SE wrote: the answers of the switches, and with them off
+# the one change each case makes on the screen (the box of what differs).
+WINDOWS98 = {
+    'was': 'combo=1 list=1',
+    'pass on': 'combo=1 list=1',
+    'pass off': 'combo=0 list=0',
+    'off combo-below': '43,86,192,215',
+    'off combo-above': '453,298,602,427',
+    'off list-page': '260,71,370,219',
+    'off list-line': '260,71,273,219',
+    'off list-top': '260,67,370,219',
+    'animate': 'answer=1 visible=1',
+    'journal record hook': '1',
+    'journal playback hook': '1',
+}
+KNOWN = {'off combo-above', 'journal record hook', 'journal playback hook'}
+
+
+def summary(lines):
+    got, state = {}, ''
+    for line in lines:
+        m = re.match(r'(was|pass on|pass off) (.*)', line)
+        if m:
+            got[m.group(1)] = m.group(2)
+            state = 'on' if m.group(1) == 'pass on' else 'off' if m.group(1) == 'pass off' else state
+            continue
+        m = re.match(r'frame (combo-below|combo-above|list-page|list-line|list-top) t=\d+ box=([-\d,]+) count=(\d+)', line)
+        if m and int(m.group(3)):
+            key = f'{state} {m.group(1)}'
+            got[key] = m.group(2)
+            got[key + ' frames'] = got.get(key + ' frames', 0) + 1
+            continue
+        m = re.match(r'case animate took=\d+ (answer=\d visible=\d)', line)
+        if m:
+            got['animate'] = m.group(1)
+        m = re.match(r'(journal record hook|journal playback hook)=(\d)', line)
+        if m:
+            got[m.group(1)] = m.group(2)
+    return got
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--no-build', action='store_true')
+    parser.add_argument('--kms', type=Path, default=BINARY)
+    args = parser.parse_args()
+    if not native_app.native_x64():
+        raise SystemExit('neo98-kms is a Linux x64 host.')
+    if not args.no_build:
+        native_app.build_kms_host(vulkan=False)
+    shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+    drive = WORK / 'c'
+    pristine = win98_c.use_pristine()
+    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    if drive.is_symlink():
+        raise SystemExit(f'{drive} is a link')
+    if win98_c.journal(pristine).is_file():
+        shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
+    Path(str(drive) + '.clock').unlink(missing_ok=True)
+    subprocess.run(['i686-w64-mingw32-gcc', '-Os', str(ROOT / 'tools/control_animation_fixture.c'),
+                    '-ffreestanding', '-fno-builtin', '-nostartfiles', '-nostdlib', '-Wl,-e,_mainCRTStartup',
+                    '-mwindows', '-march=pentium', '-mno-sse', '-mno-mmx', '-Wl,--major-subsystem-version,4',
+                    '-luser32', '-lkernel32', '-lgdi32', '-o', str(drive / 'CTLANIM.EXE')], check=True)
+    env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KMS_OUTPUT='image:640x480')
+    for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'NEO98_KMS_CARD', 'NEO98_HOST_INPUT'):
+        env.pop(variable, None)
+    try:
+        result = subprocess.run([str(args.kms), '--drive-c', str(drive), '--desktop', '640x480', '--exe',
+                                 'C:\\CTLANIM.EXE', '--time-limit', '120'], cwd=ROOT, env=env, capture_output=True,
+                                text=True, timeout=180)
+        (WORK / 'log.txt').write_text(result.stdout + result.stderr)
+        report = win98_c.path('C:\\CTLANIM.TXT', drive)
+        lines = report.read_text(errors='replace').splitlines() if report else []
+    finally:
+        shutil.rmtree(drive, ignore_errors=True)
+        win98_c.journal(drive).unlink(missing_ok=True)
+        Path(str(drive) + '.clock').unlink(missing_ok=True)
+    (WORK / 'CTLANIM.TXT').write_text('\n'.join(lines) + '\n')
+    got = summary(lines)
+    checks = {f'the host ran: {result.returncode}': result.returncode == 0 and 'done' in lines}
+    for key, want in WINDOWS98.items():
+        if key in KNOWN:
+            print(f'known {key}: {got.get(key)} (Windows 98: {want})', flush=True)
+            continue
+        checks[f'{key}: {got.get(key)} (Windows 98: {want})'] = got.get(key) == want
+    for key in ('off list-page', 'off list-line'):
+        checks[f'{key} in one step: {got.get(key + " frames")}'] = got.get(key + ' frames') == 1
+    print(f'known: with the switches on Windows 98 slides the list in about 175 ms and scrolls a page in about '
+          f'11 steps; Neo98: {got.get("on list-page frames")} step(s)', flush=True)
+    failed = [name for name, passed in checks.items() if not passed]
+    for name, passed in checks.items():
+        print(('ok  ' if passed else 'FAIL'), name, flush=True)
+    print(f'Lines in {WORK}', flush=True)
+    if failed:
+        raise SystemExit(f'{len(failed)} of {len(checks)} checks failed')
+    print(f'control animation host: all {len(checks)} checks passed', flush=True)
+
+
+if __name__ == '__main__':
+    main()
