@@ -46,4 +46,10 @@ Properties and "Change Windows Password..." of Passwords, among all the
 buttons of Control Panel's pages, could not be pressed from the keyboard.
 It now presses the focus window itself.
 
-`tools/test_sheet_enter_host.py` runs the fixture.
+`tools/test_sheet_enter_host.py` runs the fixture and checks that press.
+
+Left: after that Enter, Windows 98's sheet answers `DM_GETDEFID` with the
+ID of the page's button (534B0064h, the page as well), Neo98's sheet with
+IDOK (534B0001h; the page with the button's). Enter on the page's check box
+then presses the page's button again on Windows 98 and OK here. The
+fixture records both answers.
