@@ -8,6 +8,11 @@
 // of that drive C:; the Python side of a test sets it to setup's drive
 // (tools/runner_windows.py).
 #pragma once
+// Some runners define private as public around their includes to reach the
+// runtime's insides; the standard headers this header pulls in (<sstream>
+// among them) do not take that. The runners include src/x86_app.h first.
+#pragma push_macro("private")
+#undef private
 #include "host_windows_data.h"
 #include "system_tree_host.h"
 #include <cctype>
@@ -82,3 +87,4 @@ inline bool Load()
     return true;
 }
 }
+#pragma pop_macro("private")
