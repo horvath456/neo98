@@ -20,6 +20,10 @@ tools/mouse_trails_fixture.c in two sessions of neo98-kms:
          window: a picture during the moves shows five arrows, one half a
          second after the last move a single one
   get    a new session answers 5
+  depth16 set 5  the walk again in a mode of 16 bits per pixel, which the
+         display converts into the host's frame, as it does a DirectDraw
+         mode of a program's: the same five arrows and one (Neo98 drew no
+         trail in such a mode)
   applet Mouse, Motion: "Show pointer trails" is offered; ticked, the page
          sets the trail of its slider (7) at once, and OK stores it
 
@@ -102,10 +106,16 @@ def main():
     for x in POSITIONS:
         at += 0.03
         steps.append(f'{at:.2f}:move={x},{Y}')
+    walk = steps[:]
     steps += [f'{at + 0.01:.2f}:shot={WORK / "moving.png"}', f'{at + 0.6:.2f}:shot={WORK / "resting.png"}',
               f'{at + 0.7:.2f}:key=51']
+    # The same walk in a mode of 16 bits per pixel, which goes converted into
+    # the host's frame (as a DirectDraw mode of a program's does).
+    walk16 = walk + [f'{at + 0.01:.2f}:shot={WORK / "moving16.png"}', f'{at + 0.6:.2f}:shot={WORK / "resting16.png"}',
+                     f'{at + 0.7:.2f}:key=51']
     try:
-        codes = [session('TRAILS.EXE set 5', steps, key='set'), session('TRAILS.EXE get', [], key='get')]
+        codes = [session('TRAILS.EXE set 5', steps, key='set'), session('TRAILS.EXE get', [], key='get'),
+                 session('TRAILS.EXE depth16 set 5', walk16, key='depth16')]
         # Mouse, Motion (the third page): "Show pointer trails" and OK, twice:
         # the box is ticked for the stored 5 and goes off, then on again.
         page = ['0:wait=#32770|Mouse Properties', '0:idle=500', '0.3:ctrl=09', '0.3:idle=300', '0.4:ctrl=09',
@@ -120,16 +130,18 @@ def main():
         Path(str(drive) + '.clock').unlink(missing_ok=True)
     moving = arrows(WORK / 'moving.png') if (WORK / 'moving.png').is_file() else []
     resting = arrows(WORK / 'resting.png') if (WORK / 'resting.png').is_file() else []
+    moving16 = arrows(WORK / 'moving16.png') if (WORK / 'moving16.png').is_file() else []
+    resting16 = arrows(WORK / 'resting16.png') if (WORK / 'resting16.png').is_file() else []
     stops = [line for line in '\n'.join(logs).splitlines() if 'timed out' in line or 'CRASHREPORT' in line]
     # The page switches the trail on at once when the box is ticked, and
     # stores it with OK.
     def page_sets(index):
         return [line.split('action=', 1)[1].replace('pointer=00000000 ', '') for line in logs[index].splitlines()
                 if 'SystemParametersInfo action=93 ' in line] if len(logs) > index else []
-    off, on = page_sets(2), page_sets(4)
+    off, on = page_sets(3), page_sets(5)
     first = reports.get('set', [])
     checks = {
-        f'the sessions ran without a stop or a missed wait: {codes} {stops[:2]}': codes == [0] * 6 and not stops,
+        f'the sessions ran without a stop or a missed wait: {codes} {stops[:2]}': codes == [0] * 7 and not stops,
         f'SPI_GETMOUSETRAILS answers TRUE, as for a display driver that draws trails: {first[:1]}':
             first[:1] == ['get r=1 value=0'],
         f'SPI_SETMOUSETRAILS answers TRUE and broadcasts its action: {first[1:2]}':
@@ -140,6 +152,9 @@ def main():
         f'a moving pointer draws five arrows, the newest at the pointer: {moving}':
             moving == POSITIONS[-5:],
         f'a resting one is alone again: {resting}': resting == POSITIONS[-1:],
+        f'the same in a mode of 16 bits per pixel, shown converted: {moving16} {resting16} '
+        f'{reports.get("depth16", [""])[:1]}': moving16 == POSITIONS[-5:] and resting16 == POSITIONS[-1:]
+        and (reports.get('depth16') or [''])[0] == 'depth16 r=0',
         f'the Motion page shows the stored trail, switches it off at once and stores that: {off} {reports.get("off")}':
             off == ['93 param=0 flags=0 result=1', '93 param=0 flags=3 result=1']
             and reports.get('off') == ['get r=1 value=0', 'stored=0'],

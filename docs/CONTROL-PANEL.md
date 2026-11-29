@@ -188,8 +188,12 @@ draws the whole trail, a slow one a shorter one, and a resting pointer is
 alone again after a few ticks. Neo98 draws the trail the same way over the
 picture of the desktop (`src/user_cursor.inc`), with the pointer's own
 picture at each place, including animated cursors and those of a scheme.
-In a DirectDraw mode of another size and in the seamless view, where the
-host's own pointer shows the cursor, there is no trail.
+A mode that goes converted into the host's frame (another size or depth,
+a DirectDraw mode of a program's) gets its trail as well: each picture is
+drawn into a patch of the mode with the older ones it overlaps
+(`MoveModePointer`); before, such a mode had the pointer alone. In the
+seamless view the host's own pointer shows the cursor, and there is no
+trail.
 
 Before, `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS` answered `FALSE`
 and the trail could not be switched on.
@@ -396,8 +400,8 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
   after a journal playback hook cannot apply, Neo98 has no journal hooks.
 - "Smooth edges of screen fonts" is kept and answered; text is drawn
   without grey levels (where Windows 98 draws them was not found yet).
-- Pointer trails are not drawn in a DirectDraw mode of another size and in
-  the seamless view.
+- Pointer trails are not drawn in the seamless view, where the host's own
+  pointer shows the cursor.
 - Windows 98 answers the actions 2000h, 2002h and 2004h
   (`SPI_GETFOREGROUNDLOCKTIMEOUT` with 15000, `SPI_GETACTIVEWNDTRKTIMEOUT`
   with 0, `SPI_GETFOREGROUNDFLASHCOUNT` with 3); Neo98 answers `FALSE`
@@ -424,7 +428,7 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_appearance_scheme_host.py` | a scheme applied on the Appearance page, its fonts stored as Windows stores them |
 | `tools/test_menu_bar_look_host.py`, `tools/test_border_colour_host.py` | the menu bar and `DrawMenuBarTemp` as the preview draws them, and the ring of a thin border, as Windows 98 SE drew them |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
-| `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest; the Motion page switching the trail off and on |
+| `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest, also in a mode of 16 bits per pixel; the Motion page switching the trail off and on |
 | `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |
 | `tools/test_control_animation_host.py` | the combo box's list sliding in down and up, the list box scrolling a page and a line in steps, each with the switches on, and at once with them off, as Windows 98 SE measured |
 | `tools/test_animation_host.py` | `DrawAnimatedRects` with "MinAnimate" on and off: the answers, the time, the caption's path sampled from a second thread; a popup menu sliding in and opening at once |

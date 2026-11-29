@@ -181,15 +181,46 @@ void ModePointerBox(int x, int y, int &left, int &top, int &right, int &bottom)
     ScreenMode(width, height, depth);
     ClippedPointerBox(x, y, width, height, left, top, right, bottom);
 }
+// The trail of the pointer (SPI_SETMOUSETRAILS): a move leaves the picture
+// where the pointer was as the newest of the trail. Answers whether what
+// is to be shown is what is shown already.
+bool AdvancePointerTrail(bool want, unsigned token)
+{
+    if (pointer_drawn && want && trail_length > 1 && (pointer_drawn_x != mouse_x || pointer_drawn_y != mouse_y))
+    {
+        if (trail_count == trail_length - 1)
+        {
+            for (unsigned i = 1; i < trail_count; ++i) trail[i - 1] = trail[i];
+            --trail_count;
+        }
+        trail[trail_count++] = {pointer_drawn_x, pointer_drawn_y, pointer_drawn_shape,
+                                cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context)};
+        trail_moved = true;
+    }
+    if (!want) trail_count = 0;
+    bool trail_same = trail_count == trail_drawn_count;
+    for (unsigned i = 0; trail_same && i < trail_count; ++i)
+        trail_same = trail[i].x == trail_drawn[i].x && trail[i].y == trail_drawn[i].y && trail[i].shape == trail_drawn[i].shape;
+    return pointer_drawn && want && trail_same && pointer_drawn_x == mouse_x && pointer_drawn_y == mouse_y &&
+           pointer_drawn_shape == cursor_shape && pointer_drawn_token == token;
+}
+// A mode that is converted into the host frame (another size or depth, a
+// DirectDraw mode of a program's): the pointer and its trail are drawn into
+// patches of the mode's picture, each with the older pictures of the trail
+// it overlaps, so that they lie over each other as the driver draws them.
 void MoveModePointer()
 {
     const bool want = cursor_composited && cursor_draw && PointerVisible();
-    if (!pointer_drawn && !want) return;
+    if (!pointer_drawn && !want && !trail_drawn_count) return;
     const unsigned token = want ? PointerShapeToken() : 0;
-    if (pointer_drawn && want && pointer_drawn_x == mouse_x && pointer_drawn_y == mouse_y &&
-        pointer_drawn_shape == cursor_shape && pointer_drawn_token == token)
-        return;
+    if (AdvancePointerTrail(want, token)) return;
     int left, top, right, bottom;
+    for (unsigned i = 0; i < trail_drawn_count; ++i)
+    {
+        ModePointerBox(trail_drawn[i].x, trail_drawn[i].y, left, top, right, bottom);
+        PublishModeRect(left, top, right, bottom, nullptr, 0);
+    }
+    trail_drawn_count = 0;
     if (pointer_drawn)
     {
         ModePointerBox(pointer_drawn_x, pointer_drawn_y, left, top, right, bottom);
@@ -198,26 +229,43 @@ void MoveModePointer()
     }
     if (want)
     {
+        // The trail, oldest first, then the pointer itself (index count).
+        TrailImage images[TrailCapacity + 1];
+        unsigned count = 0;
+        for (unsigned i = 0; i < trail_count; ++i)
+            if (trail[i].context) images[count++] = trail[i];
+        const unsigned pointer = count;
+        images[count++] = {mouse_x, mouse_y, cursor_shape,
+                           cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context)};
         static unsigned char patch[64 * 64 * 4];
-        ModePointerBox(mouse_x, mouse_y, left, top, right, bottom);
-        if (left < right && top < bottom)
+        for (unsigned i = 0; i < count; ++i)
         {
+            ModePointerBox(images[i].x, images[i].y, left, top, right, bottom);
+            if (left >= right || top >= bottom) continue;
             ReadModeRect(left, top, right, bottom, patch, 64 * 4);
             const auto dc = Gdi::CreateSurfaceDC({patch, 64, 64, 64 * 4, 32});
-            if (dc)
+            if (!dc) continue;
+            bool drawn = false;
+            for (unsigned j = 0; j <= i; ++j)
             {
-                if (cursor_draw(cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context),
-                                dc, mouse_x - left, mouse_y - top, cursor_shape))
-                {
-                    PublishModeRect(left, top, right, bottom, patch, 64 * 4);
-                    pointer_drawn = true;
-                    pointer_drawn_x = mouse_x;
-                    pointer_drawn_y = mouse_y;
-                    pointer_drawn_shape = cursor_shape;
-                    pointer_drawn_token = token;
-                }
-                Gdi::DeleteDC(dc);
+                int l, t, r, b;
+                ModePointerBox(images[j].x, images[j].y, l, t, r, b);
+                if (j < i && (r <= left || l >= right || b <= top || t >= bottom)) continue;
+                const bool ok = cursor_draw(images[j].context, dc, images[j].x - left, images[j].y - top, images[j].shape);
+                if (j == i) drawn = ok;
             }
+            Gdi::DeleteDC(dc);
+            if (!drawn) continue;
+            PublishModeRect(left, top, right, bottom, patch, 64 * 4);
+            if (i == pointer)
+            {
+                pointer_drawn = true;
+                pointer_drawn_x = mouse_x;
+                pointer_drawn_y = mouse_y;
+                pointer_drawn_shape = cursor_shape;
+                pointer_drawn_token = token;
+            }
+            else trail_drawn[trail_drawn_count++] = images[i];
         }
     }
     ++frame_serial;
@@ -274,26 +322,7 @@ void MovePointer()
     const bool want = cursor_composited && cursor_draw && published_dc && PointerVisible();
     if (!pointer_drawn && !want && !trail_drawn_count) return;
     const unsigned token = want ? PointerShapeToken() : 0;
-    // A move leaves the picture where the pointer was as the newest of the
-    // trail.
-    if (pointer_drawn && want && trail_length > 1 && (pointer_drawn_x != mouse_x || pointer_drawn_y != mouse_y))
-    {
-        if (trail_count == trail_length - 1)
-        {
-            for (unsigned i = 1; i < trail_count; ++i) trail[i - 1] = trail[i];
-            --trail_count;
-        }
-        trail[trail_count++] = {pointer_drawn_x, pointer_drawn_y, pointer_drawn_shape,
-                                cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context)};
-        trail_moved = true;
-    }
-    if (!want) trail_count = 0;
-    bool trail_same = trail_count == trail_drawn_count;
-    for (unsigned i = 0; trail_same && i < trail_count; ++i)
-        trail_same = trail[i].x == trail_drawn[i].x && trail[i].y == trail_drawn[i].y && trail[i].shape == trail_drawn[i].shape;
-    if (pointer_drawn && want && trail_same && pointer_drawn_x == mouse_x && pointer_drawn_y == mouse_y &&
-        pointer_drawn_shape == cursor_shape && pointer_drawn_token == token)
-        return;
+    if (AdvancePointerTrail(want, token)) return;
     const auto restore = [&](int x, int y) {
         int left, top, right, bottom;
         PointerBox(x, y, left, top, right, bottom);

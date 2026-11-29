@@ -13,6 +13,14 @@
    "stored=TEXT" for "MouseTrails" of HKEY_CURRENT_CONFIG\Display\Settings. */
 #include <windows.h>
 
+void *memset(void *p, int c, unsigned n)
+{
+    unsigned char *q = p;
+    while (n--)
+        *q++ = (unsigned char)c;
+    return p;
+}
+
 #ifndef SPI_GETMOUSETRAILS
 #define SPI_SETMOUSETRAILS 93
 #define SPI_GETMOUSETRAILS 94
@@ -82,6 +90,23 @@ void mainCRTStartup(void)
     k.hbrBackground = (HBRUSH)GetStockObject(GRAY_BRUSH);
     k.lpszClassName = "MouseTrails";
     RegisterClassA(&k);
+    /* "depth16" in the command: the walk in a mode of 16 bits per pixel,
+       which the display shows converted. */
+    {
+        const char *p;
+        for (p = command; *p; ++p)
+            if (p[0] == 'd' && p[1] == 'e' && p[2] == 'p' && p[3] == 't' && p[4] == 'h' && p[5] == '1' && p[6] == '6')
+            {
+                DEVMODEA mode;
+                memset(&mode, 0, sizeof mode);
+                mode.dmSize = sizeof mode;
+                mode.dmBitsPerPel = 16;
+                mode.dmFields = DM_BITSPERPEL;
+                wsprintfA(text, "depth16 r=%ld", (long)ChangeDisplaySettingsA(&mode, 0));
+                line(text);
+                break;
+            }
+    }
     window = CreateWindowA("MouseTrails", "MouseTrails", WS_POPUP, 0, 0, GetSystemMetrics(SM_CXSCREEN),
                            GetSystemMetrics(SM_CYSCREEN), 0, 0, k.hInstance, 0);
     if (word[0] >= '0' && word[0] <= '9')
