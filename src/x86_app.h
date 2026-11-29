@@ -2457,7 +2457,7 @@ private:
     void Win16RegisterSegment(unsigned selector, unsigned memory, unsigned size);
     unsigned Win16LoadMenu(unsigned instance, unsigned id, const char *label);
     unsigned Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags = 0,
-                             const unsigned *map = nullptr, unsigned pairs = 0);
+                             const unsigned *map = nullptr, unsigned pairs = 0, bool masked = false);
     bool Win16SetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16GetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16BeginPaint(const Win16Frame &, unsigned &result, unsigned &words);

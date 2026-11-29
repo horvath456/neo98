@@ -8725,11 +8725,21 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             // overlapped window answers WS_EX_WINDOWEDGE at once in Windows 95
             // and 98, and Phone Dialer's WS_EX_APPWINDOW, which it adds to
             // what GetWindowLong gave, brings no edge (tools/dialog_edge_fixture.c).
+            // GWL_STYLE sets the edge of the extended style again by the
+            // same rule with the new style, before WM_STYLECHANGED: a pop-up
+            // that becomes a captioned or a sizable one gets
+            // WS_EX_WINDOWEDGE, an overlapped window that becomes a bare
+            // pop-up loses it (measured in Windows 98 SE).
             const bool extended = (int)a[1] == -20;
             const unsigned old = extended ? User::ExtendedStyle(a[0]) : User::Style(a[0]);
+            const auto edge = [&] {
+                if (!extended && User::IsWindow(a[0]))
+                    User::SetStyleWords(a[0], User::WithWindowEdge(a[0], User::ExtendedStyle(a[0])), true);
+            };
             if (!User::ModernWindow(a[0]))
             {
                 User::SetStyleWords(a[0], extended ? User::WithWindowEdge(a[0], a[2]) : a[2], extended);
+                edge();
                 return old;
             }
             unsigned structure[2] = {old, a[2]};
@@ -8739,6 +8749,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             Send(a[0], 0x7c, a[1], block);
             Read(block, structure, 8);
             User::SetStyleWords(a[0], extended ? User::WithWindowEdge(a[0], structure[1]) : structure[1], extended);
+            edge();
             structure[1] = extended ? User::ExtendedStyle(a[0]) : User::Style(a[0]);
             Store(block, structure, 8);
             Send(a[0], 0x7d, a[1], block);

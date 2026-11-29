@@ -81,7 +81,9 @@ On a screen of 720 by 1560 with a taskbar of 28 the default window is 540
 by 1131. Neo98 put every default window at 64,55, 672 by 480, and its
 `CreateProcess` refused `STARTF_USEPOSITION` and `STARTF_USESIZE` (error 50),
 so the jobs RUNONCE.EXE starts at the first start after setup never ran
-(`docs/FIRST-START.md`). Test: `tools/test_default_position_host.py`.
+(`docs/FIRST-START.md`). Test: `tools/test_default_position_host.py`. A 16-bit window with
+`CW_USEDEFAULT` (8000h) follows the same rule (measured in Windows 98 SE);
+`tools/test_win16_default_window_host.py` runs ten such windows.
 
 ## The window edge and the context help button
 
@@ -93,7 +95,15 @@ border, and for a caption only in a window of a module that expects 4.0
 hook sees; an overlapped window of a module for 4.0 gets the edge
 afterwards in any case, also with `WS_EX_STATICEDGE`. `SetWindowLong` with
 `GWL_EXSTYLE` sets the edge again by the same rule (0 on a window with a
-sizing frame answers `WS_EX_WINDOWEDGE`).
+sizing frame answers `WS_EX_WINDOWEDGE`), and so does `SetWindowLong` with
+`GWL_STYLE`, with the new style, before `WM_STYLECHANGED`
+(`WM_STYLECHANGING` still sees the old extended style): a pop-up of a module
+for 4.0 that gets a caption, a sizing frame or a dialog frame gets the edge,
+one of a module for 3.10 only for the frames, an overlapped window that
+becomes a bare pop-up loses it; `WS_EX_STATICEDGE` keeps it away and
+`WS_EX_DLGMODALFRAME` keeps it. Neo98 left the extended style alone there
+(measured in Windows 98 SE with the restyle cases of
+`tools/dialog_edge_fixture.c`).
 
 The dialog manager gives `DS_CONTEXTHELP` `WS_EX_CONTEXTHELP`, and
 `DS_CENTER` its place, only for a dialog of a module for 4.0, again by the

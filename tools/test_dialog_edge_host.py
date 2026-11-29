@@ -17,6 +17,11 @@ OSR2 under QEMU answer every line alike (EXPECTED):
   window: Phone Dialer's window, an overlapped dialog of a program for 3.10,
   had it, and so had a pop-up with WS_EX_STATICEDGE.
 - SetWindowLong(GWL_EXSTYLE) sets WS_EX_WINDOWEDGE by the same rule again.
+- SetWindowLong(GWL_STYLE) does too, with the new style, before
+  WM_STYLECHANGED (WM_STYLECHANGING still sees the old extended style): a
+  pop-up that gets a caption (for 4.0), a sizing or a dialog frame gets the
+  edge, an overlapped window that becomes a bare pop-up loses it (measured
+  in Windows 98 SE). Neo98 left the extended style as it was.
 - The WH_CBT hook sees the edge of the rule, before the overlapped window's.
 
     build/analysis-venv/bin/python tools/test_dialog_edge_host.py [--no-build]
@@ -38,7 +43,8 @@ import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import plain_fixture  # noqa: E402
 
-# Windows 98 SE and Windows 95 OSR2 under QEMU, line for line.
+# Windows 98 SE and Windows 95 OSR2 under QEMU, line for line; the lines of
+# restyle (SetWindowLong(GWL_STYLE)) measured in Windows 98 SE.
 EXPECTED = """
 old=1
 new.box=00010501
@@ -69,6 +75,28 @@ old.popupborder=00000000,cbt=00000000
 old.popupmodal=00000101,cbt=00000101
 reset.new=00000100,00000100,00020000
 reset.old=00000100,00000100,00020000
+new.restyle.overlapped-popup=00000100,00000000,changing=00000100,changed=00000000
+new.restyle.popup-caption=00000000,00000100,changing=00000000,changed=00000100
+new.restyle.popup-thick=00000000,00000100,changing=00000000,changed=00000100
+new.restyle.popup-frame=00000000,00000100,changing=00000000,changed=00000100
+new.restyle.popup-border=00000000,00000000,changing=00000000,changed=00000000
+new.restyle.caption-popup=00000100,00000000,changing=00000100,changed=00000000
+new.restyle.thick-border=00000100,00000000,changing=00000100,changed=00000000
+new.restyle.frame-caption=00000100,00000100,changing=00000100,changed=00000100
+new.restyle.static-thick=00020000,00020000,changing=00020000,changed=00020000
+new.restyle.modal-popup=00000101,00000101,changing=00000101,changed=00000101
+new.restyle.overlapped-same=00000100,00000100,changing=00000100,changed=00000100
+old.restyle.overlapped-popup=00000100,00000000,changing=-,changed=-
+old.restyle.popup-caption=00000000,00000000,changing=-,changed=-
+old.restyle.popup-thick=00000000,00000100,changing=-,changed=-
+old.restyle.popup-frame=00000000,00000100,changing=-,changed=-
+old.restyle.popup-border=00000000,00000000,changing=-,changed=-
+old.restyle.caption-popup=00000000,00000000,changing=-,changed=-
+old.restyle.thick-border=00000100,00000000,changing=-,changed=-
+old.restyle.frame-caption=00000100,00000000,changing=-,changed=-
+old.restyle.static-thick=00020000,00020000,changing=-,changed=-
+old.restyle.modal-popup=00000101,00000101,changing=-,changed=-
+old.restyle.overlapped-same=00000100,00000100,changing=-,changed=-
 done
 """.strip().splitlines()
 

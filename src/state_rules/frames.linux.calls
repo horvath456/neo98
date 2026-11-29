@@ -10,7 +10,7 @@
 transient  X86::{anon}::CallTspProvider sites=1  # noinline provider callback must finish before a state can be saved
 
 entry      MachineState::Machine::LoadProcess::lambda::call sites=2  # Starts the restored Win16 or Win32 fiber in Run.
-resumable  X86::Application::Api sites=13 llvm21=14  # callback/modal gates preserve their stated tail; GetMessage/PeekMessage record only a requested native settings section and its original arguments. LLVM 21: the same 13 sites in the source (DialogBox, SendMessage, CallWindowProc, SendMessageCallback, GetMessage, DispatchMessage) and one more inlined copy of the Call wrapper without a line, merged by the compiler from those Call sites
+resumable  X86::Application::Api sites=13 llvm21=12  # callback/modal gates preserve their stated tail; GetMessage/PeekMessage record only a requested native settings section and its original arguments. LLVM 21: the same 13 sites in the source (DialogBox, SendMessage, CallWindowProc, SendMessageCallback, GetMessage, DispatchMessage); since SetWindowLong's style case sets the window edge again, the compiler keeps two copies of the Call wrapper out of Api that it inlined before (14 then), and those calls stand in the listed callees
 resumable  X86::Application::BuildFileDialog sites=3  # heap FileDialogFrame plus HostFileDialog; the loaded loop runs the same cleanup
 resumable  X86::Application::BuildMessageBox sites=2  # record HostMessageBox, when it is the handler of its gate (TakeFresh); FinishMessageBox is the rest
 loop       X86::Application::Call sites=4  # a callback of the flat side; its mark keeps the registers below and what the caller has left (call_marks, ResumeCall)
