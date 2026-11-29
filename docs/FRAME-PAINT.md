@@ -91,8 +91,27 @@ Appearance page sets both styles in its `WM_NCCREATE` and shows that ring.
 With `WS_EX_STATICEDGE` the static edge lies outside the border. Measured in
 Windows 98 SE and 95 OSR2 under QEMU, both the same, with a colour of its own
 for each system colour a frame could take (`tools/border_colour_fixture.c`,
-`tools/test_border_colour_host.py`, 8 checks). Neo98 drew all of them in a
-fixed grey and the static edge not at all.
+`tools/test_border_colour_host.py`). Neo98 drew all of them in a fixed grey
+and the static edge not at all.
+
+The controls of USER with `WS_BORDER` and `WS_EX_CLIENTEDGE` (an edit, a
+list box, a static, a button, a scroll bar) frame themselves the same way,
+and a static with `WS_BORDER`, `WS_EX_CLIENTEDGE` or `SS_SUNKEN` as well.
+Neo98 drew no frame at all for a static that paints itself from its
+`WM_PAINT`: the composition leaves the frame of a control to the control's
+own paint, and that paint, through `BeginPaint`, never drew it; it does now,
+the first time and whenever the frame is owed, as `BeginPaint`'s
+`WM_NCPAINT` would. The edit's outer pixel was already `COLOR_3DFACE`.
+
+The body of a frame is the scheme's: a sizing frame (`WS_THICKFRAME`) is
+the window edge, then a ring of `COLOR_ACTIVEBORDER` (`COLOR_INACTIVEBORDER`
+while the frame is not active) as wide as the border width of Display
+Properties times `SM_CXBORDER`, then, with a caption or a dialog frame, one
+pixel of `COLOR_3DFACE`; a dialog frame is the edge and `COLOR_3DFACE`; so
+is the square between two scroll bars. `PaintFrame` filled the body with a
+fixed c0c0c0 whatever the scheme, without the border colours. 27 of 28
+lines of the fixture as Windows 98 gave them; the one left is the scroll bar
+control's own track and lower arrow inside its frame.
 
 ## What it costs
 
@@ -134,13 +153,17 @@ as often, now in the edit's thread.
   control framed in red by its subclass), Windows sends them `WM_NCPAINT`
   for the first paint, a part that comes into view and `RDW_FRAME`, none for
   new content or the focus, and the red border stays;
-  `tools/test_control_frame_host.py`. Left: the combo box, the scroll bar
-  control and an edit with scroll bars keep their frame from the
-  composition (Windows keeps the red border of the latter two; the combo
-  box's own paint covers it there too); a button or static loses the
-  program's border when its text changes; the list box gets no
-  `WM_NCPAINT` for `RDW_FRAME` (its border stays). Windows 95 OSR2 gave
-  other numbers in a run whose screen was disturbed; not used. The owed
+  `tools/test_control_frame_host.py`. `DefWindowProc` of `WM_SETTEXT`
+  redraws the caption of a window with `WS_CAPTION` and nothing of one
+  without: a button or static keeps the program's border at a change of
+  its text, and Neo98, which painted the whole frame there, does so now.
+  Left: the combo box, the scroll bar control and an edit with scroll bars
+  keep their frame from the composition (Windows keeps the red border of
+  the latter two; the combo box's own paint covers it there too); the list
+  box gets no `WM_NCPAINT` for `RDW_FRAME` (its border stays): its frame
+  update is consumed by a paint before the message goes out. Windows 95
+  OSR2 gives every line as Windows 98 (measured again; an earlier run whose
+  screen was disturbed had given other numbers). The owed
   `WM_NCPAINT` goes out once per paint of the control: a list box painted
   before its first composition, as Task Manager's, owed its whole frame
   again at each new start of the paint and got the message without end
