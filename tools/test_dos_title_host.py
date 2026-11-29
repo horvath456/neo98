@@ -17,8 +17,9 @@ that does not know it, and reads where a white screen lies in the window.
 Not compared:
 
 - PIFMGR's answer for COMMAND.COM other than its title and "Close on
-  exit": Windows found C:\\COMMAND.PIF of its boot drive beside the
-  fixture, Neo98 takes the line of APPS.INF; both say "MS-DOS Prompt";
+  exit": Windows found C:\\COMMAND.PIF of its boot drive in the current
+  folder of the fixture (tools/test_dos_pif_search_host.py); both say
+  "MS-DOS Prompt";
 - EDIT's end and the PASTEDOS window that ends at once: the keys typed do
   not reach EDIT in Windows, and Windows closed the other window before the
   fixture saw it;

@@ -5,8 +5,8 @@ program, measured with `tools/dos_title_fixture.c` (PIFMGR's answers through
 SHELL32's PifMgr_OpenProperties, GetProperties and SetProperties, and the
 windows of programs started by WinExec, ShellExecute and CreateProcess):
 
-- **The settings.** PIFMGR takes the PIF beside the program, then the one of
-  WINDOWS\PIF; without one, the program's line of WINDOWS\INF\APPS.INF
+- **The settings.** PIFMGR takes the program's PIF where it finds it first
+  (below); without one, the program's line of WINDOWS\INF\APPS.INF
   (`src/win98_apps_inf.h`): its title from [Strings], its icon (PROGMAN.EXE
   when the line names no file), the other file of the line, the program's
   folder as working folder unless the line's fourth field is 1, and the
@@ -14,9 +14,22 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   "MS-DOS Prompt", EDIT.COM "MS-DOS Editor" (pifmgr.dll,12, ATTRIB.EXE),
   BASIC.COM "Microsoft Basic" (PROGMAN.EXE,6, its own folder). A program in
   neither gets PIFMGR's defaults (PRGINIT_NOPIF, 1000h), "Close on exit" only
-  for the command interpreter. Windows also found C:\COMMAND.PIF of the boot
-  drive for COMMAND.COM when the starting program lay in C:\ (a search
-  Neo98 does not make; the title is the same).
+  for the command interpreter.
+- **Where the PIF is.** Measured with `tools/dos_pif_search_fixture.c`
+  (PIFs of their own titles in eight folders, the program started again
+  each time the PIF it took was taken away): `<name>.PIF` in the current
+  folder of the starting process, beside the program, in WINDOWS\PIF, in
+  the Windows folder, in WINDOWS\SYSTEM, in the folders of PATH, in this
+  order; never beside the program that starts it, nor in C:\ but as the
+  current folder (which is how a program in C:\ found C:\COMMAND.PIF for
+  COMMAND.COM). Started by its name alone ("COMMAND.COM", found on PATH),
+  Windows looked in the current folder, WINDOWS\PIF, WINDOWS\SYSTEM and
+  then the Windows folder. Neo98's PIFMGR (`Win98PifMgr::Open`) looks in
+  the order of a program started with its path, the PATH of the process
+  from its environment (Neo98's has C:\WINDOWS\SYSTEM where Windows' has
+  C:\WINDOWS\COMMAND); its DOS process always knows the full path, so the
+  order of the name alone is not copied. Before, Neo98 looked beside the
+  program and in WINDOWS\PIF only.
 - **The working folder.** Where the PIF names none, the program starts in the
   current folder its process got from CreateProcess: a COMMAND.COM started by
   WinExec from a program in C:\WINDOWS\SYSTEM shows that folder. Neo98 does
