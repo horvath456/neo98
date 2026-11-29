@@ -78,6 +78,10 @@ unsigned Application::SystemMetric(unsigned index)
 // stays zero. COOL.DLL is a 16-bit module and its ordinal 2
 // only returns that constant, so the port does not map it: the readable file
 // stands for the load and 264h gets a nonzero marker instead of a handle.
+// The names under HKCU\Control Panel\Desktop of the values of the actions
+// from 2000h, in the order of the actions.
+static const char *const ForegroundParameterNames[3] = {"ForegroundLockTimeout", "ActiveWndTrkTimeout",
+                                                         "ForegroundFlashCount"};
 void Application::LoadUserStartSettings()
 {
     auto &settings = User::SystemSettings();
@@ -107,6 +111,13 @@ void Application::LoadUserStartSettings()
     if(!registry.Open(registry.roots[1],"Control Panel\\Desktop",false,key,created)&&
        !registry.Query(key,"UserPreferencemask",value)&&value&&value->type==3&&value->data&&value->size>=4)
         settings.gradient_captions=(value->data[0]&0x10)!=0;
+    // The values of the actions from 2000h, four bytes under the same key;
+    // one that is not there keeps USER's default.
+    key = Registry::Missing;
+    if (!registry.Open(registry.roots[1], "Control Panel\\Desktop", false, key, created))
+        for (unsigned i = 0; i < 3; ++i)
+            if (!registry.Query(key, ForegroundParameterNames[i], value) && value && value->data && value->size == 4)
+                memcpy(&settings.foreground[i], value->data, 4);
     // The screen saver and the power features of the display: the
     // timeouts in seconds, negative while inactive (USER DS:DAh, DCh, DEh),
     // from the values USER writes under HKCU\Control Panel\Desktop
@@ -395,6 +406,34 @@ unsigned Application::SystemParametersService(const unsigned *a)
     {
         last_error = 87;
         return 0;
+    }
+    // The actions from 2000h: USER keeps three DWORDs (Settings::foreground).
+    // The get actions 2000h, 2002h and 2004h write one; the set actions take
+    // pvParam itself as the value, without reading uiParam, and write it as
+    // four bytes of REG_BINARY under HKCU\Control Panel\Desktop with
+    // SPIF_UPDATEINIFILE, as the preferences mask.
+    // Windows 98 answers 15000, 0 and 3 when the registry has none.
+    if (a[0] >= 0x2000 && a[0] <= 0x2005)
+    {
+        auto &settings = User::SystemSettings();
+        const unsigned index = (a[0] - 0x2000) / 2;
+        if (!(a[0] & 1))
+        {
+            if (!a[2] || !virtual_memory.Access(a[2], 4, true)) { last_error = 87; return 0; }
+            return Store(a[2], &settings.foreground[index], 4);
+        }
+        settings.foreground[index] = a[2];
+        if (a[3] & 1)
+        {
+            auto &registry = Registry::System();
+            unsigned key = Registry::Missing;
+            bool created = false;
+            if (registry.Open(registry.roots[1], "Control Panel\\Desktop", true, key, created) ||
+                registry.Set(key, ForegroundParameterNames[index], 3, &a[2], 4))
+                return 0;
+        }
+        if (a[3] & 2) BroadcastMessage(Win98Broadcast::Send, 0x1a, a[0], 0);
+        return 1;
     }
     if(a[0]==0x70||a[0]==0x71){
         auto&settings=User::SystemSettings();

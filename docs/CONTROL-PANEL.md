@@ -37,6 +37,7 @@ action when that write succeeded and `SPIF_SENDCHANGE` is given.
 | `WheelScrollLines` | `Desktop` | 104/105 | 3 |
 | `DragFullWindows` | `Desktop` | 37/38, `FALSE` without the Plus module | 0 |
 | `UserPreferencemask`, four bytes | `Desktop` | 1000h to 100Fh: an even action answers bit (action - 1000h) / 2, the odd one sets it | what Setup wrote (BEh) |
+| `ForegroundLockTimeout`, `ActiveWndTrkTimeout`, `ForegroundFlashCount`, four bytes each | `Desktop` | 2000h/2001h, 2002h/2003h, 2004h/2005h: the get action writes the value, the set action takes `pvParam` itself (not `uiParam`) and writes it as `REG_BINARY`, as the preferences mask | 15000 ms, 0, 3 |
 | `IconSpacing`, `IconVerticalSpacing`, twips when negative | `Desktop\WindowMetrics` | 13, 24 | 75 pixels at 96 dots per inch |
 | `MinAnimate` | `Desktop\WindowMetrics` | 72/73 (`ANIMATIONINFO`) | 1 |
 | `Beep`, `"Yes"` or `"No"` | `Sound` | 1/2 | on |
@@ -47,7 +48,14 @@ action when that write succeeded and `SPIF_SENDCHANGE` is given.
 (`ControlPanelParameters`); the numbers live in `User::Settings`
 (`src/user_settings.h`). The name of the preferences mask is
 `UserPreferencemask`. An action USER does not have answers `FALSE` and
-leaves the last error as it was.
+leaves the last error as it was. The three actions from 2000h are Windows
+98's (Windows 95 answers `FALSE` for them, `tools/test_spi_answers_host.py`);
+the first of them is the time after the user's last key or click in which
+no other program may take the foreground
+([ACTIVATION-QUEUES.md](ACTIVATION-QUEUES.md)). They are read with the
+others (`Application::LoadUserStartSettings`, `src/x86_user.cpp`) and
+served in `Application::SystemParametersService`; Neo98 answered `FALSE`
+for them before.
 
 `NEO98_TRACE_SETTINGS=1` logs every call of `SystemParametersInfo` with its
 answer (`SETTINGS SystemParametersInfo action=... result=...`); the actions

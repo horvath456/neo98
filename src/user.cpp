@@ -304,9 +304,10 @@ struct ProcessContext {
 ProcessContext *processes=nullptr;
 unsigned process_count=0;
 // USER's foreground state: ds:0AA6 the foreground queue, 150h the queue that
-// took the last key or button press, 13Ch its time, 1BEh the lock time-out
-// (3A98h = 15 s in the data segment of USER 4.10.2222; the registry value
-// ForegroundLockTimeout would override it, this installation has none).
+// took the last key or button press, 13Ch its time; the lock time-out is
+// the first of the values of the actions from 2000h (Settings::foreground,
+// 15 s unless the registry value ForegroundLockTimeout or
+// SPI_SETFOREGROUNDLOCKTIMEOUT says otherwise).
 unsigned foreground_queue=0,last_input_queue=0,last_input_process=0,last_input_time=0;
 // A foreground request for a window of another queue (Application::
 // QueueForegroundActivation): USER of Windows 95 and 98 makes that queue the
@@ -320,7 +321,6 @@ unsigned requested_foreground=0,foreground_requests=0;
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
 Win98Activation::Globals activation_globals;
-constexpr unsigned ForegroundLockTimeout=15000;
 struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;} thread_queues[256];
 unsigned active_process=0,active_thread=0;
 ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid==pid&&pid)return p;return nullptr;}
@@ -3700,7 +3700,7 @@ bool ForegroundUnlocked(unsigned pid)
     if (!foreground_queue || !owner || owner == pid) return true;
     auto *p = Process(pid);
     if (p && (p->flags & 0x24)) return true;
-    return MessageClock() - last_input_time > ForegroundLockTimeout;
+    return MessageClock() - last_input_time > settings.foreground[0];
 }
 // at the routing of a hardware message: a key or button press
 // takes the start permission from every process and names the
