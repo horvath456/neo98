@@ -69,9 +69,10 @@ def main():
         values = {name: lines.get(name, '').split(',') for name in ('own.first', 'own.owner', 'own.box')}
         if any(len(v) < 6 for v in values.values()):
             return False
+        if not all(v[1].isdigit() and v[5].isdigit() and int(v[5]) < int(v[1]) for v in values.values()):
+            return False
         selected = {name: v[5] for name, v in values.items()}
-        return selected['own.box'] == selected['own.owner'] != selected['own.first'] and \
-            selected['own.first'] in ('0', '1') and selected['own.owner'] in ('0', '1')
+        return selected['own.box'] == selected['own.owner'] != selected['own.first']
     checks = {
         f'the box is owned by Phone Dialer\'s window: {lines.get("box")}': lines.get('box', '').startswith('1,DialerClass,'),
         f'Phone Dialer\'s window is owned by its hidden window: {lines.get("dialer")}':
