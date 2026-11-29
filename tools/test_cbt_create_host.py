@@ -9,7 +9,7 @@ of the classes of the system by name, a dialog from a template (each control
 class by ordinal, by name, the program's class) and an MB_OK box, and writes
 what its CBT hook, its window procedure and GetWindowLong see. EXPECTED is
 the same program in Windows 95 OSR2; Windows 98 SE answers every line the
-same.
+same (both measured again with the ComboLBox atom named).
 
 - The hook finds the class as the program named it; the dialog manager names
   the dialog's own class and the classes of a template given by ordinal by
@@ -27,11 +27,15 @@ same.
   only while the box is active. Neo98 renumbered the default id too and
   left the frames as they were on a deactivation.
 
+- The combo box makes its list (class ComboLBox) through CreateWindowEx
+  with the class's atom: the hook sees it between the box's own line and
+  the end of the box (style 54808041h asked for, 44808041h in GetWindowLong,
+  WS_EX_TOOLWINDOW, id 1000), in Windows 95 and 98 alike. Neo98 made the
+  list past the hook.
+
 The atoms of the classes are numbers of each system; the lines name them by
-the class whose atom they are (the "atoms" line of the same run). Not
-compared: the ComboLBox window Windows' combo box makes through
-CreateWindowEx, which the hook sees and Neo98's combo box does not make
-that way.
+the class whose atom they are (the "atoms" line of the same run, which names
+ComboLBox's atom by the list of a CBS_SIMPLE box).
 
     build/analysis-venv/bin/python tools/test_cbt_create_host.py [--no-build]
 """
@@ -95,12 +99,13 @@ button.after=made,style=40000000,ex=00000000
 edit.cbt="Edit",style=40800000,ex=00000200,get=40800000,id=8,classname=Edit
 edit.after=made,style=40800000,ex=00000200
 combo.cbt="combobox",style=40000003,ex=00000000,get=40000003,id=9,classname=ComboBox
+combo.cbt=#49219,style=54808041,ex=00000080,get=44808041,id=1000,classname=ComboLBox
 combo.after=made,style=40000203,ex=00000000
 dialogclass.cbt="#32770",style=80c00000,ex=00000100,get=80c00000,id=0,classname=#32770
 dialogclass.after=made,style=84c00000,ex=00000100
 dialogatom.cbt=#32770(#32770),style=80c00000,ex=00000100,get=80c00000,id=0,classname=#32770
 dialogatom.after=made,style=84c00000,ex=00000100
-atoms=Button:49194,Edit:49202,Static:49198,ListBox:49206,ScrollBar:49214,ComboBox:49224,#32770:32770
+atoms=Button:49194,Edit:49202,Static:49198,ListBox:49206,ScrollBar:49214,ComboBox:49224,#32770:32770,ComboLBox:49219
 template.cbt=#32770(#32770),style=80c800c4,ex=00010101,get=80c800c4,id=0,classname=#32770
 template.cbt=#49194(SysCP),style=50000000,ex=00000004,get=40000000,id=101,classname=Button
 template.cbt=#49202(SysCH),style=50000000,ex=00000204,get=40000000,id=102,classname=Edit
@@ -108,6 +113,7 @@ template.cbt=#49198(SysBW),style=50000000,ex=00000004,get=40000000,id=103,classn
 template.cbt=#49206(SysMB),style=50000001,ex=00000204,get=40000001,id=104,classname=ListBox
 template.cbt=#49214(SysIC),style=50000000,ex=00000004,get=40000000,id=105,classname=ScrollBar
 template.cbt=#49224,style=50000003,ex=00000204,get=40000003,id=106,classname=ComboBox
+template.cbt=#49219,style=54808041,ex=00000080,get=44808041,id=1000,classname=ComboLBox
 template.cbt="EDIT",style=50000000,ex=00000204,get=40000000,id=107,classname=Edit
 template.cbt="CbtOwn",style=50000000,ex=00000004,get=40000000,id=108,classname=CbtOwn
 template.nccreate="CbtOwn",style=50000000,ex=00000004,get=40000000
@@ -115,7 +121,9 @@ template.create="CbtOwn",style=50000000,ex=00000004,get=40000000
 template.cbt=#49202(SysCH),style=50000000,ex=00000004,get=40000000,id=109,classname=Edit
 template.cbt=#49206(SysMB),style=50000000,ex=00000004,get=40000000,id=110,classname=ListBox
 template.cbt="COMBOBOX",style=50000003,ex=00000004,get=40000003,id=111,classname=ComboBox
+template.cbt=#49219,style=54808041,ex=00000080,get=44808041,id=1000,classname=ComboLBox
 template.cbt=#49224,style=50000003,ex=00000204,get=40000003,id=112,classname=ComboBox
+template.cbt=#49219,style=54808041,ex=00000080,get=44808041,id=1000,classname=ComboLBox
 template.cbt=#49198(SysBW),style=50000000,ex=00000204,get=40000000,id=113,classname=Static
 template.cbt=#49194(SysCP),style=50000000,ex=00000204,get=40000000,id=114,classname=Button
 template.after=made
@@ -140,7 +148,7 @@ done
 
 def normal(lines):
     """The lines with each atom named by its class and the program's own
-    class atom as OWN; the ComboLBox lines left out."""
+    class atom as OWN."""
     atoms, own = {}, None
     for line in lines:
         if line.startswith('atoms='):
@@ -155,8 +163,6 @@ def normal(lines):
         return named if named.startswith('#') else '#' + named
     out = []
     for line in lines:
-        if 'ComboLBox' in line:
-            continue
         if line.startswith('atoms='):
             line = 'atoms=' + ','.join(sorted(atoms.values()))
         elif line.startswith('atom='):

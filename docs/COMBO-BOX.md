@@ -61,6 +61,16 @@ message from `DefWindowProc` and answered 0; it hands it on now, and
 `WM_SETCURSOR` as well (`src/x86_listbox.cpp`). A real press never sends it,
 the box holds the capture while its list is open.
 
+The box makes its list through `CreateWindowEx`: a `WH_CBT` hook of the
+thread sees `HCBT_CREATEWND` for it between the box's own and the end of the
+box's creation, with the class by its atom, the style 54808041h
+(`WS_VISIBLE` in the style asked for, not yet in `GetWindowLong`'s
+44808041h), `WS_EX_TOOLWINDOW` and the id 1000, for a `CBS_DROPDOWNLIST` box
+made by `CreateWindowEx` and for those of a dialog template, in Windows 95
+and 98 alike (`tools/cbt_create_fixture.c`). The hook may refuse it, and the
+box then fails. Neo98 made the list past the hook; it calls the hook now
+with that `CREATESTRUCT` (`src/x86_combobox.cpp`).
+
 ## Tests
 
 - `tools/test_combo_enable_host.py`: enabled, disabled and enabled again.
@@ -68,3 +78,4 @@ the box holds the capture while its list is open.
 - `tools/test_combo_savebits_host.py`: the open list saves what it covers.
 - `tools/test_combo_list_host.py`: the list that drops down, and a press on it
   with MFC's test.
+- `tools/test_cbt_create_host.py`: what a `WH_CBT` hook sees of the list.
