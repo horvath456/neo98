@@ -48,12 +48,43 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   rule: a window whose text screen has had nothing but blanks, and no
   graphics mode, closes at the end. A program that ends at the last key of a
   paste is a case of its own (`docs/DOS-WINDOW-PASTE.md`).
-- **The text area.** The window shows the text in its child "ttyGrab"
-  below the toolbar, four pixels wider and higher than the cells, which
-  lie at its top left; the rest is black: 80 x 25 cells of 6 x 8 in 484 x
-  204 (Windows 95), of 6 x 10 in 484 x 254 (Windows 98, the same program at
-  640 x 480). Neo98's window has the same margin now (`TextMargin` in
-  `src/x86_dos_vm.cpp`); before, the text filled it exactly.
+- **The window and its text area.** WINOLDAP's window has the styles of
+  WS_OVERLAPPEDWINDOW and WS_CLIPCHILDREN (16CF0000h once visible) and
+  WS_EX_ACCEPTFILES (110h with USER's WS_EX_WINDOWEDGE), so its frame
+  sizes it like any window, four pixels wide; a file dropped on it has its
+  name typed into the program (the first one, in the OEM characters). The
+  text lies in its child "ttyGrab" (WS_CHILD, WS_EX_CLIENTEDGE) below the
+  toolbar, which fills the rest of the client area: four pixels wider and
+  higher than the cells, the sunken edge of two pixels on every side, the
+  cells at the top left of its client area, black beside and below them:
+  80 x 25 cells of 6 x 8 in 484 x 204 (Windows 95), of 6 x 10 in 484 x 254
+  (Windows 98, the same program at 640 x 480). The scroll bars are the
+  child's. Before, Neo98's window had neither the sizing frame nor the
+  child and drew a black margin of four pixels.
+- **A size asked of the window.** Measured with
+  `tools/dos_resize_fixture.c` (SetWindowPos larger, smaller by steps, very
+  small, back, maximized and restored; the font Auto and the raster font
+  8 x 12; then the keys of Size): every new size chooses the font Auto
+  again for the area it asks (as below, the area of the window asked, not
+  of the window it becomes), and the window is then no larger in either
+  direction than the text with the edge, the toolbar and the scroll bars
+  that direction needs. A direction smaller than the text keeps the size
+  asked and the text area shows a scroll bar for it; with one bar the
+  other direction loses the bar's 16 pixels, and may need its bar too. At
+  640 x 480 in Windows 98 the window of Auto opened 492 x 309 (6 x 10),
+  became 572 x 359 asked 612 x 399 (7 x 12), 412 x 259 asked 442 x 278
+  (5 x 8), 188 x 154 asked 246 x 154 (2 x 4 with a vertical bar), stayed
+  492 x 154 with both bars (6 x 8); the window of 8 x 12 opened at the size
+  USER gives CW_USEDEFAULT with the toolbar, 492 x 349, with both bars, and
+  never grew beyond 652 x 359. Dragging an edge chooses in the same way;
+  Windows' frame tracking keeps the rectangle WM_SIZING gave back for the
+  next step, so a narrower window keeps narrowing the font while the
+  bottom edge goes up. Neo98 asks the same of its window
+  (`DosVmAsk`, `DosVmFit`, `DosVmLayout` in `src/x86_dos_vm.cpp`; the
+  child is `DosVmGrabMessage`, which scrolls by its bars, and Scroll of
+  the system menu moves the view with the keys). Its frame tracking starts
+  every step from the rectangle the drag began with, so the narrowing of
+  the last case does not happen there.
 - **The font "Auto".** WINOLDAP asks PIFMGR (its ordinals 32 to 37, which
   it loads by number) for the font of the window; for Auto PIFMGR scores
   every size of the list, the raster sizes of WOAFont and the TrueType sizes
@@ -72,22 +103,20 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   text. Windows 95 took 6 x 8, 7 x 12, 8 x 12, 8 x 12 (maximized TrueType
   8 x 16, 10 x 20, 12 x 22, 12 x 22), Windows 98, with more TrueType sizes,
   TrueType 6 x 10, 7 x 12, 8 x 12, 8 x 12 (maximized TrueType 8 x 14,
-  10 x 18, TrueType 12 x 20 and 13 x 22). A window made smaller takes the
-  size that fits best among those that fit, or keeps its size with scroll
-  bars when none does. Neo98 chooses the same way (`DosVmAutoArea`,
+  10 x 18, TrueType 12 x 20 and 13 x 22). A window given another size
+  scores the sizes again for it (above). Neo98 chooses the same way (`DosVmAutoArea`,
   `DosVmAutoCell`, `DosVmAutoChoice`), TrueType sizes included; before, it
   took the largest raster size whose window fitted the work area (7 x 12 at
   640 x 480). On a tall screen of 720 x 1560 with a work area of the whole
   screen an opening window takes the area 528 x 316, on one of 1560 x 720
   the area 1158 x 316. WINOLDAP's own window came 492 x 240 in the work area
   300 high, where a window of a program came 480 x 207; the font is the same
-  for both there. Neo98's window cannot be made smaller by its frame,
-  so the last rule is not copied.
+  for both there.
 - **Graphics modes.** In the measuring machine (Cirrus Logic display)
   Windows 95 and 98 switch the window to the full screen when the program
   sets mode 13h or 12h (the window is minimized), so there is no margin
   around a graphics picture to measure; Neo98 shows these modes in the
-  window without a margin, 13h at twice its size.
+  window's text area, 13h at twice its size.
 - **Closing.** Close of the window while a program runs asks the program
   when it asked for Close itself (INT 2Fh AX=168Fh, as EDIT), otherwise
   WINOLDAP's question (`docs/DOS-WINDOW-MENU.md`).

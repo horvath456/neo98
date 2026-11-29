@@ -2031,6 +2031,11 @@ private:
     void DosVmExit(unsigned code);
     bool DosVmPath(const char *guest, char (&out)[260]);
     unsigned DosVmWindowMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    unsigned DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    void DosVmFit(int &width, int &height, unsigned picture_width, unsigned picture_height);
+    void DosVmAsk(int &width, int &height);
+    void DosVmLayout();
+    void DosVmRepaint();
     void FreeDosVm();
     bool DosVmProcess() const;
     // The picture the DOS window shows, in the machine's pixels, and one for

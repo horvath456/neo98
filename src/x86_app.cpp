@@ -5307,6 +5307,7 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
     // The procedure of the MS-DOS window (the tty class of src/x86_dos_vm.cpp),
     // as a subclass a hook put before it calls it with CallWindowProcA.
     if(procedure==0x71000040&&count==4&&dos_vm)return DosVmWindowMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
+    if(procedure==0x7100004e&&count==4&&dos_vm)return DosVmGrabMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
     if(procedure==0x71000102&&count==4)return TooltipMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
     if(procedure==0x71000108&&count==4)return TrackbarMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
     if(procedure==0x71000109&&count==4)return UpDownMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
@@ -5566,6 +5567,7 @@ unsigned Application::CallWindow(unsigned hwnd, unsigned message, unsigned wp, u
     if (procedure == 0x71000020) return User::IsLabel(hwnd) ? StaticProcedure(hwnd,message,wp,lp) : DefaultWindowMessage(hwnd,message,wp,lp);
     if(procedure==0x71000021)return Edit(hwnd,message,wp,lp);
     if(procedure==0x71000040){GiveTail(tail);return DosVmWindowMessage(hwnd,message,wp,lp);} // the tty class, src/x86_dos_vm.cpp
+    if(procedure==0x7100004e&&dos_vm){GiveTail(tail);return DosVmGrabMessage(hwnd,message,wp,lp);} // its text area, ttyGrab
     if(procedure==0x71000046)return Win16ColorBoxMessage(hwnd,message,wp,lp); // COMMDLG, src/win16_choose_color.inc
     if(procedure==0x7100004b||procedure==0x7100004c)return Win16PrintFieldMessage(hwnd,message,wp,lp,procedure==0x7100004c); // COMMDLG, src/win16_print_dialog.inc
     if(procedure==MdiClientProcedure)return MdiClientMessage(hwnd,message,wp,lp);

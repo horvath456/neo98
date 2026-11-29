@@ -44,7 +44,14 @@ namespace
 // The native window procedure token of the `tty` class, dispatched by
 // Application::CallWindow like the other native tokens.
 constexpr unsigned TtyProcedure = 0x71000040;
-constexpr unsigned WindowStyle = 0x00cb0000; // WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+// The text area, WINOLDAP's child "ttyGrab": src/x86_app.cpp dispatches it.
+constexpr unsigned GrabProcedure = 0x7100004e;
+// WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, as WINOLDAP creates its window
+// (measured in Windows 95 and 98 with tools/dos_resize_fixture.c: 16CF0000h
+// once visible); its frame sizes like any other.
+constexpr unsigned WindowStyle = 0x02cf0000;
+// The child: WS_CHILD | WS_VISIBLE, WS_EX_CLIENTEDGE.
+constexpr unsigned GrabStyle = 0x50000000, GrabExStyle = 0x200;
 constexpr unsigned TextWidth = 640, TextHeight = 400;
 constexpr unsigned long long FrameWait = 15000, IdleWait = 100000;
 // A program that reads the linear frame buffer of its 3dfx Voodoo stands
@@ -74,10 +81,11 @@ constexpr int ButtonLeft(unsigned i)
 }
 struct ToolbarButton { const char *name; unsigned image; };
 // The text of a window: WINOLDAP's text area (its child "ttyGrab") is four
-// pixels wider and higher than the cells, which lie at its top left; the
-// rest is black. Measured with tools/dos_title_fixture.c: 80 x 25 cells of
-// 6 x 8 in an area of 484 x 204 (Windows 95), of 6 x 10 in 484 x 254 and of
-// 5 x 12 in 404 x 304 (Windows 98).
+// pixels wider and higher than the cells, which lie at the top left of its
+// client area: the sunken edge of WS_EX_CLIENTEDGE, two pixels on every
+// side. Measured with tools/dos_title_fixture.c: 80 x 25 cells of 6 x 8 in
+// an area of 484 x 204 (Windows 95), of 6 x 10 in 484 x 254 and of 5 x 12 in
+// 404 x 304 (Windows 98); tools/dos_resize_fixture.c found the edge.
 constexpr int TextMargin = 4;
 constexpr ToolbarButton ToolbarButtons[7] = {{"Mark", 0}, {"Copy", 1}, {"Paste", 2}, {"Full screen", 5},
                                              {"Properties", 4}, {"Background", 6}, {"Font", 3}};
@@ -165,6 +173,18 @@ struct Application::DosVmState
     // -1 none, 0 a window, 1 the full screen.
     int wanted_fullscreen = -1;
     unsigned client_width = TextWidth, client_height = TextHeight;
+    // The text area, the child "ttyGrab" below the toolbar: its scroll bars
+    // show where the window is smaller than the picture, and the view starts
+    // at scroll_x, scroll_y of the picture.
+    unsigned grab = 0;
+    int scroll_x = 0, scroll_y = 0;
+    // The size the window was asked to take, outer pixels (DosVmFit): it
+    // has that size or that of its picture, whichever is smaller in each
+    // direction. First the window USER makes for CW_USEDEFAULT with the
+    // toolbar; then every size a person or a program gives it.
+    int asked_width = 0, asked_height = 0;
+    bool resized = false;     // asked by somebody, not by the opening
+    bool sizing_self = false; // the window sizes itself to its picture
     // Full screen, Alt+Enter: the window loses its frame and covers the
     // screen; the rectangle and the style of the window come back with it.
     bool fullscreen = false;
@@ -960,12 +980,15 @@ void Application::DosVmMenuStates()
 void Application::DosVmToggleToolbar()
 {
     auto &d = *dos_vm;
+    const int before = d.Strip();
     d.toolbar = !d.Strip();
     if (d.toolbar) DosVmLoadToolbar();
+    d.asked_height += d.Strip() - before; // the text keeps its part of the window
     d.client_width = d.client_height = 0; // the frame fits the strip again
     DosVmScale();
     DosVmFontBox();
     DosVmMenuStates();
+    DosVmLayout();
     if (d.window) User::InvalidateRect(d.window, nullptr, false);
 }
 
@@ -982,8 +1005,25 @@ bool Application::DosVmCreateWindow()
         Fail("The tty window class could not be registered");
         return false;
     }
-    Gdi::RECT frame = {0, 0, (int)d.client_width, (int)d.client_height + d.Strip()};
-    User::AdjustWindowRect(&frame, WindowStyle, 0, 0);
+    unsigned grab_fields[12] = {48};
+    if (!User::GetNativeClassInfo(0, "ttyGrab", grab_fields) && !User::RegisterClass("ttyGrab", GrabProcedure, 0, 0, 0))
+    {
+        Fail("The ttyGrab window class could not be registered");
+        return false;
+    }
+    // The size the window is asked first: the one USER makes for
+    // CW_USEDEFAULT, three quarters of the work area (at least 492 wide,
+    // 18 less high), with the toolbar below the caption. The picture makes
+    // it smaller (DosVmScale), never larger.
+    {
+        Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
+        User::WorkArea(&work);
+        d.asked_width = (work.right - work.left) * 3 / 4;
+        if (d.asked_width < 492) d.asked_width = 492;
+        d.asked_height = (work.bottom - work.top) * 3 / 4 - 18 + d.Strip();
+        d.resized = false;
+    }
+    Gdi::RECT frame = {0, 0, d.asked_width, d.asked_height};
     const unsigned klass = String("tty"), title = String(d.title);
     if (!klass || !title) { Fail("DOS window strings could not be allocated"); return false; }
     snprintf(d.shown_title, sizeof d.shown_title, "%s", d.title);
@@ -1006,12 +1046,29 @@ bool Application::DosVmCreateWindow()
             y = 55 + 22 * (open % 8);
         }
     }
-    const unsigned arguments[] = {0, klass, title, WindowStyle, x, y,
+    // WS_EX_ACCEPTFILES: WINOLDAP accepts files dropped on its window
+    // (DragAcceptFiles) and types the first one's name (WM_DROPFILES).
+    const unsigned arguments[] = {0x10, klass, title, WindowStyle, x, y,
                                   (unsigned)(frame.right - frame.left), (unsigned)(frame.bottom - frame.top), 0, 0, 0, 0};
     d.window = CreateWindow(arguments);
     Free(klass);
     Free(title);
     if (!d.window) { Fail("The MS-DOS window could not be created"); return false; }
+    // The text area below the toolbar, as WINOLDAP's "ttyGrab".
+    {
+        Gdi::RECT client = {};
+        User::GetClientRect(d.window, &client);
+        const int strip = d.Strip();
+        const unsigned grab_class = String("ttyGrab"), grab_title = String("");
+        if (!grab_class || !grab_title) { Fail("DOS window strings could not be allocated"); return false; }
+        const unsigned grab_arguments[] = {GrabExStyle, grab_class, grab_title, GrabStyle, 0, (unsigned)strip,
+                                           (unsigned)client.right, (unsigned)(client.bottom > strip ? client.bottom - strip : 0),
+                                           d.window, 0, 0, 0};
+        d.grab = CreateWindow(grab_arguments);
+        Free(grab_class);
+        Free(grab_title);
+        if (!d.grab) { Fail("The text area of the MS-DOS window could not be created"); return false; }
+    }
     DosVmSystemMenu();
     // The icon the shell shows for the PIF: PIFMGR.DLL at the PIF's index,
     // index 0 the MS-DOS icon, through the same extraction the shell uses.
@@ -1278,6 +1335,14 @@ void Application::DosVmAutoArea(int strip, bool zoomed, int &width, int &height)
     Gdi::RECT frame = {0, 0, 0, 0};
     User::AdjustWindowRect(&frame, 0x00cf0000u, 0, 0x100u); // WS_OVERLAPPEDWINDOW, WS_EX_WINDOWEDGE: WINOLDAP's frame
     const int caption = frame.left - frame.top;
+    // A size somebody asked for, by the frame or SetWindowPos: the area of
+    // that window, whether the picture then fills it or not.
+    if (!zoomed && dos_vm && dos_vm->window && dos_vm->resized)
+    {
+        width = dos_vm->asked_width - (frame.right - frame.left) - TextMargin;
+        height = dos_vm->asked_height - (frame.bottom - frame.top) - strip - TextMargin;
+        return;
+    }
     Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
     User::WorkArea(&work);
     if (zoomed)
@@ -1562,15 +1627,131 @@ void Application::DosVmScale()
     {
         d.client_width = width;
         d.client_height = height;
-        const int margin = d.text_picture ? TextMargin : 0;
-        Gdi::RECT frame_rect = {0, 0, (int)width + margin, (int)height + d.Strip() + margin}, window = {};
+        // The window as large as its picture with the edge of the text area
+        // and the toolbar, but no larger than it was asked to be; maximized,
+        // as large as the picture (WM_GETMINMAXINFO).
+        Gdi::RECT frame_rect = {0, 0, (int)width + TextMargin, (int)height + d.Strip() + TextMargin}, window = {};
         User::AdjustWindowRect(&frame_rect, User::Style(d.window), 0, User::ExtendedStyle(d.window));
+        int window_width = frame_rect.right - frame_rect.left, window_height = frame_rect.bottom - frame_rect.top;
+        if (!DosVmZoomed())
+        {
+            window_width = d.asked_width;
+            window_height = d.asked_height;
+            DosVmFit(window_width, window_height, width, height);
+        }
         User::GetWindowRect(d.window, &window);
-        User::MoveWindow(d.window, window.left, window.top, frame_rect.right - frame_rect.left,
-                         frame_rect.bottom - frame_rect.top);
+        const bool self = d.sizing_self;
+        d.sizing_self = true;
+        User::MoveWindow(d.window, window.left, window.top, window_width, window_height);
+        d.sizing_self = self;
     }
     DosVmFontBox();
-    if (d.window) User::InvalidateRect(d.window, nullptr, false);
+    DosVmLayout();
+    DosVmRepaint();
+}
+
+// The outer size of a window asked to be width x height that shows a
+// picture of picture_width x picture_height: in each direction no larger
+// than the picture with the edge of the text area, the toolbar and the
+// scroll bars it needs where the window is smaller than the picture; the
+// direction that is smaller keeps the size asked, and shows a scroll bar.
+// WINOLDAP's rule, measured in Windows 95 and 98 with
+// tools/dos_resize_fixture.c (SetWindowPos and the keys of Size).
+void Application::DosVmFit(int &width, int &height, unsigned picture_width, unsigned picture_height)
+{
+    auto &d = *dos_vm;
+    Gdi::RECT frame = {0, 0, 0, 0};
+    User::AdjustWindowRect(&frame, d.window ? User::Style(d.window) : WindowStyle, 0,
+                           d.window ? User::ExtendedStyle(d.window) : 0x100u);
+    const int frame_width = frame.right - frame.left, frame_height = frame.bottom - frame.top, strip = d.Strip();
+    const unsigned vertical[] = {2}, horizontal[] = {3}; // SM_CXVSCROLL, SM_CYHSCROLL
+    const int bar_width = (int)Api("GetSystemMetrics", vertical), bar_height = (int)Api("GetSystemMetrics", horizontal);
+    const int area_width = width - frame_width - TextMargin, area_height = height - frame_height - strip - TextMargin;
+    bool across = area_width < (int)picture_width, down = area_height < (int)picture_height;
+    if (across && !down) down = area_height - bar_height < (int)picture_height;
+    if (down && !across) across = area_width - bar_width < (int)picture_width;
+    const int most_width = (int)picture_width + TextMargin + (down ? bar_width : 0) + frame_width;
+    const int most_height = (int)picture_height + TextMargin + strip + (across ? bar_height : 0) + frame_height;
+    if (width > most_width) width = most_width;
+    if (height > most_height) height = most_height;
+}
+
+// A size asked of the window, by its frame or by SetWindowPos: it is
+// remembered, the font "Auto" chooses again for its area, and the size
+// comes back as the window takes it (DosVmFit).
+void Application::DosVmAsk(int &width, int &height)
+{
+    auto &d = *dos_vm;
+    d.asked_width = width;
+    d.asked_height = height;
+    d.resized = true;
+    unsigned picture_width = 0, picture_height = 0;
+    if (!DosVmPictureSize(false, picture_width, picture_height)) return;
+    // The text of a size not drawn yet: the cells in the cell Auto takes now.
+    DosVmFit(width, height, picture_width, picture_height);
+}
+
+// The text area in the window: below the toolbar over the rest of the
+// client area, its scroll bars where the picture does not fit, the view
+// kept inside the picture. On the full screen the window shows the picture
+// itself.
+void Application::DosVmLayout()
+{
+    auto &d = *dos_vm;
+    if (!d.window || !d.grab || !User::IsWindow(d.grab)) return;
+    if (d.fullscreen)
+    {
+        if (User::IsVisible(d.grab)) ShowWindow(d.grab, 0);
+        return;
+    }
+    Gdi::RECT client = {};
+    User::GetClientRect(d.window, &client);
+    const int strip = d.Strip(), width = client.right, height = client.bottom > strip ? client.bottom - strip : 0;
+    Gdi::RECT now = {};
+    User::GetWindowRect(d.grab, &now);
+    if (now.right - now.left != width || now.bottom - now.top != height || !User::IsVisible(d.grab))
+        User::MoveWindow(d.grab, 0, strip, width, height);
+    const unsigned vertical[] = {2}, horizontal[] = {3};
+    const int bar_width = (int)Api("GetSystemMetrics", vertical), bar_height = (int)Api("GetSystemMetrics", horizontal);
+    const int picture_width = (int)d.width, picture_height = (int)d.height;
+    int area_width = width - TextMargin, area_height = height - TextMargin;
+    bool across = area_width < picture_width, down = area_height < picture_height;
+    if (across && !down) down = area_height - bar_height < picture_height;
+    if (down && !across) across = area_width - bar_width < picture_width;
+    if (down) area_width -= bar_width;
+    if (across) area_height -= bar_height;
+    if (area_width < 0) area_width = 0;
+    if (area_height < 0) area_height = 0;
+    // The view stays inside the picture.
+    if (d.scroll_x > picture_width - area_width) d.scroll_x = picture_width - area_width;
+    if (d.scroll_y > picture_height - area_height) d.scroll_y = picture_height - area_height;
+    if (d.scroll_x < 0 || !across) d.scroll_x = 0;
+    if (d.scroll_y < 0 || !down) d.scroll_y = 0;
+    // SetScrollInfo shows a bar whose page is smaller than its range and
+    // hides the other; the range stays the picture's, as WINOLDAP's does.
+    const unsigned block = Allocate(28);
+    if (block)
+    {
+        auto bar = [&](unsigned which, int extent, int page, int position) {
+            const unsigned info[7] = {28, 7, 0, (unsigned)(extent > 0 ? extent - 1 : 0), (unsigned)page, (unsigned)position, 0};
+            Store(block, info, sizeof info);
+            const unsigned a[] = {d.grab, which, block, 1};
+            Api("SetScrollInfo", a);
+        };
+        bar(0, picture_width, across ? area_width : picture_width + 1, d.scroll_x);
+        bar(1, picture_height, down ? area_height : picture_height + 1, d.scroll_y);
+        Free(block);
+    }
+    if (!User::IsVisible(d.grab)) ShowWindow(d.grab, 5);
+}
+
+// The picture changed: the text area shows it again, or on the full screen
+// the window itself.
+void Application::DosVmRepaint()
+{
+    auto &d = *dos_vm;
+    if (d.grab && User::IsWindow(d.grab) && User::IsVisible(d.grab)) User::InvalidateRect(d.grab, nullptr, false);
+    else if (d.window) User::InvalidateRect(d.window, nullptr, false);
 }
 
 // The Misc page as the window applies it, at the start and after every
@@ -1838,6 +2019,7 @@ void Application::DosVmFullscreen(bool on)
                          d.windowed_rect.right - d.windowed_rect.left, d.windowed_rect.bottom - d.windowed_rect.top);
         d.client_width = d.client_height = 0; // the next picture fits the window again
     }
+    DosVmLayout();
     DosVmScale();
     // The pointer goes with the display and comes back with the window.
     if (on) { const unsigned cursor[1] = {0}; Api("SetCursor", cursor); }
@@ -3084,6 +3266,7 @@ void Application::DosVmToolbarCommand(unsigned i, unsigned tail)
                 DosVmTitle();
             }
             if (dos_vm && dos_vm->window) User::InvalidateRect(dos_vm->window, nullptr, false);
+            if (dos_vm) DosVmRepaint();
             return;
         }
     }
@@ -3215,7 +3398,9 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         User::GetClientRect(hwnd, &client);
         const int strip = d ? d->Strip() : 0;
         if (strip) DosVmPaintToolbar(dc, client.right);
-        if (d && d->pixels)
+        // In a window the text area draws the picture (DosVmGrabMessage).
+        if (d && d->grab && User::IsWindow(d->grab) && User::IsVisible(d->grab)) {}
+        else if (d && d->pixels)
         {
             DibEng::Bitmap bitmap{reinterpret_cast<unsigned char *>(d->pixels), (int)d->width, (int)d->height,
                                   (int)d->width * 4, 32};
@@ -3244,8 +3429,7 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         unsigned width = 0, height = 0;
         if (d && d->window == hwnd && !d->fullscreen && lp && DosVmPictureSize(true, width, height))
         {
-            const int margin = d->text_picture ? TextMargin : 0;
-            Gdi::RECT frame = {0, 0, (int)width + margin, (int)height + d->Strip() + margin};
+            Gdi::RECT frame = {0, 0, (int)width + TextMargin, (int)height + d->Strip() + TextMargin};
             User::AdjustWindowRect(&frame, User::Style(hwnd), 0, User::ExtendedStyle(hwnd));
             const int size[2] = {frame.right - frame.left, frame.bottom - frame.top};
             Store(lp + 8, size, sizeof size); // ptMaxSize
@@ -3253,7 +3437,8 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         return result;
     }
     case 0x0005: // WM_SIZE: maximized or restored, the font Auto follows and
-                 // the frame fits the picture again.
+                 // the frame fits the picture again; a new size asked of the
+                 // window takes the picture Auto chose for it (DosVmAsk).
         if (d && d->window == hwnd && !d->fullscreen && (wp == 0 || wp == 2) && d->zoomed != (wp == 2))
         {
             d->zoomed = wp == 2;
@@ -3265,6 +3450,89 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
                 snprintf(text, sizeof text, "DOSVM maximized=%u client=%ux%u", d->zoomed ? 1u : 0u, d->client_width, d->client_height);
                 log(text);
             }
+        }
+        else if (d && d->window == hwnd && !d->fullscreen && wp == 0 && !d->sizing_self && d->raw)
+            DosVmScale();
+        if (d && d->window == hwnd) DosVmLayout();
+        return DefaultWindowMessage(hwnd, message, wp, lp);
+    case 0x0046: // WM_WINDOWPOSCHANGING: a size asked of the window
+    {
+        if (d && d->window == hwnd && !d->fullscreen && !d->sizing_self && lp && !DosVmZoomed() &&
+            !(User::Style(hwnd) & 0x20000000u)) // WS_MINIMIZE
+        {
+            unsigned position[7] = {};
+            Read(lp, position, sizeof position);
+            Gdi::RECT now = {};
+            User::GetWindowRect(hwnd, &now);
+            int width = (int)position[4], height = (int)position[5];
+            if (!(position[6] & 1) && (width != now.right - now.left || height != now.bottom - now.top)) // SWP_NOSIZE
+            {
+                DosVmAsk(width, height);
+                if (log)
+                {
+                    char text[120];
+                    snprintf(text, sizeof text, "DOSVM asked size=%dx%d takes=%dx%d", (int)position[4], (int)position[5], width, height);
+                    log(text);
+                }
+                position[4] = (unsigned)width;
+                position[5] = (unsigned)height;
+                Store(lp, position, sizeof position);
+            }
+        }
+        return DefaultWindowMessage(hwnd, message, wp, lp);
+    }
+    case 0x0233: // WM_DROPFILES: the name of the first file dropped is typed
+                 // into the program, in the OEM characters of DOS, as
+                 // WINOLDAP does with DragQueryFile and AnsiToOem.
+        if (d && d->session && wp)
+        {
+            const unsigned lock[] = {wp};
+            const unsigned drop = Api("GlobalLock", lock);
+            const auto *provider = DosVm::Current();
+            if (drop && provider && provider->PasteText)
+            {
+                const unsigned files = Read32(drop), wide = Read32(drop + 0x10);
+                char name[262] = {};
+                for (unsigned i = 0; i + 1 < sizeof name; ++i)
+                {
+                    unsigned c = 0;
+                    Read(drop + files + (wide ? i * 2 : i), &c, wide ? 2 : 1);
+                    if (!c) break;
+                    name[i] = (char)(c < 0x100 ? c : '?');
+                }
+                if (name[0])
+                {
+                    const unsigned text = String(name);
+                    if (text)
+                    {
+                        const unsigned convert[] = {text, text};
+                        Api("CharToOemA", convert);
+                        Read(text, name, sizeof name - 1);
+                        Free(text);
+                    }
+                    DosVmReleaseKeys();
+                    provider->PasteText(provider->owner, d->session, name);
+                    DosVmPasteState();
+                }
+            }
+            if (drop) Api("GlobalUnlock", lock);
+            Api("GlobalFree", lock);
+        }
+        return 0;
+    case 0x0214: // WM_SIZING: the frame dragged; the edge that moves takes
+                 // what the window allows, the opposite one stays.
+        if (d && d->window == hwnd && !d->fullscreen && lp)
+        {
+            int edges[4] = {};
+            Read(lp, edges, sizeof edges);
+            int width = edges[2] - edges[0], height = edges[3] - edges[1];
+            DosVmAsk(width, height);
+            if (wp == 1 || wp == 4 || wp == 7) edges[0] = edges[2] - width; // WMSZ_LEFT, TOPLEFT, BOTTOMLEFT
+            else edges[2] = edges[0] + width;
+            if (wp == 3 || wp == 4 || wp == 5) edges[1] = edges[3] - height; // WMSZ_TOP, TOPLEFT, TOPRIGHT
+            else edges[3] = edges[1] + height;
+            Store(lp, edges, sizeof edges);
+            return 1;
         }
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x0112: // WM_SYSCOMMAND: the items of WINOLDAP, the rest to USER
@@ -3320,6 +3588,14 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             {
                 d->scrolling = false;
                 DosVmTitle();
+            }
+            else if (message == 0x0100 && d->scrolling && d->grab && wp >= 0x21 && wp <= 0x28)
+            {
+                // The keys of Scroll move the view as the bars do: the page
+                // keys, End and Home, the arrows.
+                static const unsigned short moves[8][2] = {{0x115, 2}, {0x115, 3}, {0x115, 7}, {0x115, 6},
+                                                           {0x114, 0}, {0x115, 0}, {0x114, 1}, {0x115, 1}};
+                DosVmGrabMessage(d->grab, moves[wp - 0x21][0], moves[wp - 0x21][1], 0);
             }
             return 0;
         }
@@ -3512,6 +3788,86 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         if (d && d->window == hwnd) { d->closed = true; d->window = 0; }
         return DefaultWindowMessage(hwnd, message, wp, lp);
     default:
+        return DefaultWindowMessage(hwnd, message, wp, lp);
+    }
+}
+
+// The text area, WINOLDAP's child "ttyGrab": it draws the picture from the
+// view's offset, scrolls by its bars, and gives the mouse to the window in
+// the coordinates of the picture below the toolbar.
+unsigned Application::DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
+{
+    const unsigned tail = TakeTail();
+    auto *d = dos_vm;
+    switch (message)
+    {
+    case 0x000f: // WM_PAINT
+    {
+        User::Paint paint = {};
+        const unsigned dc = User::BeginPaint(hwnd, paint);
+        if (!dc) return 0;
+        Gdi::RECT client = {};
+        User::GetClientRect(hwnd, &client);
+        int right = 0, bottom = 0;
+        if (d && d->pixels && d->grab == hwnd)
+        {
+            DibEng::Bitmap bitmap{reinterpret_cast<unsigned char *>(d->pixels), (int)d->width, (int)d->height,
+                                  (int)d->width * 4, 32};
+            if (auto source = Gdi::CreateSurfaceDC(bitmap))
+            {
+                Gdi::BitBlt(dc, -d->scroll_x, -d->scroll_y, (int)d->width, (int)d->height, source, 0, 0, 0x00cc0020);
+                Gdi::DeleteDC(source);
+                User::DrawingChanged(dc);
+            }
+            right = (int)d->width - d->scroll_x;
+            bottom = (int)d->height - d->scroll_y;
+        }
+        // Beside and below the picture the area is black.
+        if (right < client.right) Gdi::PatBlt(dc, right, 0, client.right - right, client.bottom, 0x00000042);
+        if (bottom < client.bottom) Gdi::PatBlt(dc, 0, bottom, right < client.right ? right : client.right, client.bottom - bottom, 0x00000042);
+        User::EndPaint(hwnd, paint);
+        return 0;
+    }
+    case 0x0014: // WM_ERASEBKGND: the picture covers it
+        return 1;
+    case 0x0114: case 0x0115: // WM_HSCROLL, WM_VSCROLL
+    {
+        if (!d || d->grab != hwnd) return 0;
+        const bool across = message == 0x0114;
+        Gdi::RECT client = {};
+        User::GetClientRect(hwnd, &client);
+        const int page = across ? client.right : client.bottom;
+        int line = 8;
+        if (d->text_columns && d->text_rows) line = across ? (int)(d->width / d->text_columns) : (int)(d->height / d->text_rows);
+        int &at = across ? d->scroll_x : d->scroll_y;
+        const int before = at;
+        switch (wp & 0xffff)
+        {
+        case 0: at -= line; break;              // SB_LINEUP
+        case 1: at += line; break;              // SB_LINEDOWN
+        case 2: at -= page; break;              // SB_PAGEUP
+        case 3: at += page; break;              // SB_PAGEDOWN
+        case 4: case 5: at = (int)(wp >> 16); break; // SB_THUMBPOSITION, SB_THUMBTRACK
+        case 6: at = 0; break;                  // SB_TOP
+        case 7: at = across ? (int)d->width : (int)d->height; break; // SB_BOTTOM
+        default: break;
+        }
+        DosVmLayout(); // keeps the view inside the picture and moves the thumb
+        if (at != before) User::InvalidateRect(hwnd, nullptr, false);
+        return 0;
+    }
+    case 0x0200: case 0x0201: case 0x0202: case 0x0203: case 0x0204: case 0x0205: case 0x0206: case 0x0207: case 0x0208:
+    case 0x0209:
+        // The window's own handling, in its coordinates of the picture.
+        if (d && d->window && d->grab == hwnd)
+        {
+            const int x = (short)(lp & 0xffff) + d->scroll_x, y = (short)(lp >> 16) + d->scroll_y + d->Strip();
+            GiveTail(tail);
+            return DosVmWindowMessage(d->window, message, wp, ((unsigned)y & 0xffff) << 16 | ((unsigned)x & 0xffff));
+        }
+        return DefaultWindowMessage(hwnd, message, wp, lp);
+    default:
+        GiveTail(tail);
         return DefaultWindowMessage(hwnd, message, wp, lp);
     }
 }
