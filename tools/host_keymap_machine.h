@@ -8,7 +8,12 @@
 #pragma once
 #include "host_keymap.h"
 #include "../src/registry.h"
+// The command-line host (tools/neo98_cli.cpp) is built without SDL; it has
+// no session of its own and takes the system's keyboard files.
+#if __has_include(<SDL.h>)
 #include <SDL.h>
+#define NEO98_KEYMAP_FROM_SDL 1
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +28,9 @@ namespace HostKeymap
 inline const char *FromSdl(std::string &detail)
 {
     detail.clear();
+#ifndef NEO98_KEYMAP_FROM_SDL
+    return nullptr;
+#else
     if (!SDL_WasInit(SDL_INIT_VIDEO)) return nullptr;
     const char *driver = SDL_GetCurrentVideoDriver();
     if (!driver || !strcmp(driver, "dummy") || !strcmp(driver, "offscreen") || !strcmp(driver, "evdev")) return nullptr;
@@ -33,6 +41,7 @@ inline const char *FromSdl(std::string &detail)
     snprintf(text, sizeof text, "%s keys %x %x %x", driver, right_of_t, right_of_zero, right_of_l);
     detail = text;
     return FromKeys(right_of_t, right_of_zero, right_of_l);
+#endif
 }
 
 // HKCU\Keyboard Layout\Preload\1, the layout Windows starts its session with
