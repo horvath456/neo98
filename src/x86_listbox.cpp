@@ -457,11 +457,10 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     case 0x81:
         return 1;
     case 1:
-        if (b.style & 0x2000)
-        {
-            Fail("LBS_NODATA storage is not implemented");
-            return ~0u;
-        }
+        // LBS_NODATA (2000h) changes nothing at the creation: Windows 98
+        // keeps the items of such a list as those of any list drawn by its
+        // owner without strings, item data included, and answers
+        // LB_SETCOUNT for it (below).
         if (b.Owner() && !b.Variable())
             measure(0, 0);
         // a list that draws its own strings starts with the
@@ -595,9 +594,16 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         if (add)
         {
             index = b.count;
+            // The place in a sorted list: USER searches it by halves, so an
+            // item that compares equal to the new one at a midpoint gets the
+            // new one before it (five equal items: index 2, Windows 98 SE,
+            // tools/hook_types_fixture.c), and an owner gets WM_COMPAREITEM
+            // only for the midpoints.
+            int low = 0, high = int(b.count) - 1;
             if (b.style & 2)
-                for (index = 0; index < b.count; ++index)
+                while (low <= high)
                 {
+                    index = unsigned(low + high) / 2;
                     int order = 0;
                     // USER's comparison of a sorted list: an entry
                     // in brackets (a directory, a drive) comes after one
@@ -638,7 +644,12 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
                         order = order < 0 ? 1 : order > 0 ? -1 : 0;
                     }
                     if (order < 0)
+                        high = int(index) - 1;
+                    else if (order > 0)
+                        low = int(index) + 1;
+                    else
                         break;
+                    index = unsigned(low);
                 }
         }
         for (unsigned n = b.count; n > index; --n)
@@ -670,6 +681,7 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     case 0x182:
         return remove(wp);
     case 0x184:
+        // LB_RESETCONTENT answers TRUE (Windows 98 SE).
         if (b.deleting)
             return 0;
         b.deleting = true;
@@ -680,7 +692,7 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         b.caret = b.first = 0;
         b.Settle();
         refresh();
-        return 0;
+        return 1;
     case 0x185:
         if (!b.Multiple() || (lp != ~0u && lp >= b.count))
             return ~0u;
@@ -925,6 +937,49 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         return b.locale;
     case 0x1a8:
         return wp > ListBox::Capacity ? ~1u : ListBox::Capacity;
+    case 0x1a7:
+    {
+        // LB_SETCOUNT: the number of items of a list its owner draws without
+        // strings, LBS_NODATA or not, measured in Windows 98 SE: LB_OKAY,
+        // LB_GETCOUNT answers it, the new items have the item data 0 and
+        // draw as any, a list of variable height measures each; adding and
+        // deleting go on from there. A list with strings answers LB_ERR.
+        if (b.Strings())
+            return ~0u;
+        if (wp > ListBox::Capacity)
+            return ~1u;
+        const unsigned before = b.count;
+        for (unsigned n = b.count; n < wp; ++n)
+        {
+            b.text[n] = nullptr;
+            b.data[n] = 0;
+            b.selected[n] = 0;
+            b.heights[n] = b.height;
+        }
+        for (unsigned n = wp; n < b.count; ++n)
+        {
+            delete[] b.text[n];
+            b.text[n] = nullptr;
+        }
+        b.count = wp;
+        ++b.version;
+        if (b.Variable())
+            for (unsigned n = before; n < b.count && b.hwnd; ++n)
+                measure(n, 0);
+        if (!b.hwnd)
+            return ~0u;
+        if (b.current != ~0u && b.current >= b.count)
+            b.current = ~0u;
+        if (b.anchor != ~0u && b.anchor >= b.count)
+            b.anchor = ~0u;
+        if (b.caret >= b.count)
+            b.caret = b.count ? b.count - 1 : 0;
+        if (b.first >= b.count)
+            b.first = b.count ? b.count - 1 : 0;
+        b.Settle();
+        refresh();
+        return 0;
+    }
     case 0x1a9: // LB_ITEMFROMPOINT: nearest item in the visible client area.
     {
         const auto s = b.Layout();
