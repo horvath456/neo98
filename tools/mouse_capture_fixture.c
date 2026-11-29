@@ -7,7 +7,7 @@ API U DefWindowProcA(U,U,U,U);API U DestroyWindow(U);API U IsWindow(U);API U Sho
 API U SetCapture(U);API U GetCapture(void);API U ReleaseCapture(void);API U SendMessageA(U,U,U,U);
 API U SetWindowTextA(U,const char*);API U GetMessageA(U*,U,U,U);API U TranslateMessage(U*);API U DispatchMessageA(U*);API U PostMessageA(U,U,U,U);
 API U CreatePopupMenu(void);API U AppendMenuA(U,U,U,const char*);API U TrackPopupMenu(U,U,int,int,int,U,U);API U DestroyMenu(U);
-API void*GetProcAddress(U,const char*);API U GetModuleHandleA(const char*);
+API U GetProcAddress(U,const char*);API U GetModuleHandleA(const char*);
 // EndMenu is a function of Windows 98's USER32; Windows 95's has none, and a
 // program that imports it does not start there. Where it is missing,
 // WM_CANCELMODE to the menu's owner ends the menu, as it does in both

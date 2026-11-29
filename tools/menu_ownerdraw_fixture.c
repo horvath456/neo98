@@ -17,7 +17,7 @@ unsigned API CreateThread(void*,unsigned,void*,void*,unsigned,unsigned*);
 unsigned API WaitForSingleObject(unsigned,unsigned);int API CloseHandle(unsigned);
 int API PeekMessageA(void*,unsigned,unsigned,unsigned,unsigned);
 int API TranslateMessage(const void*);unsigned API DispatchMessageA(const void*);
-void* API GetProcAddress(unsigned,const char*);unsigned API SendMessageA(unsigned,unsigned,unsigned,unsigned);
+unsigned API GetProcAddress(unsigned,const char*);unsigned API SendMessageA(unsigned,unsigned,unsigned,unsigned);
 // EndMenu is a function of Windows 98's USER32; Windows 95's has none, and a
 // program that imports it does not start there. Where it is missing,
 // WM_CANCELMODE to the menu's owner ends the menu, as it does in both
