@@ -70,9 +70,22 @@ unsigned Application::VolumeInformationApi(ApiName name,const unsigned*a){
  }
  API_CASE("GetDriveTypeA"){
   auto*mode=ProcessFileState();if(!mode)return 0;
-  if((mode->process_flags&0x40)&&!(threads[current_thread].file_api_flags&6)){Fail("GetDriveTypeA OEM conversion provider is not ported");return 0;}
-  unsigned scratch=Allocate(1024);if(!scratch){last_error=8;return 0;}
-  unsigned result=Win98DriveType::Query(e,a[0],scratch);Free(scratch);return result;
+  // After SetFileApisToOEM the name is in the OEM code page; KERNEL32 takes
+  // it to the ANSI one first, as its other path functions do. Measured in
+  // Windows 98 SE: a root, a folder and a UNC name answer what they answer
+  // in the ANSI mode (3, 1, 1), also for a folder whose name is outside ASCII.
+  unsigned path=a[0],converted=0;
+  if(path&&(mode->process_flags&0x40)&&!(threads[current_thread].file_api_flags&6)){
+   const unsigned length=Api("lstrlenA",&path);
+   converted=Allocate(length+1);if(!converted){last_error=8;return 0;}
+   const unsigned b[]={path,converted};Api("OemToCharA",b);path=converted;
+  }
+  unsigned scratch=Allocate(1024);if(!scratch){if(converted)Free(converted);last_error=8;return 0;}
+  // The converted name goes on as an ANSI one: the bit of the thread that
+  // says a conversion is under way keeps the path functions below from
+  // converting it again.
+  unsigned &flags=threads[current_thread].file_api_flags;const unsigned before=flags;if(converted)flags|=2;
+  unsigned result=Win98DriveType::Query(e,path,scratch);flags=before;Free(scratch);if(converted)Free(converted);return result;
  }
  API_CASE("GetLogicalDrives")return Win98Volume::Drives(e);
  API_CASE("GetLogicalDriveStringsA"){

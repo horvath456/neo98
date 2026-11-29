@@ -72,10 +72,35 @@ The real Windows 98 SE under QEMU (no hardware help, on a busy machine)
 showed its "Windows is now setting up the following items" list for about
 30 seconds before its restart, and the desktop with its icons 32 seconds
 after the restart's logo (`GetTickCount` 38 s when the first program
-started). Neo98 needs about 35 seconds of its processor for the same jobs on
-a free disk, most of it in the 16-bit calls of SETUPX into KERNEL and USER
-(about 115,000 for one section, `lstrcmpi`, `lstrcpy` and `AnsiUpper`
-above all), each a trap of the host.
+started).
+
+Neo98 needed about 38 seconds of its processor for the same jobs (20 s in
+the process, 18 s in the kernel) and showed the taskbar of `neo98-kms`
+after 75 seconds. The jobs made 3.05 million calls into the 16-bit KERNEL
+and USER, nearly all of SETUPX: `lstrcmpi` 1.20 million, `lstrcpy` 1.16
+million, `AnsiUpper` 0.50 million, `lstrcpyn` 86,000. Each was a trip
+into the host of about 10 microseconds, a fault and a signal of the host,
+while the work of the call took half a microsecond. Those string functions
+are 16-bit code of Neo98's own now (docs/WIN16-STRINGS.md), which runs in
+the guest without a trip: 79,000 calls of the 16-bit modules are left. The
+taskbar comes after 17 to 26 seconds (with the load of the machine), with
+10 seconds of the processor (6.8 s in the process, 2.9 s in the kernel), on
+Linux x64 with the same drive; about 40 per cent of the time is then
+waiting of the programs. The files and the registry the jobs leave are the
+same as before, but for times and the numbers of temporary files. What is left
+of the processor is spread thin: the far calls of the 32-bit gates (1.6
+million) with the host's clock read at each one (`clock_gettime` is a
+system call while the guest's TSC is trapped), the starts of the programs
+(each section starts RUNDLL and RUNONCE and binds their modules), the
+change of the processor's state at each entry, and the 81,000 signals of
+the 16-bit gates that remain (a process of 16-bit code runs its gates as
+`hlt`, which faults).
+
+The numbers come from counting the calls of each gate in a build of the
+host made for that (an object of static storage cannot stay in the host:
+a saved state takes every such object of `src/` with it), and from
+`NEO98_NATIVE_STATS=1`, with which the Linux x64 host writes the entries
+into the guest, the gates and the signals of each process when it ends.
 
 On a busy disk it took far longer: every change of a folder rewrote the
 folder's `.neo98-index` beside it, through a new file renamed over the old

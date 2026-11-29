@@ -269,6 +269,11 @@ struct Application::Win16Machine
     // with no uses is free again.
     struct ProcedureThunk { unsigned procedure = 0, instance = 0, uses = 0; } thunks[64];
     unsigned thunk_count = 0, thunk_block = 0, thunk_selector = 0;
+    // The code segment of the string functions that run as 16-bit code
+    // (Application::Win16StringPointer), and whether USER's ones do: 1 with
+    // the system locale 409h, 2 with another, 0 before the first is asked
+    // for.
+    unsigned string_selector = 0, string_locale = 0;
     // The SOUND module, which under Win98 is MMSOUND.DRV. Its queue and the
     // words of its data segment are one for the whole system and live in
     // src/pc_speaker.cpp and src/win16_sound.cpp; a task only keeps the word

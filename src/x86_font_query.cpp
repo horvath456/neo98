@@ -41,6 +41,9 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
     if(API_IS(name,"GetCharWidthA")){
         const U count=a[2]-a[1]+1,first=a[1]&65535,last=a[2]&65535;
         if(count>256){last_error=87;return 0;} // Native raster/ANSI provider limit.
+        // Without a buffer Windows 98 SE and 95 OSR2 answer TRUE and write
+        // nothing (measured under QEMU, tools/font_query_fixture.c).
+        if(!a[3])return Gdi::ValidDC(a[0])&&count&&first<=last&&last<=255?1u:0u;
         bool result=false;
         if(a[3]&&count&&first<=last&&last<=255){
             int widths[256]{};result=Gdi::GetCharWidth32A(a[0],first,last,widths);

@@ -427,11 +427,10 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
   for grey without grid fitting, Windows draws about twice the grey pixels.
 - Pointer trails are not drawn in the seamless view, where the host's own
   pointer shows the cursor.
-- Windows 98 answers the actions 2000h, 2002h and 2004h
-  (`SPI_GETFOREGROUNDLOCKTIMEOUT` with 15000, `SPI_GETACTIVEWNDTRKTIMEOUT`
-  with 0, `SPI_GETFOREGROUNDFLASHCOUNT` with 3); Neo98 answers `FALSE`
-  without an error, as for an action USER does not have, and has no lock
-  of the foreground behind them.
+- Neo98 answers the actions 2000h to 2005h as Windows 98 does (above), but
+  has no lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`: a
+  background process that calls `SetForegroundWindow` within the time after
+  the user's last key or click gets the foreground all the same.
 - The password of a screen saver was not tried.
 - The preview of the extra large High Contrast schemes and of High
   Contrast White differs in a few hundred pixels (Display, Appearance).

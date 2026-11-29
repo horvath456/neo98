@@ -107,8 +107,10 @@ static bool aliases(Registry::Store &store, const char *label)
                 !store.Open(store.roots[0], clsid, false, alias, created) &&
                 !store.Open(classes, clsid, false, direct, created) && direct == alias;
     const Registry::Value *value = nullptr;
+    // Windows 98's DirectShow names the server C:\WINDOWS\SYSTEM\QUARTZ.DLL,
+    // the ActiveMovie of a Windows 95 drive C:\WINDOWS\SYSTEM\quartz.dll.
     if (okay) okay = !store.Query(alias, "", value) && value->type == 1 && value->size &&
-                     strstr(reinterpret_cast<const char *>(value->data), "QUARTZ.DLL");
+                     strcasestr(reinterpret_cast<const char *>(value->data), "QUARTZ.DLL");
     unsigned count = 0;
     if (okay) {
         const unsigned parent = store.nodes[classes].parent;
@@ -125,11 +127,22 @@ static bool aliases(Registry::Store &store, const char *label)
 // and SHLWAPI!ordinal_107 subsequently copies a valid string to 000002E8
 // Test the installed registration without a replay journal or
 // the host's BROWSEUI registration additions.
+// Windows 95 has no BROWSEUI (it came with Internet Explorer 4): the class is
+// in neither place there.
+static bool windows95 = false;
 static bool explorer_class(Registry::Store &store, const char *label)
 {
     const char *clsid = "CLSID\\{AF604EFE-8897-11D1-B944-00A0C90312E1}\\InProcServer32";
     unsigned classes = 0, direct = 0, alias = 0;
     bool created = false;
+    if (windows95)
+    {
+        const bool okay = !store.Open(store.roots[2], "Software\\Classes", false, classes, created) &&
+                          store.Open(classes, clsid, false, direct, created) &&
+                          store.Open(store.roots[0], clsid, false, alias, created);
+        printf("Explorer desktop class %s: %s (absent)\n", label, okay ? "PASS" : "FAIL");
+        return okay;
+    }
     bool okay = !store.Open(store.roots[2], "Software\\Classes", false, classes, created) &&
                 !store.Open(classes, clsid, false, direct, created) &&
                 !store.Open(store.roots[0], clsid, false, alias, created) && direct == alias;
@@ -209,7 +222,10 @@ static bool dump(FILE *out, const char *label, const std::vector<unsigned char> 
 
 int main(int argc, char **argv)
 {
-    if (argc != 6) { fprintf(stderr, "usage: test-registry-hives SYSTEM.DAT USER.DAT NETAMD.INF NETCLI.INF DUMP\n"); return 2; }
+    if (argc != 7) { fprintf(stderr, "usage: test-registry-hives SYSTEM.DAT USER.DAT NETAMD.INF NETCLI.INF DUMP 95|98\n"); return 2; }
+    // A Windows 95 drive set up without Microsoft Family Logon gets no LAN
+    // card from the import (src/registry_hives.h, Network).
+    windows95 = !strcmp(argv[6], "95");
     const auto system = load(argv[1]), user = load(argv[2]), netamd = load(argv[3]), netcli = load(argv[4]);
     bool okay = true;
     {
@@ -226,7 +242,8 @@ int main(int argc, char **argv)
         printf("hives: source=%u error=%u keys=%u values=%u network=%u\n", decoded.start.source, decoded.import_error,
                decoded.start.keys, decoded.start.values, decoded.start.network ? 1u : 0u);
         okay = image.start.source == 1 && decoded.start.source == 2 && !image.import_error && !decoded.import_error &&
-               decoded.start.network && image.start.keys == decoded.start.keys && image.start.values == decoded.start.values;
+               decoded.start.network == !windows95 && image.start.keys == decoded.start.keys &&
+               image.start.values == decoded.start.values;
         okay = aliases(image, "image") && okay;
         okay = aliases(decoded, "hives") && okay;
         okay = explorer_class(image, "image") && okay;
@@ -253,7 +270,8 @@ int main(int argc, char **argv)
         Registry::Store plain;
         Registry::StartFrom(nullptr);
         printf("without INF: error=%u network=%u keys=%u\n", plain.import_error, plain.start.network ? 1u : 0u, plain.start.keys);
-        okay = okay && !plain.import_error && !plain.start.network && plain.start.keys && plain.start.keys < decoded.start.keys;
+        okay = okay && !plain.import_error && !plain.start.network && plain.start.keys &&
+               (windows95 ? plain.start.keys == decoded.start.keys : plain.start.keys < decoded.start.keys);
         okay = journal_text(hives) && okay;
     }
     FILE *out = fopen(argv[5], "wb");

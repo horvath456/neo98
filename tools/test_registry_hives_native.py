@@ -67,6 +67,10 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     pristine = win98_c.use_pristine()
+    # Windows 95's hives as its setup left them: about 4,700 keys, ActiveMovie
+    # for FilterGraph, no BROWSEUI, and no Microsoft Family Logon, so the
+    # import adds no LAN card (src/registry_hives.h, Network).
+    windows95 = win98_c.kernel_version(pristine) < (4, 10)
     environment = neo98.tool_environment()
     checks = {}
 
@@ -94,20 +98,27 @@ def main():
     text = ''
     if build.returncode == 0:
         run = subprocess.run([str(binary), str(files['SYSTEM.DAT']), str(files['USER.DAT']),
-                              str(inf['NETAMD.INF']), str(inf['NETCLI.INF']), str(out / 'cpp.dump')],
+                              str(inf['NETAMD.INF']), str(inf['NETCLI.INF']), str(out / 'cpp.dump'),
+                              '95' if windows95 else '98'],
                              cwd=ROOT, env=environment, capture_output=True, text=True, errors='replace')
         text = run.stdout + run.stderr
         (out / 'run.log').write_text(text)
         check('runner passes', run.returncode == 0 and 'Registry hives PASS' in text)
         check('original FilterGraph class is reachable through predefined aliases',
               'registry aliases image: PASS' in text and 'registry aliases hives: PASS' in text)
-        check('Explorer desktop COM class resolves to BROWSEUI through HKCR without journal repairs',
+        check('Explorer desktop COM class resolves to BROWSEUI through HKCR without journal repairs'
+              + (' (Windows 95: absent)' if windows95 else ''),
               'Explorer desktop class image: PASS' in text and 'Explorer desktop class hives: PASS' in text)
     import re
     compared = re.search(r'compared (\d+) keys, (\d+) values, (\d+) differences', text)
+    least_keys, least_values = (4500, 7000) if windows95 else (15000, 20000)
     check('store from the hives equals the store from the Python image',
-          compared and int(compared.group(1)) > 15000 and int(compared.group(2)) > 20000 and compared.group(3) == '0')
-    check('LAN card and display adapter added', 'network=1' in text)
+          compared and int(compared.group(1)) > least_keys and int(compared.group(2)) > least_values
+          and compared.group(3) == '0')
+    if windows95:
+        check('no LAN card on a drive without Microsoft Family Logon', 'network=0' in text)
+    else:
+        check('LAN card and display adapter added', 'network=1' in text)
     # The devices of the installation machine are the port's own (
     # tools/hardware_setup.py): the selection, which the C++ import equals,
     # names the display adapter and the CD-ROM drive of src/neo98_hardware.h
@@ -132,11 +143,21 @@ def main():
     sound = devices.get(hardware['SoundNode'].lower(), {})
     monitor = devices.get(hardware['MonitorNode'].lower(), {})
     card = devices.get('enum\\root\\net\\0001', {})
-    check('the sound card, the monitor and the network adapter are the port\'s',
-          sound.get('devicedesc') == hardware['SoundName'] and sound.get('class') == 'MEDIA'
-          and monitor.get('devicedesc') == hardware['MonitorName'] and monitor.get('driver') == hardware['MonitorDriver']
-          and card.get('devicedesc') == hardware['NetName'] and card.get('compatibleids') == hardware['NetCompatibleId']
-          and devices['system\\currentcontrolset\\services\\class\\net\\0001'].get('driverdesc') == hardware['NetName'])
+    if windows95:
+        check('the sound card and the monitor are the port\'s, and no network adapter',
+              sound.get('devicedesc') == hardware['SoundName'] and sound.get('class') == 'MEDIA'
+              and monitor.get('devicedesc') == hardware['MonitorName']
+              and monitor.get('driver') == hardware['MonitorDriver'] and not card
+              and 'system\\currentcontrolset\\services\\class\\net\\0001' not in devices)
+    else:
+        check('the sound card, the monitor and the network adapter are the port\'s',
+              sound.get('devicedesc') == hardware['SoundName'] and sound.get('class') == 'MEDIA'
+              and monitor.get('devicedesc') == hardware['MonitorName']
+              and monitor.get('driver') == hardware['MonitorDriver']
+              and card.get('devicedesc') == hardware['NetName']
+              and card.get('compatibleids') == hardware['NetCompatibleId']
+              and devices['system\\currentcontrolset\\services\\class\\net\\0001'].get('driverdesc')
+              == hardware['NetName'])
     # MODES of the driver key are the port's modes (Windows 95's Settings
     # page offers what it finds there), and the monitor Setup found has given
     # way to the port's: one monitor, on the driver key Monitor\\0000.
@@ -162,7 +183,8 @@ def main():
     same = (out / 'cpp.dump').is_file() and \
         hashlib.sha256((out / 'cpp.dump').read_bytes()).digest() == hashlib.sha256((out / 'python.dump').read_bytes()).digest()
     check('C++ decoder equals the Python decoder over both whole hives', same)
-    check('the whole hives are large', counts['SYSTEM.DAT'][0] > 15000 and counts['USER.DAT'][0] > 300)
+    check('the whole hives are large', counts['SYSTEM.DAT'][0] > (4000 if windows95 else 15000)
+          and counts['USER.DAT'][0] > (150 if windows95 else 300))
 
     for name in (*([] if "--keep" in sys.argv else ["cpp.dump", "python.dump"]), "import", 'generated', 'test-registry-hives', 'test-registry-hives.dSYM'):
         target = out / name
