@@ -21,15 +21,16 @@ from test_support import welcome_off
 import win98_c
 from win98_folder import journal_record
 
-# A point of My Computer's caption, double-clicked to maximize the window
-# (Windows 95 opens it 274 pixels wide at 64,55, where 300,66 is its Maximize
-# button); where the two task buttons are looked at, Explorer's and the
-# MS-DOS window's; and where the click on the MS-DOS window's button goes:
-# Windows 98's taskbar has the Quick Launch toolbar before them, Windows 95's
-# starts them after the Start button (Explorer 59-217, MS-DOS 222-380 on
-# the 800 pixel wide screen).
-PLACES_98 = {'caption': '300,66', 'explorer': 180, 'dos': 370, 'dos click': '400,585'}
-PLACES_95 = {'caption': '170,66', 'explorer': 140, 'dos': 300, 'dos click': '300,585'}
+# A point of My Computer's caption, relative to the window, which opens where
+# USER places a window by default; it is double-clicked to maximize the window
+# (Windows 95 opens it 210 pixels wide, where 236,11 is its Maximize button);
+# where the two task buttons are looked at, Explorer's and the MS-DOS
+# window's; and where the click on the MS-DOS window's button goes: Windows
+# 98's taskbar has the Quick Launch toolbar before them, Windows 95's starts
+# them after the Start button (Explorer 59-217, MS-DOS 222-380 on the 800
+# pixel wide screen).
+PLACES_98 = {'caption': '236,11@CabinetWClass|My Computer', 'explorer': 180, 'dos': 370, 'dos click': '400,585'}
+PLACES_95 = {'caption': '106,11@CabinetWClass|My Computer', 'explorer': 140, 'dos': 300, 'dos click': '300,585'}
 
 
 # Win98 SE draws captions as a gradient (COLOR_ACTIVECAPTION #000080 to
