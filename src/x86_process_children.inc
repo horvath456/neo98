@@ -151,21 +151,33 @@ void Application::OrphanChildren(){for(auto &c:children){
 void Application::FreeChildHandles(){for(auto &h:kernel_handles)if(h.kind==6||h.kind==7){unsigned i=h.object;h.kind=0;ReleaseChild(i);}}
 // A program another one has just started waits while the thread that
 // started it goes on, until that thread waits for something other than the
-// answer of a thread of its own process, half a second at most. Windows
-// starts the new process at once, but its start up to its window takes
-// longer than what the starter still does: Explorer's Run thread sends the
-// taskbar a WM_NOTIFY after CreateProcess and only then ends its box, and a
-// new program that came in front before that end lost the foreground to the
-// desktop again. Measured in Windows 95 and 98 with
-// tools/foreground_return_fixture.c: a program that shows its window at its
-// start comes in front after its starter sent a message to a second thread
-// of its own and set the focus again, and the starter hears no
-// WM_ACTIVATEAPP; here a process ran in its parent's place whenever the
-// parent's round ended before that, as on a busy machine.
+// answer of a thread of its own process. Windows starts the new process at
+// once, but its start up to its window takes longer than what the starter
+// still does: Explorer's Run thread sends the taskbar a WM_NOTIFY after
+// CreateProcess and only then ends its box, and a new program that came in
+// front before that end lost the foreground to the desktop again. Measured in
+// Windows 95 and 98 with tools/foreground_return_fixture.c: a program that
+// shows its window at its start comes in front after its starter sent a
+// message to a second thread of its own and set the focus again, and the
+// starter hears no WM_ACTIVATEAPP; here a process ran in its parent's place
+// whenever the parent's round ended before that, as on a busy machine.
+//
+// The hold ends by the starter's own progress, not by the clock: after
+// StarterHoldCalls calls of the starter's process (the Run thread needs some
+// 200, the jobs of the first logon up to 40000), or after ten seconds of the
+// machine's time for a starter that computes without calling anything. Half a
+// second of the clock let a program started from Start > Run run before the
+// Run thread had ended its box when the machine was busy, and it ended
+// behind the desktop without an active window
+// (tools/test_run_foreground_host.py with Explorer's turns slowed down by
+// NEO98_TEST_TURN_PAUSE).
+constexpr unsigned StarterHoldCalls = 50000;
+constexpr unsigned long long StarterHoldTime = 10000000ull;
 bool Application::HeldByStarter(){
     if(!starter_until)return false;
     Application*starter=parent_process;
-    if(!starter||Now()>=starter_until||starter->state==Failed||starter->state==Exited||starter->debug_stopped){starter_until=0;return false;}
+    if(!starter||Now()>=starter_until||starter->api_calls-starter_calls>=StarterHoldCalls||starter->state==Failed||
+       starter->state==Exited||starter->debug_stopped){starter_until=0;return false;}
     for(unsigned i=0;i<ThreadCapacity;++i){
         auto&t=starter->threads[i];
         if(!t.fiber||t.id!=starter_thread)continue;
@@ -506,7 +518,7 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     ReturnZeroPages(*child);
     child->parent_process=this;
     // The thread that starts the program goes on first (HeldByStarter).
-    child->starter_thread=ThreadId();child->starter_until=Now()+500000ull;
+    child->starter_thread=ThreadId();child->starter_until=Now()+StarterHoldTime;child->starter_calls=api_calls;
     child->trace_calls=trace_calls;child->trace_from=trace_from?1:0; // a traced parent traces its children from their start
     // A route override stays in the child: a test that runs one of our
     // implementations keeps it for the programs the run starts.

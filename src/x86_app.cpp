@@ -4885,6 +4885,7 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     t.fiber->Resume();
     --turns_running;
     AccountThreadQuantum(index, quantum_began);
+    TestTurnPause();
     remaining -= allowance - budget;
     if (state == Failed || state == Exited)
         return false;

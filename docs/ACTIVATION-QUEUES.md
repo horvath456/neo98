@@ -293,10 +293,25 @@ showed the race without the other hook: the new program came in front while
 the starter waited for its second thread, and lost the foreground to the
 starter's window. A process another one has just started waits while the
 thread that started it goes on, until that thread waits for something other
-than the answer of a thread of its own process, half a second at most
-(`Application::HeldByStarter`); the program then comes in front under the
-hook too. `NEO98_TEST_HOLD_STARTER` holds the starter instead and still
-brings the old order about, as it is meant to.
+than the answer of a thread of its own process (`Application::HeldByStarter`);
+the program then comes in front under the hook too. `NEO98_TEST_HOLD_STARTER`
+holds the starter instead and still brings the old order about, as it is
+meant to.
+
+The hold ends by what the starter does, not by the clock: after 50000 calls
+of the starter's process (the Run thread makes some 200 between
+`CreateProcess` and its wait, the jobs of the first logon up to 40000), and
+after ten seconds only for a starter that computes without calling anything.
+It used to end after half a second of the clock, and a busy machine used
+that up before the Run thread had ended its box: the program came up behind
+the desktop without an active window in its thread (`GetActiveWindow` 0),
+and its Print To File dialog had no owner. `NEO98_TEST_TURN_PAUSE`, a hook
+for tests, brings that about without loading the machine: the host sleeps
+after every turn of a thread, of every process or of the one named
+(`150000:EXPLORER.EXE` pauses Explorer's threads 150 ms a turn, and the Run
+thread then needs over a second); `tools/test_run_foreground_host.py` runs a
+second session so, where the program that shows its window at once ended
+behind the desktop (`0,0,Progman`) before and comes in front now.
 
 That the time is what decides, and no rule of the foreground, was measured
 in Windows 98 SE with `tools/foreground_handoff_fixture.c`: a window in front
