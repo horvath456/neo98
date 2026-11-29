@@ -420,6 +420,8 @@ class Application final : private Pe32::AddressSpace
     // stand-in for a window of another, 32-bit process (0 otherwise), which
     // the 16-bit GetWindowWord and GetWindowLong answer for GWW_HINSTANCE.
     static Application *Win32StandInProcess(unsigned word);
+    bool Win32ModulePath(const Application &other, char *path, unsigned capacity);
+    static unsigned Win32ExpectedVersion(const Application &other);
     unsigned Win16ForeignInstance(unsigned hwnd) const;
     unsigned Win16StartError(const char *command);
     // The selector of the task database of a 16-bit program's process, or 0,
@@ -473,6 +475,8 @@ private:
     unsigned session_hooks_seen = 0;
     bool session_hooks_busy = false;
     void SyncSessionHooks();
+    struct HookCensusRow { int type = 0; Application *owner = nullptr; char module[260] = {}; };
+    unsigned HookCensus(HookCensusRow *rows, unsigned capacity);
     void RemoveSessionHooks();
     struct CbtDestroyEnvironment;
     unsigned CbtDestroyWindow(unsigned,bool);
@@ -2160,6 +2164,7 @@ private:
     unsigned Win16LibraryOfCode(unsigned selector);
     bool Win16GlobalMap(Win16Block &, unsigned memory, unsigned size);
     Win16Block *Win16GlobalBlock(unsigned handle);
+    unsigned Win16LoadResourceBlock(unsigned index);
     bool Win16GlobalFree(unsigned handle);
 
   public:
@@ -2209,6 +2214,10 @@ private:
     // structure on the caller's stack knows that stack is segmented.
     bool InWin16Gate() const { return win16_gate_depth != 0; }
     unsigned win16_gate_depth = 0;
+    // A gate of KERNEL that answers in the high word of EAX as well
+    // (KERNEL.613): the high word Win16GateReturn leaves there.
+    bool win16_eax_high = false;
+    unsigned win16_eax_high_word = 0;
     // The SHELL, KEYBOARD and WIN87EM gates, src/win16_shell.cpp.
     bool Win16KeyboardCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
     // The ANSI and OEM tables of the tree's KEYBOARD.DRV (src/win98_keyboard_xlat.h),
@@ -2242,6 +2251,7 @@ private:
     unsigned CarryDrop(unsigned hwnd, unsigned drop);
     unsigned ShellFormatDrive(unsigned hwnd, unsigned drive);
     unsigned Win16CarriedDrop(unsigned token);
+    unsigned Win32CarriedDrop(unsigned token);
     bool Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &, unsigned &result,
                            unsigned &words);
     unsigned Win16DpaAlloc(unsigned bytes);
@@ -2332,6 +2342,9 @@ private:
     // The modules TOOLHELP lists (src/win16_toolhelp.cpp).
     struct ToolhelpModuleRow { unsigned handle, usage; char name[10]; char path[260]; };
     unsigned ToolhelpModules(ToolhelpModuleRow *rows, unsigned capacity);
+    unsigned Win16ForeignTask(unsigned process);
+    Application *Win16TaskProcess(unsigned task);
+    void Win16TerminateTask(unsigned task);
     unsigned Win16FontCallback(unsigned far_pointer, const unsigned char *record, unsigned font_type,
                                unsigned parameter);
     // Set while GDI.613, EnumFontFamiliesEx, runs: its callback gets
@@ -2371,6 +2384,7 @@ private:
     bool Win16GetObject(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16GetClassInfo(const Win16Frame &, unsigned &result, unsigned &words);
     Win16Module *Win16ModuleOf(unsigned instance);
+    bool Win16InstancePath(unsigned instance, char *path, unsigned capacity);
     bool Win16OwnsInstance(unsigned instance);
     bool Win16WidenMenuTemplate(const unsigned char *data, unsigned length, unsigned &position, unsigned level,
                                 unsigned char *out, unsigned limit, unsigned &written);
@@ -2821,6 +2835,11 @@ private:
     enum : unsigned { Win16SystemHandle = 0xff00 };
     unsigned Win16SystemModule(const char *name);
     const char *Win16SystemModuleName(unsigned handle) const;
+    unsigned Win16ForeignModule(const char *name, const char *path);
+    unsigned Win16UserDataPointer(unsigned pointer);
+    bool CurrentSentMessage(unsigned (&message)[4]);
+    void Win16UserHooks();
+    unsigned Win16UserHookModule(unsigned atom, unsigned buffer);
     bool Win16SystemModulePath(unsigned handle, char *path, unsigned capacity) const;
     const Win98Ne::Image *Win16SystemImage(unsigned handle);
     // Canonical system-VM bytes; flat windows and Win16 selectors share them.
