@@ -20,9 +20,16 @@ def main():
     for name in ('CLIPGET1','CLIPGET2','CLIPGET3','CLIPSET','CLIPUNI','CLIPLATE','CLIPDIB','CLIPDROP','CLIPCUT'):
         shutil.copyfile(exe, prog / (name + '.EXE'))
         (prog / (name + '.OUT')).unlink(missing_ok=True)
+    # Code page 1252 of Windows 98 has the euro sign at 80h, that of Windows
+    # 95 has none (its table of the drive's CP_1252.NLS answers 80h itself):
+    # there the euro of the host's text is "?" and the guest writes another.
+    nls = win98_c.path('C:\\WINDOWS\\SYSTEM\\CP_1252.NLS').read_bytes()
+    euro = struct.unpack_from('<H', nls, struct.unpack_from('<I', nls, 8)[0] * 2 + 0x80 * 2)[0] == 0x20ac
     text = 'Grüße aus Linux €\nZeile 2 日本\rdritte\r\nvierte'
     (out / 'text.txt').write_text(text)
     guest = 'Grüße aus Win98 €\r\nZeile 2'
+    if not euro:
+        guest = guest.replace('€', '½')
     wide = 'Ωmega 日本\r\nx'
     (prog / 'CLIPSET.IN').write_bytes(guest.encode('cp1252'))
     (prog / 'CLIPUNI.IN').write_bytes(wide.encode('utf-16-le'))
@@ -65,7 +72,7 @@ def main():
     got = fixture_output(prog / 'CLIPGET1.OUT')
     normalized = text.replace('\r\n','\n').replace('\r','\n').replace('\n','\r\n')
     assert bytes.fromhex(got['unicode'][0]).decode('utf-16-le') == normalized, got
-    assert bytes.fromhex(got['text'][0]).decode('cp1252') == normalized.replace('日本','??'), got
+    assert bytes.fromhex(got['text'][0]).decode('cp1252') == normalized.replace('日本','??').replace('€', '€' if euro else '?'), got
     files = [bytes.fromhex(p).decode('cp1252') for p in fixture_output(prog / 'CLIPGET2.OUT')['drop']]
     assert files == [r'F:\Brief an Müller.txt',r'F:\Ordner mit Inhalt'], files
     raw = bytes.fromhex(fixture_output(prog / 'CLIPGET3.OUT')['dib'][0])

@@ -78,8 +78,11 @@ def lines(picture):
     if not origin:
         return []
     left, top = origin
+    # The dotted focus rectangle has its left edge 48 right of the sheet's
+    # and its top and bottom between the lines; the columns from 49 on leave
+    # it out.
     return [sum(data[(y * width + x) * 3:(y * width + x) * 3 + 3] == b'\0\0\0'
-                for y in range(top + 89 + 17 * i, top + 101 + 17 * i) for x in range(left + 48, left + 316))
+                for y in range(top + 89 + 17 * i, top + 101 + 17 * i) for x in range(left + 49, left + 316))
             for i in range(LINES)]
 
 
@@ -92,10 +95,15 @@ def main():
         raise SystemExit('neo98-kms is a Linux x64 host.')
     if not args.no_build:
         native_app.build_kms_host()
+    pristine = win98_c.use_pristine()
+    # The protocol removed here; a drive of Windows 95 set up without the
+    # network has neither it nor the list of six.
+    import import_registry
+    if 'enum\\network\\mstcp' not in import_registry.parse(win98_c.path('C:\\WINDOWS\\SYSTEM.DAT', pristine))['tree']:
+        __import__('test_support').skip('this Windows has no TCP/IP installed (Enum\\Network\\MSTCP)')
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     drive = WORK / 'c'
-    pristine = win98_c.use_pristine()
     subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))

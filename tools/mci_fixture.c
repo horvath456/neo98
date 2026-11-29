@@ -16,6 +16,7 @@ API U CreateFileA(const char *, U, U, void *, U, U, U);
 API U WriteFile(U, const void *, U, U *, void *);
 API U CloseHandle(U);
 API U DeleteFileA(const char *);
+API U GetFileAttributesA(const char *);
 API U RegisterClassA(const void *);
 API U CreateWindowExA(U, const char *, const char *, U, int, int, int, int, U, U, U, void *);
 API U DefWindowProcA(U, U, U, U);
@@ -76,7 +77,12 @@ static const unsigned char sequence[48] = {
     0x60, 0x80, 0x45, 0x00,
     0x00, 0xff, 0x2f, 0x00};
 static const char sequence_path[] = "C:\\NEO98SEQ.MID";
-static const char wave_path[] = "C:\\WINDOWS\\MEDIA\\DING.WAV";
+static const char ding_path[] = "C:\\WINDOWS\\MEDIA\\DING.WAV";
+/* Windows 95 installs no DING.WAV with its default sounds; its start sound
+   is long enough for the positions below (THEMIC~1.WAV is its 8.3 name,
+   for the string interface). */
+static const char start_sound_path[] = "C:\\WINDOWS\\MEDIA\\The Microsoft Sound.wav";
+#define wave_path (GetFileAttributesA(ding_path) != 0xffffffffu ? ding_path : start_sound_path)
 
 static U notified, notify_code, notify_device, window;
 static U __stdcall procedure(U h, U m, U w, U l)
@@ -221,7 +227,8 @@ int mainCRTStartup(void)
     /* The same file over the string interface. */
     check(mciSendStringA("", answer, sizeof answer, 0) == 267, 52);
     check(mciSendStringA("play nothing", answer, sizeof answer, 0) == 287, 53);
-    check(mciSendStringA("open C:\\WINDOWS\\MEDIA\\DING.WAV type waveaudio alias tune",
+    check(mciSendStringA(wave_path == ding_path ? "open C:\\WINDOWS\\MEDIA\\DING.WAV type waveaudio alias tune"
+                         : "open C:\\WINDOWS\\MEDIA\\THEMIC~1.WAV type waveaudio alias tune",
                          answer, sizeof answer, 0) == 0, 54);
     check(mciGetDeviceIDA("tune") != 0, 55);
     check(mciSendStringA("status tune length", answer, sizeof answer, 0) == 0, 56);

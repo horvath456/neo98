@@ -38,20 +38,24 @@ OUT = (args.out or neo98.output_directory('fast-gate')).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(RUN / 'tools'))
 import native_app  # noqa: E402 (also for the FEXCore link extra)
-import win98_c  # noqa: E402
-win98_c.use_pristine()
-if native_app.native_x64() or args.runner:
+import runner_windows  # noqa: E402
+# The runtime is compiled as the hosts are: the tables of src/ come from
+# setup's drive C: when the runner starts (tools/runner_windows.py), and the
+# system font is the drive's Fixedsys.
+windows, font = runner_windows.prepare(OUT)
+if args.runner:
     OBJECTS = None
 elif args.objects:
     OBJECTS = args.objects.resolve()
 else:
-    import native_app
-    OBJECTS = Path(native_app.object_directory())
+    OBJECTS = Path(native_app.object_directory(content=True))
 
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 env = neo98.tool_environment()
 env['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
-FLAGS = ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined']
+env.update(windows)
+FLAGS = ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *native_app.engine_flags(),
+         *runner_windows.FLAGS]
 
 IMPORTS = {
     'kernel32': {'GetTickCount': 0, 'GetCurrentThreadId': 0, 'GetCurrentProcessId': 0,
@@ -106,19 +110,16 @@ run('fixture-link', ['lld-link', '/entry:mainCRTStartup', '/subsystem:console', 
 
 if args.runner:
     binary = args.runner
-elif native_app.native_x64():
-    binary = native_app.build_fast('test_fast_gate_guest.cpp', 'test-fast-gate-native')
 else:
     tree = ast.parse((RUN / 'tools/native_app.py').read_text())
-    names = next(ast.literal_eval(n.value) for n in ast.walk(tree)
+    names = next(native_app.runtime_names(ast.literal_eval(n.value)) for n in ast.walk(tree)
                  if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'sources'
                                                       for t in n.targets))
     objects = [OBJECTS / (n + '.cpp.o') for n in names] + [OBJECTS / ('fiber_x86_64.S.o' if __import__('platform').machine() == 'x86_64' else 'fiber_aarch64.S.o')]
     library = ROOT / 'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib'
     binary = OUT / 'test-fast-gate'
-    run('guest-link', ['clang++', *FLAGS, RUN / 'tools/test_fast_gate_guest.cpp', *objects, *native_app.engine_link_extra(), library,
-                       '-Wl,-rpath,' + str(library.parent), '-o', binary])
-font = ROOT / 'build/generated/notepad-fixedsys.fnt'
+    run('guest-link', ['clang++', *FLAGS, RUN / 'tools/test_fast_gate_guest.cpp', *objects, *native_app.engine_link_extra(),
+                       *native_app.unicorn_link(library), '-o', binary])
 
 FIELDS = ('id', 'value', 'esp', 'ebx', 'esi', 'edi', 'ebp', 'lasterror')
 VOLATILE = 0x80000000

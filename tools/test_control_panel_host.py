@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
-from test_support import window_frame, active_caption_pair  # noqa: E402
+from test_support import window_frame, active_caption_pair, welcome_off  # noqa: E402
 import win98_c  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
@@ -70,6 +70,7 @@ def main():
     subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(win98_c.FOLDER.resolve()), str(drive_c)], check=True)
     shot = out / 'folder.ppm'
     shot.unlink(missing_ok=True)
+    windows95 = win98_c.kernel_version() < (4, 10)
     binary = ROOT / 'build/native-app/neo98-host'
     if '--no-build' not in sys.argv:
         binary = build_host()
@@ -85,9 +86,16 @@ def main():
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))
     env.pop('NEO98_HOST_ATTACHED', None)
+    registry = ['--no-registry-file']
+    if windows95:
+        # Setup's journal of Windows 95 (its network and time zone) and the
+        # Welcome box off, which would cover the folder.
+        shutil.copyfile(win98_c.journal(win98_c.FOLDER), out / 'session.registry')
+        welcome_off(out / 'session.registry')
+        registry = ['--registry', str(out / 'session.registry')]
     command = [str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                '--system-tree', '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--quiet',
-               '--drive-c', str(drive_c), '--no-registry-file',
+               '--drive-c', str(drive_c), *registry,
                '--crash-report-dir', str(out / 'reports')]
     log_path = out / 'host.log'
     with log_path.open('w') as log:
@@ -95,8 +103,11 @@ def main():
                                 stdin=subprocess.DEVNULL, timeout=300)
     text = log_path.read_text(errors='replace')
     answers = re.findall(r'DDEML frame execute command=\[ViewFolder\(.*?answer=([0-9a-f]+)', text)
-    check('ViewFolder sent over DDE', answers)
-    check('ViewFolder answered with DDE_FACK', answers and all(int(a, 16) & 0x8000 for a in answers))
+    if not windows95:
+        # Windows 95 has no SHDOC401: its Explorer opens the folder in its
+        # own process, without DDE.
+        check('ViewFolder sent over DDE', answers)
+        check('ViewFolder answered with DDE_FACK', answers and all(int(a, 16) & 0x8000 for a in answers))
     check('folder window created', 'CreateWindow class=CabinetWClass' in text)
     # the network client of tools/network_setup.py names no provider
     # whose DLL is missing; MPRSERV would say so in a box at the start.
@@ -122,9 +133,24 @@ def main():
         def colours(cx, cy):
             return len({body[(y * width + x) * 3:(y * width + x) * 3 + 3]
                         for y in range(cy - 16, cy + 16) for x in range(cx - 16, cx + 16)})
-        applets = {'Add New Hardware': (332, 188), 'Modems': (332, 338), 'Network': (257, 413)}
-        counts = {name: colours(x + dx, y + dy) for name, (x, y) in applets.items()}
-        checks['16-bit applet icons ' + json.dumps(counts)] = all(n > 20 for n in counts.values())
+        # Windows 95 opens the folder in a smaller window at the same place,
+        # five icons to a row.
+        applets = {'Add New Hardware': (182, 118), 'Modems': (332, 193), 'Network': (182, 268)} if windows95 \
+            else {'Add New Hardware': (332, 188), 'Modems': (332, 338), 'Network': (257, 413)}
+        applets = {name: (x + dx, y + dy) for name, (x, y) in applets.items()}
+        counts = {name: colours(*place) for name, place in applets.items()}
+        if windows95:
+            # Windows 95's icons of these applets have sixteen colours, as
+            # many as the generic one nearly: three different pictures tell
+            # them apart, the generic icon would be the same three times.
+            def picture(cx, cy):
+                return b''.join(body[(y * width + cx - 16) * 3:(y * width + cx + 16) * 3]
+                                for y in range(cy - 16, cy + 16))
+            different = len({picture(*place) for place in applets.values()})
+            checks[f'16-bit applet icons, {different} different pictures ' + json.dumps(counts)] = \
+                different == len(applets) and all(n > 6 for n in counts.values())
+        else:
+            checks['16-bit applet icons ' + json.dumps(counts)] = all(n > 20 for n in counts.values())
     check('host ended', result.returncode == 0)
     report = {'log': str(log_path), 'exit_code': result.returncode, 'steps': steps,
               'answers': answers, 'checks': checks}

@@ -9,6 +9,9 @@
 #include "registry_file.h"
 #include "host_registry.h"
 #include "system_tree_host.h"
+#ifdef NEO98_RUNTIME_CONTENT
+#include "host_windows_state_data.h"
+#endif
 #include "host_gpu.h"
 #include "printer_port_host.h"
 #include <algorithm>
@@ -1174,7 +1177,15 @@ int main(int argc, char **argv)
     // The Win98 tree is mounted before anything touches the RAM volume: it
     // raises the volume limits, and that only works before its first use.
     const auto tree_options = SystemTreeHost::Scan(argc, argv);
-    if (tree_options.tree) {
+#ifdef NEO98_RUNTIME_CONTENT
+    // Built as the hosts are (tools/native_app.py build_fast): the tables of
+    // KERNEL, USER and GDI come out of the files of the installation, so its
+    // tree is always mounted, the default one without --system-tree.
+    constexpr bool content = true;
+#else
+    constexpr bool content = false;
+#endif
+    if (tree_options.tree || content) {
         if (!SystemTreeHost::Mount(tree_options.root)) {
             fprintf(stderr, "no Win98 folder; run python3 neo98.py setup --iso ...\n");
             return 11;
@@ -1199,6 +1210,19 @@ int main(int argc, char **argv)
             hex_text(drive_options.drive_c);
             putchar('\n');
         }
+#ifdef NEO98_RUNTIME_CONTENT
+        {
+            Files::Session files(Files::System());
+            std::string error;
+            if (!HostWindowsData::Load([&](const char *path, HostWindowsData::Bytes &bytes) {
+                    return HostRegistry::ReadGuestFile(files, path, bytes);
+                }, error)) {
+                fprintf(stderr, "probe: %s\n", error.c_str());
+                return 15;
+            }
+            HostWindowsData::RegisterStateData();
+        }
+#endif
         // Registry persistence is separate from file persistence: it needs its
         // own --registry, so a test can have one without the other.
         if (RegistryFile::Attach(argc, argv, nullptr)) {
@@ -1211,11 +1235,15 @@ int main(int argc, char **argv)
         // of the image of the installation this probe was built with. The
         // check matrix runs this way, so a German installation answers with
         // its own registry.
+        // Built as the hosts are, the probe has no image of a registry: it
+        // always starts from the hives.
+        bool hives = content;
         for (int i = 3; i < argc; ++i)
-            if (!strcmp(argv[i], "--registry-hives") && !HostRegistry::Start(stdout)) {
-                fprintf(stderr, "cannot start the registry from the hives of drive C:\n");
-                return 14;
-            }
+            hives |= !strcmp(argv[i], "--registry-hives");
+        if (hives && !HostRegistry::Start(stdout)) {
+            fprintf(stderr, "cannot start the registry from the hives of drive C:\n");
+            return 14;
+        }
         // --wininit: start the machine the way neo98-host does, with Win98's
         // WININIT.EXE step before the first process. Tests opt in,
         // so a pending WININIT.INI of the tree does not change other runs.

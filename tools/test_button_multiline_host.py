@@ -14,8 +14,9 @@ line.
 
 tools/button_multiline_fixture.c shows ten such buttons and writes the rows
 of ink of each, measured with the same program in Windows 98 SE (EXPECTED)
-and Windows 95 OSR2 (which differs only in that the lines of a centred or
-right-aligned block start at its left; Neo98's SetMultilineButtonLinesLeft).
+and Windows 95 OSR2 (EXPECTED_95, which differs only in that the lines of a
+centred or right-aligned block start at its left; Neo98's
+SetMultilineButtonLinesLeft); the drive's KERNEL32 says which applies.
 The test runs it at 96 dots per inch and compares every row, and at 144 with
 CheckBoxesFollowFontSize, where the cell is 20 pixels and the lines follow
 it. The fixture's picture of its window is kept beside the results.
@@ -83,6 +84,19 @@ EXPECTED = {
     'focus': '1',
     'b2.focus': '17,0,259,28',
 }
+# Windows 95 OSR2, measured with the same fixture: its BUTTON draws the lines
+# of a right-aligned or centred block from the block's left, so BS_RIGHT,
+# BS_CENTER and a push button's second line start where the first does; the
+# other seven buttons are as in Windows 98 SE.
+EXPECTED_95 = dict(EXPECTED, **{
+    'b5.ink': '8-10:4-168 11-11:4-177 12-13:4-178 14-14:4-174 15-15:4-178 16-16:4-177 17-17:18-46 18-18:14-134 '
+              '21-21:4-13 22-23:4-15 24-24:4-16 25-28:4-15 29-29:4-16',
+    'b6.ink': '8-8:12-86 9-9:12-91 10-10:11-91 11-11:11-105 12-14:10-106 15-15:9-106 16-16:9-105 17-17:20-20 '
+              '18-18:19-24 21-21:10-12 22-23:10-10 24-24:10-28 25-25:10-29 26-26:10-27 27-27:10-28 28-28:10-29 '
+              '29-29:10-28',
+    'b8.ink': '8-8:30-180 9-10:29-180 11-11:29-183 12-15:29-184 16-16:30-184 21-21:29-89 22-24:29-90 25-25:29-89 '
+              '26-29:29-90 31-31:42-47',
+})
 WHAT = {
     'b0': "Passwords' first radio button (BS_TOP, two lines)",
     'b1': "Passwords' second radio button (BS_TOP, three lines)",
@@ -155,9 +169,11 @@ def run(binary, pristine, out, name, fixture, dpi=None, setting=False):
     return got
 
 
-def main(expected=None, pristine=None, original='Windows 98 SE'):
-    expected = expected or EXPECTED
+def main(expected=None, pristine=None, original=None):
     pristine = pristine or win98_c.use_pristine()
+    windows95 = win98_c.kernel_version(pristine) < (4, 10)
+    expected = expected or (EXPECTED_95 if windows95 else EXPECTED)
+    original = original or ('Windows 95 OSR2' if windows95 else 'Windows 98 SE')
     out = neo98.output_directory('button-multiline')
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)

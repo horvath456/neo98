@@ -3,16 +3,21 @@
 # Copyright (C) 2026 Andreas Horvath
 """provider allocation boundaries, under serial.py."""
 from pathlib import Path
-import os, subprocess, shutil
+import os, subprocess, shutil, sys
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools'))
+import runner_windows  # noqa: E402
 OUT=ROOT/'build/user-gdi-limits'
 def main():
     OUT.mkdir(exist_ok=True);binary=OUT/'region-limits'
     try:
-        for name,command in [('build',['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer','tools/test_gdi_region_limits.cpp',*[f'src/{s}.cpp' for s in ('dib_text','dibeng','win98_rect')],'-o',str(binary)]),('run',[str(binary)])]:
-            result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,env=dict(os.environ,UBSAN_OPTIONS='halt_on_error=1'))
-            (OUT/f'6116-{name}.log').write_text(result.stdout+result.stderr)
-            if name=='run' or result.returncode:print(result.stdout+result.stderr,end='')
-            result.check_returncode()
+        # Built against the runtime as the hosts are; the tables come from
+        # setup's drive C: when the runner starts (tools/runner_windows.py).
+        # The runner's source includes src/gdi.cpp.
+        environment,_=runner_windows.build(OUT,[ROOT/'tools/test_gdi_region_limits.cpp'],binary,replaced={'gdi':None})
+        result=subprocess.run([str(binary)],cwd=ROOT,capture_output=True,text=True,env=dict(environment,UBSAN_OPTIONS='halt_on_error=1'))
+        (OUT/'6116-run.log').write_text(result.stdout+result.stderr)
+        print(result.stdout+result.stderr,end='')
+        result.check_returncode()
     finally:shutil.rmtree(str(binary)+'.dSYM',ignore_errors=True)
 if __name__=='__main__':main()

@@ -16,6 +16,9 @@ Checks:
 - the open list covers the pixels below the field,
 - after closing, every pixel of the dialog is what it was before.
 
+Over Windows 95 the click opens the list of "Font size" (the page is laid
+out differently), and what the list covered is compared.
+
     build/analysis-venv/bin/python tools/test_combo_savebits_host.py [--no-build]
 
 Results in build/combo-savebits-host/results.json.
@@ -52,6 +55,15 @@ AWAY = (700, 540)
 # the older NEO98 layout.
 LIST = (98, 395, 251, 447)
 DIALOG = (64, 55, 468, 503)
+# Windows 95: the page has "Color palette" higher up and "Font size", a
+# drop-down list across the group box, below it; the same click opens the
+# list of "Font size", over the bottom of its group box and above the check
+# box. The list's window is 97,395 to 435,436 with one black border; its
+# first item, the selected one, is 13 rows high. After it closes the field
+# keeps the focus and shows its selection, so what the list covered is
+# compared, not the whole dialog.
+LIST_95 = (98, 396, 434, 435)
+COVERED_95 = (97, 395, 435, 436)
 
 
 def pixels(path):
@@ -109,24 +121,34 @@ def main():
     numbers = {}
     sheet = window_frame(log_path.read_text(errors='replace'), 'Display Properties', '#32770') or DIALOG
     dx, dy = sheet[0] - 64, sheet[1] - 55
-    LIST_HERE = (LIST[0] + dx, LIST[1] + dy, LIST[2] + dx, LIST[3] + dy)
     DIALOG_HERE = (DIALOG[0] + dx, DIALOG[1] + dy, DIALOG[2] + dx, DIALOG[3] + dy)
     if checks['three screenshots']:
         before, opened, closed = (pixels(shots[name]) for name in ('before', 'open', 'closed'))
-        numbers['open list, changed pixels'] = differing(before, opened, LIST_HERE)
-        numbers['closed list, changed pixels'] = differing(before, closed, DIALOG_HERE)
-        area = (LIST[2] - LIST[0]) * (LIST[3] - LIST[1])
+        windows95 = win98_c.kernel_version() < (4, 10)
+
+        def here(box):
+            return (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
+        listed = here(LIST_95 if windows95 else LIST)
+        numbers['open list, changed pixels'] = differing(before, opened, listed)
+        numbers['closed list, changed pixels'] = differing(before, closed, here(COVERED_95) if windows95 else DIALOG_HERE)
+        area = (listed[2] - listed[0]) * (listed[3] - listed[1])
         checks['the open list covers what is below the field'] = numbers['open list, changed pixels'] * 2 > area
         checks['the closed list leaves nothing behind'] = numbers['closed list, changed pixels'] == 0
         body, width = opened
         def pixel(x, y):
             at = (y * width + x) * 3
             return body[at:at + 3]
-        # Windows 98: one black border outside four full 13-pixel rows.
-        checks['popup has one black outer border'] = all(pixel(97 + dx, y + dy) == b'\0\0\0' for y in range(394, 448))
-        checks['client margin is not overpainted by an inner bevel'] = all(
-            pixel(98 + dx, y + dy) == (b'\xff\xff\xff' if y < 434 else b'\0\0\x80')
-            for y in range(395, 447))
+        if windows95:
+            # One black border around three rows, the first selected.
+            checks['popup has one black outer border'] = all(pixel(97 + dx, y + dy) == b'\0\0\0' for y in range(395, 436))
+            checks['client margin is not overpainted by an inner bevel'] = all(
+                pixel(98 + dx, y + dy) == (b'\0\0\x80' if y < 409 else b'\xff\xff\xff') for y in range(396, 435))
+        else:
+            # Windows 98: one black border outside four full 13-pixel rows.
+            checks['popup has one black outer border'] = all(pixel(97 + dx, y + dy) == b'\0\0\0' for y in range(394, 448))
+            checks['client margin is not overpainted by an inner bevel'] = all(
+                pixel(98 + dx, y + dy) == (b'\xff\xff\xff' if y < 434 else b'\0\0\x80')
+                for y in range(395, 447))
     (out / 'results.json').write_text(json.dumps({'log': str(log_path), 'exit_code': code,
                                                   'steps': steps, 'numbers': numbers, 'checks': checks},
                                                  indent=2) + '\n')

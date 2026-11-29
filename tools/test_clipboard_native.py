@@ -26,6 +26,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 ROOT=Path(__file__).resolve().parents[1];OUT=ROOT/'build/clipboard-family/native'
 def main():
     p=argparse.ArgumentParser();p.add_argument('--runtime',type=Path);p.add_argument('--patch',type=Path);a=p.parse_args();OUT.mkdir(parents=True,exist_ok=True)
@@ -56,9 +76,9 @@ def main():
     tree=ast.parse((ROOT/'tools/native_app.py').read_text());assignment=next(n for n in ast.walk(tree) if isinstance(n,ast.Assign)and any(isinstance(t,ast.Name)and t.id=='sources'for t in n.targets))
     sources=[s for s in dict.fromkeys(_native_app().runtime_names(ast.literal_eval(assignment.value)))if s!='x86_clipboard' and (runtime/'src'/f'{s}.cpp').exists()]
     package=Path(unicorn.__file__).resolve().parent;lib=package/'lib'/('libunicorn.2.dylib' if sys.platform=='darwin' else 'libunicorn.so.2');binary=OUT/'clipboard-native-asan'
-    command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),'-fno-omit-frame-pointer',str(runtime/'tools/test_clipboard_native.cpp'),str(runtime/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),*[str(runtime/'src'/f'{s}.cpp')for s in sources],*_engine_link_extra(), *_native_app().unicorn_link(lib),'-o',str(binary)]
+    command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,'-fno-omit-frame-pointer',str(ROOT/'tools/test_clipboard_native.cpp'),str(runtime/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),*[str(runtime/'src'/f'{s}.cpp')for s in sources],*_engine_link_extra(), *_native_app().unicorn_link(lib),'-o',str(binary)]
     r=subprocess.run(command,env=environment,capture_output=True,text=True);(OUT/'build.log').write_text(r.stdout+r.stderr)
     if r.returncode:print(r.stdout+r.stderr)
-    r.check_returncode();r=subprocess.run([str(binary),str(exe),str(ROOT/'build/generated/notepad-fixedsys.fnt')],env=environment,capture_output=True,text=True);(OUT/'test.log').write_text(r.stdout+r.stderr);print(r.stdout+r.stderr,end='');r.check_returncode()
+    r.check_returncode();r=subprocess.run([str(binary),str(exe),str(_runner_font())],env=environment,capture_output=True,text=True);(OUT/'test.log').write_text(r.stdout+r.stderr);print(r.stdout+r.stderr,end='');r.check_returncode()
     (OUT/'results.json').write_text(json.dumps({'status':'PASS','ASan_UBSan':'PASS','guest_fixture':'clipboard_fixture.c','applications':4,'shared_generators':False},indent=2)+'\n')
 if __name__=='__main__':main()

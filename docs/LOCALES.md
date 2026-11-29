@@ -37,13 +37,66 @@ are `LCID_INSTALLED` or `LCID_SUPPORTED` alone, and the high twelve bits
 of the LCID clear (else `ERROR_INVALID_FLAGS`); neutral and default LCIDs
 are not resolved and are not valid.
 
-KERNEL32 keeps the locales a process has loaded in a table that fills: once
-a process has loaded 48 locales (Windows 95) or about 64 (Windows 98),
-`GetLocaleInfoA` answers nothing for a new one and `IsValidLocale` refuses
-it as installed, whichever it is. A program that walks all locales sees the
-last ones refused (in Windows 98 the Spanish locales of America from
-Panama or Colombia on, depending on what was asked before); asked first,
-in a new process, they are valid. Neo98 has no such limit.
+There is no limit of locales per process: one process that asks all 93
+locales of Windows 95 or all 99 of Windows 98, one after the other, gets
+the answers each of them gets asked first in a new process
+(`GetLocaleInfoA`, `IsValidLocale`, `GetDateFormatA`). What looked like
+such a limit is memory of KERNEL32 that all processes share, described
+under "Sort orders" below.
+
+## Sort orders
+
+Some locales sort by an order of their own: the ANSI code page's file
+(`CP_1252.NLS`, the list the 18th DWORD of its header points to) has a
+record for each, with characters whose weights differ from the code
+page's ("a with ring" after "z" in Swedish) and, for some, compressions
+(two letters sorted as one: "aa" in Danish and Norwegian, "ch" and "ll" in
+traditional Spanish) or accents compared from the end (French). Windows 95
+has 14 such records, Windows 98 34 (all Spanish locales of America among
+them, and Swedish of Finland); one of each is the phone book order of
+German, no locale of its own. KERNEL32 copies the code page's 256 weights
+and puts the record's entries over them (per entry the character, the low
+word of its weight and its two high bytes).
+
+KERNEL32 keeps what it loads of a locale in one heap all processes share,
+until Windows restarts: the locale's data when it is first asked, and the
+table of its order when a locale of an order of its own is first validated
+or compared in (`IsValidLocale` with `LCID_INSTALLED`, `CompareStringA`;
+not when its texts are asked). Those tables are large, and the heap fills.
+In a new session of Windows 98, after 30 of its 33 locales of an order of
+their own were validated, the last three were refused, and from then on,
+in every new process, `GetLocaleInfoA` answered nothing for most locales
+not asked before, German among them, while English (United States), the
+system's locale, still answered. In Windows 95 all 13 tables fit, and
+locales asked after them were refused from about the fortieth on; in a
+session in which some 190 processes had first loaded the data of every
+locale, four of the tables did not fit, and Swedish and three Spanish
+locales were not installed.
+
+So Windows 95 does not refuse Swedish: asked in a session that has room
+left, Swedish is installed and sorts "a with ring" after "z", as Neo98
+answers. A program meets the refusal only after it, or programs before it
+in the same session, loaded the data of dozens of locales or validated
+many of those with an order of their own; one that works in the user's
+locale, or lists the names of the installed locales as Regional Settings
+does, does not. Neo98 keeps no such heap and does not reproduce the
+limit: it answers as Windows does in a session with room left.
+
+Neo98 compares as KERNEL32 does, with the weights of the locale's own code
+page and record, measured case by case in Windows 98 SE
+(`tools/compare_locale_fixture.c`). A locale with pairs skips no equal
+beginning of the two strings ("aa" sorts after "ab" in Danish). At each
+letter whose weight carries the mark of a pair in its two high bits (80h;
+C0h for triples too), KERNEL32 looks at the next letter, takes the pair's
+weight and moves past both; "aA" is no pair, and a count that ends after
+the first letter keeps it single. The flags apply to the pair's weight as
+to a letter's. In a record whose DWORD 2 is set (Hungarian), a letter
+followed by the same letter, with the same weight and accent, takes the
+weight of the pair that next letter begins and stays one letter: "ccs"
+sorts as "cs" "cs". The triples ("dzs") follow the pairs in the file, but
+KERNEL32 looks for them at the record's start plus eight bytes per pair,
+among the weights, where no letters stand, so none ever matches and
+"dzs" sorts as "dz" and "s"; Neo98 looks where KERNEL32 looks.
 
 ## Code pages
 
@@ -64,6 +117,14 @@ Windows 98 also takes 65000 and 65001 (UTF-7 and UTF-8), Windows 95 does
 not. Neo98 carries the tables of 1252, 437, 850 and 866 and reads every
 other one from its file on the drive, so a page `IsValidCodePage` takes can
 be converted with.
+
+`GetCPInfoExA` (Windows 98; KERNEL32 of Windows 95 has no such function)
+names a page by KERNEL32's resource of the type `CODEPAGE` with the page's
+number, "1252  (ANSI - Latin I)", which every page `IsValidCodePage` takes
+has; Neo98 reads those names out of the installation's KERNEL32.DLL when it
+starts. A page `IsValidCodePage` refuses is error 87, flags with another
+page are 1004, and UTF-7 and UTF-8 answer 0 and leave the last error as it
+was.
 
 ## The texts of a locale
 
@@ -128,11 +189,7 @@ For German (Austrian), with a currency symbol `US$` set before:
 
 - A value written into the registry by a program is answered at once (see
   above).
-- The table of loaded locales has no limit (see "Which locales there
-  are").
-- Windows 95 answers `IsValidLocale(041D, LCID_INSTALLED)` (Swedish) with 0
-  though it has the locale's data and its code page; Neo98 answers 1. The
-  reason is not found.
+- The tables of the sort orders have no limit (see "Sort orders").
 
 ## Tests
 
@@ -141,6 +198,18 @@ program measured in Windows 95 OSR2 and Windows 98 SE: the code page lists
 and `IsValidCodePage`, `IsValidLocale` of locales asked first in a new
 process, and the names of locales of both kinds, each against what the
 installed version answers.
+
+`tools/test_nls_limits_host.py` runs `tools/nls_limits_fixture.c`, measured
+in Windows 95 OSR2 and Windows 98 SE as the first program after the start
+of Windows: each way of asking over all locales in one process and in a new
+process per locale, the locales of a sort order of their own validated in
+both orders and compared in, Swedish and its neighbours, another process
+holding locales, and `GetCPInfoExA` for a set of code pages.
+
+`tools/test_compare_locale_host.py` runs `tools/compare_locale_fixture.c`,
+84 comparisons in locales of an order of their own and of code pages 1250,
+1251, 1253, 1254 and 1257, against the answers of Windows 95 OSR2 and
+Windows 98 SE.
 
 `tools/test_regional_locale_host.py` runs `tools/regional_locale_fixture.c`
 in three sessions: the enumeration against the registry, the texts of

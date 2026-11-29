@@ -3,13 +3,20 @@
 #ifndef USER_LIMITS_SOURCE
 #define USER_LIMITS_SOURCE "../src/user.cpp"
 #endif
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include USER_LIMITS_SOURCE
 #include <cstdio>
 #include <cstdlib>
 
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType {
 bool AbcWidths(const Font &, unsigned, unsigned, int *) { std::abort(); }
 }
+#endif
 static bool fail_allocation;
 void *operator new(std::size_t size,const std::nothrow_t &) noexcept
 {
@@ -336,6 +343,11 @@ static void classes()
 
 int main(int argc,char **argv)
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
+
     const unsigned test=argc>1?unsigned(std::atoi(argv[1])):6103;
     if(test==6103)processes();
     else if(test==6104)savedc();

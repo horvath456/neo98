@@ -45,6 +45,8 @@ int main(int argc, char **argv)
     int record[2] = {};
     for (unsigned n = 0; n < 20000 && record[1] != 1; ++n) {
         app->Pump(8);
+        if (app->Status() == X86::Application::Failed)
+            fprintf(stderr, "HIDE failed: %s\n", app->Error());
         assert(app->Status() != X86::Application::Failed);
         app->Read(Records, record, sizeof record);
     }
@@ -61,6 +63,8 @@ int main(int argc, char **argv)
     assert(app->Store(Records + 8, &go, 4));
     for (unsigned n = 0; n < 20000 && app->Status() != X86::Application::Exited; ++n) {
         app->Pump(8);
+        if (app->Status() == X86::Application::Failed)
+            fprintf(stderr, "HIDE failed: %s\n", app->Error());
         assert(app->Status() != X86::Application::Failed);
     }
     assert(app->Status() == X86::Application::Exited && app->ExitCode() == 0);

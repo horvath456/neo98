@@ -4,7 +4,7 @@
 """Import contract of the wave output fixture: the waveOut family, PlaySound
 and the three kernel calls the guest needs to wait for its callbacks."""
 IMPORTS = {
-    'KERNEL32': {'ExitProcess': 4, 'Sleep': 4, 'GetTickCount': 0, 'GetCurrentThread': 0, 'SetThreadPriority': 8},
+    'KERNEL32': {'ExitProcess': 4, 'GetFileAttributesA': 4, 'Sleep': 4, 'GetTickCount': 0, 'GetCurrentThread': 0, 'SetThreadPriority': 8},
     'WINMM': {'waveOutGetNumDevs': 0, 'waveOutGetDevCapsA': 12, 'waveOutOpen': 24,
               'waveOutClose': 4, 'waveOutPrepareHeader': 12, 'waveOutUnprepareHeader': 12,
               'waveOutWrite': 12, 'waveOutPause': 4, 'waveOutRestart': 4, 'waveOutReset': 4,

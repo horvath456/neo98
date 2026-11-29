@@ -6,6 +6,7 @@ typedef unsigned U;
 API void CALL ExitProcess(U);
 API U CALL FormatMessageA(U,const void*,U,U,char*,U,void*);
 API int CALL MultiByteToWideChar(U,U,const char*,int,unsigned short*,int);
+API U CALL GetVersion(void);
 API U CALL GlobalAlloc(U,U);
 API void *CALL GlobalLock(U);
 API U CALL GlobalUnlock(U);
@@ -30,7 +31,10 @@ void mainCRTStartup(void) {
     char message[1024]; unsigned short wide[8];
     if (!FormatMessageA(0x1200,0,2,0,message,sizeof message,0) || !message[0]) ExitProcess(11);
     MessageBoxA(0,message,"Neo98 system message",0);
-    if (MultiByteToWideChar(1252,0,"\200\344",3,wide,8)!=3 || wide[0]!=0x20ac || wide[1]!=0xe4) ExitProcess(12);
+    /* 80h is the euro in the CP_1252.NLS of Windows 98; that of Windows 95
+       has no euro and maps 80h to U+0080. */
+    unsigned short euro=(GetVersion()&0xffff)==4?0x80:0x20ac;
+    if (MultiByteToWideChar(1252,0,"\200\344",3,wide,8)!=3 || wide[0]!=euro || wide[1]!=0xe4) ExitProcess(12);
     if (!LoadCursorA(0,(const char*)32512) || !LoadIconA(0,(const char*)32512)) ExitProcess(13);
     U window=CreateWindowExA(0,"STATIC","Neo98 runtime data test",0x10cf0000,0,0,320,200,0,0,0,0);
     if (!window) ExitProcess(14);

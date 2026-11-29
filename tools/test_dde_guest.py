@@ -25,6 +25,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/dde'
 IMPORTS = {
@@ -78,7 +98,7 @@ def test(source_root=ROOT, build=True):
     library = package / 'lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
     binary = OUT / 'test-dde-guest'
     if build:
-        result = subprocess.run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
+        result = subprocess.run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,
                                  str(source), str(source_root / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                                  *[str(source_root / 'src' / f'{s}.cpp') for s in sources],
                                  *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', str(binary)],
@@ -87,7 +107,7 @@ def test(source_root=ROOT, build=True):
         if result.returncode:
             print(result.stdout + result.stderr)
         result.check_returncode()
-    run = subprocess.run([str(binary), str(exe), str(ROOT / 'build/generated/notepad-fixedsys.fnt')],
+    run = subprocess.run([str(binary), str(exe), str(_runner_font())],
                          env=env, capture_output=True, text=True)
     (OUT / 'guest.log').write_text(run.stdout + run.stderr)
     print(run.stdout + run.stderr, end='')

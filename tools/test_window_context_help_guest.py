@@ -23,6 +23,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     env = neo98.tool_environment()
@@ -52,17 +72,17 @@ def main():
          *libraries])
 
     from native_app import engine_link_extra, runtime_objects
-    runtime = runtime_objects()
+    runtime = runtime_objects(content=True)
     python = neo98.analysis_python()
     package = Path(subprocess.check_output(
         [str(python), '-c', 'import unicorn; print(unicorn.__file__)'],
         text=True).strip()).parent
     unicorn = package / 'lib' / 'libunicorn.2.dylib'
     runner = OUT / 'test-window-context-help'
-    run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
+    run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,
          str(ROOT / 'tools/test_window_context_help_guest.cpp'), *map(str, runtime),
          *map(str, engine_link_extra()), *_native_app().unicorn_link(unicorn), '-o', runner])
-    result = subprocess.run([runner, executable, ROOT / 'build/generated/notepad-fixedsys.fnt'],
+    result = subprocess.run([runner, executable, _runner_font()],
                             cwd=ROOT, env=env, capture_output=True, text=True, check=True)
     print(result.stdout, end='')
     report = {'status': 'PASS', 'result': result.stdout.strip(),

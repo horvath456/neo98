@@ -2,6 +2,9 @@
 // TranslateMessage after USER: the character comes from the
 // virtual key, the scan code and the thread's key state through KEYBOARD.DRV's
 // ToAscii with the installed layout, whoever put the key into the queue.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include "../src/user.h"
 #include <cstdio>
 #include <cstring>
@@ -27,6 +30,10 @@ static unsigned translate(unsigned message, unsigned vk, unsigned lparam, User::
 }
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
     CHECK(User::Initialize());
     CHECK(User::RegisterClass("TranslateOwner", 0, 0, 0));
     window = User::CreateWindow("TranslateOwner", "Keys", 0x10cf0000, 20, 20, 200, 100, 0, 0, 0, 1);

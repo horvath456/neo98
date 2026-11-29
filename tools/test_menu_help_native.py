@@ -26,7 +26,7 @@ def _native_app():
 
 ROOT=Path(__file__).resolve().parents[4] if 'runtime' in str(Path(__file__).parent) else Path(__file__).resolve().parents[1];OUT=ROOT/'build/menu-help';sys.path.insert(0,str(ROOT));import neo98
 sys.path.insert(0,str(Path(__file__).resolve().parent));import runner_windows
-IMPORTS={'KERNEL32':{'ExitProcess':4,'GetModuleHandleA':4},'USER32':{'CreateWindowExA':48,'SendMessageA':16,'DestroyWindow':4,'CreateMenu':0,'AppendMenuA':16,'DestroyMenu':4},'COMCTL32':{'MenuHelp':28}}
+IMPORTS={'KERNEL32':{'ExitProcess':4,'GetModuleHandleA':4,'WideCharToMultiByte':32},'USER32':{'CreateWindowExA':48,'SendMessageA':16,'DestroyWindow':4,'CreateMenu':0,'AppendMenuA':16,'DestroyMenu':4},'COMCTL32':{'MenuHelp':28}}
 def test(source_root=ROOT):
  source_root=Path(source_root).resolve();OUT.mkdir(exist_ok=True);env=neo98.tool_environment();libs=[];dlltool=shutil.which('llvm-dlltool',path=env['PATH']);assert dlltool
  for dll,names in IMPORTS.items():

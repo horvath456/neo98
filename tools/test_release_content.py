@@ -16,6 +16,10 @@ import win98_c
 
 
 def main():
+    if sys.platform != 'darwin':
+        # The runners of the Mac release (native_app.build_host with a main of
+        # their own); on Linux build_host makes the hosts through build_fast.
+        __import__('test_support').skip('the release runners of the Mac app')
     out = ROOT / 'build/release-content-tests'
     out.mkdir(exist_ok=True)
     env = dict(neo98.tool_environment(), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',

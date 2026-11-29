@@ -45,6 +45,10 @@ def main():
     tree = win98_c.FOLDER
     program = tree / 'WINDOWS/TELNET.EXE'
     if not program.is_file():
+        # Windows 95 installs TELNET.EXE with TCP/IP only; a drive of it
+        # without the network has none. Windows 98's setup always does.
+        if win98_c.kernel_version(tree) < (4, 10):
+            __import__('test_support').skip('this Windows 95 has no TELNET.EXE (installed with TCP/IP)')
         raise SystemExit(f'{program} is missing; run python3 neo98.py setup --iso ...')
     out = ROOT / 'build/telnet-native'
     out.mkdir(parents=True, exist_ok=True)

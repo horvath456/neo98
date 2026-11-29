@@ -20,6 +20,12 @@ Three hand checks in one session:
   (EXPLORER.EXE 4016DC, 40976C). Before, the router picked the clock by
   geometry and the double click was lost.
 
+Windows 95's taskbar has no rebar: its task buttons stand in the tray
+window itself and have no grip to drag, so there the first check is left
+out; its Welcome box is called "Welcome" and stays in front of Date/Time
+Properties (WS_EX_TOPMOST in its dialog template), its Shut Down dialog
+stands lower and has No where Windows 98 has Cancel.
+
     build/analysis-venv/bin/python tools/test_mouse_routing_host.py [--no-build]
 
 Results in build/mouse-routing-host/results.json.
@@ -83,18 +89,22 @@ def main():
     # tools/neo98_host.cpp), so a loaded machine only makes it slower.
     # Welcome and timedate.cpl have periodic timers. Wait for a short idle
     # interval; their visible windows and the screenshots remain the oracle.
+    band = win98_c.kernel_version(drive_c) >= (4, 10)
+    # A row of the Shut Down dialog's caption beside its title, and its
+    # button that closes it without shutting down.
+    shut_down_y, cancel = (166, (423, 310)) if band else (207, (436, 372))
+    welcome = '|Welcome to Windows 98' if band else '|Welcome'
     # The release over the grip shows the band's sizing arrows (USER asks
     # the window under the pointer with WM_SETCURSOR for the release), whose
     # left half reaches into the place the button left; the pointer goes to
     # the desktop before the picture of the band.
-    steps = ['0:wait=Shell_TrayWnd', '0:wait=|Welcome to Windows 98', '0:idle=200',
-             f'1:shot={shots["before"]}',
-             '2:move=145,587', '2.5:down=145,587', '3:move=160,587', '3.5:move=200,587',
-             '4:move=250,587', '4.5:up=250,587', '4.5:idle=1000', '5:move=600,480', '5:idle=200',
-             f'6:shot={shots["band"]}',
+    drag = ['2:move=145,587', '2.5:down=145,587', '3:move=160,587', '3.5:move=200,587',
+            '4:move=250,587', '4.5:up=250,587', '4.5:idle=1000', '5:move=600,480', '5:idle=200'] if band else []
+    steps = ['0:wait=Shell_TrayWnd', f'0:wait={welcome}', '0:idle=200',
+             f'1:shot={shots["before"]}', *drag, f'6:shot={shots["band"]}',
              '7:click=25,587', '7:idle=500', '10:move=95,557', '10:idle=500', '10.5:click=95,557',
              '10.5:wait=#32770|Shut Down Windows', '10.5:idle=1000', f'14:shot={shots["dialog"]}',
-             '15:move=423,310', '15.5:click=423,310', '15.5:idle=1000',
+             f'15:move={cancel[0]},{cancel[1]}', f'15.5:click={cancel[0]},{cancel[1]}', '15.5:idle=1000',
              '18:dblclick=757,587', '18:wait=#32770|Date/Time Properties', '18:idle=200',
              f'20:shot={shots["clock"]}', '20.5:tops=1', '21:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
@@ -113,15 +123,16 @@ def main():
     present = all(path.exists() for path in shots.values())
     check('screenshots written', present)
     if present:
-        before, band = pixels(shots['before']), pixels(shots['band'])
+        before, after = pixels(shots['before']), pixels(shots['band'])
         # The caption "Welcome to Windows 98" of the task button: before the
         # drag it starts at x 170, after it right of the grip at 250.
-        check('task button text before the drag', black(before, 165, 245) > 0)
-        check('band drag moves the task button',
-              black(band, 165, 245) == 0 and black(band, 280, 400) > 0)
+        if band:
+            check('task button text before the drag', black(before, 165, 245) > 0)
+            check('band drag moves the task button',
+                  black(after, 165, 245) == 0 and black(after, 280, 400) > 0)
         dialog = pixels(shots['dialog'])
         check('fast click opens Shut Down',
-              active_caption_pair(at(dialog, 245, 166), at(dialog, 300, 166)))
+              active_caption_pair(at(dialog, 245, shut_down_y), at(dialog, 300, shut_down_y)))
         # Date/Time Properties opens where the window of RUNDLL32 lies, which
         # asks for the default place; the caption is 12 below its top.
         clock = pixels(shots['clock'])

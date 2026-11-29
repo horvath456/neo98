@@ -3,6 +3,7 @@
 """the shell receives Start shortcuts while Notepad has focus."""
 from ui_clipboard_test_support import ROOT, serial, machine, host
 import re
+import win98_c
 
 
 def main():
@@ -20,9 +21,12 @@ def main():
             snapshots = re.findall(r'^NEO98 HOST tops foreground=.*$(?:\n^NEO98 HOST (?:top|child) .*$)*', log, re.M)
             assert len(snapshots) == 4, len(snapshots)
             assert 'class=Notepad' in snapshots[0]
+            # The Start menu: a BaseBar in Windows 98, a popup menu of USER in
+            # Windows 95.
+            menu = re.escape(win98_c.start_menu_class())
             for snapshot in snapshots[1:3]:
-                assert re.search(r'visible=1 .* class=BaseBar', snapshot), snapshot
-            assert not re.search(r'visible=1 .* class=BaseBar', snapshots[3]), snapshots[3]
+                assert re.search(r'visible=1 .* class=' + menu + r'\b', snapshot), snapshot
+            assert not re.search(r'visible=1 .* class=' + menu + r'\b', snapshots[3]), snapshots[3]
         print('PASS Ctrl+Esc and Windows key from Notepad')
 
 

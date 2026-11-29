@@ -6,7 +6,7 @@ int API RemoveMenu(unsigned,unsigned,unsigned);int API DeleteMenu(unsigned,unsig
 unsigned API GetMenuState(unsigned,unsigned,unsigned);unsigned API CheckMenuItem(unsigned,unsigned,unsigned);unsigned API EnableMenuItem(unsigned,unsigned,unsigned);int API CheckMenuRadioItem(unsigned,unsigned,unsigned,unsigned,unsigned);
 int API SetMenuDefaultItem(unsigned,unsigned,unsigned);unsigned API GetMenuDefaultItem(unsigned,unsigned,unsigned);unsigned API GetMenuStringA(unsigned,unsigned,char*,unsigned,unsigned);
 int API GetMenuItemInfoA(unsigned,unsigned,unsigned,void*);int API SetMenuItemInfoA(unsigned,unsigned,unsigned,void*);int API InsertMenuItemA(unsigned,unsigned,unsigned,void*);
-int API GetMenuInfo(unsigned,void*);int API SetMenuInfo(unsigned,void*);unsigned API GetMenuContextHelpId(unsigned);int API SetMenuContextHelpId(unsigned,unsigned);void API ExitProcess(unsigned);
+unsigned API GetProcAddress(unsigned,const char*);unsigned API GetModuleHandleA(const char*);unsigned API GetMenuContextHelpId(unsigned);int API SetMenuContextHelpId(unsigned,unsigned);void API ExitProcess(unsigned);
 unsigned API GetLastError(void);void API SetLastError(unsigned);
 unsigned API AppendMenuW(unsigned,unsigned,unsigned,unsigned);unsigned API GetMenuItemInfoW(unsigned,unsigned,unsigned,unsigned);unsigned API GetMenuStringW(unsigned,unsigned,unsigned,unsigned,unsigned);unsigned API InsertMenuItemW(unsigned,unsigned,unsigned,unsigned);unsigned API InsertMenuW(unsigned,unsigned,unsigned,unsigned,unsigned);unsigned API ModifyMenuW(unsigned,unsigned,unsigned,unsigned,unsigned);unsigned API SetMenuItemInfoW(unsigned,unsigned,unsigned,unsigned);
 struct Info {unsigned size,mask,type,state,id,submenu,checked,unchecked,data;char*text;unsigned length,bitmap;};
@@ -36,7 +36,12 @@ int run_menu_family_test(void){
  CHECK(EnableMenuItem(root,31,0)==1&&GetMenuDefaultItem(root,1,0)==1,9012);
  CHECK(CheckMenuRadioItem(root,0,3,3,0x400)&&GetMenuState(root,3,0x400)&8,9013);
  struct Details d={28,0x8000001c,0x08000000,0,0,0x1234,0x87654321};
- CHECK(SetMenuInfo(root,&d),9014);d.mask=0x1c;d.style=d.help=d.data=0;CHECK(GetMenuInfo(child,&d)&&d.style==0x08000000&&d.help==0x1234&&d.data==0x87654321,9015);
+ /* GetMenuInfo and SetMenuInfo are Windows 98's; Windows 95's USER32 has
+    neither, and a program that imports them does not start there. Where
+    they are missing, their checks are left out. */
+ int(__stdcall*set_info)(unsigned,void*)=(int(__stdcall*)(unsigned,void*))GetProcAddress(GetModuleHandleA("USER32.DLL"),"SetMenuInfo");
+ int(__stdcall*get_info)(unsigned,void*)=(int(__stdcall*)(unsigned,void*))GetProcAddress(GetModuleHandleA("USER32.DLL"),"GetMenuInfo");
+ if(set_info&&get_info){CHECK(set_info(root,&d),9014);d.mask=0x1c;d.style=d.help=d.data=0;CHECK(get_info(child,&d)&&d.style==0x08000000&&d.help==0x1234&&d.data==0x87654321,9015);}
  CHECK(SetMenuContextHelpId(child,0x9988)&&GetMenuContextHelpId(child)==0x9988,9016);
  CHECK(RemoveMenu(root,2,0x400)&&IsMenu(child)&&GetMenuItemCount(root)==3,9017);
  CHECK(AppendMenuA(root,0x10,child,"reattached")&&DeleteMenu(root,3,0x400)&&!IsMenu(child),9018);

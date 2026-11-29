@@ -5,6 +5,9 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 static std::vector<unsigned char> Load(const char *name)
 {
     FILE *f = fopen(name, "rb");
@@ -19,6 +22,11 @@ static std::vector<unsigned char> Load(const char *name)
 }
 int main(int argc, char **argv)
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of src/ out of setup's drive C:, which is mounted as well.
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+
     assert(argc == 3);
     auto exe = Load(argv[1]), font = Load(argv[2]);
     const unsigned before = Gdi::LiveObjects();

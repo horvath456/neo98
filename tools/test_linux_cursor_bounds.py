@@ -9,7 +9,8 @@ def main():
     win98_c.use_pristine()
     binary=build_fast('test_cursor_bounds.cpp','test-cursor-bounds')
     run=subprocess.run([str(binary),'--ram-drive','--no-registry-file'],cwd=ROOT,capture_output=True,text=True,timeout=30)
-    (ROOT/'build/native-linux/cursor-bounds.log').write_text(run.stdout+run.stderr)
+    out=ROOT/'build/native-linux';out.mkdir(parents=True,exist_ok=True)
+    (out/'cursor-bounds.log').write_text(run.stdout+run.stderr)
     assert run.returncode==0,run.stdout+run.stderr
     assert not win98_c.pristine_problems(win98_c.FOLDER)
     print(run.stdout.strip())

@@ -18,6 +18,7 @@ may be its long name or its 8.3 alias, in any case.
     build/analysis-venv/bin/python tools/win98_c.py # state of the folder
     build/analysis-venv/bin/python tools/win98_c.py --verify # compare with the setup checksums
     build/analysis-venv/bin/python tools/win98_c.py --pristine # the snapshot the tests start from
+    build/analysis-venv/bin/python tools/win98_c.py --snapshot FOLDER # FOLDER as setup's state
 
 Tests never read the live folder: use_pristine gives them the snapshot of
 the state setup produced (see pristine).
@@ -125,6 +126,12 @@ def kernel_version(folder: Path | None = None) -> tuple[int, int]:
         return (4, 10)
     high = struct.unpack_from('<I', data, at + 8)[0]
     return (high >> 16, high & 0xffff)
+
+
+def start_menu_class(folder: Path | None = None) -> str:
+    """The class of the Start menu's window: a BaseBar of the shell's menu
+    band in Windows 98, a popup menu of USER (#32768) in Windows 95."""
+    return "#32768" if kernel_version(folder) < (4, 10) else "BaseBar"
 
 
 def path(guest: str, folder: Path | None = None) -> Path | None:
@@ -400,10 +407,44 @@ def pristine(folder: Path | None = None) -> Path:
         return _rebuild_pristine(live, target)
 
 
+# The system font the runtime starts with, as the command lines of the tests
+# name it: the first font resource of C:\WINDOWS\FONTS\VGAFIX.FON (Fixedsys).
+SYSTEM_FONT = ROOT / "build/generated/notepad-fixedsys.fnt"
+
+
+def system_font(folder: Path | None = None) -> Path:
+    """SYSTEM_FONT, written out of the drive's VGAFIX.FON when it is missing.
+    The import tools of the private repository make the file; a public
+    checkout takes the same bytes out of the drive, as the app does (Windows
+    95 and 98 have the same Fixedsys)."""
+    if not SYSTEM_FONT.is_file():
+        from runner_windows import first_font
+        fon = path("C:\\WINDOWS\\FONTS\\VGAFIX.FON", folder)
+        if fon is None:
+            raise SystemExit(f"No C:\\WINDOWS\\FONTS\\VGAFIX.FON on {FOLDER if folder is None else folder}")
+        SYSTEM_FONT.parent.mkdir(parents=True, exist_ok=True)
+        temporary = SYSTEM_FONT.with_name(f".{SYSTEM_FONT.name}.{os.getpid()}")
+        temporary.write_bytes(first_font(fon.read_bytes()))
+        os.replace(temporary, SYSTEM_FONT)
+    return SYSTEM_FONT
+
+
 def use_pristine() -> Path:
-    """Make this process and its children see the pristine C: (tests)."""
+    """Make this process and its children see the pristine C: (tests), and
+    give them the system font (system_font)."""
+    target = _use_pristine()
+    system_font(target)
+    return target
+
+
+def _use_pristine() -> Path:
     global FOLDER
     if os.environ.get("NEO98_WIN98_PRISTINE") == "1" and FOLDER.name.endswith(PRISTINE_SUFFIX):
+        # A snapshot given as it is, such as a copy of another installation:
+        # its first use records the manifest, so that a test that wrote into
+        # it is found by the next one.
+        if not (FOLDER / PRISTINE_MANIFEST).is_file():
+            _write_manifest(FOLDER, "given as the snapshot")
         return FOLDER
     live = live_folder()
     target = pristine(live)
@@ -426,7 +467,14 @@ def main(argv=None):
     parser.add_argument("--verify", action="store_true", help="compare every file with the setup checksums")
     parser.add_argument("--pristine", action="store_true",
                         help="check or rebuild the snapshot of setup's state the tests start from")
+    parser.add_argument("--snapshot", type=Path, metavar="FOLDER",
+                        help="take a finished drive C: as setup's state: clone it and its journal "
+                             "into FOLDER.setup with the manifest (a copy of another installation)")
     args = parser.parse_args(argv)
+    if args.snapshot:
+        target = snapshot_pristine(require(args.snapshot))
+        print(f"Snapshot {target} and {journal(target)} with its manifest")
+        return 0
     if args.pristine:
         target = pristine()
         print(f"Pristine copy {target} and {journal(target)} unchanged")

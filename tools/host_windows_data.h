@@ -77,6 +77,23 @@ struct Reader {
         }
         return ids;
     }
+    // The key of a resource type named by text, as KERNEL32's CODEPAGE: the
+    // offset of its name with the high bit set, as the directory holds it
+    // and peResourceIds and peResource take it; 0 when there is none.
+    unsigned peNamedType(const char *name) {
+        unsigned pe = get(60, 4), base = rva(get(pe + 24 + 112, 4), 16);
+        const unsigned named = get(base + 12, 2), length = unsigned(std::strlen(name));
+        for (unsigned i = 0; i < named && i < 4096 && ok; ++i) {
+            const unsigned key = get(base + 16 + i * 8, 4);
+            if (!(key & 0x80000000)) continue;
+            const unsigned at = base + (key & 0x7fffffff);
+            bool same = get(at, 2) == length;
+            for (unsigned j = 0; same && j < length; ++j)
+                same = get(at + 2 + 2 * j, 2) == static_cast<unsigned char>(name[j]);
+            if (same) return key;
+        }
+        return 0;
+    }
     Bytes peResource(unsigned type, unsigned id, unsigned &language) {
         unsigned pe = get(60, 4), base = rva(get(pe + 24 + 112, 4), 16);
         unsigned dir = base, found = language;

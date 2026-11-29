@@ -27,6 +27,18 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+
 from native_app import ROOT
 import neo98
 
@@ -49,8 +61,8 @@ def main():
         text=True).strip()).parent
     library = package / 'lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
     binary = OUT / 'test-window-destroy-reentrancy'
-    command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
-               str(ROOT / 'tools/test_window_destroy_reentrancy_native.cpp'),
+    command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,
+               str(ROOT / 'tools/test_window_destroy_reentrancy_native.cpp'), str(ROOT / 'tools/runner_windows_fonts.cpp'),
                str(ROOT / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                *[str(ROOT / 'src' / f'{source}.cpp') for source in sources],
                *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', str(binary)]

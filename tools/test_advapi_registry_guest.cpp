@@ -8,6 +8,10 @@
 #include <cstdio>
 #include <thread>
 #include <vector>
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#include "host_registry.h"
+#endif
 static std::vector<unsigned char> load(const char *p)
 {
     FILE *f = fopen(p, "rb");
@@ -22,6 +26,13 @@ static std::vector<unsigned char> load(const char *p)
 }
 int main(int argc, char **argv)
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of src/ out of setup's drive C:, which is mounted as well.
+    if (!RunnerWindowsData::Load()) return 1;
+    // The keys it reads come from the registry, which a host reads from the
+    // hives of drive C: (tools/host_registry.h) since it holds no image of one.
+    if (!HostRegistry::Start(stderr)) return 1;
+#endif
     assert(argc == 3 || argc == 4);
     // The CryptoAPI part loads RSA.DLL and reads ADVAPI32.DLL of the
     // installation, so the imported Win98 tree is mounted under drive C:.

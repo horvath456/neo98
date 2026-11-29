@@ -31,6 +31,26 @@ def _native_app():
     return _native_app
 
 
+def _runner_windows():
+    """tools/runner_windows.py beside this test: the sources are compiled as
+    the hosts are (FLAGS), and the runner reads the tables of src/ out of
+    setup's drive C: when it starts (tools/runner_windows_data.h)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    import runner_windows as _runner_windows
+    return _runner_windows
+
+
+def _runner_font():
+    """The runner's system font, Fixedsys of setup's drive C:, which the
+    runner mounts too (win98_c.system_font)."""
+    _runner_windows()
+    import win98_c as _win98_c
+    _win98_c.use_pristine()
+    return _win98_c.system_font()
+
+
 SOURCE = Path(__file__).resolve().parents[1]
 OUT = SOURCE / 'build/interrupts32'
 IMPORTS = {'KERNEL32': {'GetProcessHeap': 0, 'HeapAlloc': 12, 'HeapFree': 12, 'ExitProcess': 4}}
@@ -69,13 +89,13 @@ def test(source_root=SOURCE):
         [str(neo98.analysis_python()), '-c', 'import unicorn;print(unicorn.__file__)'], text=True).strip()).parent
     library = package / 'lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
     binary = OUT / 'test-interrupts32-native'
-    command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
+    command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,
                str(folder / 'test_interrupts32_native.cpp'), str(source_root / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                *[str(source_root / 'src' / f'{s}.cpp') for s in sources], *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', str(binary)]
     build = subprocess.run(command, env=env, capture_output=True, text=True)
     (OUT / 'build.log').write_text(build.stdout + build.stderr)
     build.check_returncode()
-    run = subprocess.run([str(binary), str(exe), str(SOURCE / 'build/generated/notepad-fixedsys.fnt')],
+    run = subprocess.run([str(binary), str(exe), str(_runner_font())],
                          env=env, capture_output=True, text=True)
     (OUT / 'native.log').write_text(run.stdout + run.stderr)
     print(run.stdout[-3000:] + run.stderr, end='')

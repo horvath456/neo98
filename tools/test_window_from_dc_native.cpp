@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include "../src/gdi.h"
 #include "../src/user.h"
 #include "../src/gdi_truetype.h"
@@ -9,10 +12,18 @@
 using U = unsigned;
 
 // This bitmap-only provider test must never enter the TrueType driver.
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType { bool AbcWidths(const Font &, unsigned, unsigned, int *) { std::abort(); } }
+#endif
 
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
     assert(User::Initialize());
     assert(User::RegisterClass("WindowFromDCNative", 1, 0, 0));
 

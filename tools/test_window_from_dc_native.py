@@ -5,24 +5,21 @@
 from pathlib import Path
 import json
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import runner_windows  # noqa: E402
 OUT = ROOT / "build/window-from-dc"
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    sources = ["gdi", "dib_text", "dibeng", "win98_rect", "user", "user_draw",
-               "text_edit", "win98_dialog", "win98_parameters"]
     binary = OUT / "window-from-dc-native"
-    command = ["clang++", "-std=c++17", "-O1", "-g", "-fsanitize=address,undefined",
-               "-fno-omit-frame-pointer", str(ROOT / "tools/test_window_from_dc_native.cpp")]
-    command += [str(ROOT / "src" / (name + ".cpp")) for name in sources]
-    command += ["-o", str(binary)]
-    result = subprocess.run(command, capture_output=True, text=True)
-    (OUT / "native-build.log").write_text(result.stdout + result.stderr)
-    result.check_returncode()
-    result = subprocess.run([str(binary)], capture_output=True, text=True)
+    # Built against the runtime as the hosts are; the tables come from
+    # setup's drive C: when the runner starts (tools/runner_windows.py).
+    environment, _ = runner_windows.build(OUT, [ROOT / "tools/test_window_from_dc_native.cpp"], binary)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, env=environment)
     (OUT / "native-test.log").write_text(result.stdout + result.stderr)
     print(result.stdout + result.stderr, end="")
     result.check_returncode()

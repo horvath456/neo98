@@ -48,6 +48,7 @@ tools/import_registry.py merges the result into the imported image.
 """
 from pathlib import Path
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SZ = 1
@@ -57,18 +58,38 @@ BOARD = 'Enum\\Root\\*PNP0C01\\0000'
 MARKS = 'System\\CurrentControlSet\\Control\\ASD\\Prob'
 
 
-def names():
-    """The constants of src/neo98_hardware.h as {name: text}. A constant
-    joined with a macro of the host (DisplayChip, "NEO98 " NEO98_HARDWARE_GPU)
-    takes the macro's text for the Linux PC, the second of its definitions."""
+LITERAL = r'"(?:[^"\\]|\\.)*"'
+
+
+def macros(text, darwin=sys.platform == 'darwin'):
+    """The strings of #define in the branch of src/neo98_hardware.h that the
+    host of this platform is built with (#if defined(__APPLE__) or #else)."""
+    out, taken = {}, []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith('#if'):
+            taken.append(darwin if 'defined(__APPLE__)' in line else True)
+        elif line.startswith('#else') and taken:
+            taken[-1] = not taken[-1]
+        elif line.startswith('#endif') and taken:
+            taken.pop()
+        elif all(taken):
+            match = re.fullmatch(r'#define (\w+) (' + LITERAL + ')', line)
+            if match:
+                out[match[1]] = match[2][1:-1]
+    return out
+
+
+def names(darwin=sys.platform == 'darwin'):
+    """The constants of src/neo98_hardware.h of one line as {name: text}: string
+    literals and the macros of the platform's branch, joined as C joins them."""
     text = (ROOT / 'src/neo98_hardware.h').read_text()
-    macros = {}
-    for name, value in re.findall(r'#define (NEO98_HARDWARE_\w+) "([^"]*)"', text):
-        macros[name] = value
+    strings = macros(text, darwin)
     out = {}
-    for name, value in re.findall(r'constexpr char (\w+)\[\] = ((?:"(?:[^"\\]|\\.)*"\s*|NEO98_HARDWARE_\w+\s*)+);', text):
-        parts = re.findall(r'"((?:[^"\\]|\\.)*)"|(NEO98_HARDWARE_\w+)', value)
-        out[name] = ''.join(literal or macros.get(macro, '') for literal, macro in parts).replace('\\\\', '\\')
+    for name, value in re.findall(r'constexpr char (\w+)\[\] = ((?:' + LITERAL + r'|\w+)(?:[ \t]+(?:' + LITERAL + r'|\w+))*);', text):
+        parts = re.findall(LITERAL + r'|\w+', value)
+        out[name] = ''.join(part[1:-1] if part.startswith('"') else strings[part]
+                            for part in parts).replace('\\\\', '\\')
     return out
 
 

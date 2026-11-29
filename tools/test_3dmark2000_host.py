@@ -25,14 +25,15 @@ def main():
     # 3DMark is installed in the live drive C:, not in the pristine snapshot
     # (or the per-run copy of it) that NEO98_WIN98_ROOT names during a suite.
     p.add_argument('--source-drive',type=Path,default=win98_c.live_folder())
-    p.add_argument('--source-registry',type=Path,default=ROOT/'build/win98-c.registry')
+    p.add_argument('--source-registry',type=Path,default=win98_c.journal(win98_c.live_folder()))
     p.add_argument('--host',type=Path)
     p.add_argument('--close-only',action='store_true')
     p.add_argument('--no-build',action='store_true')
     args=p.parse_args()
     relative=Path('Program Files/MadOnion.com/3DMark2000')
     if not (args.source_drive/relative/'3DMark2000.exe').is_file():
-        raise SystemExit(f'No Windows 98 installation at {args.source_drive} with 3DMark 2000 installed')
+        # An input of the user's own, like the files of require_file.
+        __import__('test_support').skip(f'3DMark 2000 is not installed in {args.source_drive}')
     if args.host is None:
         # The host of this checkout. 3DMark needs Direct3D, which the Linux
         # host has through its Vulkan backend (tools/host_gpu.h).

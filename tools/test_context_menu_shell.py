@@ -13,6 +13,7 @@ from pathlib import Path
 from native_app import ROOT, build_fast
 from app_programs import application
 import first_logon
+import test_support
 import win98_c  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
@@ -36,6 +37,35 @@ def differing(a, b):
     second, two = pixels(b)
     assert first == second, (first, second)
     return sum(1 for x, y in zip(one, two) if x != y)
+
+
+def changed_area(a, b):
+    """The box (left, top, right, bottom) of the largest connected region of
+    pixels that differ: a menu, not the caret, which may have blinked
+    between the two pictures."""
+    first, one = pixels(a)
+    second, two = pixels(b)
+    assert first == second, (first, second)
+    width = int(first.split()[0])
+    changed = {(at // 3 % width, at // 3 // width) for at in range(0, min(len(one), len(two)), 3)
+               if one[at:at + 3] != two[at:at + 3]}
+    best = None
+    while changed:
+        start = changed.pop()
+        region, todo = [start], [start]
+        while todo:
+            x, y = todo.pop()
+            for near in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if near in changed:
+                    changed.remove(near)
+                    region.append(near)
+                    todo.append(near)
+        if best is None or len(region) > len(best):
+            best = region
+    if not best:
+        return None
+    xs, ys = [x for x, _ in best], [y for _, y in best]
+    return (min(xs), min(ys), max(xs), max(ys))
 
 
 def visible_menus(log):
@@ -87,16 +117,20 @@ def caption_menu():
     lines = ['wait-idle', 'wait 2000', f'shot {shots["before"]}',
              f'press {x} {y} 2', f'release {x} {y} 2', 'wait 2000', f'shot {shots["menu"]}',
              'key 0x1b', 'wait 2000', f'shot {shots["closed"]}',
-             # The same button in the client area must not open a system
-             # menu.
+             # The same button in the client area must not open the system
+             # menu: the edit control opens its own (Undo, Cut, Copy, Paste,
+             # Delete, Select All) at the pointer, as in Windows 98, and
+             # Escape closes it.
              f'press {cx} {cy} 2', f'release {cx} {cy} 2', 'wait 2000', f'shot {shots["client"]}',
+             'key 0x1b', 'wait 2000',
              # Leave the final menu open so the window report includes its
              # position and dimensions.
              f'press {x} {y} 2', f'release {x} {y} 2', 'wait 2000']
     script = out / 'clicks.txt'
     script.write_text('\n'.join(lines) + '\n')
     runner = build_fast('probe_application.cpp', 'probe-smoke')
-    command = [str(runner), str(ROOT / 'build/programs' / application('notepad')['program']),
+    # The program from the installation itself, as the host starts it.
+    command = [str(runner), str(win98_c.path('C:\\WINDOWS\\' + application('notepad')['program'])),
                str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                '--system-tree', '--drive-c', str(drive),
                '--time-limit', '60', '--click-script', str(script), '--click-deadline', '30000']
@@ -121,11 +155,15 @@ def caption_menu():
         raise SystemExit(f'No menu after right-clicking the title bar: {counts}')
     if closed != baseline:
         raise SystemExit(f'Escape did not dismiss the menu: {counts}')
-    if client != baseline:
-        raise SystemExit(f'Right-clicking the client area unexpectedly opens a menu: {counts}')
+    if client != baseline + 1:
+        raise SystemExit(f"No edit control menu after right-clicking the client area: {counts}")
+    area = changed_area(shots['before'], shots['client'])
+    report['client_menu'] = area
+    if not area or not (cx - 8 <= area[0] <= cx + 8 and cy - 8 <= area[1] <= cy + 8):
+        raise SystemExit(f'the menu of the client area is not the edit control\'s at {(cx, cy)}: {area}')
     if report['changed']['open'] < 3000:
         raise SystemExit(f"No menu visible, only {report['changed']['open']} pixels")
-    if report['changed']['closed'] or report['changed']['client']:
+    if report['changed']['closed']:
         raise SystemExit(f"the image was not restored: {report['changed']}")
     if len(menus) != 1:
         raise SystemExit(f'expected exactly one menu at the end: {menus}')
@@ -148,6 +186,8 @@ def main():
     if not (tree / 'WINDOWS/SYSTEM.INI').is_file():
         raise SystemExit('no Win98 folder; run python3 neo98.py setup --iso ...')
     drive, registry = first_logon.clone(out)
+    # Windows 95's Welcome box stands in front of the desktop's middle.
+    test_support.welcome_off(registry)
 
     shots = {name: out / (name + '.ppm') for name in
              ('before', 'desktop', 'desktop-closed', 'icon', 'icon-closed', 'taskbar', 'taskbar-closed',
@@ -159,9 +199,11 @@ def main():
                   'key 0x1b', 'wait 2000', f'shot {shots[name + "-closed"]}']
     # Left clicks activate menu entries or dismiss the menu outside it.
     # Refresh is the sixth desktop entry, 86 pixels below the initial click.
+    # Windows 95's desktop menu has no Refresh; its second entry, Line up
+    # Icons, 28 pixels below, is the command there.
     # Use movement rather than point, which performs a complete click.
     x, y = DESKTOP
-    item_x, item_y = x + 40, y + 86
+    item_x, item_y = x + 40, y + (86 if win98_c.kernel_version() >= (4, 10) else 28)
     lines += [f'press {x} {y} 2', f'release {x} {y} 2', 'wait 2500', f'shot {shots["command-menu"]}',
               f'move {item_x} {item_y}', 'wait 1200', f'shot {shots["command-hover"]}',
               f'press {item_x} {item_y}', f'release {item_x} {item_y}', 'wait 3000',
@@ -175,7 +217,7 @@ def main():
 
     runner = build_fast('probe_application.cpp', 'probe-smoke')
     entry = application('explorer')
-    command = [str(runner), str(ROOT / 'build/programs' / entry['program']),
+    command = [str(runner), str(win98_c.path('C:\\WINDOWS\\' + entry['program'])),
                str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                '--system-tree', str(tree), '--drive-c', str(drive),
                '--registry', str(registry), '--no-idle-stop',
@@ -236,8 +278,9 @@ def main():
     if done > menu_open // 10:
         raise SystemExit(f'Menu remains visible after clicking an item: {done}')
     # Refresh executes over four hundred guest calls; Escape and outside
-    # dismissal use fewer than fifty.
-    if command_calls < 200:
+    # dismissal use fewer than fifty. Line up Icons of Windows 95 needs no
+    # more than a dismissal, so there the calls tell nothing.
+    if command_calls < 200 and win98_c.kernel_version() >= (4, 10):
         raise SystemExit(f'entry command did not reach the guest: {command_calls} calls')
     if counts[10] != baseline + 1 or outside_open < 20000:
         raise SystemExit(f'Second menu is missing: {counts}, {outside_open}')

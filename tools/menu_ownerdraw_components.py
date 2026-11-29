@@ -4,9 +4,9 @@
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];OUT=ROOT/'build/menu-ownerdraw'
 IMPORTS={
- 'KERNEL32':{'ExitProcess':4,'GetModuleHandleA':4,'GetCurrentThreadId':0,
+ 'KERNEL32':{'ExitProcess':4,'GetModuleHandleA':4,'GetProcAddress':8,'GetCurrentThreadId':0,
              'CreateThread':24,'WaitForSingleObject':8,'CloseHandle':4,'Sleep':4},
- 'USER32':{'CreatePopupMenu':0,'AppendMenuA':16,'DestroyMenu':4,'TrackPopupMenu':28,'EndMenu':0,
+ 'USER32':{'CreatePopupMenu':0,'AppendMenuA':16,'DestroyMenu':4,'TrackPopupMenu':28,'SendMessageA':16,
            'RegisterClassA':4,'CreateWindowExA':48,'DefWindowProcA':16,'DestroyWindow':4,
            'GetMenuItemRect':16,'MenuItemFromPoint':16,'WindowFromDC':4,'SetMenuItemBitmaps':20,'CheckMenuItem':12,
            'GetMenuCheckMarkDimensions':0,'SetMenuItemInfoA':16,'SetMenuDefaultItem':12,'FillRect':12,

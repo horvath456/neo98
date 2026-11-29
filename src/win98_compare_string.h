@@ -107,7 +107,9 @@ template<class E> U Compare(E&e,U locale,U flags,U left,U leftCount,U right,U ri
  if(!table || !left || !right) {e.Error(87);return 0;}
  if(flags&0xbffceff8u) {e.Error(1004);return 0;}
  if(!e.FastTable(table)) {e.Unsupported("CompareStringA locale/codepage sort provider is not installed");return 0;}
- if(int(leftCount)>=0 || int(rightCount)>=0 || flags>1)return General(e,table,flags,left,leftCount,right,rightCount);
+ // The fast body serves a locale without compressions only.
+ if(int(leftCount)>=0 || int(rightCount)>=0 || flags>1 || Compressions(e,table,0))
+  return General(e,table,flags,left,leftCount,right,rightCount);
  return Fast(e,table,flags,left,right);
 }
 }

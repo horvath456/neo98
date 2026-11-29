@@ -29,7 +29,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 import first_logon  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
+import test_support  # noqa: E402
 from test_support import window_frame  # noqa: E402
+import win98_c  # noqa: E402
 
 FRAMES = 60
 # The windows open where USER places a window by default (the windows before
@@ -51,6 +53,10 @@ def pixel(path, point):
 
 
 def main():
+    # Web Folders came with Internet Explorer 5; Windows 95 OSR2 has neither
+    # the folder nor its wizard.
+    if not win98_c.path('C:\\WINDOWS\\MSOWS409.DLL', win98_c.use_pristine()):
+        test_support.skip('this Windows has no Web Folders (no C:\\WINDOWS\\MSOWS409.DLL)')
     out = neo98.output_directory('add-web-folder-host')
     out.mkdir(parents=True, exist_ok=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
@@ -60,9 +66,12 @@ def main():
     steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer',
              '6:dblclick=268,210@CabinetWClass|My Computer', '10:dblclick=193,135@CabinetWClass|Web Folders']
     steps += [f'{10.3 + i * 0.03:.2f}:shot={out}/f{i:02d}.ppm' for i in range(FRAMES)]
-    steps += [f'14:shot={out}/end.ppm', '15:tops=1']
+    # The script ends the host; the deadline of the clock only guards
+    # against a hang (the script's clock stops while it waits for the shell,
+    # which takes seconds more on a busy machine).
+    steps += [f'14:shot={out}/end.ppm', '15:tops=1', '16:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
-               NEO98_HOST_DEADLINE='25', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
+               NEO98_HOST_DEADLINE='120', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
                NEO98_TEST_CAMERA='none')
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_TRACE_CALLS_FROM', 'NEO98_TRACE_PAINT'):
         env.pop(key, None)

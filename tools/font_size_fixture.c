@@ -299,7 +299,11 @@ void mainCRTStartup(void)
                                    parent, (HMENU)1, NULL, NULL);
         ZeroMemory(&info, sizeof info);
         info.cbSize = sizeof info;
-        if (combo && GetComboBoxInfo(combo, &info))
+        /* GetComboBoxInfo is Windows 98's; Windows 95's USER32 has none, and
+           a program that imports it does not start there. */
+        BOOL (WINAPI *combo_info)(HWND, COMBOBOXINFO *) =
+            (BOOL (WINAPI *)(HWND, COMBOBOXINFO *))GetProcAddress(GetModuleHandleA("USER32.DLL"), "GetComboBoxInfo");
+        if (combo && combo_info && combo_info(combo, &info))
             line("combo.button.width", info.rcButton.right - info.rcButton.left);
         DestroyWindow(parent);
     }

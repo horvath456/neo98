@@ -23,6 +23,9 @@ static void *RegistryAllocate(size_t n)
 { ++allocation_calls;if(fail_allocation && !--fail_allocation)return nullptr;return malloc(n); }
 #define malloc RegistryAllocate
 #include "../src/x86_shell_registry.cpp"
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 #undef malloc
 static std::vector<unsigned char> load(const char *path)
 {
@@ -33,6 +36,11 @@ static unsigned blocks(X86::Application &a){unsigned n=0;for(auto &b:a.Allocatio
 static unsigned handles(X86::Application &a){unsigned n=0;for(unsigned i=0;i<a.registry.handle_capacity;++i)n+=a.registry.handles[i].used;return n;}
 int main(int argc,char **argv)
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of src/ out of setup's drive C:, which is mounted as well.
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+
     assert(argc==3);const auto exe=load(argv[1]),font=load(argv[2]);auto *app=new X86::Application(nullptr);
     assert(FixtureModules::KeepNative(*app));
     assert(app->Start(exe.data(),exe.size(),font.data(),font.size(),"SHELLREG.EXE"));

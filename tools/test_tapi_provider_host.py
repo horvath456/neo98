@@ -18,6 +18,13 @@ from ui_clipboard_test_support import fixture
 
 
 def main():
+    import win98_c
+    pristine = win98_c.use_pristine()
+    # The provider of TELEPHON.INI this test initialises, TSP3216L.TSP, is a
+    # file of Windows 98; Windows 95 has none.
+    provider = win98_c.path('C:\\WINDOWS\\SYSTEM\\TSP3216L.TSP', pristine)
+    if provider is None:
+        __import__('test_support').skip(f'this Windows has no TSP3216L.TSP ({pristine})')
     out = ROOT / 'build/tapi-provider-host'
     out.mkdir(parents=True, exist_ok=True)
     env = dict(neo98.tool_environment(), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
@@ -40,7 +47,7 @@ def main():
             raise SystemExit('STOP: fewer than 6 GiB free')
         private = out / ('c-'+case)
         if private.exists(): shutil.rmtree(private)
-        subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(Path(os.environ.get('NEO98_WIN98_ROOT') or __import__('pathlib').Path(__import__('os').environ.get('NEO98_WIN98_ROOT') or ROOT / 'build/win98-c')).resolve()), str(private)], check=True)
+        subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(pristine.resolve()), str(private)], check=True)
         shutil.copyfile(program, private/'TAPITEST.EXE')
         if empty:
             ini = private/'WINDOWS/TELEPHON.INI'
@@ -48,7 +55,7 @@ def main():
             assert changed == 1
             ini.write_bytes(data)
         with (out/(case+'.log')).open('w') as log:
-            p = subprocess.Popen([host, '-', ROOT/'build/generated/notepad-fixedsys.fnt',
+            p = subprocess.Popen([host, '-', win98_c.system_font(),
                 '--exe', 'C:\\TAPITEST.EXE', '--system-tree', private, '--drive-c', private,
                 '--no-registry-file'], env=dict(env, NEO98_CPU=cpu), stdout=log, stderr=subprocess.STDOUT)
             try: code = p.wait(timeout=65)

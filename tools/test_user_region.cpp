@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // USER system visibility must survive application clip removal.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include "gdi.h"
 #include "user.h"
 #include "gdi_truetype.h"
@@ -9,7 +12,11 @@
 #include <cstdio>
 #include <cstring>
 // This bitmap-only provider test must never enter the TrueType driver.
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType { bool AbcWidths(const Font &, unsigned, unsigned, int *) { std::abort(); } }
+#endif
 struct IO : Gdi::BitmapIO {
   unsigned char data[4096]{};
   unsigned error = 0;
@@ -86,6 +93,11 @@ void paint_parent(User::HWND h) {
   assert(User::EndPaint(h, paint));
 }
 int main() {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
+
   assert(User::Initialize());
   assert(User::RegisterClass("RegionProvider", 1, 0, 0));
   const auto parent = User::CreateWindow("RegionProvider", "", 0x90000000u, 40,

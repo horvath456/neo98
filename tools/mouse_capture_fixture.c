@@ -6,7 +6,13 @@ API U RegisterClassA(U*);API U CreateWindowExA(U,const char*,const char*,U,int,i
 API U DefWindowProcA(U,U,U,U);API U DestroyWindow(U);API U IsWindow(U);API U ShowWindow(U,U);
 API U SetCapture(U);API U GetCapture(void);API U ReleaseCapture(void);API U SendMessageA(U,U,U,U);
 API U SetWindowTextA(U,const char*);API U GetMessageA(U*,U,U,U);API U TranslateMessage(U*);API U DispatchMessageA(U*);API U PostMessageA(U,U,U,U);
-API U CreatePopupMenu(void);API U AppendMenuA(U,U,U,const char*);API U TrackPopupMenu(U,U,int,int,int,U,U);API U EndMenu(void);API U DestroyMenu(U);
+API U CreatePopupMenu(void);API U AppendMenuA(U,U,U,const char*);API U TrackPopupMenu(U,U,int,int,int,U,U);API U DestroyMenu(U);
+API U GetProcAddress(U,const char*);API U GetModuleHandleA(const char*);
+// EndMenu is a function of Windows 98's USER32; Windows 95's has none, and a
+// program that imports it does not start there. Where it is missing,
+// WM_CANCELMODE to the menu's owner ends the menu, as it does in both
+// versions (docs/POPUP-MENUS.md).
+static unsigned end_menu(unsigned owner){unsigned(__stdcall*end)(void)=(unsigned(__stdcall*)(void))GetProcAddress(GetModuleHandleA("USER32.DLL"),"EndMenu");return end?end():(SendMessageA(owner,0x1f,0,0),1u);}
 static U a,b,c,mode,depth,target,notices,last_new,menu,phase,downs,ups,moves,held_before,nested_result;
 static void check(int ok,U code){if(!ok)ExitProcess(code);}
 static U window(int x,int y){return CreateWindowExA(0,"MouseCapture98","capture",0,x,y,140,90,0,0,0,0);}
@@ -20,7 +26,7 @@ static U __stdcall proc(U h,U m,U w,U l){
    depth=0;
   }
  }
- if(m==0x116&&mode==5){check(GetCapture()==h,11303);check(!SetCapture(b)&&GetCapture()==h,11304);check(!ReleaseCapture()&&GetCapture()==h,11305);check(EndMenu(),11306);}
+ if(m==0x116&&mode==5){check(GetCapture()==h,11303);check(!SetCapture(b)&&GetCapture()==h,11304);check(!ReleaseCapture()&&GetCapture()==h,11305);check(end_menu(h),11306);}
  if(m==0x116&&mode==6){check(GetCapture()==h,11307);check(SendMessageA(h,0x1f,0,0)==0&&!GetCapture(),11308);}
  if(m==0x116&&mode==7){check(DestroyWindow(h)&&!GetCapture(),11309);}
  if(phase==1&&h==a&&(m==0x200||m==0x201||m==0x202)){check(GetCapture()==a,11310);if(m==0x202)check((short)l>400&&(short)(l>>16)>300,11311);if(m==0x200)++moves;if(m==0x201)++downs;if(m==0x202){++ups;check(GetCapture()==a,11312);phase=2;SetWindowTextA(a,"capture mouse passed");}}

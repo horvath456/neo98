@@ -15,15 +15,20 @@ from test_release_smoke import run
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, required=True)
+    # The drive C: copied for each engine; setup's by default, as in the
+    # other tests.
+    parser.add_argument('--source', type=Path)
     parser.add_argument('--host', type=Path, default=ROOT/'build/native-app/neo98-host')
     parser.add_argument('--output', type=Path, default=ROOT/'build/release-data-host')
     parser.add_argument('--skip-serialui', action='store_true')
     parser.add_argument('--engine', choices=('fex','unicorn','native'), action='append')
     args = parser.parse_args()
+    if args.source is None:
+        import win98_c
+        args.source = win98_c.use_pristine()
     out = args.output; out.mkdir(exist_ok=True)
     imports = {
-        'KERNEL32': dict(ExitProcess=4, FormatMessageA=28, MultiByteToWideChar=24, GlobalAlloc=8, GlobalLock=4, GlobalUnlock=4, GetDefaultCommConfigA=12, CommConfigDialogA=12, GetLastError=0),
+        'KERNEL32': dict(ExitProcess=4, FormatMessageA=28, MultiByteToWideChar=24, GetVersion=0, GlobalAlloc=8, GlobalLock=4, GlobalUnlock=4, GetDefaultCommConfigA=12, CommConfigDialogA=12, GetLastError=0),
         'USER32': dict(OpenClipboard=4, EmptyClipboard=0, SetClipboardData=8, GetClipboardData=4, CloseClipboard=0,
                        LoadCursorA=8, LoadIconA=8, CreateWindowExA=48, GetSystemMenu=8, GetMenuItemCount=4, GetMenuStringA=20, DestroyWindow=4, MessageBoxA=16, TrackPopupMenu=28),
     }

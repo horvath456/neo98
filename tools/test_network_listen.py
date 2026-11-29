@@ -66,6 +66,13 @@ def wait_ready(process, path):
 
 def main():
     win98_c.use_pristine()
+    # The guest's sockets need TCP/IP of the installation. The Windows 95 of
+    # a setup without a network card has none installed: socket() answers
+    # WSAEAFNOSUPPORT (10047) there, in the real Windows 95 as here.
+    import import_registry
+    if 'enum\\network\\mstcp' not in import_registry.parse(win98_c.path('C:\\WINDOWS\\SYSTEM.DAT'))['tree']:
+        from test_support import skip
+        skip('this Windows has no TCP/IP installed (Enum\\Network\\MSTCP)')
     OUT.mkdir(parents=True, exist_ok=True)
     env = neo98.tool_environment()
     for key in ('NEO98_NET_LISTEN', 'NEO98_NET_OFFLINE', 'NEO98_HOST_INPUT', 'NEO98_LOG_TO_FILE'):

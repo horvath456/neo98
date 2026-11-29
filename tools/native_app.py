@@ -398,9 +398,14 @@ def object_directory(content=False):
     directory.mkdir(parents=True, exist_ok=True)
     for name, artifact in zip([fiber_source().name + '.o'] + [f'{s}.cpp.o' for s in runtime_sources()], objects):
         link = directory / name
-        if link.is_symlink() or link.exists():
-            link.unlink()
-        link.symlink_to(artifact)
+        if link.is_symlink() and os.readlink(link) == str(artifact):
+            continue
+        # Several tests at once ask for the directory: each link is replaced
+        # in one step, so none of them sees a name missing.
+        temporary = directory / f'.{name}.{os.getpid()}'
+        temporary.unlink(missing_ok=True)
+        temporary.symlink_to(artifact)
+        os.replace(temporary, link)
     return directory
 
 
@@ -571,10 +576,16 @@ def build_fast(source, name, *, compile_flags=(), link_flags=(), extra_inputs=()
     """
     replaced = replaced or {}
     hives_only = source in ('neo98_linux.cpp', 'neo98_cli.cpp', 'neo98_kms.cpp')
-    fast_flags = [*FAST_FLAGS, *(['-DNEO98_RUNTIME_CONTENT'] if hives_only else [])]
+    # The headless probe of the tests and the runner of the Linux session's
+    # cursor bounds are built as the hosts are too: they read the tables of
+    # drive C: when they start (tools/probe_application.cpp,
+    # tools/linux_session.h), so a public checkout builds them without the
+    # headers of build/generated.
+    content = hives_only or source in ('probe_application.cpp', 'test_cursor_bounds.cpp')
+    fast_flags = [*FAST_FLAGS, *(['-DNEO98_RUNTIME_CONTENT'] if content else [])]
     if native_x64():
         os.environ['PATH'] = neo98.tool_environment()['PATH']
-    if not hives_only:
+    if not content:
         if native_x64():
             neo98.win98_assets(); neo98.text_assets(); neo98.user_assets(); neo98.frame_control_assets()
             neo98.dialog_assets(); neo98.registry_assets(); neo98.message_table_assets()
@@ -590,12 +601,12 @@ def build_fast(source, name, *, compile_flags=(), link_flags=(), extra_inputs=()
     arm64_table()
     objects = compile_objects(ROOT,
         [fiber_source(), *[ROOT / 'src' / f'{s}.cpp' for s in runtime_sources()
-                           if not (hives_only and s == 'registry') and f'{s}.cpp' not in replaced]],
+                           if not (content and s == 'registry') and f'{s}.cpp' not in replaced]],
         [*fast_flags, *STATE_FLAGS], env, out / 'object-cache-fast')
     if replaced:
         objects += compile_objects(ROOT, list(replaced.values()), [*fast_flags, *STATE_FLAGS, '-I', str(ROOT / 'src')],
                                    env, out / 'object-cache-fast')
-    if hives_only:
+    if content:
         objects += compile_objects(ROOT, [ROOT / 'src/registry.cpp'], [*fast_flags, *STATE_FLAGS, '-DNEO98_NO_REGISTRY_IMAGE'], env, out / 'object-cache-fast')
     library = unicorn_library()
     metal, frameworks = host_metal_objects(fast_flags, out / 'object-cache-fast')
@@ -811,13 +822,16 @@ def wayland_protocols():
     return out, server, client
 
 
-def build_kms_host(*, vulkan=True, host_media=None):
+def build_kms_host(*, vulkan=None, host_media=None):
     """neo98-kms, the Linux host without X11 or GTK: DRM/KMS, libinput and
     SDL for sound only (tools/neo98_kms.cpp).
 
-    host_media: build host media in (with_host_media), as build_host does."""
+    host_media: build host media in (with_host_media), as build_host does.
+    vulkan: as build_host, Vulkan unless NEO98_WITH_VULKAN=0."""
     if not native_x64():
         raise RuntimeError('neo98-kms is built for Linux x64')
+    if vulkan is None:
+        vulkan = os.environ.get('NEO98_WITH_VULKAN', '1') == '1'
     from build_host_devices import build as build_hardware_manager
     from native_build import compile_objects
     build_hardware_manager()

@@ -8,6 +8,11 @@
 // of that drive C:; the Python side of a test sets it to setup's drive
 // (tools/runner_windows.py).
 #pragma once
+// Some runners define private as public around their includes to reach the
+// runtime's insides; the standard headers this header pulls in (<sstream>
+// among them) do not take that. The runners include src/x86_app.h first.
+#pragma push_macro("private")
+#undef private
 #include "host_windows_data.h"
 #include "system_tree_host.h"
 #include <cctype>
@@ -53,14 +58,18 @@ inline bool Read(const std::filesystem::path &drive, const char *guest, HostWind
     return true;
 }
 
-// Loads the tables from the drive NEO98_RUNNER_DRIVE names and mounts it as
-// drive C:; false, with the reason on stderr, without one.
+// Loads the tables from the drive NEO98_RUNNER_DRIVE names, or else the one
+// SystemTreeHost::Mount takes (NEO98_WIN98_ROOT, build/win98-c), and mounts
+// it as drive C:; false, with the reason on stderr, without one.
 inline bool Load()
 {
     const char *drive = getenv("NEO98_RUNNER_DRIVE");
     if (!drive || !*drive)
+        drive = SystemTreeHost::DefaultRoot();
+    if (!drive || !*drive || !SystemTreeHost::Ready(drive))
     {
-        fprintf(stderr, "NEO98_RUNNER_DRIVE names no drive C: with Windows 98\n");
+        fprintf(stderr, "No Windows 98 installation at %s (NEO98_RUNNER_DRIVE, NEO98_WIN98_ROOT)\n",
+                drive && *drive ? drive : "-");
         return false;
     }
     std::string error;
@@ -78,3 +87,4 @@ inline bool Load()
     return true;
 }
 }
+#pragma pop_macro("private")

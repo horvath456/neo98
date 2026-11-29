@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import programs_drive
+import test_support
 from native_app import ROOT, build_fast
 import win98_c  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
@@ -206,13 +207,16 @@ def my_computer(runner, tree, program, out, check):
 
 def main():
     if not programs_drive.available():
-        raise SystemExit(f'no program collection at {programs_drive.COLLECTION}')
+        # An input of the user's own (NEO98_COLLECTION), like the files of
+        # require_file.
+        test_support.skip(f'no program collection at {programs_drive.COLLECTION}')
     out = ROOT / 'build/programs-drive'
     out.mkdir(parents=True, exist_ok=True)
     tree = win98_c.FOLDER
     if not (tree / 'WINDOWS/SYSTEM.INI').is_file():
         raise SystemExit('no Win98 folder; run python3 neo98.py setup --iso ...')
-    program = ROOT / 'build/programs/EXPLORER.EXE'
+    # The program from the installation itself, as the host starts it.
+    program = win98_c.path('C:\\WINDOWS\\EXPLORER.EXE')
     if not program.is_file():
         raise SystemExit(f'{program} is missing; run python3 neo98.py host --app explorer once')
     # Runs before 19 September 2026 mounted the collection writable and left

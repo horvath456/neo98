@@ -15,8 +15,13 @@ from test_msinfo_host import PROGRAM
 def main():
     out = ROOT / 'build/msinfo-export-host'
     out.mkdir(parents=True, exist_ok=True)
-    binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     pristine = win98_c.use_pristine()
+    if win98_c.path(PROGRAM, pristine) is None:
+        # System Information came with Windows 98 (and Office); Windows 95
+        # has no MSINFO32.EXE.
+        print(f'SKIP: this Windows has no {PROGRAM}', flush=True)
+        return 77
+    binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     steps = ['0:wait=|Microsoft System Information', '3:click=130,153', '4:key=27',
              '5:key=28', '6:key=28', '7:key=28', '8:key=28', '11:keydown=12',
              '11.1:key=46', '11.2:keyup=12', '12:key=45', '14:type=C:\\MSINFO.TXT',

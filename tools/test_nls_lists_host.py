@@ -19,12 +19,14 @@ tools/nls_lists_fixture.c, the same program in Windows 95 OSR2 and Windows
                          not valid there.
   IsValidLocale          a locale of LOCALE.NLS is supported, and installed
                          when its code page's table loads; another one is
-                         asked of the registry. Windows refuses locales once
-                         a process has loaded 48 (Windows 95) or about 64
-                         (Windows 98) of them, which made ten Spanish
-                         locales of America look refused in Windows 98; the
-                         first line asks two of them, and Hindi, before any
-                         other: accepted.
+                         asked of the registry. KERNEL32 refuses a locale of
+                         a sort order of its own once some thirty such
+                         tables exist in the session, for every process
+                         (docs/LOCALES.md, tools/test_nls_limits_host.py),
+                         which made ten Spanish locales of America look
+                         refused in Windows 98 after this program had asked
+                         the others; the first line asks two of them, and
+                         Hindi, before any other: accepted.
   SLANGUAGE, SCOUNTRY    out of KERNEL32's string table and RCDATA, by the
                          language: Windows 95 says "English (British)",
                          Windows 98 "English (United Kingdom)"; both answer
@@ -34,7 +36,8 @@ tools/nls_lists_fixture.c, the same program in Windows 95 OSR2 and Windows
                          text has ("United States", 15). The port answered no
                          country at all and the names of Windows 98 on both.
 
-The locales checked are those the fixture asks before Windows' limit.
+The locales checked are those the fixture asks before KERNEL32 runs out of
+room for the tables of sort orders.
 
     build/analysis-venv/bin/python tools/test_nls_lists_host.py [--no-build]
 """

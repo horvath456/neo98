@@ -34,7 +34,7 @@ def main():
         env.pop(key,None)
     with (out/'host.log').open('w') as log:
         result=subprocess.run([str(args.host.resolve()),'-',str(ROOT/'build/generated/notepad-fixedsys.fnt'),
-            '--system-tree',str(ROOT/'build/win98-c.setup'),'--drive-c',str(drive),'--registry',str(reg),
+            '--system-tree',str(__import__('win98_c').use_pristine()),'--drive-c',str(drive),'--registry',str(reg),
             '--drive',f'D={program}','--exe',r'D:\cpuz.exe','--quiet','--crash-report-dir',str(out/'reports')],
             env=env,stdout=log,stderr=subprocess.STDOUT,timeout=60)
     text=(out/'host.log').read_text()

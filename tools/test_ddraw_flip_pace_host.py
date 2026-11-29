@@ -45,13 +45,17 @@ def main():
                 report = next(drive.glob('[Ff][Ll][Ii][Pp][Pp][Aa][Cc][Ee].[Tt][Xx][Tt]')).read_text()
         finally:
             (folder / 'c.registry').unlink(missing_ok=True)
-        found = re.fullmatch(r'caps2=([0-9a-f]{8}) frames=(\d+) ms=(\d+)\s*', report)
+        found = re.fullmatch(r'caps2=([0-9a-f]{8}) frames=(\d+) ms=(\d+) novsync=([01])\s*', report)
         assert found, report
-        caps2, frames, elapsed = int(found[1], 16), int(found[2]), int(found[3])
+        caps2, frames, elapsed, novsync = int(found[1], 16), int(found[2]), int(found[3]), found[4] == '1'
+        # DirectX 3 (Windows 95 OSR2) has no DDFLIP_NOVSYNC; there the fixture
+        # flips with DDFLIP_WAIT alone, and the same pace says that a flip
+        # waits for the retrace.
+        how = 'DDFLIP_NOVSYNC' if novsync else 'DDFLIP_WAIT (no DDFLIP_NOVSYNC in this DirectDraw)'
         assert not caps2 & FLIPNOVSYNC, f'the driver reports DDCAPS2_FLIPNOVSYNC: {caps2:08x}'
         # 60 pictures a second; a loaded machine only makes it slower.
-        assert elapsed >= frames * 1000 // 60 * 9 // 10, f'{frames} flips with DDFLIP_NOVSYNC took {elapsed} ms'
-        print(cpu, f'PASS {frames} flips in {elapsed} ms, caps2 {caps2:08x}', flush=True)
+        assert elapsed >= frames * 1000 // 60 * 9 // 10, f'{frames} flips with {how} took {elapsed} ms'
+        print(cpu, f'PASS {frames} flips with {how} in {elapsed} ms, caps2 {caps2:08x}', flush=True)
 
 
 if __name__ == '__main__':

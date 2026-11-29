@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ui_clipboard_test_support import ROOT, serial, machine, host  # noqa: E402
+from test_support import welcome_off  # noqa: E402
 import neo98  # noqa: E402
 from native_app import build_host  # noqa: E402
 import win98_c  # noqa: E402
@@ -60,6 +61,8 @@ def parse(lines):
 
 def with_explorer(out):
     with machine(out) as drive:
+        # Windows 95's Welcome box would take the first button of the taskbar.
+        welcome_off(out / 'c.registry', drive)
         compile_fixture(drive / 'TASKMENU.EXE')
         host(out, drive, r'C:\WINDOWS\EXPLORER.EXE',
              steps=f'4:key=1b;8:key=1b;10:wait=Shell_TrayWnd;11:open={drive}/TASKMENU.EXE;'

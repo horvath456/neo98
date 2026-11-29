@@ -37,7 +37,8 @@ import neo98  # noqa: E402
 FONTS = win98_c.FOLDER / 'WINDOWS/FONTS'
 OUT = ROOT / 'build/truetype-machine'
 # Faces of the collection's programs and the two symbol fonts; Lucida Console is
-# the one the font page of a DOS property sheet asks for.
+# the one the font page of a DOS property sheet asks for (Windows 98 has it,
+# Windows 95 has not).
 CASES = [('ARIAL.TTF', 'WwHaio'), ('ARIALBD.TTF', 'WwH'), ('ARIALI.TTF', 'Wwg'),
          ('TIMES.TTF', 'WwHaio'), ('COUR.TTF', 'WwHa'), ('LUCON.TTF', 'WwH'),
          ('SYMBOL.TTF', 'abg'), ('WINGDING.TTF', 'no')]
@@ -152,8 +153,13 @@ def run(binary, file, ppem, text, symbol):
 def main():
     binary = build()
     checked = compared = 0
+    windows95 = win98_c.kernel_version() < (4, 10)
     for file, text in CASES:
         path = FONTS / file
+        if not path.exists() and windows95 and file == 'LUCON.TTF':
+            # Windows 95 has no Lucida Console; Plus! and Windows 98 brought it.
+            print('truetype machine: Windows 95 has no %s, not checked' % file)
+            continue
         if not path.exists():
             sys.exit('missing font file %s' % path)
         font = Font(path)
@@ -184,7 +190,7 @@ def main():
                     sys.exit('%s %r at %d ppem: box %dx%d is not a glyph of that size'
                              % (file, character, ppem, glyph['width'], glyph['height']))
     print('truetype machine: %d glyphs of %d files, %d advances against hdmx'
-          % (checked, len(CASES), compared))
+          % (checked, len([c for c in CASES if (FONTS / c[0]).exists()]), compared))
 
 
 if __name__ == '__main__':

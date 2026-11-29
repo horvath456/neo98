@@ -7,8 +7,11 @@ import argparse
 import os
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import runner_windows  # noqa: E402
 
 def main():
     parser = argparse.ArgumentParser()
@@ -21,19 +24,24 @@ def main():
     out = ROOT / 'build/user-gdi-limits'
     out.mkdir(parents=True, exist_ok=True)
     binary = out / ('limits-' + args.label)
-    sources = ['gdi', 'dib_text', 'dibeng', 'win98_rect', 'user_draw',
-               'text_edit', 'win98_dialog', 'win98_parameters']
-    command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined',
-               '-fno-omit-frame-pointer', '-I' + str(ROOT / 'src'),
-               '-DUSER_LIMITS_SOURCE="' + str(args.source.resolve()) + '"',
-               str(ROOT / 'tools/test_user_gdi_limits.cpp'),
-               *[str(args.gdi_source if name == 'gdi' else ROOT / 'src' / (name + '.cpp')) for name in sources], '-o', str(binary)]
-    stages = [] if args.no_build else [('build', command)]
-    stages.append(('run', [str(binary), str(args.case)]))
+    # Built against the runtime as the hosts are; the tables come from
+    # setup's drive C: when the runner starts (tools/runner_windows.py). The
+    # runner's source includes the USER source under test, and a GDI source
+    # other than src/gdi.cpp takes the place of its object.
+    replaced = {'user': None}
+    if args.gdi_source.resolve() != (ROOT / 'src/gdi.cpp').resolve():
+        replaced['gdi'] = args.gdi_source.resolve()
+    flags = ['-DUSER_LIMITS_SOURCE="' + str(args.source.resolve()) + '"']
+    if args.no_build:
+        environment, _ = runner_windows.prepare(out)
+        environment = dict(os.environ, UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1', **environment)
+    else:
+        environment, _ = runner_windows.build(out, [ROOT / 'tools/test_user_gdi_limits.cpp'], binary,
+                                              replaced=replaced, flags=flags)
+    stages = [('run', [str(binary), str(args.case)])]
     try:
         for stage, cmd in stages:
-            result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                env=dict(os.environ, UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1'))
+            result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=environment)
             (out / f'{args.case}-{args.label}-{stage}.log').write_text(result.stdout + result.stderr)
             if result.returncode or stage == 'run':
                 print(result.stdout + result.stderr, end='', flush=True)

@@ -89,6 +89,44 @@ Tests that start Windows programs need an installed Windows in
 `build/win98-c` (or the folder in `NEO98_WIN98_ROOT`). They work on a private
 copy of it and keep the sound off.
 
+The copy comes from a snapshot of the state setup left, `win98-c.setup`
+beside the folder, with a manifest of every file that tells when a test
+wrote into it (`tools/win98_c.py`). A drive C: that setup did not make on
+this machine, such as a copy of another installation, gets its snapshot
+with `python3 tools/win98_c.py --snapshot FOLDER`, and `NEO98_WIN98_ROOT=FOLDER`
+then runs the tests against it. A folder whose name ends in `.setup`, given
+with `NEO98_WIN98_PRISTINE=1`, is taken as the snapshot itself; its manifest
+is written when a test first uses it.
+
+The tests also run over a drive of Windows 95 OSR2, which shares most of
+its programs and DLLs with Windows 98. Where the two differ, a test reads
+the version of the drive's KERNEL32.DLL (`win98_c.kernel_version`) and
+expects that version's content, as measured in it or read from its files:
+Windows 95's Start menu is a popup menu of USER (`win98_c.start_menu_class`),
+its desktop has other icons, its SYSTEM.INI the cells of Courier New for
+MS-DOS windows, its Explorer starts the Welcome box at every logon unless
+the user turned it off (`test_support.welcome_off`). A test whose subject
+Windows 95 does not have (System Information, Lucida Console,
+DirectSoundCapture, the upgrade step of MSPRINT.DLL) skips and says why.
+
+The native tests compile the sources of `src/` into a runner of their own,
+or link the sanitized runtime objects of `tools/native_app.py`, as the
+hosts are built (`NEO98_RUNTIME_CONTENT`): the runner reads the tables of
+KERNEL32, USER and GDI out of drive C: when it starts and takes Fixedsys
+out of its VGAFIX.FON (`tools/runner_windows.py`,
+`tools/runner_windows_data.h`), so a public checkout builds and runs them
+with only `NEO98_WIN98_ROOT`. A runner whose guest reads the registry also
+reads the drive's hives, as the hosts do. `runner_windows.build` links a
+test's own sources against those objects; a source the test changes or
+includes itself takes the place of its object. Built this way, GDI gives a
+new DC and USER its system font out of the catalogue of installed fonts,
+which an application fills when it starts: a runner that makes a DC or
+starts USER before any program reads the fonts first
+(`tools/runner_windows_fonts.h`). The headless probe that tests of programs
+start (`tools/probe_application.cpp`, `native_app.build_fast`) is built the
+same way: it mounts drive C:, reads the tables out of it and starts the
+registry from its hives, as the hosts do.
+
 A few tests build their Windows or DOS fixtures with the MinGW cross compiler
 (`i686-w64-mingw32-gcc`) or with `nasm`, and skip without them. On macOS:
 `brew install mingw-w64 nasm`; on Ubuntu: `sudo apt install gcc-mingw-w64-i686 nasm`.

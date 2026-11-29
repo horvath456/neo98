@@ -17,6 +17,17 @@ API void ExitProcess(U);
 
 static U slot;
 
+/* A module loaded at the ImageBase of its own PE header, the preferred base
+   of that build: Windows 98's OLE32 at 7FF20000h and CRTDLL at 7FC00000h,
+   Windows 95's at bases of their own. */
+static int at_preferred_base(U module)
+{
+    if (!module)
+        return 0;
+    const U header = module + *(const U *)(module + 0x3c);
+    return *(const U *)(header + 0x34) == module;
+}
+
 static U self(void)
 {
     U teb;
@@ -34,9 +45,9 @@ static U __stdcall worker(U parameter)
 
 void mainCRTStartup(void)
 {
-    if (LoadLibraryA("OLE32.DLL") != 0x7ff20000u)
+    if (!at_preferred_base(LoadLibraryA("OLE32.DLL")))
         ExitProcess(5601);
-    if (LoadLibraryA("CRTDLL.DLL") != 0x7fc00000u)
+    if (!at_preferred_base(LoadLibraryA("CRTDLL.DLL")))
         ExitProcess(5602);
     slot = TlsAlloc();
     if (slot == 0xffffffffu || !TlsSetValue(slot, 0x1234))

@@ -45,6 +45,15 @@ WORK = ROOT / 'build/display-group-boxes'
 SLIDER, APPLY = (321, 330), (356, 426)
 GROUPS = {'Colors': (25, 302, 198, 367), 'Screen area': (208, 302, 381, 367)}
 SHEET = '@#32770|Display Properties'
+# Windows 95's page has the groups Color palette and Desktop area higher,
+# above Font size, the thumb of its slider at 321,263 of the sheet. A smaller
+# desktop area at the same colours, which the display adapter's modes have,
+# asks for no Compatibility Warning in Windows 95 OSR2: after Apply "Windows
+# will now adjust your display settings" (OK), then whether to keep the
+# setting in a box titled Display Settings, where N goes back, as Enter does
+# in Windows 98's box (docs/DISPLAY-MODE.md).
+SLIDER_95 = (321, 263)
+GROUPS_95 = {'Color palette': (25, 236, 198, 298), 'Desktop area': (208, 236, 379, 298)}
 BLACK = b'\0\0\0'
 
 
@@ -81,11 +90,19 @@ def main():
     before, after = WORK / 'before.png', WORK / 'after.png'
     # Each step waits for a quiet machine; the question whether to keep
     # the setting is waited for by its title.
+    windows95 = win98_c.kernel_version(drive) < (4, 10)
+    slider, groups = (SLIDER_95, GROUPS_95) if windows95 else (SLIDER, GROUPS)
+    keep = 'Display Settings' if windows95 else 'Monitor Settings'
     steps = ['0:wait=#32770|Display Properties', '0:move=1000,700', '0:idle=1000', f'0:shot={before}',
-             f'0.5:click={SLIDER[0]},{SLIDER[1]}{SHEET}', '0.5:idle=500', '1:key=25', '1:idle=1000',
-             f'1.5:click={APPLY[0]},{APPLY[1]}{SHEET}', '1.5:idle=1500', '2:key=0d',
-             '2:wait=#32770|Monitor Settings', '2:idle=1000', '2.5:key=0d', '2.5:idle=2000', f'2.5:shot={after}',
-             '3:quit=1']
+             f'0.5:click={slider[0]},{slider[1]}{SHEET}', '0.5:idle=500', '1:key=25', '1:idle=1000',
+             f'1.5:click={APPLY[0]},{APPLY[1]}{SHEET}']
+    if windows95:
+        steps += ['2:wait=#32770|Display Properties', '2:idle=1000', '2.1:key=0d',
+                  f'2.5:wait=#32770|{keep}', '2.6:idle=1000', '3:type=n',
+                  '3.5:idle=2000', f'3.6:shot={after}', '4:quit=1']
+    else:
+        steps += ['1.5:idle=1500', '2:key=0d', f'2:wait=#32770|{keep}', '2:idle=1000', '2.5:key=0d',
+                  '2.5:idle=2000', f'2.5:shot={after}', '3:quit=1']
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
                NEO98_HOST_INPUT=';'.join(steps))
     for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'NEO98_KMS_CARD'):
@@ -108,7 +125,7 @@ def main():
         'both pictures were taken': all(pictures),
         f'the display changed its mode and back: {len(changes)}': len(changes) >= 2,
     }
-    for name, box in GROUPS.items():
+    for name, box in groups.items():
         counts = [black(picture, box) for picture in pictures] if all(pictures) else [0, -1]
         # The labels are black in both; an inside left black adds thousands.
         checks[f'{name}: the inside of the group is not black after (black pixels {counts[0]} -> {counts[1]})'] = \

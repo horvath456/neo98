@@ -48,7 +48,7 @@ def main():
     try:
         with (out / 'host.log').open('w') as log:
             result = subprocess.run([str(args.host.resolve()), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
-                '--system-tree', str(ROOT / 'build/win98-c.setup'), '--drive-c', str(drive), '--registry', str(registry),
+                '--system-tree', str(first_logon.win98_c.use_pristine()), '--drive-c', str(drive), '--registry', str(registry),
                 '--drive', f'D={games}', '--exe', r'D:\CRILIAN.EXE', '--quiet'], env=env, cwd=ROOT,
                 stdout=log, stderr=subprocess.STDOUT, timeout=90)
         text = (out / 'host.log').read_text(errors='replace')

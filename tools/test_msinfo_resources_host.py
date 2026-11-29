@@ -20,8 +20,13 @@ from test_device_manager_host import host, failures, resources
 def main():
     out = ROOT / 'build/msinfo-resources-host'
     out.mkdir(parents=True, exist_ok=True)
-    binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     pristine = win98_c.use_pristine()
+    if win98_c.path(PROGRAM, pristine) is None:
+        # System Information came with Windows 98 (and Office); Windows 95
+        # has no MSINFO32.EXE.
+        print(f'SKIP: this Windows has no {PROGRAM}', flush=True)
+        return 77
+    binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     # Points in the window, which opens where USER places a window by default.
     window = '@|Microsoft System Information'
     steps = ['0:wait=|Microsoft System Information', f'3:click=66,98{window}', '4:key=6a']

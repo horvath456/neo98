@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // exposure reaches parents, but child-only changes stay in their subtree.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include "../src/user.cpp"
 #include "../src/gdi_truetype.h"
 #include <cstdio>
 #include <cstdlib>
 
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType {
 bool AbcWidths(const Font &, unsigned, unsigned, int *) { std::abort(); }
 }
+#endif
 
 static unsigned checks, failures;
 static void check(bool okay, const char *name)
@@ -99,6 +106,10 @@ struct Scene
 
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
     for (unsigned action = 0; action < 5; ++action) {
         Scene s;
         const auto cover = s.cover();
@@ -137,7 +148,11 @@ int main()
         const auto cover = s.cover();
         User::DestroyWindow(cover);
         check(debt(s.child, 110, 110), "WS_CLIPCHILDREN still exposes the child");
-        check(!debt(s.parent, 110, 110) && !debt(s.root, 110, 110), "WS_CLIPCHILDREN stops ancestor painting under the child");
+        // Windows 98 SE, measured with tools/exposed_update_fixture.c: the
+        // style keeps the child's area out of the parent's update region
+        // only; the root, which has no WS_CLIPCHILDREN, keeps it in its own.
+        check(!debt(s.parent, 110, 110), "WS_CLIPCHILDREN stops the parent painting under the child");
+        check(debt(s.root, 110, 110), "the root without WS_CLIPCHILDREN still paints under it");
     }
     {
         Scene s;

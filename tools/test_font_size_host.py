@@ -169,6 +169,13 @@ def main():
     finally:
         shutil.rmtree(drive, ignore_errors=True)
     checks = {}
+    # The fixture asks the combo box's button with GetComboBoxInfo, which the
+    # USER32 of Windows 95 does not have: there the number is not wanted.
+    import test_support
+    user = win98_c.path('C:\\WINDOWS\\SYSTEM\\USER32.DLL', pristine)
+    if 'GetComboBoxInfo' not in test_support.pe_exports(user):
+        for want in WANT.values():
+            want.pop('combo.button.width', None)
     titles = {'96': 'an untouched installation is "Small Fonts", 96 dots per inch',
               '120': '"Large Fonts", 120 dots per inch, after a restart',
               '144': 'a custom size of 144 dots per inch, after a restart'}

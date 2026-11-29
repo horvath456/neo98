@@ -46,6 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
+import test_support  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
 from test_support import active_window_origin  # noqa: E402
 
@@ -57,6 +58,18 @@ WORK = ROOT / 'build/logon-start'
 # USER places the window that asks for the default place.
 START = (25, 755)
 SECOND_TAB, CHANGE = (118, 33, 182, 47), (146, 132, 302, 147)
+
+
+def logon_user(drive):
+    """The user setup made, HKLM\\Network\\Logon "username" of the drive's
+    SYSTEM.DAT: NEO98 for Windows 98's setup here, neo95 for a Windows 95
+    drive. Windows names the password list after its first eight letters."""
+    import import_registry
+    tree = import_registry.parse(win98_c.path('C:\\WINDOWS\\SYSTEM.DAT', drive))['tree']
+    for name, _kind, payload in tree.get('network\\logon', (None, None, None, []))[3]:
+        if name.lower() == 'username':
+            return payload.rstrip(b'\0').decode('cp1252')
+    return 'NEO98'
 
 
 def dark(picture, box):
@@ -88,6 +101,10 @@ def main():
     subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
+    # Windows 95's Welcome box would stand over the Run box.
+    test_support.welcome_off(win98_c.journal(drive), pristine)
+    user_name = logon_user(pristine)
+    pwl = user_name.upper()[:8] + '.PWL'
     subprocess.run(['i686-w64-mingw32-gcc', str(ROOT / 'tools/wnet_user_fixture.c'), '-nostartfiles',
                     '-Wl,-e,_mainCRTStartup', '-mwindows', '-lmpr', '-luser32', '-lkernel32',
                     '-o', str(drive / 'WNETUSER.EXE')], check=True)
@@ -95,7 +112,8 @@ def main():
     # Start > Run of the fixture, which opens Passwords: each step waits for
     # the Start menu and the Run box, the picture for Passwords Properties
     # and a quiet machine.
-    steps = ['0:wait=Shell_TrayWnd', '0:idle=500', f'1:click={START[0]},{START[1]}', '1:wait=BaseBar', '1.5:type=r',
+    steps = ['0:wait=Shell_TrayWnd', '0:idle=500', f'1:click={START[0]},{START[1]}',
+             f'1:wait={win98_c.start_menu_class(pristine)}', '1.5:type=r',
              '1.5:wait=#32770|Run', '1.5:idle=300', '2:type=C:\\WNETUSER.EXE', '2.5:key=0d',
              '2.5:wait=#32770|Passwords Properties', '2.5:idle=500', f'2.5:shot={shot}', '3:quit=1']
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
@@ -109,20 +127,21 @@ def main():
         text = result.stdout + result.stderr
         answer = win98_c.path('C:\\WNETUSER.TXT', drive)
         user = answer.read_text(errors='replace').strip() if answer else ''
-        password_list = win98_c.path('C:\\WINDOWS\\NEO98.PWL', drive)
+        password_list = win98_c.path('C:\\WINDOWS\\' + pwl, drive)
         system_ini = win98_c.path('C:\\WINDOWS\\SYSTEM.INI', drive).read_text(errors='replace')
     finally:
         shutil.rmtree(drive, ignore_errors=True)
         win98_c.journal(drive).unlink(missing_ok=True)
     (WORK / 'log.txt').write_text(text)
-    listed = re.search(r'^\[Password Lists\]\s*\nNEO98=C:\\WINDOWS\\NEO98\.PWL', system_ini, re.M | re.I)
+    listed = re.search(r'^\[Password Lists\]\s*\n' + re.escape(f'{pwl[:-4]}=C:\\WINDOWS\\{pwl}'), system_ini,
+                       re.M | re.I)
     picture = read_png(shot) if shot.is_file() else None
     timed_out = [line for line in text.splitlines() if 'timed out after' in line]
     checks = {
         'start: the shell starts without asking for a password': 'NEO98 KMS input wait=Shell_TrayWnd\n' in text,
         f'every menu, dialog and quiet moment came: {timed_out}': not timed_out,
         'start: the user has a password list, named in SYSTEM.INI': password_list is not None and listed,
-        f'user: WNetGetUserA answers the user: "{user}"': user == '0 NEO98',
+        f'user: WNetGetUserA answers the user: "{user}"': user == f'0 {user_name}',
         'passwords: Passwords has the page Change Passwords beside User Profiles':
             picture and dark(picture, SECOND_TAB) > 40 and dark(picture, CHANGE) > 100,
     }

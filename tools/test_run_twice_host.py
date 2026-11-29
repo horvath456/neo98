@@ -45,9 +45,10 @@ WORK = ROOT / 'build/run-twice'
 START = (25, 755)
 
 
-def run_box(command):
-    """Start > Run, the command typed into the box and Enter."""
-    return [f'0:click={START[0]},{START[1]}', '0:wait=BaseBar', '0.5:type=r', '0.5:wait=#32770|Run',
+def run_box(command, menu='BaseBar'):
+    """Start > Run, the command typed into the box and Enter; menu is the
+    class of the Start menu's window (win98_c.start_menu_class)."""
+    return [f'0:click={START[0]},{START[1]}', f'0:wait={menu}', '0.5:type=r', '0.5:wait=#32770|Run',
             '0.5:idle=300', f'1:type={command}', '1.5:key=0d']
 
 
@@ -72,8 +73,9 @@ def main():
                     '-o', str(drive / 'RUNTWICE.EXE')], check=True)
     # The second Run box opens as soon as the first program shows, while
     # the thread of the first box may still be closing it.
-    steps = (['0:wait=Shell_TrayWnd', '0:idle=500'] + run_box('C:\\RUNTWICE.EXE 1') +
-             ['1.5:wait=RunTwice|Run twice 1'] + run_box('C:\\RUNTWICE.EXE 2') +
+    menu = win98_c.start_menu_class(drive)
+    steps = (['0:wait=Shell_TrayWnd', '0:idle=500'] + run_box('C:\\RUNTWICE.EXE 1', menu) +
+             ['1.5:wait=RunTwice|Run twice 1'] + run_box('C:\\RUNTWICE.EXE 2', menu) +
              ['1.5:wait=RunTwice|Run twice 2', '1.5:quit=1'])
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
                NEO98_HOST_INPUT=';'.join(steps))

@@ -9,19 +9,21 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from test_native_region import ALLOCATION_INJECTION
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import runner_windows  # noqa: E402
 OUT = ROOT / 'build/region-family/user-native'
-SOURCES = ['gdi', 'dibeng', 'dib_text', 'win98_rect', 'user', 'user_draw',
-           'text_edit', 'win98_dialog', 'win98_parameters']
+# The copies the runner compiles itself: GDI with the allocation hooks and
+# the USER under test. The rest of the runtime links as the hosts build it.
+SOURCES = ['gdi', 'user']
 
 
 def test(user_source=None):
     OUT.mkdir(parents=True, exist_ok=True)
     user_source = Path(user_source or ROOT / 'src/user.cpp').resolve()
-    environment = os.environ.copy()
-    environment['UBSAN_OPTIONS'] = 'halt_on_error=1'
     reports = {}
     for inject in (False, True):
         name = 'oom' if inject else 'pixels'
@@ -44,16 +46,16 @@ def test(user_source=None):
             content = content.replace('free(', 'region_test_free(')
             (runtime / 'gdi_region_store.inc').write_text(content)
         binary = OUT / (name + '-asan')
-        command = ['clang++', '-std=c++17', '-O1', '-g',
-                   '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
-                   '-I' + str(ROOT / 'src')]
-        if inject:
-            command.append('-DUSER_CLIP_OOM')
-        command += [str(ROOT / 'tools/test_user_region.cpp')]
-        command += [str(runtime / (n + '.cpp')) for n in SOURCES]
-        command += ['-o', str(binary)]
         try:
-            for stage, cmd in (('build', command), ('run', [str(binary)])):
+            # Built against the runtime as the hosts are; the tables come
+            # from setup's drive C: when the runner starts
+            # (tools/runner_windows.py).
+            environment, _ = runner_windows.build(
+                OUT, [ROOT / 'tools/test_user_region.cpp'], binary,
+                replaced={n: runtime / (n + '.cpp') for n in SOURCES},
+                flags=['-DUSER_CLIP_OOM'] if inject else [])
+            environment['UBSAN_OPTIONS'] = 'halt_on_error=1'
+            for stage, cmd in (('run', [str(binary)]),):
                 result = subprocess.run(cmd, capture_output=True, text=True,
                                         env=environment)
                 (OUT / f'{name}-{stage}.log').write_text(result.stdout + result.stderr)

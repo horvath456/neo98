@@ -9,14 +9,19 @@ API void S ExitProcess(U);API U S GetCurrentThreadId(void);API U S TlsAlloc(void
 API U S CreateEventA(void*,U,U,const char*);API U S SetEvent(U);API U S WaitForSingleObject(U,U);API U S CloseHandle(U);API U S CreateThread(void*,U,U(S*)(void*),void*,U,U*);
 API U S RegisterClassA(struct WndClass*);API U S UnregisterClassA(const char*,U);API U S CreateWindowExA(U,const char*,const char*,U,int,int,int,int,U,U,U,void*);API U S DestroyWindow(U);
 API U S SendMessageTimeoutA(U,U,U,U,U,U,U*);
-API U S DefWindowProcA(U,U,U,U);API U S SendMessageA(U,U,U,U);API U S InSendMessage(void);API U S InSendMessageEx(void*);API U S ReplyMessage(U);API U S PeekMessageA(struct Msg*,U,U,U,U);API U S GetMessageA(struct Msg*,U,U,U);API U S DispatchMessageA(struct Msg*);API U S PostMessageA(U,U,U,U);API void S PostQuitMessage(U);API void S Sleep(U);API U S SetMessageExtraInfo(U);API U S GetMessageExtraInfo(void);
+API U S DefWindowProcA(U,U,U,U);API U S SendMessageA(U,U,U,U);API U S InSendMessage(void);API U S GetProcAddress(U,const char*);API U S GetModuleHandleA(const char*);API U S ReplyMessage(U);API U S PeekMessageA(struct Msg*,U,U,U,U);API U S GetMessageA(struct Msg*,U,U,U);API U S DispatchMessageA(struct Msg*);API U S PostMessageA(U,U,U,U);API void S PostQuitMessage(U);API void S Sleep(U);API U S SetMessageExtraInfo(U);API U S GetMessageExtraInfo(void);
+/* InSendMessageEx is Windows 98's; Windows 95's USER32 has none, and a
+   program that imports it does not start there. Where it is missing, its
+   answers are not checked. */
+static U(S*in_send_ex)(void*);
+static U have_ex(void){static U looked;if(!looked){in_send_ex=(U(S*)(void*))GetProcAddress(GetModuleHandleA("USER32.DLL"),"InSendMessageEx");looked=1;}return in_send_ex!=0;}
 static volatile U owner,worker_id,worker_window,failed,phase,guard,timeout_phase;static U main_window,tls,started,release_wait,done,stage_event;
 static U S wndproc(U h,U m,U w,U l){
  U expected=h==main_window?owner:worker_id,tag=h==main_window?0xaaa:0xbbb;
- if(m>=0x8001&&m<=0x8006){if(GetCurrentThreadId()!=expected||TlsGetValue(tls)!=tag)failed=29600;if(!InSendMessage()||InSendMessageEx(0)!=1)failed=29601;}
+ if(m>=0x8001&&m<=0x8006){if(GetCurrentThreadId()!=expected||TlsGetValue(tls)!=tag)failed=29600;if(!InSendMessage()||(have_ex()&&in_send_ex(0)!=1))failed=29601;}
  if(m==0x8001){if(GetMessageExtraInfo()!=0x12345678)failed=29602;U result=SendMessageA(main_window,0x8002,w+1,l);if(result!=0x12345679||!InSendMessage())failed=29603;return result+1;}
  if(m==0x8002){if(GetMessageExtraInfo()!=0x12345678)failed=29604;return w;}
- if(m==0x8003){phase=1;if(!ReplyMessage(0x76543210)||!InSendMessage()||InSendMessageEx(0)!=9)failed=29605;SetEvent(stage_event);WaitForSingleObject(release_wait,~0u);phase=2;SetEvent(done);return 0xdeadcafe;}
+ if(m==0x8003){phase=1;if(!ReplyMessage(0x76543210)||!InSendMessage()||(have_ex()&&in_send_ex(0)!=9))failed=29605;SetEvent(stage_event);WaitForSingleObject(release_wait,~0u);phase=2;SetEvent(done);return 0xdeadcafe;}
  if(m==0x8004){++guard;return 17;}
  if(m==0x8005){DestroyWindow(h);PostQuitMessage(0);return 19;}
  if(m==0x8006){SetMessageExtraInfo(0x777);return 23;}
@@ -32,7 +37,7 @@ static U S worker(void*p){(void)p;worker_id=GetCurrentThreadId();TlsSetValue(tls
  return 0;
 }
 static U S release_worker(void*p){(void)p;Sleep(5);if(guard)failed=29612;SetEvent(release_wait);return 0;}
-U run_send_message_test(void){U desktop=GetDesktopWindow();SetLastError(0x98);SendMessageA(desktop,0,0,0);if(GetLastError()==1400)return 29633;owner=GetCurrentThreadId();tls=TlsAlloc();if(tls==~0u)return 29620;TlsSetValue(tls,0xaaa);SetMessageExtraInfo(0x12345678);if(InSendMessage()||InSendMessageEx(0)||ReplyMessage(9))return 29621;
+U run_send_message_test(void){U desktop=GetDesktopWindow();SetLastError(0x98);SendMessageA(desktop,0,0,0);if(GetLastError()==1400)return 29633;owner=GetCurrentThreadId();tls=TlsAlloc();if(tls==~0u)return 29620;TlsSetValue(tls,0xaaa);SetMessageExtraInfo(0x12345678);if(InSendMessage()||(have_ex()&&in_send_ex(0))||ReplyMessage(9))return 29621;
  struct WndClass c={0};c.proc=(U)wndproc;c.instance=0x400000;c.name=(U)"Neo98SendThread";if(!RegisterClassA(&c))return 29622;
  main_window=CreateWindowExA(0,"Neo98SendThread","",0,0,0,8,8,0,0,0x400000,0);if(!main_window)return 29623;
  started=CreateEventA(0,0,0,0);release_wait=CreateEventA(0,0,0,0);done=CreateEventA(0,0,0,0);stage_event=CreateEventA(0,0,0,0);

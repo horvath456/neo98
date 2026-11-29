@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_data.h"
+#endif
 #include <cstdlib>
 // libstdc++ wraps <stdlib.h> with using std::malloc: take it before the
 // allocator is renamed below.
@@ -14,10 +17,19 @@ void *operator new[](std::size_t size,const std::nothrow_t &) noexcept {
 #define malloc checked_malloc
 #include "../src/gdi.cpp"
 #undef malloc
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType {bool AbcWidths(const Font &,unsigned,unsigned,int *){std::abort();}}
+#endif
 static unsigned checks;
 #define CHECK(x) do {++checks;if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::abort();}} while(0)
 int main(){
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables of setup's drive C: (tools/runner_windows_data.h).
+    if (!RunnerWindowsData::Load()) return 1;
+#endif
+
     using namespace Gdi;
     // Cross both the old region count and the shared 8192-range mapping cap.
     unsigned regions[9000]{};

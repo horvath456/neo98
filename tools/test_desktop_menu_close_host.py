@@ -75,6 +75,11 @@ def main():
         raise SystemExit('STOP: fewer than 8 GiB free')
     out = ROOT / 'build/fix-desktop-menu-scratch' / args.label
     out.mkdir(parents=True, exist_ok=True)
+    if win98_c.kernel_version(win98_c.use_pristine()) < (4, 10):
+        # The command followed here is Active Desktop > Customize my Desktop,
+        # which opens the Web page of Display Properties: both came with
+        # Internet Explorer 4's desktop, which Windows 95 OSR2 does not have.
+        __import__('test_support').skip("Windows 95's desktop menu has no Active Desktop submenu")
     source = (__import__('pathlib').Path(__import__('os').environ.get('NEO98_WIN98_ROOT') or __import__('pathlib').Path(__import__('os').environ.get('NEO98_WIN98_ROOT') or ROOT / 'build/win98-c'))).resolve() if args.user_tree else win98_c.use_pristine().resolve()
     drive = out / 'drive-c'
     shutil.rmtree(drive, ignore_errors=True)

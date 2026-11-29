@@ -39,6 +39,24 @@ def write_plain_desktop_registry(path):
 
 
 
+def welcome_off(registry, folder=None):
+    """Append to a session's journal what a user who unticked "Show this
+    Welcome Screen next time" has: Explorer of Windows 95 starts WELCOME.EXE
+    at every logon unless HKCU\\...\\Explorer\\Tips\\Show is 0, and its box
+    covers the middle of the screen and takes the first button of the
+    taskbar. Windows 98's setup has taken its Welcome out of the Run key, so
+    nothing is written there."""
+    import struct
+    import win98_c
+    from win98_folder import JOURNAL_SIGNATURE, journal_record
+    if win98_c.kernel_version(folder) >= (4, 10):
+        return
+    registry = Path(registry)
+    data = registry.read_bytes() if registry.is_file() and registry.stat().st_size else JOURNAL_SIGNATURE
+    key = r'HKEY_USERS\.Default\Software\Microsoft\Windows\CurrentVersion\Explorer\Tips'
+    registry.write_bytes(data + journal_record(3, key, 'Show') + struct.pack('<II', 3, 4) + bytes(4))
+
+
 def other_hosts_command():
     """The command that lists other running hosts, for tests that need the
     machine to themselves. Only macOS needs that: Hypervisor.framework gives
@@ -129,6 +147,34 @@ def available_printer_cases(names, printer_names, only=None):
         skip(reason)
     return remaining
 
+def pe_exports(path):
+    """The names a PE DLL exports, read from its export directory without
+    pefile, for tests that ask what the installed Windows has."""
+    import struct
+    data = Path(path).read_bytes()
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    if data[pe:pe + 4] != b'PE\0\0':
+        return set()
+    sections, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    export_rva = struct.unpack_from('<I', data, pe + 24 + 96)[0]
+    table = pe + 24 + optional
+
+    def offset(rva):
+        for i in range(sections):
+            size, address, _raw_size, raw = struct.unpack_from('<IIII', data, table + 40 * i + 8)
+            if address <= rva < address + max(size, _raw_size):
+                return rva - address + raw
+        return None
+
+    at = offset(export_rva) if export_rva else None
+    if at is None:
+        return set()
+    count, names = struct.unpack_from('<I', data, at + 24)[0], offset(struct.unpack_from('<I', data, at + 32)[0])
+    found = set()
+    for i in range(count):
+        start = offset(struct.unpack_from('<I', data, names + 4 * i)[0])
+        found.add(data[start:data.index(b'\0', start)].decode('ascii', 'replace'))
+    return found
 
 def window_frame(text, title, klass=None):
     """The frame (left, top, right, bottom) of the last visible window of

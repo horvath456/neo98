@@ -2,6 +2,9 @@
  * Copyright (C) 2026 Andreas Horvath
  */
 // Native handle, immutable clip ownership and raster integration tests.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #ifdef REGION_OVERLAY
 #include "gdi.h"
 #else
@@ -55,6 +58,11 @@ struct IO : Gdi::BitmapIO {
   }
 };
 int main() {
+#ifdef NEO98_RUNTIME_CONTENT
+  // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+  if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
+
   IO io;
   auto a = io.Create(0, 0, 100, 100), b = io.Create(20, 20, 80, 80),
        r = io.Create(0, 0, 0, 0);

@@ -5,7 +5,7 @@
 the file calls the guest needs to lay down its sequence and the window calls
 it needs to receive MM_MCINOTIFY."""
 IMPORTS = {
-    'KERNEL32': {'ExitProcess': 4, 'Sleep': 4, 'GetTickCount': 0, 'CreateFileA': 28,
+    'KERNEL32': {'ExitProcess': 4, 'Sleep': 4, 'GetTickCount': 0, 'GetFileAttributesA': 4, 'CreateFileA': 28,
                  'WriteFile': 20, 'CloseHandle': 4, 'DeleteFileA': 4},
     'USER32': {'RegisterClassA': 4, 'CreateWindowExA': 48, 'DefWindowProcA': 16,
                'DestroyWindow': 4, 'PeekMessageA': 20, 'DispatchMessageA': 4},

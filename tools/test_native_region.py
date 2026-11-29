@@ -8,8 +8,11 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import runner_windows  # noqa: E402
 OUT = ROOT / 'build/region-family'
 ALLOCATION_INJECTION = r'''
 #include <cstdlib>
@@ -43,8 +46,6 @@ void region_test_free(void* p) {
 def test(source=None):
     source = Path(source or ROOT / 'src').resolve()
     OUT.mkdir(parents=True, exist_ok=True)
-    environment = os.environ.copy()
-    environment['UBSAN_OPTIONS'] = 'halt_on_error=1'
     reports = {}
     for inject in (False, True):
         name = 'native-oom' if inject else 'native-pixel'
@@ -66,19 +67,20 @@ def test(source=None):
                 (runtime / filename).write_text(content)
             (runtime / 'alloc_injection.h').write_text(ALLOCATION_INJECTION)
         binary = OUT / (name + '-asan')
-        command = ['clang++', '-std=c++17', '-O1', '-g',
-                   '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
-                   '-DREGION_OVERLAY']
-        if inject:
-            command.append('-DREGION_FAIL_TEST')
-        command += ['-I' + str(runtime), '-I' + str(source),
-                    '-I' + str(ROOT / 'src'),
-                    str(ROOT / 'tools/test_native_region.cpp'),
-                    str(runtime / 'gdi.cpp')]
-        command += [str((source if (source / n).exists() else ROOT / 'src') / n)
-                    for n in ('dibeng.cpp', 'dib_text.cpp', 'win98_rect.cpp')]
-        command += ['-o', str(binary)]
-        for stage, cmd in (('build', command), ('test', [str(binary)])):
+        # Built against the runtime as the hosts are; the tables come from
+        # setup's drive C: when the runner starts (tools/runner_windows.py).
+        # GDI comes from the folder under test (or its copy with the
+        # allocation hooks), and so do the bitmap and text sources it has.
+        replaced = {'gdi': runtime / 'gdi.cpp'}
+        if source != (ROOT / 'src').resolve():
+            replaced.update({n: source / (n + '.cpp') for n in ('dibeng', 'dib_text', 'win98_rect')
+                             if (source / (n + '.cpp')).exists()})
+        flags = ['-DREGION_OVERLAY', *(['-DREGION_FAIL_TEST'] if inject else []),
+                 '-I' + str(runtime), '-I' + str(source)]
+        environment, _ = runner_windows.build(OUT, [ROOT / 'tools/test_native_region.cpp'], binary,
+                                              replaced=replaced, flags=flags)
+        environment['UBSAN_OPTIONS'] = 'halt_on_error=1'
+        for stage, cmd in (('test', [str(binary)]),):
             result = subprocess.run(cmd, env=environment, capture_output=True,
                                     text=True)
             (OUT / f'{name}-{stage}.log').write_text(result.stdout + result.stderr)

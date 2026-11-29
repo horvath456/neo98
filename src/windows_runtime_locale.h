@@ -15,6 +15,9 @@ inline std::vector<unsigned> OriginalLocaleIds;
 // and LOCALE_SCOUNTRY, VerLanguageNameA the first.
 struct KernelName { unsigned id; const char *text; };
 inline std::vector<KernelName> OriginalLanguageNames, OriginalCountryNames;
+// And the names of the code pages, by their numbers (KERNEL32's resources of
+// the type CODEPAGE; Windows 95 has none).
+inline std::vector<KernelName> OriginalCodePageNames;
 struct Calendar { unsigned id; const char *maximum; };
 inline std::vector<Calendar> OriginalCalendars;
 struct CalendarEra { unsigned calendar, year, month, day; const char *name; };

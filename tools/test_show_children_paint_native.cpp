@@ -5,6 +5,9 @@
 // show changes nothing. Its first full paint must come from the show of the
 // dialog around it (SetWindowPos SWP_SHOWWINDOW invalidates the covered area
 // with the children); before the fix DXDIAG's row of tabs stayed empty.
+#ifdef NEO98_RUNTIME_CONTENT
+#include "runner_windows_fonts.h"
+#endif
 #include "../src/gdi.h"
 #include "../src/gdi_truetype.h"
 #include "../src/user.h"
@@ -17,6 +20,9 @@ using U = unsigned;
 
 // This isolated invalidation fixture uses raster fonts only. Keep an
 // unexpected outline-font dependency fatal rather than supplying fake metrics.
+// Stand-ins for the runtime outside the sources this runner compiled on
+// its own; built as the hosts are, it links all of the runtime.
+#ifndef NEO98_RUNTIME_CONTENT
 namespace GdiTrueType {
 bool AbcWidths(const Font &, unsigned, unsigned, int *)
 {
@@ -24,6 +30,7 @@ bool AbcWidths(const Font &, unsigned, unsigned, int *)
     std::abort();
 }
 }
+#endif
 
 static bool owes_whole_client(U h)
 {
@@ -42,6 +49,10 @@ static bool owes_nothing(U h)
 
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
     assert(User::Initialize());
     assert(User::RegisterClass("ShowChildrenNative", 1, 0, 0));
     // A hidden dialog with a hidden page, like DXDIAG's main window while

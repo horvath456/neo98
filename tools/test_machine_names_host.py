@@ -90,8 +90,17 @@ def main():
     check('SYSTEM.INI, WIN.INI, MSDOS.SYS, CONFIG.SYS and AUTOEXEC.BAT name nothing of the installation machine', not stale)
     lines = said(text)
     memory = [line for line in lines if re.search(r'MB( of)? RAM$', line)]
-    check('System Properties shows the processor as the CPU reports itself',
-          any(re.match(r'x86 Family \d+ Model \d+ Stepping \d+$', line) for line in lines))
+    # Windows 98's page names the processor by family, model and stepping,
+    # Windows 95's by the vendor CPUID answers (GenuineIntel, AuthenticAMD).
+    if win98_c.kernel_version(pristine) < (4, 10):
+        vendor = re.search(r'(?m)^vendor_id\s*:\s*(\S+)', Path('/proc/cpuinfo').read_text()) \
+            if Path('/proc/cpuinfo').is_file() else None
+        check('System Properties shows the processor as the CPU reports itself (its vendor)',
+              any(line == (vendor[1] if vendor else '') or (not vendor and re.match(r'Genuine|Authentic', line))
+                  for line in lines))
+    else:
+        check('System Properties shows the processor as the CPU reports itself',
+              any(re.match(r'x86 Family \d+ Model \d+ Stepping \d+$', line) for line in lines))
     check('General and Performance show the same memory, 1024.0 MB, as GlobalMemoryStatus has it',
           [re.sub(r'\s*MB( of)? RAM$', '', line) for line in memory] == ['1024.0', '1024.0'])
     check('System Properties names nothing of the installation machine', not [line for line in lines if STALE.search(line)])
@@ -115,9 +124,16 @@ def main():
     for line in exported.splitlines():
         if line.startswith('['):
             key, keys = line, keys + 1
-        if STALE.search(line) and not any(record in key for record in RECORDS):
+        # Key names are compared without regard to case, as the registry
+        # does (Windows 95 spells control\InstalledFiles).
+        if STALE.search(line) and not any(record.lower() in key.lower() for record in RECORDS):
             found.append((key, line[:100]))
-    check(f'REGEDIT exported the registry ({keys} keys)', keys > 10000)
+    # The export holds every key of the two hives but those setup's journal
+    # deleted: 16882 of 16810 in Windows 98, 4794 of 4845 in Windows 95.
+    import import_registry
+    hives = sum(len(import_registry.parse(win98_c.path('C:\\WINDOWS\\' + hive, pristine))['tree'])
+                for hive in ('SYSTEM.DAT', 'USER.DAT'))
+    check(f'REGEDIT exported the registry ({keys} keys, {hives} in the hives)', keys >= hives * 95 // 100)
     check('no key or value outside the records of installed files names the installation machine', keys and not found)
     for key, line in found[:8]:
         print('    ', key, '|', line)

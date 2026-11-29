@@ -3,9 +3,9 @@
 """Build and test native popup tracking with original USER algorithms."""
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];OUT=ROOT/'build/menu-tracking'
-IMPORTS={'KERNEL32':{'ExitProcess':4,'GetModuleHandleA':4},'USER32':{'CreatePopupMenu':0,'AppendMenuA':16,'DestroyMenu':4,'TrackPopupMenu':28,'TrackPopupMenuEx':24,'EndMenu':0,'RegisterClassA':4,'CreateWindowExA':48,'DefWindowProcA':16,'DestroyWindow':4,'SetWindowTextA':8,'GetMenuItemRect':16,'MenuItemFromPoint':16}}
+IMPORTS={'KERNEL32':{'ExitProcess':4,'GetModuleHandleA':4,'GetProcAddress':8},'USER32':{'CreatePopupMenu':0,'AppendMenuA':16,'DestroyMenu':4,'TrackPopupMenu':28,'TrackPopupMenuEx':24,'SendMessageA':16,'RegisterClassA':4,'CreateWindowExA':48,'DefWindowProcA':16,'DestroyWindow':4,'SetWindowTextA':8,'GetMenuItemRect':16,'MenuItemFromPoint':16}}
 
-IMPORTS['USER32'].update({'GetMenuBarInfo':16,'FindWindowA':8})
+IMPORTS['USER32'].update({'FindWindowA':8})
 
 def test():
  import json,subprocess,sys

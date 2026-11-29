@@ -44,8 +44,10 @@ def main():
     binary = ROOT / 'build/native-app/neo98-host'
     if '--no-build' not in sys.argv:
         binary = build_host()
-    # The Start button is at 25,587. The menu band's window is a BaseBar.
-    steps = ['0:wait=Shell_TrayWnd', '0:idle=2000', '1:click=25,587', '1:wait=BaseBar', '1:idle=2000',
+    # The Start button is at 25,587. The menu band's window is a BaseBar in
+    # Windows 98; in Windows 95 the Start menu is a popup menu of USER.
+    menu = win98_c.start_menu_class()
+    steps = ['0:wait=Shell_TrayWnd', '0:idle=2000', '1:click=25,587', f'1:wait={menu}', '1:idle=2000',
              f'2:shot={menu_shot}', '3:type=r', '3:wait=#32770|Run', '3:idle=1000',
              f'4:shot={run_shot}', '5:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
@@ -63,7 +65,7 @@ def main():
     shutil.rmtree(drive_c, ignore_errors=True)
     text = log_path.read_text(errors='replace')
     checks = {
-        'Start menu open': 'input wait=BaseBar reached' in text,
+        'Start menu open': f'input wait={menu} reached' in text,
         'R opens Run': 'input wait=#32770|Run reached' in text,
         'screenshots written': menu_shot.exists() and run_shot.exists(),
         'host ended': result.returncode == 0,
