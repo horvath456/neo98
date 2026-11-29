@@ -1457,6 +1457,51 @@ unsigned Application::MciSendString(ApiName name, const unsigned *a)
         }
         snprintf(answer, sizeof answer, "%u", made);
     }
+    else if (Same(verb, "sysinfo"))
+    {
+        // "sysinfo all quantity", "sysinfo waveaudio name 1 open": the device
+        // word is "all" or a device type, the rest the flags of MCI_SYSINFO,
+        // which answers into a block of its own; the quantity comes back as
+        // its number.
+        if (words.count < 2) return MissingDeviceName;
+        static const char *const types[] = {"vcr",   "videodisc", "overlay",   "cdaudio",  "dat",      "scanner",
+                                            "animation", "digitalvideo", "other", "waveaudio", "sequencer"};
+        unsigned identifier = 0, type = 0;
+        if (Same(words.word[1], "all")) identifier = 0xffff;
+        else
+            for (unsigned i = 0; i < sizeof types / sizeof types[0]; ++i)
+                if (Same(words.word[1], types[i])) type = 513 + i;
+        if (!identifier && !type)
+            for (const auto &device : devices)
+                if (device.process && Same(device.alias, words.word[1])) identifier = device.identifier;
+        if (!identifier && !type) return DeviceTypeRequired;
+        unsigned flags = 0, number = 0;
+        for (unsigned i = 2; i < words.count; ++i)
+        {
+            if (Same(words.word[i], "quantity")) flags |= 0x100;
+            else if (Same(words.word[i], "open")) flags |= 0x200;
+            else if (Same(words.word[i], "installname")) flags |= 0x800;
+            else if (Same(words.word[i], "name") && i + 1 < words.count)
+            {
+                flags |= 0x400;
+                if (!Number(words.word[++i], number)) return BadInteger;
+            }
+            else return UnrecognizedKeyword;
+        }
+        const unsigned block = Allocate(20 + 256);
+        if (!block) return OutOfMemory;
+        const unsigned parameters[5] = {0, block + 20, 256, number, type};
+        Store(block, parameters, sizeof parameters);
+        Write32(block + 20, 0);
+        const unsigned result = MciSysInfo(identifier ? identifier : 0, flags, block);
+        if (!result)
+        {
+            if (flags & 0x100) snprintf(answer, sizeof answer, "%u", Read32(block + 20));
+            else snprintf(answer, sizeof answer, "%s", ReadString(block + 20));
+        }
+        Free(block);
+        if (result) return result;
+    }
     else
     {
         if (words.count < 2) return MissingDeviceName;
