@@ -118,6 +118,19 @@ not. Neo98 carries the tables of 1252, 437, 850 and 866 and reads every
 other one from its file on the drive, so a page `IsValidCodePage` takes can
 be converted with.
 
+UTF-7 (65000) converts as KERNEL32 of Windows 98 SE does it
+(`src/win98_nls.cpp`; measured under QEMU,
+`tools/test_utf7_drive_input_host.py`). `WideCharToMultiByte` writes the
+letters, digits, `'(),-./:?`, space, tab, CR, LF and the terminator as
+themselves, `+` as `+-`, and every other character in base64, `!` and `~`
+too, and ends each run of base64 with `-`, also at the end of the input
+and before a `.`. `MultiByteToWideChar` takes a byte outside base64 as a
+signed one (80h becomes FF80h), ends base64 at any character that is no
+base64 digit and drops the bits that make no character (`+AG` and the
+terminator is the terminator alone); a `-` that ends it goes, another
+character stays (`+!` is `!`). Both refuse flags (1004), a default
+character or its flag (87), and a buffer too short for everything (122).
+
 `GetCPInfoExA` (Windows 98; KERNEL32 of Windows 95 has no such function)
 names a page by KERNEL32's resource of the type `CODEPAGE` with the page's
 number, "1252  (ANSI - Latin I)", which every page `IsValidCodePage` takes

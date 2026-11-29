@@ -172,6 +172,138 @@ U Utf8Encode(Environment &e, U input, U count, U output, U capacity)
     }
     return produced;
 }
+// UTF-7 (code page 65000) as KERNEL32 of Windows 98 SE converts it,
+// measured under QEMU. The decoder takes a character outside base64 as a
+// signed byte (80h becomes FF80h), "+-" as "+", ends base64 at any other
+// character, dropping the bits that make no character; a "-" that ends it
+// goes, any other character is a character of its own ("+!" is "!").
+int Base64Digit(U byte)
+{
+    if (byte >= 'A' && byte <= 'Z') return int(byte - 'A');
+    if (byte >= 'a' && byte <= 'z') return int(byte - 'a' + 26);
+    if (byte >= '0' && byte <= '9') return int(byte - '0' + 52);
+    return byte == '+' ? 62 : byte == '/' ? 63 : -1;
+}
+U Utf7Decode(Environment &e, U input, U count, U output, U capacity)
+{
+    U produced = 0, bits = 0, held = 0;
+    bool shifted = false;
+    auto put = [&](U ch) {
+        if (capacity && produced >= capacity)
+            return false;
+        if (capacity)
+            PutHalf(e, output + produced * 2, ch);
+        ++produced;
+        return true;
+    };
+    for (U i = 0; i < count; ++i)
+    {
+        const U byte = Byte(e, input + i);
+        if (shifted)
+        {
+            const int digit = Base64Digit(byte);
+            if (digit >= 0)
+            {
+                held = (held << 6 | U(digit)) & 0xffffff;
+                bits += 6;
+                if (bits >= 16)
+                {
+                    bits -= 16;
+                    if (!put((held >> bits) & 0xffff))
+                        return Error(e, 122);
+                }
+                continue;
+            }
+            shifted = false;
+            bits = held = 0;
+            if (byte == '-')
+                continue;
+        }
+        else if (byte == '+')
+        {
+            if (i + 1 < count && Byte(e, input + i + 1) == '-')
+            {
+                ++i;
+                if (!put('+'))
+                    return Error(e, 122);
+                continue;
+            }
+            shifted = true;
+            continue;
+        }
+        if (!put(U(int(static_cast<signed char>(byte))) & 0xffff))
+            return Error(e, 122);
+    }
+    return produced;
+}
+// The encoder writes the characters of RFC 2152's set D, space, tab, CR, LF
+// and the terminator as themselves, "+" as "+-", and every other character
+// in base64 ("!" and "~" too), closing each run with "-".
+bool Utf7Direct(U ch)
+{
+    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+        return true;
+    switch (ch)
+    {
+    case 0: case '\t': case '\n': case '\r': case ' ': case '\'': case '(': case ')': case ',': case '-': case '.':
+    case '/': case ':': case '?':
+        return true;
+    default:
+        return false;
+    }
+}
+U Utf7Encode(Environment &e, U input, U count, U output, U capacity)
+{
+    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    U produced = 0, bits = 0, held = 0;
+    bool shifted = false, full = false;
+    auto put = [&](U byte) {
+        if (capacity && produced >= capacity)
+            full = true;
+        else if (capacity)
+            PutByte(e, output + produced, byte);
+        ++produced;
+    };
+    auto close = [&] {
+        if (bits)
+            put(digits[(held << (6 - bits)) & 63]);
+        put('-');
+        shifted = false;
+        bits = held = 0;
+    };
+    for (U i = 0; i < count; ++i)
+    {
+        const U ch = Half(e, input + i * 2);
+        if (Utf7Direct(ch))
+        {
+            if (shifted)
+                close();
+            put(ch);
+            continue;
+        }
+        if (ch == '+' && !shifted)
+        {
+            put('+');
+            put('-');
+            continue;
+        }
+        if (!shifted)
+        {
+            put('+');
+            shifted = true;
+        }
+        held = (held << 16 | ch) & 0xffffff;
+        bits += 16;
+        while (bits >= 6)
+        {
+            bits -= 6;
+            put(digits[(held >> bits) & 63]);
+        }
+    }
+    if (shifted)
+        close();
+    return full ? Error(e, 122) : produced;
+}
 U Convert(Environment &e, const U *a, bool wide)
 {
     U page = a[0], flags = a[1], input = a[2], count = a[3], output = a[4], capacity = a[5];
@@ -196,10 +328,8 @@ U Convert(Environment &e, const U *a, bool wide)
          ((flags & 2) && output + capacity * 2 <= output)))
         return Error(e, 122);
     if (unicode && page == 65000)
-    {
-        e.Unsupported("NLS UTF-7 conversion is not ported");
-        return 0;
-    }
+        return wide ? Utf7Encode(e, input, count, output, capacity)
+                    : Utf7Decode(e, input, count, output, capacity);
     if (unicode)
         return wide ? Utf8Encode(e, input, count, output, capacity)
                     : Utf8Decode(e, input, count, output, capacity);
