@@ -101,27 +101,43 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | `MultiByteToWideChar` and `WideCharToMultiByte` with UTF-7 | `src/win98_nls.cpp` | converts | none found | 3 |
 | `GetDriveTypeA` after `SetFileApisToOEM` with a name outside ASCII | `src/x86_volume_information.inc` | converts the name from the OEM code page | none found | 3 |
 | An NT system call through INT 2Eh, other interrupts from 32-bit code | `src/x86_interrupts.cpp` | the fault or the VxD's answer | none found | 3 |
-| Printing to `FILE:` from the spooler | `src/x86_print_spool.cpp` | asks for the file name | programs that print | 2 |
 
 ## Behaviour the pages name
 
 | Gap | Where | Windows 98 SE | Rank |
 | --- | --- | --- | --- |
-| A window that is open while `SPI_SETNONCLIENTMETRICS` changes the height of captions or menus keeps its frame until it is resized | FONT-SIZE.md | adjusts every window at once | 1 |
 | Minimized windows have no width setting (`MinWidth`) | FONT-SIZE.md | takes it from the registry | 2 |
-| The combo box's list and the list box's smooth scrolling do not animate | CONTROL-PANEL.md | slide and scroll for 175 and 200 ms | 1 |
-| "Smooth edges of screen fonts" draws no grey levels | CONTROL-PANEL.md | grey levels at the sizes the font's `gasp` table allows | 1 |
-| Pointer trails in a DirectDraw mode of another size and in the seamless view | CONTROL-PANEL.md | draws them | 2 |
-| Two numbers of a movement that leaves the byte after the pointer speed | CONTROL-PANEL.md | other numbers | 3 |
+| Pointer trails in the seamless view, where the host's own pointer shows | CONTROL-PANEL.md | draws them | 2 |
 | The password of a screen saver was not tried | CONTROL-PANEL.md | asks for it on the way back | 1 |
-| The preview of the High Contrast schemes in large sizes | CONTROL-PANEL.md | draws them otherwise | 1 |
-| The outer pixel of an edit with `WS_BORDER` and `WS_EX_CLIENTEDGE` is 808080h | CONTROLS.md | C0C0C0h | 2 |
+| The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi, the Disabled and Selected menu items of High Contrast White (2 pixels further right in Windows) | CONTROL-PANEL.md | as measured | 3 |
 | The formatting rectangle of an edit is two points narrower; `EM_SETRECT` from another process | CONTROLS.md | insets the rectangle, cuts it to whole lines, answers 1 | 3 |
-| The field of a `CBS_DROPDOWN` combo box is made past the CBT hook | WINDOW-CREATION.md | the hook sees `HCBT_CREATEWND` for it | 2 |
-| The combo box, the scroll bar control and an edit with scroll bars keep their frame from the composition; scroll bars owe a `WM_NCPAINT` | FRAME-PAINT.md | paints the scroll bars at once in the calling thread | 2 |
 | The table of loaded locales has no limit | LOCALES.md | about 64 locales per process, then `GetLocaleInfoA` answers nothing for a new one | 3 |
 | A registry value a program wrote is answered at once by the locale functions | LOCALES.md | keeps the values it read | 3 |
 | A 32-bit program started by a 16-bit one gets an instance word that is no module | PROGRAM-START-ERRORS.md | the instance of the program's 16-bit module | 2 |
 | DirectX 3's DSOUND.DLL plays through its own emulation | DIRECTX-VERSIONS.md | the VxD interface of DSOUND 4.03 with a card's driver | 3 |
 | MS-DOS window: `compact` of the clipboard answers 00FF0000h; the property sheet opens from the system menu; a field's `WM_SETFOCUS` passes no `WH_CALLWNDPROC`; the window's frame cannot make it smaller; INT 12h, XMS and the DPMI host of the machine are not those of Windows; marking works with posted clicks | DOS-WINDOW-CLIPBOARD.md, DOS-WINDOW-HOOKS.md, DOS-WINDOW-START.md, DOS-WINDOW-MENU.md | as the page says | 2 |
 | The gates of a process are not shared between processes (2 MB each) | HOST-MEMORY.md | (a cost of the host, not a behaviour) | 3 |
+
+## Found by going through Windows 98's own programs
+
+| Gap | Where | Windows 98 SE | Rank |
+| --- | --- | --- | --- |
+| Printing on Generic / Text Only stops at `StartDoc` (a driver that bands or spools EMF) | `src/x86_print_spool.cpp` | prints | 1 |
+| `StretchDIBits` and 22 other drawing calls on a printer DC (BitBlt, StretchBlt, SetDIBitsToDevice, round rectangles, arcs, regions, paths); printing from Paint stops, and its fault box does not show | `src/x86_print_draw.cpp` | draws them on the page | 1 |
+| The change-password dialog of Passwords (MPREXE.EXE, owned by the sheet in RUNDLL32) is refused the foreground: it opens inactive and takes no keys | `src/x86_activation.cpp` | becomes the foreground window | 1 |
+| A program started from Start > Run has no active window in its thread (`GetActiveWindow` 0) while it gets keys; its Print To File dialog then has no owner | ACTIVATION-QUEUES.md | the started program's window is active | 1 |
+| Captions shown in the wrong state: the Maintenance Wizard half active after Reschedule, Paint's caption active under its Print dialog, message boxes of Registry Checker and Find People inactive under an active owner | FRAME-PAINT.md | one active caption | 2 |
+| Taskbar buttons of their own for Disk Defragmenter's "Scheduled Settings" and Calculator's "Statistics Box" (not measured) | ACTIVATION-QUEUES.md | to measure | 3 |
+| The list view has no search by typing (the 16-bit `SysListView` of the Add Printer wizard: G does not go to "Generic") | `src/x86_list.cpp` | goes to the first item that begins so | 2 |
+| Windows Help: the Contents tree draws a grey background with white boxes behind its items; after Index, the Search page keeps two rows of the Index list | `src/x86_tree.cpp` | draws the tree in the window colour; repaints the page | 2 |
+| An embedded Paint picture in WordPad shows an empty box when it is not active | OLE | shows its picture | 2 |
+| WordPad: the lines of Print Preview at Zoom In overlap; Page Setup's sample stays upright in Landscape (not measured) | — | to measure | 3 |
+| After Enter pressed a page's button, a property sheet still reports OK as its default | PROPERTY-SHEET-KEYS.md | reports the page's button | 3 |
+| A process has 64 USER timers | USER-TIMERS.md | 1000 and more | 2 |
+| `STARTUPINFO` flags 8, 10h, 20h, 1000h and 80000000h are refused (error 50) | `src/x86_process_children.inc` | accepts them all, passes them to `GetStartupInfo`, applies none; the console is 80 by 24, the largest window 102 by 37 | 2 |
+| `SetWindowLong(GWL_STYLE)` leaves `WS_EX_WINDOWEDGE` as it was | WINDOW-CREATION.md | recomputes it from the new style before `WM_STYLECHANGED` | 3 |
+| COMMCTRL's `CreateMappedBitmap` without `CMB_MASKED` | FIRST-START.md | a bitmap twice as wide, the right half the mask | 3 |
+| The first start's jobs cost about 35 s of the host's processor: each INF section makes some 115,000 16-bit string calls (`lstrcmpi`, `lstrcpy`, `AnsiUpper`), each a trap into the host | FIRST-START.md | runs them as 16-bit code | 3 |
+| A bordered scroll bar control that `SetScrollPos` or `SetScrollRange` redraws is drawn in place | FRAME-PAINT.md | draws the track and thumb through the window DC at client coordinates, one border up and left, until the next paint | 3 |
+| Brushes on a display of 16 bits per pixel are one flat colour | CONTROL-PANEL.md | dithers colours the display cannot show between neighbouring levels | 2 |
+| Font smoothing at 8 pixels has about half Windows' grey pixels (from 18 pixels they match) | CONTROL-PANEL.md | as measured | 3 |
