@@ -34,22 +34,30 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/display-group-boxes'
-# On the page Settings of Display Properties as it opens on 1024x768: the
+# On the page Settings of Display Properties, relative to the sheet: the
 # slider of the screen area, the button Apply, and the groups Colors and
-# Screen area.
-SLIDER, APPLY = (385, 385), (420, 481)
-GROUPS = {'Colors': (89, 357, 262, 422), 'Screen area': (272, 357, 445, 422)}
+# Screen area. The sheet opens where USER places the window of RUNDLL32,
+# which asks for the default place.
+SLIDER, APPLY = (321, 330), (356, 426)
+GROUPS = {'Colors': (25, 302, 198, 367), 'Screen area': (208, 302, 381, 367)}
+SHEET = '@#32770|Display Properties'
 BLACK = b'\0\0\0'
 
 
 def black(picture, box):
-    """Black pixels in the box, three more on every side: Windows centres the
-    sheet again after each change, so it may stand a pixel apart."""
-    width, _, data = picture
-    left, top, right, bottom = box
+    """Black pixels in the box, relative to the active window of the
+    picture, three more on every side: Windows centres the sheet again after
+    each change, so it may stand a pixel apart."""
+    width, height, data = picture
+    origin = active_window_origin(lambda x, y: tuple(data[(y * width + x) * 3:(y * width + x) * 3 + 3]),
+                                  width, height, frame=3)
+    if not origin:
+        return -1
+    left, top, right, bottom = box[0] + origin[0], box[1] + origin[1], box[2] + origin[0], box[3] + origin[1]
     return sum(data[(y * width + x) * 3:(y * width + x) * 3 + 3] == BLACK
                for y in range(top - 3, bottom + 3) for x in range(left - 3, right + 3))
 
@@ -73,9 +81,9 @@ def main():
     before, after = WORK / 'before.png', WORK / 'after.png'
     # Each step waits for a quiet machine; the question whether to keep
     # the setting is waited for by its title.
-    steps = ['0:wait=#32770|Display Properties', '0:idle=1000', f'0:shot={before}',
-             f'0.5:click={SLIDER[0]},{SLIDER[1]}', '0.5:idle=500', '1:key=25', '1:idle=1000',
-             f'1.5:click={APPLY[0]},{APPLY[1]}', '1.5:idle=1500', '2:key=0d',
+    steps = ['0:wait=#32770|Display Properties', '0:move=1000,700', '0:idle=1000', f'0:shot={before}',
+             f'0.5:click={SLIDER[0]},{SLIDER[1]}{SHEET}', '0.5:idle=500', '1:key=25', '1:idle=1000',
+             f'1.5:click={APPLY[0]},{APPLY[1]}{SHEET}', '1.5:idle=1500', '2:key=0d',
              '2:wait=#32770|Monitor Settings', '2:idle=1000', '2.5:key=0d', '2.5:idle=2000', f'2.5:shot={after}',
              '3:quit=1']
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
@@ -104,7 +112,7 @@ def main():
         counts = [black(picture, box) for picture in pictures] if all(pictures) else [0, -1]
         # The labels are black in both; an inside left black adds thousands.
         checks[f'{name}: the inside of the group is not black after (black pixels {counts[0]} -> {counts[1]})'] = \
-            0 <= counts[1] <= counts[0] + 100
+            0 <= counts[0] and 0 <= counts[1] <= counts[0] + 100
     for name, passed in checks.items():
         print(('ok  ' if passed else 'FAIL'), name, flush=True)
     print(f'Pictures and log in {WORK}', flush=True)
