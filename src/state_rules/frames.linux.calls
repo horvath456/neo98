@@ -25,6 +25,7 @@ resumable  X86::Application::CommApi::Driver::CallDriver sites=3  # a CommConfig
 resumable  X86::Application::CommApi::Driver::Thunk16 sites=2  # native SerialUI keeps its outer BOOL conversion and hands presentation to a recorded controller
 transient  X86::Application::CommApi::Environment::Wait sites=1  # VCOMM wait retains its event loop and port bookkeeping until completion.
 transient  X86::Application::CommonMemory::Compare sites=1  # one callback inside a call
+transient  X86::Application::CommonMessage::lambda::call sites=1  # TVM_SORTCHILDRENCB: the comparison callback retains the current control operation.
 resumable  X86::Application::ConfirmEndTask sites=2  # the target task remains in HostEndTask until the confirmation result is normalized and termination finishes
 transient  X86::Application::ConsoleApi sites=2  # a console read that waits for a key, and the handler of Ctrl+C
 resumable  X86::Application::ContinueCreateWindow sites=1  # restores the interrupted notification, then advances the recorded creation phase

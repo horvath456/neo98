@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native listbox storage/ABI; original USER geometry and queries in win98_listbox.h.
 #include "user_draw.h"
+#include "win16_machine.h"
 #include "win98_listbox.h"
 #include "user_settings.h"
 #include "x86_app.h"
@@ -1582,7 +1583,22 @@ unsigned Application::DragListNotify(unsigned list, unsigned code)
     const unsigned at = Api("GetMessagePos", nullptr);
     const unsigned fields[4] = {code, list, unsigned(int(short(at))), unsigned(int(short(at >> 16)))};
     Store(info, fields, sizeof fields);
-    const unsigned answer = CallWindow(parent, DragListMessage(), User::ControlID(list), info);
+    // A parent of a 16-bit program gets the DRAGLISTINFO of the 16-bit
+    // COMMCTRL, four words, behind a far pointer.
+    const unsigned procedure_of[] = {parent, (unsigned)-4};
+    unsigned handle = 0, lparam = info;
+    if (win16.state && Win16IsMark(Api("GetWindowLongA", procedure_of)))
+        if ((handle = Win16GlobalAlloc(0x42, 8)))
+            if (Win16Block *block = Win16GlobalBlock(handle))
+            {
+                const unsigned base = Win16Linear(block->selector, 0);
+                for (unsigned i = 0; i < 4; ++i)
+                    Win16Word(base + i * 2, fields[i] & 0xffff);
+                lparam = block->selector << 16;
+            }
+    const unsigned answer = CallWindow(parent, DragListMessage(), User::ControlID(list), lparam);
+    if (handle)
+        Win16GlobalFree(handle);
     Free(info);
     return answer;
 }

@@ -1192,6 +1192,7 @@ private:
     List *lists[8] = {};
     List *FindList(unsigned, bool create = false);
     unsigned ListMessage(unsigned, unsigned, unsigned, unsigned);
+    unsigned ListMoreMessage(List &, unsigned, unsigned, unsigned);
     void DrawList(unsigned, Gdi::HDC, const Gdi::RECT &);
     void FreeLists();
     struct ComboBox;
