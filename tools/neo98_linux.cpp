@@ -789,7 +789,7 @@ int main(int argc, char **argv)
             session.Stop();
         }
     } stop_session{session};
-    bool running = true, reboot = false, expired = false;
+    bool running = true, reboot = false, expired = false, exitwindows_reboot = false;
     std::string state_restart;
     unsigned buttons = 0;
     int texture_width = 0, texture_height = 0;
@@ -2101,6 +2101,7 @@ int main(int argc, char **argv)
             fflush(stdout);
             reboot = !((session_end.requested ? session_end.flags : end_flags) & 9) ||
                      ((session_end.requested ? session_end.flags : end_flags) & 2);
+            exitwindows_reboot = reboot;
             running = false;
         }
         clipboard.Pump();
@@ -2458,8 +2459,18 @@ int main(int argc, char **argv)
         for (auto &argument : arguments)
             again.push_back(argument.data());
         again.push_back(nullptr);
-        printf("NEO98 HOST restart reason=%s\n", state_restart.empty() ? (getenv("NEO98_LINUX_STATE_ERROR") ? "state not loaded" : "menu") : "load state");
+        printf("NEO98 HOST restart reason=%s\n", state_restart.empty() ? (getenv("NEO98_LINUX_STATE_ERROR") ? "state not loaded" : exitwindows_reboot ? "exitwindows" : "menu") : "load state");
         fflush(stdout);
+        // The new image starts from the drive and the registry's journal:
+        // what Windows wrote goes there first, as on macOS. exec runs no
+        // atexit handler, and the journal (Registry::Flush at exit) lost
+        // every change of the session, the ones of a restart through
+        // ExitWindowsEx included. That restart is Windows 98's own end of the
+        // session, where VMM swaps a replaced hive; the menu's is the reset
+        // button and does not.
+        if (exitwindows_reboot) X86::Application::SystemExitHives();
+        Files::System().Flush();
+        Registry::Flush();
         session.PrepareRestart();
         session.Stop();
         cd.reset();
