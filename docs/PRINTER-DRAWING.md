@@ -83,21 +83,33 @@ one ends, opaque in the OPAQUE background mode (USER.EXE segment 13, 704h).
 Three runs of Windows 98 SE under QEMU (29 November 2026) printed to `FILE:`
 with Apple LaserWriter II NT and Generic / Text Only: Notepad and WordPad a
 text file of two lines, WordPad an RTF with a DIB and a metafile picture,
-MSPRINT2's printer test page, and the fixture in US Letter and in A4
-landscape with two collated copies. Neo98 writes the same bytes for every job
-of the programs and of the test page on both printers, and for the fixture on
-the text-only printer, but for the creation date of PostScript
-(`tools/test_print_programs_host.py`, 16 of 16;
-`tools/test_print_drawing_host.py`, 12 of 12). The fixture's PostScript on
-PSCRIPT differs in two things that are not the printer's: CreateEllipticRgn
-and CreateRoundRectRgn of an even size are a pixel larger in Neo98 than in
-Windows 98 (its box (150, 1350, 450, 1650) against (150, 1350, 449, 1649)),
-and the outline of WidenPath differs at the corners.
+Paint a bitmap, MSPRINT2's printer test page, WordPad a long text through its
+Print dialog, and the fixture in US Letter, in A4 landscape with two collated
+copies and in TrueType faces the printer has no font for. Neo98 writes the
+same bytes, but for the creation date of PostScript, for every job of
+Notepad, WordPad and the test page on both printers, for Paint and the
+fixture on the text-only printer (`tools/test_print_programs_host.py`, 16 of
+16; `tools/test_print_drawing_host.py`, 12 of 12). What differs:
+
+- The fixture on PSCRIPT, in two things that are not the printer's:
+  CreateEllipticRgn and CreateRoundRectRgn of an even size are a pixel larger
+  in Neo98 than in Windows 98 (the box (150, 1350, 450, 1650) against
+  (150, 1350, 449, 1649)), and the outline of WidenPath differs at the
+  corners.
+- Paint on PSCRIPT: the image goes out 201 device units high on Windows 98,
+  200 in Neo98; Paint calls StretchDIBits(159, 192, 300, 200) in MM_TEXT in
+  Neo98, so a value Paint reads before differs. The rest is the same.
+- TrueType text a PostScript printer gets as a downloaded Type 3 font: the
+  same glyph bitmaps, but Windows 98 gives PSCRIPT glyph indices (its dpCaps1
+  has C1_GLYPH_INDEX) and the font another name (`MSTT31c18c00` against
+  `MSTT31c437`).
 
 Windows 98's RUNDLL_PrintTestPage first shows "Printer Test Page" with a list
 of the printers ("Please indicate which printer you want to use to print your
-test page"), even with the printer's name on the command line; Neo98 prints
-at once.
+test page"), even with the printer's name on the command line; Continue
+prints the page. Neo98 prints at once. The Print dialog of WordPad, set by
+messages to pages 2 to 3 and two collated copies, printed page 1 once on
+Windows 98, and so it does in Neo98.
 
 ## Not built
 
@@ -105,9 +117,9 @@ at once.
 - DI_APPBANDING (a program that bands itself through NEXTBAND), ResetDC of a
   printer DC, and the escapes of GDI32 whose data needs converting stop with a
   diagnosis.
-- GDI.EXE's `dm` calls (201 to 220), WriteDialog (242) and EngineExtTextOut
-  (314), which PSCRIPT and UNIDRV import; none of the printing above reaches
-  them (docs/KNOWN-GAPS.md).
+- GDI.EXE's `dm` calls (201 to 220), WriteDialog (242), GetFontData (311)
+  and EngineExtTextOut (314), which PSCRIPT and UNIDRV import; none of the
+  printing above reaches them (docs/KNOWN-GAPS.md).
 
-`NEO98_TRACE_PRINT=1` logs the Output and ExtTextOut calls of a printer DC and
-the mapping of a page's playback.
+`NEO98_TRACE_PRINT=1` logs the Output, ExtTextOut and StretchDIB calls of a
+printer DC and the mapping of a page's playback.

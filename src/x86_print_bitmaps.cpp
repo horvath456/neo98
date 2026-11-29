@@ -151,6 +151,15 @@ bool Application::PrinterDibApi(PrintDc &dc, ApiName name, const unsigned *a, un
         return true;
     Gdi::RECT dest = {int(a[1]), int(a[2]), int(a[1] + a[3]), int(a[2] + a[4])};
     Gdi::DeviceRect(dc.hdc, dest);
+    if (getenv("NEO98_TRACE_PRINT") && log)
+    {
+        char line[200];
+        const unsigned query[] = {dc.hdc};
+        snprintf(line, sizeof line, "PRINT dib dest %d,%d %dx%d -> %d,%d,%d,%d src %d,%d %dx%d map %u", int(a[1]),
+                 int(a[2]), int(a[3]), int(a[4]), dest.left, dest.top, dest.right, dest.bottom, int(a[5]), int(a[6]),
+                 stretch ? int(a[7]) : int(a[3]), stretch ? int(a[8]) : int(a[4]), GdiApi("GetMapMode", query));
+        log(line);
+    }
     int sx = int(a[5]), sy = int(a[6]), sw = stretch ? int(a[7]) : int(a[3]), sh = stretch ? int(a[8]) : int(a[4]);
     if (!stretch)
     {

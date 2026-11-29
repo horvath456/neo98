@@ -127,6 +127,8 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | WidenPath's outline differs at the corners (a stroked path of a wide pen on a printer) | PRINTER-DRAWING.md | the outline of Windows 98 | 3 |
 | A stop inside an MFC program's window procedure (Paint printing to a printer DC whose call was not built) gives no fault box: creating it runs MFC's CBT hook, whose first API call is not serviced ("Callback interrupted procedure=5f4042dc") | src/x86_fault_box.inc | the fault box | 2 |
 | RUNDLL_PrintTestPage with the printer's name prints at once; Windows 98 first shows "Printer Test Page" with the list of printers | PRINTER-DRAWING.md | asks which printer | 3 |
+| TrueType text downloaded to a PostScript printer: Neo98 gives PSCRIPT character codes, Windows 98 glyph indices (C1_GLYPH_INDEX), and the font is named otherwise (`MSTT31c437` against `MSTT31c18c00`); the glyphs are the same | PRINTER-DRAWING.md | glyph indices | 3 |
+| Paint prints its picture 200 device units high on Apple LaserWriter II NT, Windows 98 201 (Paint's own computation from what it reads of the DC) | PRINTER-DRAWING.md | 201 | 3 |
 | DI_APPBANDING, ResetDC of a printer DC, the escapes of a printer DC whose data GDI32 converts | `src/x86_print_document.cpp` | carries them out | 2 |
 | The change-password dialog of Passwords (MPREXE.EXE, owned by the sheet in RUNDLL32) is refused the foreground: it opens inactive and takes no keys | `src/x86_activation.cpp` | becomes the foreground window | 1 |
 | A program started from Start > Run has no active window in its thread (`GetActiveWindow` 0) while it gets keys; its Print To File dialog then has no owner | ACTIVATION-QUEUES.md | the started program's window is active | 1 |
