@@ -278,24 +278,39 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
     }
     switch (name.id)
     {
+    case API_ID("BitBlt"):
     case API_ID("StretchBlt"):
     {
-        // GDI -> : META_DIBSTRETCHBLT embeds the entire
-        // source bitmap, omitting its HDC from the reversed WORD arguments.
-        // rounds the DDB depth to 1/4/8/24; Windows 98 builds BI_RGB.
+        // GDI : META_DIBSTRETCHBLT (StretchBlt) and META_DIBBITBLT (BitBlt)
+        // embed the entire source bitmap as a DIB, omitting its HDC from the
+        // reversed WORD arguments; without a source the HDC's WORD stays and
+        // there is no DIB. GDI rounds the DDB depth to 1/4/8/24 and builds
+        // BI_RGB (measured in Windows 98 SE, tools/metafile_bitmap_fixture.c:
+        // a bitmap of the display of 16 bits per pixel goes as 24 bits).
         result = 0;
-        const unsigned short parameters[] = {
-            (unsigned short)a[10], (unsigned short)(a[10] >> 16),
-            (unsigned short)a[9], (unsigned short)a[8],
-            (unsigned short)a[7], (unsigned short)a[6],
-            (unsigned short)a[5], (unsigned short)a[4],
-            (unsigned short)a[3], (unsigned short)a[2], (unsigned short)a[1]};
-        if (!a[5] || a[5] == a[0]) {
-            result = MetafileWrite(e, 0x0b41, parameters, 11);
+        const bool stretch = API_IS(name, "StretchBlt");
+        const unsigned function = stretch ? 0x0b41 : 0x0940;
+        const unsigned source = a[5], rop = stretch ? a[10] : a[8];
+        unsigned short parameters[11];
+        unsigned count = 0;
+        parameters[count++] = (unsigned short)rop;
+        parameters[count++] = (unsigned short)(rop >> 16);
+        if (stretch)
+            parameters[count++] = (unsigned short)a[9], parameters[count++] = (unsigned short)a[8];
+        parameters[count++] = (unsigned short)a[7];
+        parameters[count++] = (unsigned short)a[6];
+        const unsigned source_word = count;
+        parameters[count++] = (unsigned short)source;
+        parameters[count++] = (unsigned short)a[4];
+        parameters[count++] = (unsigned short)a[3];
+        parameters[count++] = (unsigned short)a[2];
+        parameters[count++] = (unsigned short)a[1];
+        if (!source || source == a[0]) {
+            result = MetafileWrite(e, function, parameters, count);
             return true;
         }
-        const unsigned bitmap = Gdi::GetCurrentObject(a[5], 7);
-        if (Gdi::GetObjectType(a[5]) != 10) return true;
+        const unsigned bitmap = Gdi::GetCurrentObject(source, 7);
+        if (Gdi::GetObjectType(source) != 10) return true;
         unsigned object[6] = {};
         const unsigned query_buffer = Allocate(sizeof object);
         if (!query_buffer) return true;
@@ -314,25 +329,94 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
             last_error = 8;
             return true;
         }
+        const unsigned head = (count - 1) * 2;  // the parameters without the source's WORD
         const unsigned bytes = info + unsigned(pixel_bytes);
         const unsigned scratch = Allocate(bytes);
-        auto *payload = static_cast<unsigned char *>(calloc(1, 20 + bytes));
+        auto *payload = static_cast<unsigned char *>(calloc(1, head + bytes));
         if (!scratch || !payload) {
             if (scratch) Free(scratch);
             free(payload);
             last_error = 8;
             return true;
         }
-        memcpy(payload, parameters, 12);
-        memcpy(payload + 12, parameters + 7, 8);
-        Put32(payload + 20, 40); Put32(payload + 24, width);
-        Put32(payload + 28, height); Put16(payload + 32, 1); Put16(payload + 34, depth);
-        const unsigned extract[] = {a[5], bitmap, 0, height, scratch + info, scratch, 0};
-        if (Store(scratch, payload + 20, bytes) &&
-            GdiApi("GetDIBits", extract) == height && Read(scratch, payload + 20, bytes))
-            result = MetafileWrite(e, 0x0b41, reinterpret_cast<unsigned short *>(payload), (20 + bytes) / 2);
+        memcpy(payload, parameters, source_word * 2);
+        memcpy(payload + source_word * 2, parameters + source_word + 1, (count - source_word - 1) * 2);
+        Put32(payload + head, 40); Put32(payload + head + 4, width);
+        Put32(payload + head + 8, height); Put16(payload + head + 12, 1); Put16(payload + head + 14, depth);
+        const unsigned extract[] = {source, bitmap, 0, height, scratch + info, scratch, 0};
+        if (Store(scratch, payload + head, bytes) &&
+            GdiApi("GetDIBits", extract) == height && Read(scratch, payload + head, bytes))
+            result = MetafileWrite(e, function, reinterpret_cast<unsigned short *>(payload), (head + bytes) / 2);
         free(payload);
         Free(scratch);
+        return true;
+    }
+    case API_ID("StretchDIBits"):
+    case API_ID("SetDIBitsToDevice"):
+    {
+        // GDI : META_STRETCHDIB and META_SETDIBTODEV carry the DIB as the
+        // program gave it, its header, colour table and bits (of every row
+        // for StretchDIBits, of the scan lines given for SetDIBitsToDevice),
+        // after the reversed WORD arguments. A DIB of BI_BITFIELDS is not
+        // recorded, and of 32 bits a DWORD more follows its bits (measured in
+        // Windows 98 SE, tools/metafile_bitmap_fixture.c).
+        result = 0;
+        const bool stretch = API_IS(name, "StretchDIBits");
+        const unsigned header_at = stretch ? a[10] : a[10], bits_at = a[9];
+        unsigned header[10] = {};
+        if (!header_at || !Read(header_at, header, sizeof header)) return true;
+        const unsigned header_size = header[0], depth = header[3] >> 16, compression = header[4];
+        const int dib_height = int(header[2]);
+        if (header_size != 40 || (header[3] & 65535) != 1 || compression ||
+            (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32))
+            return true;
+        const unsigned usage = stretch ? a[11] : a[11];
+        const unsigned used = header[8];
+        const unsigned colors = depth <= 8 ? (used ? used : 1u << depth) : 0;
+        const unsigned entry = usage == 1 ? 2 : 4;
+        const unsigned rows = stretch ? unsigned(dib_height < 0 ? -dib_height : dib_height) : a[8];
+        const unsigned long long stride = ((static_cast<unsigned long long>(header[1]) * depth + 31) / 32) * 4;
+        const unsigned long long pixel_bytes = stride * rows;
+        const unsigned table = (colors * entry + 3) & ~3u;
+        const unsigned extra = depth == 32 ? 4 : 0;
+        if (!header[1] || !rows || !bits_at || pixel_bytes + 40 + table + extra + 40 > MetafileLimit) {
+            last_error = 8;
+            return true;
+        }
+        unsigned short parameters[11];
+        unsigned count = 0;
+        if (stretch)
+        {
+            parameters[count++] = (unsigned short)a[12];
+            parameters[count++] = (unsigned short)(a[12] >> 16);
+            parameters[count++] = (unsigned short)usage;
+            parameters[count++] = (unsigned short)a[8];
+            parameters[count++] = (unsigned short)a[7];
+            parameters[count++] = (unsigned short)a[6];
+            parameters[count++] = (unsigned short)a[5];
+        }
+        else
+        {
+            parameters[count++] = (unsigned short)usage;
+            parameters[count++] = (unsigned short)a[8];
+            parameters[count++] = (unsigned short)a[7];
+            parameters[count++] = (unsigned short)a[6];
+            parameters[count++] = (unsigned short)a[5];
+        }
+        parameters[count++] = (unsigned short)a[4];
+        parameters[count++] = (unsigned short)a[3];
+        parameters[count++] = (unsigned short)a[2];
+        parameters[count++] = (unsigned short)a[1];
+        const unsigned head = count * 2, bytes = 40 + table + unsigned(pixel_bytes) + extra;
+        auto *payload = static_cast<unsigned char *>(calloc(1, head + bytes));
+        if (!payload) { last_error = 8; return true; }
+        memcpy(payload, parameters, head);
+        if (Read(header_at, payload + head, 40 + table) && Read(bits_at, payload + head + 40 + table, unsigned(pixel_bytes)))
+            result = MetafileWrite(e, stretch ? 0x0f43 : 0x0d33, reinterpret_cast<unsigned short *>(payload),
+                                   (head + bytes) / 2);
+        free(payload);
+        if (result && !stretch)
+            result = rows;
         return true;
     }
     case API_ID("SelectObject"):
@@ -899,7 +983,7 @@ unsigned Application::MetafilePlayRecord(unsigned dc, unsigned handles, unsigned
         const unsigned char *dib = parm + 20;
         const unsigned header = Get32(dib), depth = Get16(dib + 14);
         if (header != 40 || Get16(dib + 12) != 1 || Get32(dib + 16) != 0 ||
-            (depth != 1 && depth != 4 && depth != 8 && depth != 24 && depth != 32)) return 0;
+            (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32)) return 0;
         const unsigned colors = depth <= 8 ? (Get32(dib + 32) ? Get32(dib + 32) : 1u << depth) : 0;
         if (colors > 256) return 0;
         const unsigned info = header + colors * 4, bytes = words * 2 - 20;
@@ -917,6 +1001,54 @@ unsigned Application::MetafilePlayRecord(unsigned dc, unsigned handles, unsigned
                 unsigned(Signed16(Get16(parm + 6))), unsigned(Signed16(Get16(parm + 4))),
                 scratch + info, scratch, 0, Get32(parm)};
             result = GdiApi("StretchDIBits", args);
+        }
+        Free(scratch);
+        return result && result != ~0u;
+    }
+    case 0x0940: // META_DIBBITBLT
+    case 0x0f43: // META_STRETCHDIB
+    case 0x0d33: // META_SETDIBTODEV
+    {
+        // The DIB after the reversed WORD arguments: its header, the colour
+        // table (indices with DIB_PAL_COLORS) and the bits.
+        const unsigned arguments = function == 0x0940 ? 8 : function == 0x0f43 ? 11 : 9;
+        if (function == 0x0940 && words == 9) {
+            // No source: the operation of the pattern alone.
+            const unsigned args[] = {dc, unsigned(Signed16(Get16(parm + 16))), unsigned(Signed16(Get16(parm + 14))),
+                unsigned(Signed16(Get16(parm + 12))), unsigned(Signed16(Get16(parm + 10))), Get32(parm)};
+            return GdiApi("PatBlt", args);
+        }
+        if (words < arguments + 20) return 0;
+        const unsigned char *dib = parm + arguments * 2;
+        const unsigned header = Get32(dib), depth = Get16(dib + 14);
+        if (header != 40 || Get16(dib + 12) != 1 || Get32(dib + 16) != 0 ||
+            (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32)) return 0;
+        const unsigned usage = function == 0x0f43 ? Get16(parm + 4) : function == 0x0d33 ? Get16(parm) : 0;
+        const unsigned colors = depth <= 8 ? (Get32(dib + 32) ? Get32(dib + 32) : 1u << depth) : 0;
+        if (colors > 256) return 0;
+        const unsigned info = header + ((colors * (usage == 1 ? 2 : 4) + 3) & ~3u), bytes = (words - arguments) * 2;
+        if (info > bytes) return 0;
+        const unsigned scratch = Allocate(bytes);
+        if (!scratch) return 0;
+        unsigned result = 0;
+        if (Store(scratch, dib, bytes)) {
+            auto at = [&](unsigned offset) { return unsigned(Signed16(Get16(parm + offset))); };
+            if (function == 0x0d33) {
+                const unsigned args[] = {dc, at(16), at(14), at(12), at(10), at(8), at(6), Get16(parm + 4),
+                                         Get16(parm + 2), scratch + info, scratch, usage};
+                result = GdiApi("SetDIBitsToDevice", args);
+            } else if (function == 0x0f43) {
+                const unsigned args[] = {dc, at(20), at(18), at(16), at(14), at(12), at(10), at(8), at(6),
+                                         scratch + info, scratch, usage, Get32(parm)};
+                result = GdiApi("StretchDIBits", args);
+            } else {
+                // WMF blits keep bitmap coordinates: StretchDIBits measures
+                // y from the bottom of that bitmap.
+                const unsigned args[] = {dc, at(14), at(12), at(10), at(8), at(6),
+                    unsigned(int(Get32(dib + 8)) - Signed16(Get16(parm + 4)) - Signed16(Get16(parm + 8))),
+                    at(10), at(8), scratch + info, scratch, 0, Get32(parm)};
+                result = GdiApi("StretchDIBits", args);
+            }
         }
         Free(scratch);
         return result && result != ~0u;

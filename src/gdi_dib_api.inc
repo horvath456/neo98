@@ -994,10 +994,12 @@ unsigned DrawDib(BitmapIO &io, unsigned dc, int x, int y, int dw, int dh,
   }
   if (!dw || !dh || !sw || !sh)
     return 1;
-  if (!(context->current.mapping.transform_flags & 1)) {
-    io.Error(50);
-    return 0;
-  }
+  // Under a mapping that scales, StretchDIBits stretches into the device
+  // rectangle of its logical one, and SetDIBitsToDevice draws unscaled at the
+  // device point of its origin (measured in Windows 98 SE: the presentation
+  // of an OLE object, a metafile of DIBs played into a DC of MM_ANISOTROPIC,
+  // tools/metafile_bitmap_fixture.c). A mirrored mapping stays refused.
+  const bool identity = (context->current.mapping.transform_flags & 1) != 0;
   unsigned rows = format.height;
   if (scans != ~0u) {
     start &= 65535;
@@ -1080,6 +1082,15 @@ unsigned DrawDib(BitmapIO &io, unsigned dc, int x, int y, int dw, int dh,
   if (rop & 0xff000000) {
     io.Error(50);
     return 0;
+  }
+  if (!identity && scans == ~0u) {
+    const auto far = DevicePoint(context->current, x + dw, y + dh);
+    dw = far.x - origin.x;
+    dh = far.y - origin.y;
+    if (dw <= 0 || dh <= 0) {
+      io.Error(50);
+      return 0;
+    }
   }
   const RECT area{origin.x, origin.y, origin.x + dw, origin.y + dh};
   if(dw!=sw||dh!=sh){
