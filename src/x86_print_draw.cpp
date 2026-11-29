@@ -7,6 +7,7 @@
 // drawing path.
 #include "x86_print.h"
 #include "gdi.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -22,8 +23,9 @@ enum : unsigned
 // Output styles.
 enum : unsigned
 {
-    OsRectangle = 6, OsEllipse = 7, OsPolyline = 18, OsAltPolygon = 22, OsWindPolygon = 20,
-    OsScanlines = 4, OsBeginNScan = 80, OsEndNScan = 81
+    OsPolyBezier = 1, OsArc = 3, OsRectangle = 6, OsEllipse = 7, OsPolyline = 18, OsAltPolygon = 22,
+    OsWindPolygon = 20, OsPie = 23, OsChord = 39, OsRoundRect = 72, OsScanlines = 4, OsBeginNScan = 80,
+    OsEndNScan = 81
 };
 // dpPolygonalCaps of GDIINFO (+20h).
 constexpr unsigned PcPolyPolygon = 0x100;
@@ -152,14 +154,14 @@ bool Application::PrintRealizeBrush(PrintDc &dc)
     const unsigned style = Read32(logical), color = Read32(logical + 4), hatch = Read32(logical + 8);
     Free(logical);
     if (style == 3 || style == 5 || style == 6)
-    {
-        Fail("A pattern brush on a printer DC (GDI with a bitmap) is not built yet");
-        return false;
-    }
+        return false; // PrinterPatBlt tiles a pattern; the rest draw without it
     Gdi::POINT origin = {};
     Gdi::GetBrushOrgEx(dc.hdc, &origin);
     const unsigned place = (unsigned(origin.y) & 0xffff) << 16 | (unsigned(origin.x) & 0xffff);
-    const unsigned key[5] = {brush, style, color, hatch, place};
+    // The LOGBRUSH of the driver ends in lbBkColor, the background a hatch
+    // takes: the DC's background colour when GDI realizes the brush.
+    const unsigned background = Gdi::GetBkColor(dc.hdc);
+    const unsigned key[6] = {brush, style, color, hatch, place, background};
     if (dc.brush.selector && !memcmp(key, dc.brush_key, sizeof key))
         return true;
     if (dc.brush.selector)
@@ -171,6 +173,7 @@ bool Application::PrintRealizeBrush(PrintDc &dc)
     Win16Word(at, style);
     Write32(at + 2, color);
     Win16Word(at + 6, hatch);
+    Write32(at + 8, background);
     const unsigned size = PrintRealize(dc, ObjBrush, dc.work.Far(WorkLogical), 0, place) & 0xffff;
     if (!size)
         return false;
@@ -258,11 +261,31 @@ bool Application::PrintPrepare(PrintDc &dc, bool pen, bool brush, bool font)
     return true;
 }
 
-// The clip region of the DC in device units, one rectangle after the other,
-// as and enumerate it. Answers the number written.
-unsigned Application::PrintClipRects(PrintDc &dc, Gdi::RECT *rects, unsigned capacity)
+// The clip region of the DC in device units. While a banding DC plays a page
+// back, GDI has intersected the visible region with the band (IntersectVisRect,
+// segment 8 at 58Ch), so every output is clipped to it.
+Gdi::HGDIOBJ Application::PrintClipRegion(PrintDc &dc)
 {
     const auto region = Gdi::ClipRegionObject(dc.hdc);
+    if (region && dc.band_active)
+    {
+        const unsigned make[] = {unsigned(dc.band[0]), unsigned(dc.band[1]), unsigned(dc.band[2]),
+                                 unsigned(dc.band[3])};
+        if (const unsigned band = GdiApi("CreateRectRgn", make))
+        {
+            Gdi::CombineRegions(region, region, Gdi::HGDIOBJ(band), 1);
+            const unsigned dead[] = {band};
+            GdiApi("DeleteObject", dead);
+        }
+    }
+    return region;
+}
+
+// The clip region one rectangle after the other, as GDI enumerates it for the
+// driver. Answers the number written.
+unsigned Application::PrintClipRects(PrintDc &dc, Gdi::RECT *rects, unsigned capacity)
+{
+    const auto region = PrintClipRegion(dc);
     if (!region)
         return 0;
     const unsigned count = Gdi::RegionRectangles(region, rects, capacity, 0, 0);
@@ -271,7 +294,10 @@ unsigned Application::PrintClipRects(PrintDc &dc, Gdi::RECT *rects, unsigned cap
 }
 
 // Output(lpPDevice, wStyle, wCount, lpPoints, lpPPen, lpPBrush, lpDrawMode,
-// lpClipRect), DDI ordinal 8, once per clip rectangle.
+// lpClipRect), DDI ordinal 8, once per clip rectangle. GDI first asks whether
+// the shape lies inside the clip (segment 1, 1821h, for its bounds and the
+// pen): then it calls the driver once with no clip rectangle (segment 10,
+// 896h with flag 200h). A Bezier (OS_POLYBEZIER) never asks.
 bool Application::PrintOutput(PrintDc &dc, unsigned style, const Gdi::POINT *points, unsigned count, bool pen,
                               bool brush)
 {
@@ -286,7 +312,43 @@ bool Application::PrintOutput(PrintDc &dc, unsigned style, const Gdi::POINT *poi
         Win16Word(dc.work.memory + WorkPoints + i * 4 + 2, unsigned(points[i].y));
     }
     Gdi::RECT clips[64];
-    const unsigned rects = PrintClipRects(dc, clips, 64);
+    unsigned rects = PrintClipRects(dc, clips, 64);
+    bool unclipped = false;
+    if (style != OsPolyBezier && count)
+    {
+        // The bounds: the rectangle of a curve (its first two points), every
+        // point of a line or polygon, widened by half the pen.
+        const unsigned bounded = style == OsRectangle || style == OsEllipse || style == OsArc || style == OsPie ||
+                                         style == OsChord || style == OsRoundRect
+                                     ? 2
+                                     : count;
+        Gdi::RECT box = {points[0].x, points[0].y, points[0].x, points[0].y};
+        for (unsigned i = 1; i < bounded; ++i)
+        {
+            if (points[i].x < box.left) box.left = points[i].x;
+            if (points[i].x > box.right) box.right = points[i].x;
+            if (points[i].y < box.top) box.top = points[i].y;
+            if (points[i].y > box.bottom) box.bottom = points[i].y;
+        }
+        const int half = pen ? (int(dc.pen_key[2]) >> 1) + 1 : 1;
+        box.left -= half;
+        box.top -= half;
+        box.right += half;
+        box.bottom += half;
+        for (unsigned i = 0; i < rects && !unclipped; ++i)
+            unclipped = box.left >= clips[i].left && box.top >= clips[i].top && box.right <= clips[i].right &&
+                        box.bottom <= clips[i].bottom;
+    }
+    if (unclipped)
+        rects = 1;
+    if (getenv("NEO98_TRACE_PRINT") && log)
+    {
+        char line[200];
+        snprintf(line, sizeof line, "PRINT output style %u count %u first %d,%d %d,%d unclipped %d rects %u", style,
+                 count, count ? points[0].x : 0, count ? points[0].y : 0, count > 1 ? points[1].x : 0,
+                 count > 1 ? points[1].y : 0, unclipped, rects);
+        log(line);
+    }
     const unsigned pen_far = pen ? dc.pen.Far() : 0, brush_far = brush ? dc.brush.Far() : 0;
     bool drawn = false;
     for (unsigned i = 0; i < rects; ++i)
@@ -297,7 +359,8 @@ bool Application::PrintOutput(PrintDc &dc, unsigned style, const Gdi::POINT *poi
         Win16Word(clip + 4, unsigned(clips[i].right));
         Win16Word(clip + 6, unsigned(clips[i].bottom));
         bool ok = false;
-        const unsigned pts = dc.work.Far(WorkPoints), mode = dc.drawmode.Far(), clip_far = dc.work.Far(WorkClip);
+        const unsigned pts = dc.work.Far(WorkPoints), mode = dc.drawmode.Far(),
+                       clip_far = unclipped ? 0 : dc.work.Far(WorkClip);
         const unsigned push[] = {dc.pdevice.selector, 0, style, count, pts >> 16, pts & 0xffff,
                                  pen_far >> 16, pen_far & 0xffff, brush_far >> 16, brush_far & 0xffff,
                                  mode >> 16, mode & 0xffff, clip_far >> 16, clip_far & 0xffff};
@@ -467,10 +530,12 @@ bool Application::PrinterTextOut(PrintDc &dc, int x0, int y0, unsigned options, 
     else if (align & 8)
         y -= tm.tmHeight;
     unsigned opaque_far = 0;
+    Gdi::RECT given = {};
     if (rect && (options & 6))
     {
         Gdi::RECT r = *rect;
         Gdi::DeviceRect(hdc, r);
+        given = r;
         const unsigned o = dc.work.memory + WorkOpaque;
         Win16Word(o, unsigned(r.left));
         Win16Word(o + 2, unsigned(r.top));
@@ -478,8 +543,42 @@ bool Application::PrinterTextOut(PrintDc &dc, int x0, int y0, unsigned options, 
         Win16Word(o + 6, unsigned(r.bottom));
         opaque_far = dc.work.Far(WorkOpaque);
     }
+    // The rectangle GDI clips the string to before the driver sees it: the
+    // given one with ETO_CLIPPED, otherwise a box from one maximum character
+    // width left of the start to (count + 1) of them right of it, as tall as
+    // the font, together with an opaque rectangle (measured on Windows 98
+    // with PSCRIPT, which writes it as the clip of the string).
+    Gdi::RECT bound = {x - tm.tmMaxCharWidth, y, x + int(count + 1) * tm.tmMaxCharWidth, y + tm.tmHeight};
+    if (rect && (options & Gdi::ETO_CLIPPED))
+        bound = given;
+    else if (rect && (options & Gdi::ETO_OPAQUE))
+    {
+        if (given.left < bound.left) bound.left = given.left;
+        if (given.top < bound.top) bound.top = given.top;
+        if (given.right > bound.right) bound.right = given.right;
+        if (given.bottom > bound.bottom) bound.bottom = given.bottom;
+    }
     Gdi::RECT clips[64];
-    const unsigned rects = PrintClipRects(dc, clips, 64);
+    unsigned rects = PrintClipRects(dc, clips, 64), kept = 0;
+    for (unsigned i = 0; i < rects; ++i)
+    {
+        Gdi::RECT r = clips[i];
+        if (r.left < bound.left) r.left = bound.left;
+        if (r.top < bound.top) r.top = bound.top;
+        if (r.right > bound.right) r.right = bound.right;
+        if (r.bottom > bound.bottom) r.bottom = bound.bottom;
+        if (r.left < r.right && r.top < r.bottom)
+            clips[kept++] = r;
+    }
+    rects = kept;
+    if (getenv("NEO98_TRACE_PRINT") && log)
+    {
+        char line[200];
+        snprintf(line, sizeof line, "PRINT text %d,%d count %u widths %d clip %d,%d,%d,%d rects %u", x, y, count,
+                 widths_far != 0, rects ? clips[0].left : 0, rects ? clips[0].top : 0, rects ? clips[0].right : 0,
+                 rects ? clips[0].bottom : 0, rects);
+        log(line);
+    }
     for (unsigned i = 0; i < rects; ++i)
     {
         const unsigned clip = dc.work.memory + WorkClip;
@@ -607,67 +706,15 @@ bool Application::PrinterPolyPolygon(PrintDc &dc, unsigned points, unsigned coun
     bool drawn = false;
     if (brush_style != 1 && PrintPrepare(dc, false, true, false))
     {
-        for (unsigned i = 0; i < total; ++i)
+        unsigned *sizes = static_cast<unsigned *>(malloc(polygons * sizeof(unsigned)));
+        if (sizes)
         {
-            Write32(scratch + i * 8, unsigned(device[i].x));
-            Write32(scratch + i * 8 + 4, unsigned(device[i].y));
+            for (unsigned i = 0; i < polygons; ++i)
+                sizes[i] = Read32(counts + i * 4);
+            const unsigned mode_query[] = {hdc};
+            drawn |= PrintFillPolygons(dc, device, sizes, polygons, GdiApi("GetPolyFillMode", mode_query));
+            free(sizes);
         }
-        for (unsigned i = 0; i < polygons; ++i)
-            Write32(scratch + total * 8 + i * 4, Read32(counts + i * 4));
-        const unsigned mode_query[] = {hdc};
-        const unsigned make[] = {scratch, scratch + total * 8, polygons, GdiApi("GetPolyFillMode", mode_query)};
-        const unsigned shape = GdiApi("CreatePolyPolygonRgn", make);
-        const auto clip = Gdi::ClipRegionObject(hdc);
-        if (shape && clip)
-            Gdi::CombineRegions(Gdi::HGDIOBJ(shape), Gdi::HGDIOBJ(shape), clip, 1);
-        if (clip)
-            Gdi::DeleteObject(clip);
-        unsigned rect_count = shape ? Gdi::RegionRectangles(Gdi::HGDIOBJ(shape), nullptr, 0, 0, 0) : 0;
-        Gdi::RECT *rects = rect_count ? static_cast<Gdi::RECT *>(malloc(rect_count * sizeof(Gdi::RECT))) : nullptr;
-        if (rects)
-            rect_count = Gdi::RegionRectangles(Gdi::HGDIOBJ(shape), rects, rect_count, 0, 0);
-        if (shape)
-        {
-            const unsigned dead[] = {shape};
-            GdiApi("DeleteObject", dead);
-        }
-        const unsigned brush_far = dc.brush.Far(), mode = dc.drawmode.Far();
-        auto output = [&](unsigned style, unsigned count, unsigned points_far) {
-            bool ok = false;
-            const unsigned push[] = {dc.pdevice.selector, 0, style, count, points_far >> 16, points_far & 0xffff,
-                                     0, 0, brush_far >> 16, brush_far & 0xffff, mode >> 16, mode & 0xffff, 0, 0};
-            const int answer = short(PrintCall(*dc.driver, DdiOutput, push, 14, ok) & 0xffff);
-            return ok ? answer : 0;
-        };
-        if (rects && rect_count)
-        {
-            output(OsBeginNScan, 0, 0);
-            // one scan line per call, the first POINT (0, y), then
-            // one POINT (left, right) per segment, wCount the segments plus one.
-            const unsigned base = dc.work.memory + WorkPoints;
-            for (unsigned i = 0; i < rect_count;)
-            {
-                unsigned j = i;
-                while (j < rect_count && rects[j].top == rects[i].top && rects[j].bottom == rects[i].bottom)
-                    ++j;
-                const unsigned pairs = j - i < MaxPoints - 1 ? j - i : MaxPoints - 1;
-                for (unsigned k = 0; k < pairs; ++k)
-                {
-                    Win16Word(base + 4 + k * 4, unsigned(rects[i + k].left));
-                    Win16Word(base + 6 + k * 4, unsigned(rects[i + k].right));
-                }
-                for (int y = rects[i].top; y < rects[i].bottom; ++y)
-                {
-                    Win16Word(base, 0);
-                    Win16Word(base + 2, unsigned(y));
-                    if (output(OsScanlines, pairs + 1, dc.work.Far(WorkPoints)) > 0)
-                        drawn = true;
-                }
-                i = j;
-            }
-            output(OsEndNScan, 0, 0);
-        }
-        free(rects);
     }
     if (pen_style != 5 && PrintPrepare(dc, true, false, false))
     {
@@ -697,6 +744,40 @@ bool Application::PrinterPatBlt(PrintDc &dc, int x, int y, int width, int height
 {
     if (dc.information)
         return false;
+    // A pattern brush (BS_PATTERN, the bitmap of CreatePatternBrush) with
+    // PATCOPY is tiled with blits of its bitmap (src/x86_print_bitmaps.cpp).
+    if ((rop >> 16) == 0xf0)
+        if (const unsigned logical = Allocate(16))
+        {
+            const unsigned query[] = {unsigned(Gdi::GetCurrentObject(dc.hdc, 2)), 12, logical};
+            const unsigned style = GdiApi("GetObjectA", query) ? Read32(logical) : 0, bitmap = Read32(logical + 8);
+            Free(logical);
+            if (getenv("NEO98_TRACE_PRINT") && log)
+            {
+                char line[120];
+                snprintf(line, sizeof line, "PRINT patblt brush style %u hatch %08x", style, bitmap);
+                log(line);
+            }
+            if (style == 3)
+            {
+                Gdi::RECT area = {x, y, x + width, y + height};
+                Gdi::DeviceRect(dc.hdc, area);
+                if (area.left > area.right)
+                {
+                    const int t = area.left;
+                    area.left = area.right;
+                    area.right = t;
+                }
+                if (area.top > area.bottom)
+                {
+                    const int t = area.top;
+                    area.top = area.bottom;
+                    area.bottom = t;
+                }
+                (void)bitmap;
+                return PrintPatternFill(dc, unsigned(Gdi::GetCurrentObject(dc.hdc, 2)), area);
+            }
+        }
     if (!PrintPrepare(dc, false, true, false))
         return false;
     Gdi::RECT r = {x, y, x + width, y + height};
@@ -741,7 +822,35 @@ bool Application::PrintHookTextOut(void *context, unsigned, int x, int y, unsign
                                    const char *text, unsigned count, const int *dx)
 {
     auto *dc = static_cast<PrintDc *>(context);
+    if (dc->owner->PrintRecording(dc->hdc))
+        return dc->owner->PrintRecordText(*dc, x, y, options, rect, text, count, dx);
     return dc->owner->PrinterTextOut(*dc, x, y, options, rect, text, count, dx);
+}
+// USER's text (DrawText, TabbedTextOut) on a page that records: GDI records it
+// as an ExtTextOut of the DC, as for a program's own call.
+bool Application::PrintRecordText(PrintDc &dc, int x, int y, unsigned options, const Gdi::RECT *rect,
+                                  const char *text, unsigned count, const int *dx)
+{
+    if (count > MaxText)
+        count = MaxText;
+    const unsigned block = Allocate(16 + count + count * 4 + 4);
+    if (!block)
+        return false;
+    const unsigned rect_at = block, text_at = block + 16, dx_at = block + 16 + ((count + 3) & ~3u);
+    if (rect)
+    {
+        const int r[4] = {rect->left, rect->top, rect->right, rect->bottom};
+        Store(rect_at, r, sizeof r);
+    }
+    if (count)
+        Store(text_at, text, count);
+    if (dx && count)
+        Store(dx_at, dx, count * 4);
+    const unsigned a[] = {dc.hdc, unsigned(x), unsigned(y), options, rect ? rect_at : 0, text_at, count,
+                          dx && count ? dx_at : 0};
+    const bool done = GdiApi("ExtTextOutA", a) != 0;
+    Free(block);
+    return done;
 }
 bool Application::PrintHookMetrics(void *context, unsigned, Gdi::TEXTMETRICA *tm)
 {
@@ -761,6 +870,11 @@ bool Application::PrintHookWidths(void *context, unsigned, unsigned first, unsig
 bool Application::PrintHookPatBlt(void *context, unsigned, int x, int y, int width, int height, unsigned rop)
 {
     auto *dc = static_cast<PrintDc *>(context);
+    if (dc->owner->PrintRecording(dc->hdc))
+    {
+        const unsigned a[] = {dc->hdc, unsigned(x), unsigned(y), unsigned(width), unsigned(height), rop};
+        return dc->owner->GdiApi("PatBlt", a) != 0;
+    }
     return dc->owner->PrinterPatBlt(*dc, x, y, width, height, rop);
 }
 void Application::PrintInstallHooks(PrintDc &dc)
@@ -872,6 +986,11 @@ bool Application::PrinterDrawApi(ApiName name, const unsigned *a, unsigned &resu
     PrintDc *dc = PrintFind(a[0]);
     if (!dc)
         return false;
+    // A page that records keeps the drawing for its bands, and an open path
+    // takes the lines and curves it records (GDI tests the path bit of the DC
+    // before it draws).
+    if ((PrintRecording(a[0]) || Gdi::PathRecording(a[0])) && !API_IS(name, "GetTextFaceA"))
+        return false;
     result = 0;
     const unsigned hdc = a[0];
     if (API_IS(name, "Rectangle") || API_IS(name, "Ellipse"))
@@ -882,7 +1001,45 @@ bool Application::PrinterDrawApi(ApiName name, const unsigned *a, unsigned &resu
         Gdi::DeviceRect(hdc, r);
         const Gdi::POINT corners[2] = {{r.left < r.right ? r.left : r.right, r.top < r.bottom ? r.top : r.bottom},
                                        {r.left < r.right ? r.right : r.left, r.top < r.bottom ? r.bottom : r.top}};
-        result = PrintOutput(*dc, API_IS(name, "Rectangle") ? OsRectangle : OsEllipse, corners, 2, true, true);
+        const bool rectangle = API_IS(name, "Rectangle");
+        // A driver without PC_RECTANGLE or CC_ELLIPSES gets the shape as GDI
+        // simulates it: scan lines of the brush and a polyline of the pen.
+        if (rectangle ? !(PrintCaps(*dc, 0x20) & 2) : !(PrintCaps(*dc, 0x1c) & 8))
+        {
+            Gdi::POINT outline[MaxPoints];
+            unsigned n = 0;
+            if (rectangle)
+            {
+                const Gdi::POINT box[5] = {corners[0], {corners[1].x, corners[0].y}, corners[1],
+                                           {corners[0].x, corners[1].y}, corners[0]};
+                memcpy(outline, box, sizeof box);
+                n = 5;
+            }
+            else
+            {
+                const Gdi::RECT box = {corners[0].x, corners[0].y, corners[1].x, corners[1].y};
+                const double cx = (box.left + box.right) / 2.0, cy = (box.top + box.bottom) / 2.0;
+                const double rx = (box.right - box.left) / 2.0, ry = (box.bottom - box.top) / 2.0;
+                const unsigned steps = 64;
+                for (unsigned i = 0; i <= steps; ++i)
+                {
+                    const double angle = 6.283185307179586 * i / steps;
+                    outline[n++] = {int(lround(cx + rx * cos(angle))), int(lround(cy - ry * sin(angle)))};
+                }
+            }
+            PrintSimulatedShape(*dc, outline, n, true, true);
+            result = 1;
+            return true;
+        }
+        // A curve's rectangle goes to the driver inclusive, its right and
+        // bottom edge one less (segment 15, 35Fh); a rectangle's as it is.
+        Gdi::POINT shape[2] = {corners[0], corners[1]};
+        if (!rectangle)
+        {
+            --shape[1].x;
+            --shape[1].y;
+        }
+        result = PrintOutput(*dc, rectangle ? OsRectangle : OsEllipse, shape, 2, true, true);
         return true;
     }
     if (API_IS(name, "LineTo"))
@@ -894,7 +1051,7 @@ bool Application::PrinterDrawApi(ApiName name, const unsigned *a, unsigned &resu
         Gdi::RECT r = {from.x, from.y, int(a[1]), int(a[2])};
         Gdi::DeviceRect(hdc, r);
         const Gdi::POINT line[2] = {{r.left, r.top}, {r.right, r.bottom}};
-        result = PrintOutput(*dc, OsPolyline, line, 2, true, false);
+        result = PrintOutput(*dc, OsPolyline, line, 2, true, false) || !(PrintCaps(*dc, 0x1e) & 2);
         const unsigned move[] = {hdc, a[1], a[2], 0};
         GdiApi("MoveToEx", move);
         return true;
@@ -914,8 +1071,27 @@ bool Application::PrinterDrawApi(ApiName name, const unsigned *a, unsigned &resu
             return true;
         const unsigned query[] = {hdc};
         const unsigned fill = GdiApi("GetPolyFillMode", query);
+        if (API_IS(name, "Polygon") && !(PrintCaps(*dc, 0x20) & 1))
+        {
+            // No PC_POLYGON: GDI fills the interior in scan lines and draws
+            // the outline itself.
+            Gdi::POINT ring[MaxPoints + 1];
+            memcpy(ring, points, count * sizeof *ring);
+            ring[count] = points[0];
+            PrintSimulatedShape(*dc, ring, count + 1, true, true);
+            result = 1;
+            return true;
+        }
+        // GDI closes a polygon for the driver: the first point once more.
+        unsigned n = count;
+        if (API_IS(name, "Polygon") && count && count < MaxPoints)
+            points[n++] = points[0];
         result = PrintOutput(*dc, API_IS(name, "Polyline") ? OsPolyline : fill == 2 ? OsWindPolygon : OsAltPolygon,
-                             points, count, true, API_IS(name, "Polygon"));
+                             points, n, true, API_IS(name, "Polygon"));
+        // A driver without the line caps leaves the lines to GDI, which
+        // answers TRUE for them.
+        if (API_IS(name, "Polyline") && !(PrintCaps(*dc, 0x1e) & 2))
+            result = 1;
         return true;
     }
     if (API_IS(name, "GetTextFaceA"))
@@ -945,20 +1121,58 @@ bool Application::PrinterDrawApi(ApiName name, const unsigned *a, unsigned &resu
     }
     if (API_IS(name, "PolyPolygon"))
         return PrinterPolyPolygon(*dc, a[1], a[2], a[3], result);
-    static const char *const unbuilt[] = {"BitBlt", "StretchBlt", "StretchDIBits", "SetDIBitsToDevice",
-                                          "RoundRect", "Arc", "Pie",
-                                          "Chord", "PolyBezier", "FillRgn", "PaintRgn",
-                                          "FrameRgn", "SetPixel", "SetPixelV", "FloodFill", "ExtFloodFill",
-                                          "PolylineTo", "PolyBezierTo", "PolyPolyline", "StrokePath",
-                                          "FillPath", "StrokeAndFillPath", "DrawEscape"};
-    for (const char *entry : unbuilt)
-        if (!strcmp(entry, name.text))
-        {
-            char text[160];
-            snprintf(text, sizeof text, "%s on a printer DC is not built yet", entry);
-            Fail(text);
-            return true;
-        }
+    // The rest of GDI's drawing on a printer: src/x86_print_shapes.cpp and
+    // src/x86_print_bitmaps.cpp.
+    switch (name.id)
+    {
+    case API_ID("CreateCompatibleBitmap"):
+    {
+        // A printer without device bitmaps (RC_DEVBITS) gets a memory bitmap
+        // of its own format, dpPlanes by dpBitsPixel: monochrome for
+        // PSCRIPT, as Windows 98 makes it.
+        if (!int(a[1]) || !int(a[2]))
+            return false;
+        const unsigned planes = PrintCaps(*dc, 0x0e) & 0xff, bits = PrintCaps(*dc, 0x0c) & 0xff;
+        const unsigned make[] = {a[1], a[2], planes ? planes : 1, bits ? bits : 1, 0};
+        result = GdiApi("CreateBitmap", make);
+        return true;
+    }
+    case API_ID("RoundRect"):
+    case API_ID("Arc"):
+    case API_ID("Pie"):
+    case API_ID("Chord"):
+        return PrinterCurve(*dc, name, a, result);
+    case API_ID("PolylineTo"):
+    case API_ID("PolyPolyline"):
+    case API_ID("PolyBezier"):
+    case API_ID("PolyBezierTo"):
+        return PrinterPolyLines(*dc, name, a, result);
+    case API_ID("FillRgn"):
+    case API_ID("PaintRgn"):
+    case API_ID("FrameRgn"):
+    case API_ID("InvertRgn"):
+        return PrinterRegion(*dc, name, a, result);
+    case API_ID("SetPixel"):
+    case API_ID("SetPixelV"):
+        return PrinterPixel(*dc, name, a, result);
+    case API_ID("FloodFill"):
+    case API_ID("ExtFloodFill"):
+        return PrinterFloodFill(*dc, a, result);
+    case API_ID("StrokePath"):
+    case API_ID("FillPath"):
+    case API_ID("StrokeAndFillPath"):
+        return PrinterPath(*dc, name, a, result);
+    case API_ID("DrawEscape"):
+        return PrinterDrawEscape(*dc, a, result);
+    case API_ID("StretchDIBits"):
+    case API_ID("SetDIBitsToDevice"):
+        return PrinterDibApi(*dc, name, a, result);
+    case API_ID("BitBlt"):
+    case API_ID("StretchBlt"):
+        return PrinterBlitApi(*dc, name, a, result);
+    default:
+        break;
+    }
     return false;
 }
 

@@ -1891,6 +1891,19 @@ private:
     bool EnhancedRecordRaw(unsigned dc, unsigned type, const unsigned char *payload, unsigned bytes);
     void EnhancedBoundsRaw(unsigned dc, int left, int top, int right, int bottom);
     unsigned EnhancedOpenFile(unsigned path);
+    unsigned EnhancedObjectIndex(MetafileSlot &, unsigned object);
+    unsigned EnhancedPoints(MetafileSlot &, unsigned type16, unsigned type32, const int *points, unsigned count,
+                            const unsigned *prefix, unsigned prefix_count, const int *extra_point);
+    bool EnhancedDibSizes(unsigned info, unsigned usage, unsigned scans, unsigned &info_bytes, unsigned &bits_bytes);
+    bool EnhancedRecordMore(MetafileSlot &, ApiName, const unsigned *, unsigned &);
+    bool EnhancedPlayMore(unsigned dc, unsigned handles, unsigned count, unsigned type, const unsigned char *payload,
+                          unsigned bytes, unsigned &result);
+    unsigned EnhancedAttach(unsigned dc, const char *file, const int *frame);
+    unsigned EnhancedDetach(unsigned dc);
+    bool EnhancedAttached(unsigned dc);
+    unsigned EnhancedPlayHandle(unsigned dc, unsigned handle, unsigned rectangle);
+    bool emf_play_continue = false;
+    void EnhancedDelete(unsigned handle);
     // src/x86_gdi32_gates.cpp: the GDI.EXE gates of phase 2 of branch dlls.
     unsigned Gdi32GateApi(ApiName, const unsigned *);
     unsigned GdiDcKind(unsigned dc);
@@ -2686,7 +2699,12 @@ private:
     unsigned PrintMapFlat(unsigned flat);
     void PrintUnmapFar(unsigned far);
     int PrintControl(PrintDc &, unsigned escape, unsigned in_far, unsigned out_far);
-    unsigned PrintDocumentMode(PrintDc &, unsigned fwtype);
+    unsigned PrintDocumentMode(PrintDc &, unsigned fwtype, unsigned datatype, unsigned output);
+    void PrintResetDc(PrintDc &);
+    bool PrintRecordPage(PrintDc &);
+    void PrintDropPage(PrintDc &);
+    int PrintPlayBands(PrintDc &, unsigned page);
+    bool PrintRecording(unsigned hdc);
     int PrinterStartDoc(PrintDc &, unsigned docinfo);
     int PrinterStartPage(PrintDc &);
     int PrinterEndPage(PrintDc &);
@@ -2704,7 +2722,10 @@ private:
     bool PrintRealizeBrush(PrintDc &);
     bool PrintRealizeFont(PrintDc &);
     bool PrintPrepare(PrintDc &, bool pen, bool brush, bool font);
+    Gdi::HGDIOBJ PrintClipRegion(PrintDc &);
     unsigned PrintClipRects(PrintDc &, Gdi::RECT *rects, unsigned capacity);
+    bool PrintRecordText(PrintDc &, int x, int y, unsigned options, const Gdi::RECT *rect, const char *text,
+                         unsigned count, const int *dx);
     bool PrintOutput(PrintDc &, unsigned style, const Gdi::POINT *points, unsigned count, bool pen, bool brush);
     bool PrintDevicePoints(unsigned hdc, unsigned points, unsigned count, Gdi::POINT *out);
     unsigned PrintExtTextOut(PrintDc &, int x, int y, unsigned clip_far, unsigned count, bool measure,
@@ -2727,6 +2748,32 @@ private:
     static bool PrintHookWidths(void *, unsigned, unsigned, unsigned, int *);
     static bool PrintHookPatBlt(void *, unsigned, int, int, int, int, unsigned);
     void PrintInstallHooks(PrintDc &);
+    // src/x86_print_shapes.cpp and src/x86_print_bitmaps.cpp.
+    unsigned PrintCaps(PrintDc &, unsigned offset);
+    bool PrintPolyline(PrintDc &, const Gdi::POINT *points, unsigned count);
+    bool PrintFillPolygons(PrintDc &, const Gdi::POINT *points, const unsigned *counts, unsigned polygons,
+                           unsigned fill_mode);
+    bool PrintFillScanlines(PrintDc &, Gdi::HGDIOBJ region);
+    bool PrintSimulatedShape(PrintDc &, const Gdi::POINT *points, unsigned count, bool fill, bool outline);
+    bool PrinterCurve(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrinterPolyLines(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    unsigned PrintDeviceRegion(PrintDc &, unsigned region);
+    bool PrintPaintRegion(PrintDc &, unsigned device_region, unsigned rop);
+    bool PrinterRegion(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrinterPixel(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrinterPath(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrintWideStroke(PrintDc &);
+    unsigned print_path_points = 0, print_path_count = 0;
+    bool PrinterFloodFill(PrintDc &, const unsigned *a, unsigned &result);
+    bool PrinterDrawEscape(PrintDc &, const unsigned *a, unsigned &result);
+    bool PrintDibBlocks(unsigned info, unsigned usage, unsigned bits, unsigned scans, PrintBlock &info_block,
+                        PrintBlock &bits_block);
+    int PrintStretchDib(PrintDc &, const Gdi::RECT &dest, int sx, int sy, int sw, int sh, const PrintBlock &info,
+                        const PrintBlock &bits, unsigned rop);
+    bool PrinterDibApi(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrinterBlitApi(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrintMonoBlit(PrintDc &, bool stretch, const unsigned *a, unsigned bitmap, int width, int height);
+    bool PrintPatternFill(PrintDc &, unsigned brush, const Gdi::RECT &area);
     struct PrintEnumSink;
     PrintEnumSink *print_enum = nullptr;
     unsigned print_enum_gate = 0;
