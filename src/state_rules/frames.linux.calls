@@ -265,7 +265,7 @@ transient  X86::Application::WinmmCompletionApi sites=1  # one callback inside a
 transient  X86::Application::Wsock2Echo sites=1  # ICMP echo: waits for the answer or its timeout
 transient  X86::Application::DebugApi sites=1  # waits for a debuggee lifecycle event
 
-resumable  X86::Application::ButtonProcedure sites=3  # records only final parent notifications and the zero return
+resumable  X86::Application::ButtonProcedure sites=6  # records only final parent notifications and the zero return; BM_CLICK sends the press untracked (brief, transient) and records the release, which holds the parent notification
 resumable  X86::Application::ButtonProcedure::lambda::call sites=3  # parent notification after capture and check-state work
 
 # Entered from the reviewed list of macOS (frames.calls); the same frames on Linux.

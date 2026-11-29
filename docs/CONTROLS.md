@@ -210,6 +210,23 @@ sorted brackets among the letters, and ended the list box on `LB_ADDFILE`
 `src/x86_dlgdir.cpp`). Measured in Windows 95 OSR2 and Windows 98 SE with
 `tools/cross_process_lists_fixture.c`.
 
+## BM_CLICK
+
+A button that gets `BM_CLICK` sends itself `WM_LBUTTONDOWN` and
+`WM_LBUTTONUP` at 0,0 through its own procedure, so a subclass sees both:
+the press takes the focus (`WM_SETFOCUS`) and the capture and draws the button
+pushed (`BM_SETSTATE`, the parent's `WM_CTLCOLORSTATIC` or `WM_CTLCOLORBTN`),
+the release draws it released, changes an automatic check box, three-state
+box or radio button (`BM_SETCHECK`, drawn at once, without a `BM_GETCHECK`
+first), lets the capture go (`WM_CAPTURECHANGED`) and tells the parent
+`BN_CLICKED`. A disabled button does the same without the focus, which
+`SetFocus` refuses it. Neo98 changed the check without drawing it and without
+any of the messages: an automatic check box clicked off stayed drawn checked,
+also after `UpdateWindow` (System Properties > Device Manager, a device's
+"Remove from this hardware profile"). Measured in Windows 98 SE with
+`tools/button_click_fixture.c`; test: `tools/test_button_click_host.py`
+(`Application::ButtonProcedure`, `src/x86_app.cpp`).
+
 ## The messages of controls across processes
 
 A program may send a list box, a combo box or an edit control of another
