@@ -9,16 +9,17 @@
 // DDRAW16, WINFILE and MAINCP16 import VER.6, 7, 8, 10 and 11; SETUPX takes
 // all eight named routines, 2 and 3 among them, through GetProcAddress.
 //
-// TOOLHELP.DLL: the four registrations the tree imports, NotifyRegister and
-// NotifyUnregister (WSASRV.EXE), InterruptRegister and InterruptUnregister
-// (DISPDIB.DLL). TOOLHELP and Windows 98 keep one record per task in a
-// list: a second registration of the same task answers FALSE, a task of zero
-// is the current one, and Unregister answers whether it found one. The
-// records are kept the same way here. What TOOLHELP then does with them,
-// calling the notification procedure on task and module events and the
-// interrupt procedure on a fault, is not ported: no event reaches a
-// registered procedure yet.
+// TOOLHELP.DLL: every entry (docs/WIN16-TOOLHELP.md). The registrations the
+// tree imports, NotifyRegister and NotifyUnregister (WSASRV.EXE),
+// InterruptRegister and InterruptUnregister (DISPDIB.DLL): TOOLHELP and
+// Windows 98 keep one record per task in a list: a second registration of
+// the same task answers FALSE, a task of zero is the current one, and
+// Unregister answers whether it found one. The records are kept the same way
+// here, and the events and faults reach the registered procedures. The walks
+// of tasks, modules, the global and local heaps, classes and stacks, and
+// the memory, timer and task entries follow TOOLHELP's code.
 #include "win16_machine.h"
+#include "dll_routes.h"
 #include "win98_ne_task.h"
 #include "win98_shell_about.h"
 #include "gdi.h"
@@ -62,6 +63,45 @@ unsigned Application::ToolhelpModules(ToolhelpModuleRow *rows, unsigned capacity
         snprintf(r.name, sizeof r.name, "%s", m.name);
         snprintf(r.path, sizeof r.path, "%s", m.path);
     }
+    // The modules of the 16-bit programs of other processes, under handles
+    // of this process that name their files.
+    const unsigned processes = User::ProcessContextCount();
+    for (unsigned p = processes; p-- > 0 && count < capacity;)
+    {
+        auto *app = static_cast<Application *>(User::ProcessContextAt(p));
+        if (!app || app == this || app->state == Exited || app->state == Failed || !app->win16.state ||
+            app->win16.state->hosted)
+            continue;
+        const auto &other = *app->win16.state;
+        for (unsigned i = 0; i < other.module_count && count < capacity; ++i)
+        {
+            const auto &m = other.modules[i];
+            if (!m.handle || !m.name[0])
+                continue;
+            bool listed = false;
+            for (unsigned k = 0; k < count && !listed; ++k)
+                listed = !strcmp(rows[k].name, m.name);
+            for (unsigned k = 0; k < machine.module_count && !listed; ++k)
+                listed = !strcmp(machine.modules[k].name, m.name);
+            const unsigned handle = listed ? 0 : Win16ForeignModule(m.name, m.path);
+            if (!handle)
+                continue;
+            auto &r = rows[count++];
+            r.handle = handle;
+            r.usage = m.references ? m.references : 1;
+            snprintf(r.name, sizeof r.name, "%s", m.name);
+            snprintf(r.path, sizeof r.path, "%s", m.path);
+        }
+        // and the modules of our side they import, loaded for them
+        for (unsigned i = 0; i < other.module_count; ++i)
+            for (unsigned k = 1; other.modules[i].handle && k <= other.modules[i].image.Modules(); ++k)
+            {
+                char imported[16] = {};
+                other.modules[i].image.ModuleName(k, imported, sizeof imported);
+                if (imported[0] && DllRoutes::Win16System(imported))
+                    system(imported);
+            }
+    }
     // The modules of our side that the loaded ones import come after
     // them, as Windows loads them for those (TOOLHELP after the program).
     for (unsigned i = 0; i < machine.module_count; ++i)
@@ -78,8 +118,50 @@ unsigned Application::ToolhelpModules(ToolhelpModuleRow *rows, unsigned capacity
             if (imported[0] && !loaded) system(imported);
         }
     }
-    for (unsigned i = 0; i < machine.system_module_count; ++i) system(machine.system_modules[i]);
+    for (unsigned i = 0; i < machine.system_module_count; ++i)
+        if (!machine.system_paths[i][0]) system(machine.system_modules[i]);
     return count;
+}
+// The word a task of another process carries here (TaskFirst, GetWindowTask):
+// its process number in a range no selector of the LDT reaches, below the
+// words of the modules of our side.
+unsigned Application::Win16ForeignTask(unsigned process)
+{
+    return 0x8006 + 8 * (process % 0xf00);
+}
+// The process of a task word: this one for its own task, another for the
+// word of a foreign task.
+Application *Application::Win16TaskProcess(unsigned task)
+{
+    if (!task)
+        return this;
+    if (win16.state && task == win16.state->task)
+        return this;
+    const unsigned processes = User::ProcessContextCount();
+    for (unsigned i = 0; i < processes; ++i)
+    {
+        auto *app = static_cast<Application *>(User::ProcessContextAt(i));
+        if (!app || app->state == Exited || app->state == Failed)
+            continue;
+        if (app != this && Win16ForeignTask(app->process_id) == task)
+            return app;
+    }
+    return nullptr;
+}
+// TerminateApp of a task of another process: the process ends with FFh, as
+// the task does in Windows when TOOLHELP switches to it to end it.
+void Application::Win16TerminateTask(unsigned task)
+{
+    Application *app = Win16TaskProcess(task);
+    if (!app || app == this)
+        return;
+    const unsigned open[] = {1, 0, app->process_id};
+    const unsigned handle = Api("OpenProcess", open);
+    if (!handle)
+        return;
+    const unsigned end[] = {handle, 0xff};
+    Api("TerminateProcess", end);
+    Api("CloseHandle", &handle);
 }
 bool Application::Win16VersionCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words)
 {

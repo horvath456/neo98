@@ -2770,6 +2770,16 @@ unsigned Application::Win16SystemModule(const char *name)
     CopyText(machine.system_modules[index], name, sizeof machine.system_modules[index]);
     return Win16SystemHandle + index;
 }
+// A module of another process in TOOLHELP's module list: a handle of the
+// same range as the modules of our side, which names its file.
+unsigned Application::Win16ForeignModule(const char *name, const char *path)
+{
+    const unsigned handle = Win16SystemModule(name);
+    if (handle)
+        CopyText(win16.state->system_paths[handle - Win16SystemHandle], path,
+                 sizeof win16.state->system_paths[0]);
+    return handle;
+}
 const char *Application::Win16SystemModuleName(unsigned handle) const
 {
     if (!win16.state || handle < Win16SystemHandle)
