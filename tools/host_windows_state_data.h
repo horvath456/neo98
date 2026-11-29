@@ -25,6 +25,7 @@ inline void RegisterStateData() {
     vector("locale-calendars", OriginalLocaleCalendars);
     vector("locale-formats", OriginalLocaleFormats);
     vector("locale-ids", OriginalLocaleIds);
+    vector("locale-signatures", OriginalLocaleSignatures);
     vector("language-names", OriginalLanguageNames);
     vector("country-names", OriginalCountryNames);
     size_t index = 0;

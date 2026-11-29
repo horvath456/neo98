@@ -18,6 +18,10 @@ inline std::vector<KernelName> OriginalLanguageNames, OriginalCountryNames;
 // And the names of the code pages, by their numbers (KERNEL32's resources of
 // the type CODEPAGE; Windows 95 has none).
 inline std::vector<KernelName> OriginalCodePageNames;
+// LOCALE_FONTSIGNATURE of every record of LOCALE.NLS, whatever its code
+// page: the LOCALESIGNATURE at the offset in header word 71.
+struct LocaleSignature { unsigned locale; unsigned signature[8]; };
+inline std::vector<LocaleSignature> OriginalLocaleSignatures;
 struct Calendar { unsigned id; const char *maximum; };
 inline std::vector<Calendar> OriginalCalendars;
 struct CalendarEra { unsigned calendar, year, month, day; const char *name; };

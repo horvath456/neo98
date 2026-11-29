@@ -171,6 +171,17 @@ def generate():
         alternate = half(locale, base + 2 * half(locale, base + 0x3c))
         text.append('{%d,%d,%d},' % (lcid, standard, alternate))
     text.append('};')
+    # LOCALE_FONTSIGNATURE (58h) of every record, whatever its code page:
+    # the LOCALESIGNATURE (lsUsb, lsCsbDefault, lsCsbSupported), 16 UTF-16
+    # units at the offset in header word 71, which GetLocaleInfoA hands out
+    # as its 32 bytes (measured in Windows 98 SE for the 99 locales of the
+    # registry).
+    text.append('static const struct {unsigned locale; unsigned signature[8];} OriginalLocaleSignatures[] = {')
+    for i in range(word(locale, 0)):
+        lcid, base = word(locale, 12 + i * 8), word(locale, 16 + i * 8) * 2
+        values = struct.unpack_from('<8I', locale, base + half(locale, base + 71 * 2) * 2)
+        text.append('{%d,{%s}},' % (lcid, ','.join('0x%x' % v for v in values)))
+    text.append('};')
     for name,values in [('OriginalCType',ctype),('OriginalSystemCType',system),('OriginalSystemWideType',wide)]:
         text.append(f'static const unsigned short {name}[] = {{')
         text.extend(','.join(str(x) for x in values[i:i+16])+',' for i in range(0,len(values),16))
