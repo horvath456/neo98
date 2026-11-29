@@ -44,6 +44,17 @@ This holds for the folder below a layer and for the layer's own folder:
 | deletes a file | that the file is gone |
 | changes a file | the new size, times and contents |
 
+The folder's time changes as well when Windows itself writes there (a file
+it makes, the folder's `.neo98-index`); Neo98 then takes the new time as
+the one of what it knows only when the folder holds just the entries it
+knows, by name. The DOS machine of an MS-DOS window writes drive C: through
+the same host folder, beside the provider: a DOS program that made
+`NAME.TMP` and renamed it `NAME.OUT` while Windows was writing the index of
+that folder left a time that Neo98 took for its own, and `NAME.OUT` was
+never found by Windows (about one MS-DOS window in two runs of
+`tools/test_dos_memory_host.py`). Now the old time stays then, and the next
+look reads the folder again (`tools/test_host_volume_outside.py`).
+
 A look costs one `stat` of the folder per name that is not found, the same
 as before the layer's own folder was compared too:
 `tools/test_host_recreated_file.py` measures 2000 calls of
@@ -58,3 +69,6 @@ C:\WINDOWS) and a deleted file in a folder Windows made, each found by
 `GetFileAttributes`, `FindFirstFile` by name and by a pattern, and read
 through `CreateFile`; once with drive C: as the Windows folder and once
 with a layer above it.
+`tools/test_host_volume_outside.py` makes and renames files in a folder
+beside the provider and then has Windows write a file there: the files made
+beside it are found afterwards.

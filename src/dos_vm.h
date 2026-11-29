@@ -25,6 +25,11 @@ struct Launch
     // extended memory of the machine is `memory_mb` megabytes.
     unsigned memory_mb = 16;
     bool xms = true, ems = true;
+    // As a DOS box of Windows has them: conventional memory ends at the
+    // paragraph `conventional_top` (0: at 640 KB), the XMS driver gives
+    // `xms_kb` KB (~0: all, 0: none), the DPMI host `dpmi_kb` KB (0: all).
+    unsigned conventional_top = 0, conventional_start = 0, xms_kb = ~0u, dpmi_kb = 0;
+    bool dpmi = true;
     // The rest is for the window, not the machine, and travels with the launch
     // so a provider can log one line about it; the machine detects idling
     // itself, so the idle sensitivity of the PIF is only logged.
@@ -37,6 +42,10 @@ struct Launch
     // Lines the machine runs before the program, each ending in a newline:
     // the PIF's batch file, the AUTOEXEC.BAT section of MS-DOS mode.
     char prelude[2048] = {};
+    // The environment the machine's shell starts with, each string ending
+    // in a newline, in its order and spelling: the session's for a DOS box
+    // of Windows (docs/ENVIRONMENT.md). Empty keeps the machine's own.
+    char environment[1100] = {};
     // Initial size of the Screen page in text rows; 0 keeps the mode.
     unsigned lines = 0;
     // "Fast pasting" of the Misc page.

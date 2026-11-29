@@ -2046,13 +2046,13 @@ private:
     bool DosVmOpenWoaFont(unsigned &handle, char *found = nullptr, unsigned found_capacity = 0);
     bool DosVmLoadTrueType();
     void DosVmTrueTypeFace(char *name, unsigned capacity);
-    unsigned DosVmTrueTypeCells(unsigned (*cells)[2], unsigned capacity);
+    unsigned DosVmTrueTypeCells(unsigned (*cells)[2], unsigned capacity, unsigned *asked = nullptr);
     bool DosVmTextPicture();
     bool DosVmZoomed() const;
     unsigned DosVmFace(unsigned columns,unsigned rows,bool zoomed);
     static unsigned DosVmAutoCell(const unsigned (*cells)[3], unsigned count, unsigned columns, unsigned rows,
                                   int area_width, int area_height);
-    void DosVmAutoArea(int strip, bool zoomed, int &width, int &height);
+    void DosVmAutoArea(int strip, bool zoomed, int &width, int &height, unsigned rows = 25);
     unsigned DosVmAutoCells(unsigned (*cells)[3], unsigned capacity, unsigned flags);
     bool DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, unsigned &width, unsigned &height, bool &truetype);
     bool DosVmAutoFor(const unsigned (*cells)[3], unsigned count, bool toolbar, unsigned &width, unsigned &height,
@@ -2079,8 +2079,15 @@ private:
     void DosVmRunWindowsProgram(const char *program, const char *arguments, const char *directory, bool wait);
     void DosVmTitle();
     void DosVmExit(unsigned code);
+    void DosVmKeepPlace();
+    void DosVmZoomedSize(unsigned picture_width, unsigned picture_height, int &width, int &height);
     bool DosVmPath(const char *guest, char (&out)[260]);
     unsigned DosVmWindowMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    unsigned DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    void DosVmFit(int &width, int &height, unsigned picture_width, unsigned picture_height);
+    void DosVmAsk(int &width, int &height);
+    void DosVmLayout();
+    void DosVmRepaint();
     void FreeDosVm();
     bool DosVmProcess() const;
     // The picture the DOS window shows, in the machine's pixels, and one for
@@ -4167,6 +4174,13 @@ private:
     bool PifPageCheckNumbers(unsigned hwnd, unsigned sheet, const void *rows, unsigned count);
     void PifFontList(unsigned hwnd, const unsigned char *fnt);
     unsigned PifWoaCells(unsigned (*cells)[2], unsigned capacity, char *path = nullptr, unsigned path_capacity = 0);
+    unsigned PifFonCells(unsigned handle, unsigned (*cells)[2], unsigned capacity);
+    // A size of the Font page and of the MS-DOS window's box: its cell, its
+    // item data as PIFMGR gives it, TrueType or raster (DosVmFontSizes).
+    struct DosVmFontSize { unsigned width, height, data; bool truetype; };
+    unsigned DosVmFontSizes(DosVmFontSize *sizes, unsigned capacity, unsigned flags, bool listed);
+    bool DosVmFontData(unsigned data, unsigned &width, unsigned &height, bool &truetype);
+    static constexpr unsigned DosVmAutoData = 0xfffe;
     bool PifFontCell(const unsigned char *fnt, const unsigned char *win, unsigned &width, unsigned &height, bool &truetype);
     unsigned PifFontDrawItem(unsigned lp, bool compact = false);
     unsigned PifFontPreview(unsigned index, unsigned hwnd);
@@ -4190,7 +4204,7 @@ public:
     unsigned PifPropertySheet(const char *path, unsigned owner, unsigned start_page, const char *title);
 private:
     unsigned PifMgrCall(unsigned ordinal, const unsigned *words);
-    bool PifMgrOpenPath(const char *path, Win98PifMgr::Record &record);
+    bool PifMgrOpenPath(const char *path, Win98PifMgr::Record &record, bool name_alone = false);
     Win98PifMgr::Record *PifMgrRecord(unsigned handle);
     void FreePifMgr();
     unsigned ShellModuleHandle16(unsigned name);

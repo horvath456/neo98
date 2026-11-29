@@ -165,7 +165,10 @@ static void type_text(const char *text)
 static void mouse(int x, int y, DWORD buttons)
 {
     const int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
-    mouse_event(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, (x * 65536 + w / 2) / w, (y * 65536 + h / 2) / h, 0, 0);
+    /* Rounded up: the point stays on its pixel whether USER takes 0 to
+       65535 back to pixels by truncation or by rounding (a cell of 5
+       pixels has only 2 between its middle and the text area's edge). */
+    mouse_event(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, (x * 65536 + w - 1) / w, (y * 65536 + h - 1) / h, 0, 0);
     wait(150);
     if (buttons)
     {
