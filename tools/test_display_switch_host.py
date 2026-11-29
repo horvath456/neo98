@@ -29,11 +29,20 @@ def main():
     colours, apply = ((242, 316), 'Apply the settings without restarting?') if windows95 else \
         ((240, 382), 'Apply the new color settings without restarting?')
     steps = ['0:wait=|Display Properties', '1:idle=500', '2:move=700,540', f'2.5:shot={shots["before"]}']
-    for name, key, start in (('indexed', '24', 3), ('restored', '23', 13)):
-        steps += [f'{start}:click={colours[0]},{colours[1]}', f'{start+1}:key={key}', f'{start+1.2}:key=0d',
+    # Home picks 256 colours in Windows 98's list; Windows 95's starts with 16
+    # colours, a change that needs a restart there, and 256 is its second.
+    first = ['24', '28'] if windows95 else ['24']
+    for name, keys, start in (('indexed', first, 3), ('restored', ['23'], 13)):
+        steps += [f'{start}:click={colours[0]},{colours[1]}', *[f'{start+1}:key={key}' for key in keys],
+                  f'{start+1.2}:key=0d',
                   f'{start+2}:button=Apply', f'{start+3}:wait=|Compatibility Warning',
                   f'{start+4}:button={apply}',
-                  f'{start+5}:button=OK', f'{start+6}:idle=500',
+                  f'{start+5}:button=OK',
+                  # Windows 95 then says it will adjust the display (OK) and,
+                  # once the mode changed, asks whether to keep it (Yes).
+                  *([f'{start+5}:idle=1000', f'{start+5.2}:key=0d', f'{start+5.4}:wait=#32770|Display Settings',
+                     f'{start+5.5}:idle=1000', f'{start+5.6}:type=y'] if windows95 else []),
+                  f'{start+6}:idle=500',
                   f'{start+7}:move=700,540', f'{start+8}:shot={shots[name]}']
     steps += ['22:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',

@@ -43,9 +43,14 @@ WORK = ROOT / 'build/display-group-boxes'
 SLIDER, APPLY = (385, 385), (420, 481)
 GROUPS = {'Colors': (89, 357, 262, 422), 'Screen area': (272, 357, 445, 422)}
 # Windows 95's page has the groups Color palette and Desktop area higher,
-# above Font size, its slider at 354,316, and asks whether to keep the
-# setting in a box titled Display Settings.
-SLIDER_95 = (354, 316)
+# above Font size, the thumb of its slider at 385,318; after Apply it shows
+# the Compatibility Warning of OSR2, whose second choice applies the settings
+# without restarting (298,497) and whose OK is at 464,521, then "Windows will
+# now adjust your display settings" and asks whether to keep the setting in a
+# box titled Display Settings, where N goes back, as Enter does in Windows 98's
+# box: the path of Windows 95 OSR2 on a display driver that switches at once.
+SLIDER_95 = (385, 318)
+WITHOUT_RESTART_95, WARNING_OK_95 = (298, 497), (464, 521)
 GROUPS_95 = {'Color palette': (89, 291, 262, 353), 'Desktop area': (272, 291, 443, 353)}
 BLACK = b'\0\0\0'
 
@@ -83,9 +88,16 @@ def main():
     keep = 'Display Settings' if windows95 else 'Monitor Settings'
     steps = ['0:wait=#32770|Display Properties', '0:idle=1000', f'0:shot={before}',
              f'0.5:click={slider[0]},{slider[1]}', '0.5:idle=500', '1:key=25', '1:idle=1000',
-             f'1.5:click={APPLY[0]},{APPLY[1]}', '1.5:idle=1500', '2:key=0d',
-             f'2:wait=#32770|{keep}', '2:idle=1000', '2.5:key=0d', '2.5:idle=2000', f'2.5:shot={after}',
-             '3:quit=1']
+             f'1.5:click={APPLY[0]},{APPLY[1]}']
+    if windows95:
+        steps += ['1.5:wait=#32770|Compatibility Warning', '1.6:idle=500',
+                  f'1.7:click={WITHOUT_RESTART_95[0]},{WITHOUT_RESTART_95[1]}', '1.8:idle=300',
+                  f'1.9:click={WARNING_OK_95[0]},{WARNING_OK_95[1]}', '2:wait=#32770|Display Properties',
+                  '2:idle=1000', '2.1:key=0d', f'2.5:wait=#32770|{keep}', '2.6:idle=1000', '3:type=n',
+                  '3.5:idle=2000', f'3.6:shot={after}', '4:quit=1']
+    else:
+        steps += ['1.5:idle=1500', '2:key=0d', f'2:wait=#32770|{keep}', '2:idle=1000', '2.5:key=0d',
+                  '2.5:idle=2000', f'2.5:shot={after}', '3:quit=1']
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
                NEO98_HOST_INPUT=';'.join(steps))
     for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'NEO98_KMS_CARD'):
