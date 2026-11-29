@@ -471,9 +471,8 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
   with 0, `SPI_GETFOREGROUNDFLASHCOUNT` with 3); Neo98 answers `FALSE`
   without an error, as for an action USER does not have, and has no lock
   of the foreground behind them.
-- The password of a screen saver was not tried.
-- The preview of the extra large High Contrast schemes and of High
-  Contrast White differs in a few hundred pixels (Display, Appearance).
+- The preview of the four extra large High Contrast schemes at 96 dots per
+  inch differs in a few hundred pixels (Display, Appearance).
 
 
 ## Tests
@@ -495,6 +494,7 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_appearance_scheme_host.py` | a scheme applied on the Appearance page, its fonts stored as Windows stores them |
 | `tools/test_appearance_preview_host.py` | the preview of every scheme at 96 and 120 dots per inch, cut at the preview control's rectangle, against Windows 98 SE |
 | `tools/test_menu_bar_look_host.py`, `tools/test_border_colour_host.py` | the menu bar and `DrawMenuBarTemp` as the preview draws them, and the ring of a thin border, as Windows 98 SE drew them |
+| `tools/test_menu_temp_host.py` | `DrawMenuBarTemp` with the menu fonts of the High Contrast schemes: metrics, extents, answer and picture, as Windows 98 SE drew them |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
 | `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest, also in a mode of 16 bits per pixel; the Motion page switching the trail off and on |
 | `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |
