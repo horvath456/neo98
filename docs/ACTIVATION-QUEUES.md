@@ -134,3 +134,23 @@ the box with the taskbar's command, fills its field and presses Enter with
 A report of Notepad opening inactive from the Run box, on a busy machine
 with real keys, is not reproduced this way: in its log Notepad showed its
 window before Explorer had ended the Run box, which these runs do not reach.
+
+## Hot keys and a program that does not read its messages
+
+USER hands its list of hot keys to the keyboard's VxD, which looks at every
+key as it happens, before a queue takes it: the hot keys of `RegisterHotKey`
+(Explorer's Windows key + R, + E, + F and the others) and the Windows key
+alone (the Start menu) work whatever the program in front does, also for
+keys of `keybd_event`. Neo98 looked only when the queue that had the focus
+read the key, so a program that pressed Windows key + R and then waited
+without reading its messages never had its Run box
+(`User::KeyEventHotKeys`, called from `Application::RawKey`). Explorer then
+activates the Run box, which deactivates the program's window: the
+activation sends that window `WM_NCACTIVATE` and `WM_ACTIVATE` only while its
+thread reads sent messages, and a thread in `Sleep` reads none, as one in
+`WaitForSingleObject` (`Application::SendActivation`).
+
+Measured in Windows 98 SE and 95 OSR2 with `tools/windows_key_fixture.c`:
+Windows key + R with `keybd_event` opens the Run box with no window of the
+program there, and with the program's window in front while its thread
+sleeps. Test: `tools/test_windows_key_host.py`.

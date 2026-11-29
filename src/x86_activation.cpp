@@ -199,8 +199,10 @@ struct Application::ActivationEnvironment final : Win98Focus::Environment
 // that takes the foreground. Here the caller sends, which keeps the order of
 // the messages as long as the other thread answers; when that thread sleeps
 // in a wait of KERNEL32 that reads no messages (WaitForSingleObject, a
-// critical section), the message is left in its queue without a wait, like
-// SendNotifyMessage, and counts as accepted. DIRECTDB shows its progress
+// critical section, Sleep), the message is left in its queue without a wait,
+// like SendNotifyMessage, and counts as accepted. A program in front that
+// pressed Windows key + R with keybd_event and then waited in Sleep held up
+// Explorer, whose Run box came only after the program read its messages. DIRECTDB shows its progress
 // dialog from a second thread and calls SetForegroundWindow while the first
 // thread, which owns the active window, waits for that thread's event without
 // a timeout: the send never came back and Outlook Express stood.
@@ -222,7 +224,7 @@ unsigned Application::SendActivation(unsigned hwnd, unsigned message, unsigned w
             {
                 if (!t.fiber || t.done || t.id != owner)
                     continue;
-                const bool asleep = t.block == 2 || t.block == 5 || (t.block == 7 && !t.multiwait.message);
+                const bool asleep = t.block == 2 || t.block == 3 || t.block == 5 || (t.block == 7 && !t.multiwait.message);
                 if (!asleep)
                     break;
                 if (ActivationTrace())

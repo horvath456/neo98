@@ -4767,6 +4767,18 @@ bool HotKeyInput(const InputPacket &p)
     HotKeyEnvironment environment;
     return Win98HotKey::DoHotKeyStuff(environment, p.key, Win98HotKey::DeriveModifiers) != 0;
 }
+// USER hands the heads of its hot-key list to the keyboard's VxD, which
+// looks at every key as it happens, before any queue takes it: Explorer's
+// Windows key + R opens the Run box although the program in front reads no
+// messages, also for keys of keybd_event. The routing looked only when
+// the queue that had the focus read the key, so a program that pressed the
+// keys and then waited without reading its messages never had its Run box.
+bool KeyEventHotKeys(InputPacket &p)
+{
+    if (p.kind != 1) return false;
+    p.hot_keys_done = true;
+    return ShellKeyInput(p) || HotKeyInput(p);
+}
 bool NeedsErase(HWND h){auto *w=Find(h);return w&&w->erase_pending;}
 void RememberErase(HWND h,bool handled){if(auto *w=Find(h))w->erase_unhandled=!handled;}
 unsigned EraseToken(HWND h){auto *w=Find(h);return w?w->erase_serial:0;}
@@ -6589,7 +6601,7 @@ void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputA
         return;
     // USER consults the hot-key list before the keystroke is routed and
     // swallows it on a hit.
-    if (ShellKeyInput(p) || HotKeyInput(p) || WindowHotKeyInput(p)) return;
+    if ((!p.hot_keys_done && (ShellKeyInput(p) || HotKeyInput(p))) || WindowHotKeyInput(p)) return;
     if (focus)PostInput(p, focus, p.message, p.key, p.parameter);
 }
 void KeyboardRaw(unsigned vk, unsigned character, bool down, unsigned scan, bool extended)

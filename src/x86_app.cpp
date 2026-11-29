@@ -5801,11 +5801,12 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     // A focus that belongs to another process is that process's input, so the
     // packet goes to the queue below and reaches its owner; swallowing it into
     // this console would lose a keystroke Win98 delivers.
+    // The hot keys and the Windows key as the key happens, before any
+    // queue (and a console) takes it (User::KeyEventHotKeys).
+    if (User::KeyEventHotKeys(packet)) return;
     if(console && !User::WindowProcess(User::GetFocus()))
     {
-        // Registered thread hotkeys precede console delivery, including a
-        // console process that owns no GUI window.
-        if(!User::HotKeyInput(packet))ConsoleKey(key,character,down,scan,extended);
+        ConsoleKey(key,character,down,scan,extended);
         return;
     }
     EnqueueInput(packet);

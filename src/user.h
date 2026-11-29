@@ -665,10 +665,16 @@ struct InputPacket
     unsigned buttons = 0, changed = 0, milliseconds = 0, extra_info = 0;
     int x = 0, y = 0;
     bool moved = false;
+    // The hot keys and the Windows key were looked at when the key happened
+    // (User::KeyEventHotKeys); the routing does not look again.
+    bool hot_keys_done = false;
     unsigned host_window = 0;
     unsigned char state[256] = {};
 };
 void* InputContext(const InputPacket&);
+// A key as it happens, before any queue takes it: the registered hot keys
+// (WM_HOTKEY) and the Windows key (the Start menu); true swallows the key.
+bool KeyEventHotKeys(InputPacket &);
 InputPacket CaptureKey(unsigned key, unsigned character, bool down, unsigned scan, bool extended);
 InputPacket CaptureMouse(int x, int y, unsigned buttons, unsigned milliseconds);
 InputPacket CaptureWheel(int delta, unsigned milliseconds);
