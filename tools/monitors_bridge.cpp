@@ -15,7 +15,7 @@ struct E {
     // Index 0 takes the display-driver name, every other record its own field.
     void Name(U i, char (&out)[32]) const {
         memset(out, 0, sizeof out);
-        if (!i) { memcpy(out, "\\\\.\\DISPLAY1", 12); return; }
+        if (!i) { memcpy(out, "\\\\.\\Display1", 12); return; }
         out[0] = 'M'; out[1] = 'O'; out[2] = 'N'; out[3] = char('0' + i);
     }
     U Handle(U i) const { return 0x11a2 + i * 0x3e; }

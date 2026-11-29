@@ -73,7 +73,7 @@ void mainCRTStartup(void){
  ck(info.device[0]==0x5a&&info.device[31]==0x5a,19526);// MONITORINFO leaves the name alone
  memset(&info,0x5a,sizeof info);info.size=72;
  ck(GetMonitorInfoA(primary,&info)==1&&rect(info.monitor,0,0,1024,768)&&info.flags==1,19527);
- const char*name="\\\\.\\DISPLAY1";for(U i=0;i<13;++i)ck(info.device[i]==name[i],19528);
+ const char*name="\\\\.\\Display1";for(U i=0;i<13;++i)ck(info.device[i]==name[i],19528);
  memset(&info,0,sizeof info);info.size=41;SetLastError(557);
  ck(!GetMonitorInfoA(primary,&info)&&GetLastError()==557,19529);
  info.size=40;ck(!GetMonitorInfoA(primary+7,&info)&&GetLastError()==87,19530);
@@ -116,13 +116,13 @@ void mainCRTStartup(void){
  DD device;memset(&device,0x5a,sizeof device);device.cb=sizeof device;
  ck(EnumDisplayDevicesA(0,0,&device,0)==1,19542);
  ck(device.cb==sizeof device,19543);
- const char*first="\\\\.\\DISPLAY1";for(U i=0;i<13;++i)ck(device.name[i]==first[i],19544);
+ const char*first="\\\\.\\Display1";for(U i=0;i<13;++i)ck(device.name[i]==first[i],19544);
  ck(device.flags==5,19545);
  const char*description="NEO98 Display Adapter";for(U i=0;i<22;++i)ck(device.string[i]==description[i],19546);
  memset(&device,0x5a,sizeof device);device.cb=sizeof device;
  ck(!EnumDisplayDevicesA(0,1,&device,0),19547);
  memset(&device,0x5a,sizeof device);device.cb=sizeof device;
- ck(EnumDisplayDevicesA("\\\\.\\DISPLAY1",0,&device,0)&&device.flags==1,19548);
+ ck(EnumDisplayDevicesA("\\\\.\\Display1",0,&device,0)&&device.flags==1,19548);
  SetLastError(559);device.cb=167;
  ck(!EnumDisplayDevicesA(0,0,&device,0)&&GetLastError()==87,19549);
  ck(!EnumDisplayDevicesA(0,0,0,0)&&GetLastError()==87,19550);
@@ -131,8 +131,8 @@ void mainCRTStartup(void){
  ck(EnumDisplayDevicesA(0,0,&device,0)==1&&device.flags==5&&device.id[0]==0x5a,19551);
  // Both slots accept the native display name; this fixture's
  // older expectation that the driver slot fails predates that change.
- U named=CreateDCA("\\\\.\\DISPLAY1",0,0,0);ck(named&&DeleteDC(named),19552);
- U dc=CreateDCA(0,"\\\\.\\DISPLAY1",0,0);ck(dc,19554);ck(DeleteDC(dc),19555);
+ U named=CreateDCA("\\\\.\\Display1",0,0,0);ck(named&&DeleteDC(named),19552);
+ U dc=CreateDCA(0,"\\\\.\\Display1",0,0);ck(dc,19554);ck(DeleteDC(dc),19555);
  dc=CreateDCA("DISPLAY",0,0,0);ck(dc,19553);
  ck(!EnumDisplayMonitors(dc,0,(U)enumerate,0)&&GetLastError()==87,19579);ck(DeleteDC(dc),19558);
  // A device that is no \\.\DISPLAYn and has no [devices] line reaches GDI
