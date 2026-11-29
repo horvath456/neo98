@@ -280,8 +280,8 @@ and what Neo98 does:
 | --- | --- | --- |
 | `MinAnimate` | `DrawAnimatedRects` with `IDANI_CAPTION` draws the window's caption (active, icon, text, the gradient when the captions have one), one pixel lower than `SM_CYCAPTION`, over a saved piece of the screen and moves it for 250 ms in a straight line from the first rectangle to the second, its left, its top and its width by the time gone by; a rectangle taller than a caption stands for a window and its caption begins inside the border. It answers `TRUE`; `IDANI_OPEN` and `IDANI_CLOSE` answer `TRUE` and draw nothing. A minimize lets the caption fly to the window's button on the taskbar (`HSHELL_GETMINRECT`) before the window goes, a restore out of the minimized state from the button before it comes. Without the switch `DrawAnimatedRects` answers `FALSE` and nothing flies | the same (`src/x86_animation.cpp`); without a taskbar that answers `HSHELL_GETMINRECT` nothing flies on a minimize |
 | menu | a popup slides in for 175 ms from the side the placement chose, the far edge first: the menu is printed into a bitmap and a growing part of it blitted, width and height by the time gone by. A menu wider than 300 pixels or with an owner-drawn item opens at once | the same (`src/user_menu_tracking.inc`) |
-| combo box | the drop-down list slides down (or up, when it opens above the box) for 175 ms, as `AnimateWindow` with `AW_SLIDE` does; `CB_SHOWDROPDOWN` shows it whole about 170 ms later than without the switch, and USER keeps the thread of a program that samples the screen meanwhile waiting until it is down (`tools/control_animation_fixture.c`) | not done: the list opens at once |
-| list box | `WM_VSCROLL` by a page or a line scrolls with `ScrollWindowEx` and `SW_SMOOTHSCROLL`: USER prints the window's new picture (`WM_PRINT`), scrolls a tenth of the distance first, at least a pixel, and then sizes each step by the time the first one took so that the whole scroll lasts 200 ms (the high word of the flags, 0 for that); a page of 11 rows took about 210 ms in 11 steps, a line of 13 rows about 150 ms in steps of a pixel. `LB_SETTOPINDEX` jumps | not done: the list scrolls at once |
+| combo box | the drop-down list slides down (or up, when it opens above the box) for 175 ms, as `AnimateWindow` with `AW_SLIDE` does; `CB_SHOWDROPDOWN` shows it whole about 170 ms later than without the switch, and USER keeps the thread of a program that samples the screen meanwhile waiting until it is down (`tools/control_animation_fixture.c`) | the same (`SlideWindowIn`, `src/x86_animation.cpp`): the list is shown and paints as always, and USER lays the step of each moment over it at every composition (`ShowScreenOverlay`, `src/user.cpp`); a sampling thread of the same program sees the steps |
+| list box | `WM_VSCROLL` by a page or a line scrolls with `ScrollWindowEx` and `SW_SMOOTHSCROLL`: USER prints the window's new picture (`WM_PRINT`), scrolls a tenth of the distance first, at least a pixel, and then sizes each step by the time the first one took so that the whole scroll lasts 200 ms (the high word of the flags, 0 for that); a page of 11 rows took about 210 ms in 11 steps, a line of 13 rows about 150 ms in steps of a pixel. `LB_SETTOPINDEX` jumps | a tenth first and the whole in 200 ms (`SmoothScroll`): the list paints whole rows only, so the steps between are made of its picture before and after the scroll, laid over it as for the combo box; `LB_SETTOPINDEX` jumps |
 
 USER skips the animations of menus, combo boxes and list boxes, and
 `DrawAnimatedRects`, and draws captions without their gradient, while a
@@ -390,10 +390,8 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 
 ## Limits
 
-- "Animate windows, menus and lists": the combo box's list and the list
-  box's smooth scrolling do not animate (Display, Effects). The rule that
-  skips them after a journal playback hook cannot apply: Neo98 has no
-  journal hooks.
+- "Animate windows, menus and lists": the rule that skips the animations
+  after a journal playback hook cannot apply, Neo98 has no journal hooks.
 - "Smooth edges of screen fonts" is kept and answered; text is drawn
   without grey levels (where Windows 98 draws them was not found yet).
 - Pointer trails are not drawn in a DirectDraw mode of another size and in
@@ -428,5 +426,6 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
 | `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest; the Motion page switching the trail off and on |
 | `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |
+| `tools/test_control_animation_host.py` | the combo box's list sliding in down and up, the list box scrolling a page and a line in steps, each with the switches on, and at once with them off, as Windows 98 SE measured |
 | `tools/test_animation_host.py` | `DrawAnimatedRects` with "MinAnimate" on and off: the answers, the time, the caption's path sampled from a second thread; a popup menu sliding in and opening at once |
 | `tools/test_animated_cursor.py` | the chunks, frames, sequence and rates of an animated cursor file, the step shown at a time, the files USER refuses |

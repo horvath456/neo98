@@ -169,6 +169,9 @@ struct Window {
     // Invalidation and last painted state for content USER draws itself: the
     // frame, EDIT and SCROLLBAR (PaintWindow).
     bool native_invalid = true;
+    // A part of the window came into view (SettleGeometry): a control's
+    // frame owed for it needs a paint of its own (PaintWindow).
+    bool native_exposed = false;
     unsigned native_signature = 0;
     // A callback-driven control paints its initial frame on its owning thread
     // during PaintControlSurface.
@@ -2091,11 +2094,18 @@ void PaintWindow(HWND h, Window &w)
         // (native_signature 0): a program may draw into a control before
         // its first paint, which then leaves the frame out as already there
         // (PaintControlSurface). The list of Explorer's address bar came up
-        // without its border and scroll bar that way.
-        if (signature != w.native_signature && w.drawn && w.painted_generation == dirty.generation)
+        // without its border and scroll bar that way. And for a frame that
+        // came into view (native_invalid) of a control shown again as it
+        // was: its paint ran before this composition, the frame is owed
+        // from here on, and nothing else changes to ask for the paint that
+        // draws it. The drop-down list of a combo box opened a second time
+        // came up without its border and scroll bar.
+        if ((signature != w.native_signature || w.native_exposed) && w.drawn &&
+            w.painted_generation == dirty.generation)
             w.painted_generation = dirty.generation - 1;
     }
     w.native_invalid = false;
+    w.native_exposed = false;
     w.native_signature = signature;
     auto *visible = new RectList;
     if (due) WindowVisible(h, WindowScreenRect(w), false, *visible);
@@ -2891,6 +2901,98 @@ bool ButtonTracking(HWND h,bool tracking){auto*w=Find(h);if(!w)return false;cons
 bool CanvasInfo(HWND h,bool&has,bool&drawn){auto*w=Find(h);if(!w)return false;has=true;drawn=w->drawn;return true;}
 unsigned CommonControl(HWND h){auto *w=Find(h);return w?w->common:0;}
 void SetCommonDraw(void *p,CommonDraw draw){common_context=p;common_draw=draw;}
+// The pictures of an animation of USER's that shows a window step by step
+// (the drop-down list of a combo box sliding in, a list box scrolling
+// smoothly, src/x86_animation.cpp), and its picture over the screen: the
+// window paints as always underneath, and every composition lays the step
+// of the moment over it, as the slide of a popup menu does
+// (PaintPopupMenus): rows from `first` from its row first_row down to
+// `split`, the rest from `second` from its row second_row. The window's own
+// picture is taken within the composition, before the overlay covers it.
+namespace {
+struct ScreenPicture { unsigned *pixels = nullptr; int width = 0, height = 0; };
+ScreenPicture screen_pictures[4];
+struct ScreenOverlay
+{
+    bool active = false;
+    Gdi::RECT rect{};
+    unsigned first = 0, second = 0, capture = 0;
+    int first_row = 0, split = 0, second_row = 0;
+} screen_overlay;
+ScreenPicture *Picture(unsigned id) { return id && id <= 4 && screen_pictures[id - 1].pixels ? &screen_pictures[id - 1] : nullptr; }
+void TakePicture(ScreenPicture &p, const Gdi::RECT &rect)
+{
+    const auto dc = Gdi::CreateSurfaceDC({reinterpret_cast<unsigned char *>(p.pixels), p.width, p.height, p.width * 4, 32});
+    if (!dc) return;
+    Gdi::BitBlt(dc, 0, 0, p.width, p.height, screen, rect.left, rect.top, Gdi::SRCCOPY);
+    Gdi::DeleteDC(dc);
+}
+void PaintScreenOverlay()
+{
+    auto &o = screen_overlay;
+    if (!o.active) return;
+    if (auto *p = Picture(o.capture)) { TakePicture(*p, o.rect); o.capture = 0; }
+    auto *a = Picture(o.first), *b = Picture(o.second);
+    const int width = o.rect.right - o.rect.left, height = o.rect.bottom - o.rect.top;
+    const int saved = Gdi::SaveDC(screen);
+    if (!saved) return;
+    Gdi::IntersectClipRect(screen, o.rect.left, o.rect.top, o.rect.right, o.rect.bottom);
+    if (a && o.split > 0 && a->width == width)
+        Gdi::CopySurface(screen, o.rect.left, o.rect.top,
+                         {reinterpret_cast<unsigned char *>(a->pixels + size_t(o.first_row) * width), width, o.split,
+                          width * 4, 32});
+    if (b && o.split < height && b->width == width)
+        Gdi::CopySurface(screen, o.rect.left, o.rect.top + o.split,
+                         {reinterpret_cast<unsigned char *>(b->pixels + size_t(o.second_row) * width), width,
+                          height - o.split, width * 4, 32});
+    Gdi::RestoreDC(screen, saved);
+}
+} // namespace
+unsigned SaveScreenPicture(const Gdi::RECT &rect)
+{
+    const int width = rect.right - rect.left, height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (!screen_pictures[i].pixels)
+        {
+            auto &p = screen_pictures[i];
+            p.pixels = new unsigned[size_t(width) * height]{};
+            p.width = width;
+            p.height = height;
+            TakePicture(p, rect);
+            return i + 1;
+        }
+    return 0;
+}
+// An empty picture of the size of `rect`, for the composition to fill
+// (ShowScreenOverlay's capture).
+unsigned NewScreenPicture(const Gdi::RECT &rect)
+{
+    const int width = rect.right - rect.left, height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (!screen_pictures[i].pixels)
+        {
+            auto &p = screen_pictures[i];
+            p.pixels = new unsigned[size_t(width) * height]{};
+            p.width = width;
+            p.height = height;
+            return i + 1;
+        }
+    return 0;
+}
+void FreeScreenPicture(unsigned id)
+{
+    if (auto *p = Picture(id)) { delete[] p->pixels; *p = ScreenPicture{}; }
+    if (screen_overlay.first == id || screen_overlay.second == id) screen_overlay = ScreenOverlay{};
+}
+void ShowScreenOverlay(const Gdi::RECT &rect, unsigned first, int first_row, int split, unsigned second,
+                       int second_row, unsigned capture)
+{
+    screen_overlay = {true, rect, first, second, capture, first_row, split, second_row};
+    dirty = true;
+}
+void EndScreenOverlay() { screen_overlay = ScreenOverlay{}; dirty = true; }
 bool IsVisible(HWND h) {if(!Find(h))return false;for(unsigned n=0;h&&n<MaxWindows;++n){auto *w=Find(h);if(!w||!w->visible)return false;h=w->parent;}return true;}
 bool IsEnabled(HWND h) {auto *w=Find(h);return w&&w->enabled;}
 bool ReceivesInput(HWND h) {if(!Find(h))return false;for(unsigned n=0;h&&n<MaxWindows;++n){auto *w=Find(h);if(!w||!w->enabled)return false;h=w->parent;}return true;}
@@ -7208,6 +7310,7 @@ bool Render()
         }
         PaintSiblings(Desktop);
         PaintPopupMenus();
+        PaintScreenOverlay();
     }
     if (host_window_surfaces) ComposeHostWindows();
     Gdi::RestoreDC(screen,render_save);

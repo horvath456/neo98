@@ -641,6 +641,7 @@ void SettleGeometry()
         if (!exposed->n) continue;
         exposed_any = true;
         w->native_invalid = true;
+        w->native_exposed = true;
         // A window that paints through its queue owes its frame and erase
         // at the end of the SetWindowPos that uncovered it (TakeSyncPaints).
         if (i < MaxWindows && h != Desktop && w->thread && (Custom(*w) || ThreadFrame(h, *w))) w->sync_due = true;

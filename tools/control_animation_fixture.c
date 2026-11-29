@@ -64,7 +64,7 @@ int memcmp(const void *a, const void *b, unsigned n)
     return 0;
 }
 
-static HANDLE out = INVALID_HANDLE_VALUE;
+static HANDLE out = INVALID_HANDLE_VALUE, com = INVALID_HANDLE_VALUE;
 static volatile LONG stop;
 static RECT area;
 static const char *label;
@@ -79,6 +79,8 @@ static void say(const char *format, ...)
     va_end(list);
     lstrcatA(text, "\r\n");
     WriteFile(out, text, lstrlenA(text), &n, 0);
+    if (com != INVALID_HANDLE_VALUE)
+        WriteFile(com, text, lstrlenA(text), &n, 0);
 }
 static void rest(DWORD ms)
 {
@@ -281,6 +283,7 @@ void mainCRTStartup(void)
     int pass, i, height = GetSystemMetrics(SM_CYSCREEN);
     BOOL combo_was = FALSE, list_was = FALSE;
     out = CreateFileA("C:\\CTLANIM.TXT", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+    com = CreateFileA("COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
     k.lpfnWndProc = procedure;
     k.hInstance = GetModuleHandleA(0);
     k.hCursor = LoadCursorA(0, IDC_ARROW);
@@ -369,6 +372,8 @@ void mainCRTStartup(void)
     SystemParametersInfoA(SPI_SETCOMBOBOXANIMATION, 0, (void *)(INT_PTR)combo_was, 0);
     SystemParametersInfoA(SPI_SETLISTBOXSMOOTHSCROLLING, 0, (void *)(INT_PTR)list_was, 0);
     say("done");
+    if (com != INVALID_HANDLE_VALUE)
+        say("MEASURE_DONE");
     DestroyWindow(low);
     DestroyWindow(owner);
     CloseHandle(out);

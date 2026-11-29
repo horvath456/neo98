@@ -2,6 +2,7 @@
 // Native listbox storage/ABI; original USER geometry and queries in win98_listbox.h.
 #include "user_draw.h"
 #include "win98_listbox.h"
+#include "user_settings.h"
 #include "x86_app.h"
 #include <stdio.h>
 #include <string.h>
@@ -1123,9 +1124,50 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
                                                          b.Variable() ? b.heights : nullptr, s.client_height);
             if (value < 0)
                 value = 0;
+            const unsigned old_first = b.first;
             b.first = multi ? unsigned(value) / unsigned(s.rows) * unsigned(s.rows) : unsigned(value);
+            // With "smooth scrolling" (bit 3 of the preferences mask) a line
+            // or a page scrolls step by step (SmoothScroll); the distance is
+            // the height of the rows between the old top and the new one.
+            unsigned before = 0;
+            Gdi::RECT area{};
+            int distance = 0;
+            if (!multi && command <= 3 && (User::SystemSettings().preferences & 8) && User::IsVisible(hwnd))
+            {
+                b.first = old_first;
+                b.Settle();
+                const unsigned settled_old = b.first;
+                b.first = unsigned(value);
+                b.Settle();
+                const unsigned from = settled_old < b.first ? settled_old : b.first;
+                const unsigned to = settled_old < b.first ? b.first : settled_old;
+                for (unsigned i = from; i < to && i < b.count; ++i)
+                    distance += b.Variable() ? int(b.heights[i]) : int(b.height);
+                if (settled_old > b.first)
+                    distance = -distance;
+                Gdi::POINT origin{0, 0};
+                if (distance && User::GetClientRect(hwnd, &area) && User::ScreenToClient(hwnd, &origin))
+                {
+                    area.left -= origin.x, area.right -= origin.x, area.top -= origin.y, area.bottom -= origin.y;
+                    // The picture before the change, with the old top.
+                    const unsigned settled_new = b.first;
+                    b.first = settled_old;
+                    User::Render();
+                    before = User::SaveScreenPicture(area);
+                    b.first = settled_new;
+                    if (!before)
+                        distance = 0;
+                }
+                else
+                    distance = 0;
+            }
             b.Settle();
             refresh();
+            if (distance)
+            {
+                SmoothScroll(hwnd, before, area, distance);
+                User::FreeScreenPicture(before);
+            }
             return 0;
         }
         // USER: a line is the average character width, a page two

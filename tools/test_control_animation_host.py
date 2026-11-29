@@ -14,9 +14,14 @@ Display, Effects).
 Compared: the switches, and every case with them off, which opens and
 scrolls in one step in Windows and in Neo98, the list of a combo box near
 the bottom of the screen above the box included (Neo98 opened it below
-before). Listed as known: the steps of the animations themselves (Neo98
-opens and scrolls at once) and the journal hooks, which Neo98 does not offer, so that USER's rule of
-skipping the animations after a playback hook never applies.
+before). With the switches on, the list slides in for about 175 ms from
+the box, down or up, and CB_SHOWDROPDOWN returns once it is down; a page
+and a line of the list box scroll in steps for about 200 ms (Neo98 opened
+and scrolled at once). Windows 98's sampler, a second thread of the same
+program, waits while USER animates and sees the list once, whole, about
+170 ms late; Neo98's sees the steps. Listed as known: the journal hooks,
+which Neo98 does not offer, so that USER's rule of skipping the animations
+after a playback hook never applies.
 
     build/analysis-venv/bin/python tools/test_control_animation_host.py [--no-build]
 """
@@ -79,7 +84,12 @@ def summary(lines):
         if m and int(m.group(3)):
             key = f'{state} {m.group(1)}'
             got[key] = m.group(2)
+            got.setdefault(key + ' first', m.group(2))
             got[key + ' frames'] = got.get(key + ' frames', 0) + 1
+            continue
+        m = re.match(r'case (combo-below|combo-above|list-page|list-line|list-top) took=(\d+)', line)
+        if m:
+            got[f'{state} {m.group(1)} took'] = int(m.group(2))
             continue
         m = re.match(r'case animate took=\d+ (answer=\d visible=\d)', line)
         if m:
@@ -140,8 +150,25 @@ def main():
         checks[f'{key}: {got.get(key)} (Windows 98: {want})'] = got.get(key) == want
     for key in ('off list-page', 'off list-line'):
         checks[f'{key} in one step: {got.get(key + " frames")}'] = got.get(key + ' frames') == 1
-    print(f'known: with the switches on Windows 98 slides the list in about 175 ms and scrolls a page in about '
-          f'11 steps; Neo98: {got.get("on list-page frames")} step(s)', flush=True)
+    if not windows95:
+        # With the switches on: the list slides in for about 175 ms and
+        # CB_SHOWDROPDOWN returns once it is down; its first steps show a
+        # part of it at the box (the top below the box, the bottom above
+        # it), its last step the whole list as with the switch off. A page
+        # and a line of the list box scroll in steps for about 200 ms.
+        def box(key):
+            value = got.get(key) or ''
+            return [int(v) for v in value.split(',')] if value.count(',') == 3 else None
+        for name, edge in (('combo-below', 1), ('combo-above', 3)):
+            whole, first, last = box(f'off {name}'), box(f'on {name} first'), box(f'on {name}')
+            took = got.get(f'on {name} took', 0)
+            partial = bool(whole and first and first[edge] == whole[edge] and
+                           (first[3] < whole[3] if edge == 1 else first[1] > whole[1]))
+            checks[f'on {name}: {got.get(f"on {name} frames")} steps in {took} ms, first {first}, '
+                   f'last {last} (whole {whole})'] = 150 <= took <= 260 and partial and last == whole
+        for name in ('list-page', 'list-line'):
+            took, frames = got.get(f'on {name} took', 0), got.get(f'on {name} frames', 0)
+            checks[f'on {name}: {frames} steps in {took} ms'] = 150 <= took <= 300 and frames >= 3
     failed = [name for name, passed in checks.items() if not passed]
     for name, passed in checks.items():
         print(('ok  ' if passed else 'FAIL'), name, flush=True)

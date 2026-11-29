@@ -132,7 +132,14 @@ struct Application::ComboBox {
    {const unsigned selection=List(0x188,0,0);List(0x197,selection==~0u?0:selection,0);}
    // USER shows the list topmost (WS_EX_TOPMOST from then on), above every
    // window, without activating it.
-   if(!Alive())return;shown_height=DropHeight();Layout();{const unsigned a[]={list,0xffffffffu,0,0,0,0,0x53};app.Api("SetWindowPos",a);}if(!Alive())return;if(!(state.flags&0x20))BeginList(false,0);}
+   if(!Alive())return;shown_height=DropHeight();Layout();
+   {const unsigned a[]={list,0xffffffffu,0,0,0,0,0x53};
+    // "Animate windows, menus and lists" (bit 2 of the preferences mask): the
+    // list slides in for 175 ms, up when it opens above the box
+    // (Application::SlideWindowIn).
+    if(User::SystemSettings().preferences&4){Gdi::RECT box{},drop{};User::GetWindowRect(hwnd,&box);User::GetWindowRect(list,&drop);app.SlideWindowIn(list,a,drop.top<box.top,175);}
+    else app.Api("SetWindowPos",a);}
+   if(!Alive())return;if(!(state.flags&0x20))BeginList(false,0);}
   else if(state.flags&0x80)Close(false);
   Invalidate();
  }
