@@ -424,6 +424,7 @@ void DropFramePaint(unsigned parameter);
 // DefWindowProc of WM_SETTEXT and WM_SETICON: a frame the window's thread
 // paints is painted at once, as USER redraws the caption there.
 void PaintThreadFrame(HWND);
+void PaintThreadCaption(HWND);
 void InvalidateFrame(HWND);
 bool TakeInternalPaint(HWND);
 bool NeedsErase(HWND);

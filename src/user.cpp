@@ -4790,6 +4790,20 @@ void Erased(HWND h,unsigned token){auto *w=Find(h);if(w&&token==w->erase_serial)
 void KeepErase(HWND h){if(auto *w=Find(h)){w->erase_pending=true;++w->erase_serial;}}
 unsigned Background(HWND h){auto *w=Find(h);return w?(w->class_record?class_store.HandleValue(class_store.Read16(Win98Classes::Body(class_store,w->class_record)+16)):w->background):0;}
 void PaintThreadFrame(HWND h) { DefaultFramePaint(h, 1); }
+// DefWindowProc of WM_SETTEXT redraws the caption of a window with
+// WS_CAPTION, its text and what lies behind it up to the caption buttons, and
+// nothing of a window without one: a subclassed button or static keeps the
+// border its program drew over its frame when its text changes (Windows 98
+// SE, tools/control_frame_fixture.c). The port painted the whole frame.
+void PaintThreadCaption(HWND h)
+{
+    auto *w = Find(h);
+    if (!w || (w->style & 0x00c00000u) != 0x00c00000u || !(w->nonclient_flags & 8)) return;
+    Gdi::RECT band = w->caption;
+    for (unsigned i = 0; i < w->button_slots && i < 4; ++i)
+        if (w->button_slot[i].cell.left < band.right) band.right = w->button_slot[i].cell.left;
+    PaintFramePart(h, *w, band);
+}
 // The wParam of the WM_NCPAINT the window is owed, or 0 for none. Windows
 // passes the update region of the window in screen coordinates, frame and
 // client, and 1 when the whole window is to be painted. The region is the
