@@ -215,7 +215,8 @@ def main():
     tree = win98_c.FOLDER
     if not (tree / 'WINDOWS/SYSTEM.INI').is_file():
         raise SystemExit('no Win98 folder; run python3 neo98.py setup --iso ...')
-    program = ROOT / 'build/programs/EXPLORER.EXE'
+    # The program from the installation itself, as the host starts it.
+    program = win98_c.path('C:\\WINDOWS\\EXPLORER.EXE')
     if not program.is_file():
         raise SystemExit(f'{program} is missing; run python3 neo98.py host --app explorer once')
     # Runs before 19 September 2026 mounted the collection writable and left
