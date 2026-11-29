@@ -242,6 +242,16 @@ Measured in Windows 95 OSR2 and Windows 98 SE with
   new frame with `SWP_NOREDRAW` and then sends `WM_SYNCPAINT` to every
   visible top-level window, those of the calling thread included
   (`SendSyncPaints`, [FONT-SIZE.md](FONT-SIZE.md)).
+  The erase reaches a child only through a parent with `WS_CLIPCHILDREN`
+  (measured in Windows 98 SE with `tools/sync_erase_fixture.c`,
+  `tools/test_sync_erase_host.py`): under a parent without it, the child is
+  erased by its own `BeginPaint`, after the parent's `WM_PAINT`, so what
+  the parent paints over it does not stay. Neo98 erased every child at
+  once, and a parent that fills its client itself covered them: the
+  Contents tree of Windows Help, a child of a tab control without
+  `WS_CLIPCHILDREN`, was grey with white boxes behind its items.
+  `SyncPaints` and `DefWindowProc` of 88h now descend only through such
+  parents (`RedrawImmediate` with 4, not 8).
 - **Caption buttons.** A press on a caption button reaches the window as
   `WM_NCLBUTTONDOWN` with the button's hit code (HTCLOSE...), and USER draws
   the button pushed and released at once, in the window's DC: the window
