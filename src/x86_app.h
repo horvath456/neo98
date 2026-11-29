@@ -1000,6 +1000,10 @@ private:
     struct ProcessEnvironment;
     bool InitializeProcessEnvironment();
     void FreeProcessEnvironment();
+    // The environment of the session (src/win98_boot_environment.h): CONFIG.SYS
+    // and AUTOEXEC.BAT of drive C:, read once for the store of the drives;
+    // the strings with their zeros and a final zero.
+    const char *SessionEnvironment(unsigned &size);
     unsigned EnvironmentApi(ApiName, const unsigned *);
     unsigned ExpandProcessEnvironment(const char *source, char *output, unsigned capacity);
     unsigned FindProcessEnvironment(const char *name);

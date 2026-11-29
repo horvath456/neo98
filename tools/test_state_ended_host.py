@@ -45,6 +45,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
+import first_logon  # noqa: E402
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 
@@ -153,16 +154,27 @@ def main():
         if not condition:
             failed.append(name)
 
-    def case(name, options, save_steps, load_steps):
+    def case(name, options, save_steps, load_steps, desktop=False):
         folder = WORK / name
         folder.mkdir()
         drive, state = folder / 'c', folder / 'machine.state'
-        fresh(pristine, drive)
+        if desktop:
+            # The shell over the drive of the kept first logon: the first
+            # start after setup, whose jobs take a minute or more on a busy
+            # disk, is not what this case is about (tools/first_logon.py).
+            cloned, registry = first_logon.clone(folder / 'logon')
+            cloned.rename(drive)
+            shutil.move(str(registry), str(win98_c.journal(drive)))
+        else:
+            fresh(pristine, drive)
         shutil.copy(fixture, drive / 'ENDED.EXE')
-        before = run(args.binary, folder, 'save', drive, save_steps, [*options, '--state-save', str(state)])
+        # The drive of the kept logon holds what the logon wrote; the
+        # Windows tree stands behind it.
+        tree = ['--system-tree'] if desktop else []
+        before = run(args.binary, folder, 'save', drive, save_steps, [*tree, *options, '--state-save', str(state)])
         after = ''
         if state.is_file() and saved(before):
-            after = run(args.binary, folder, 'load', drive, load_steps, ['--state-load', str(state)])
+            after = run(args.binary, folder, 'load', drive, load_steps, [*tree, '--state-load', str(state)])
         if not args.keep:
             shutil.rmtree(drive, ignore_errors=True)
             win98_c.journal(drive).unlink(missing_ok=True)
@@ -195,7 +207,8 @@ def main():
                              ['0:wait=Shell_TrayWnd', '3:dblclick=30,20', '4:wait=CabinetWClass',
                               '6:click=20,590', '7:type=r', '8:wait=|Run', '9:type=notepad', '9.5:key=0d',
                               '10:wait=Notepad', '12:close=Untitled - Notepad', '13:tops=1', *saves, '36:menu=quit'],
-                             ['1:tops=1', '1.5:pause=0', '2:click=20,590', '3:tops=1', '3.5:key=1b', '5:menu=quit'])
+                             ['1:tops=1', '1.5:pause=0', '2:click=20,590', '3:tops=1', '3.5:key=1b', '5:menu=quit'],
+                             desktop=True)
         numbers = saved(before) or {}
         check('explorer: the shell is saved after a program it started has ended',
               'NEO98 HOST input wait=Notepad reached' in before and numbers.get('processes', 0) >= 3

@@ -5184,9 +5184,12 @@ unsigned Application::ButtonProcedure(unsigned h, unsigned m, unsigned wp, unsig
         if (User::ButtonTracking(h,false)) Send(h, 0xf3, 0, 0);
         return 0;
     }
+    // A disabled button gets no press of the mouse (the window search passes
+    // it over, User::HitWindow), but a press sent to it (BM_CLICK) is taken
+    // like any other: the state, the check and BN_CLICKED, without the focus,
+    // which SetFocus refuses a disabled window (measured in Windows 98 SE).
     if (m == 0x201 && User::IsButton(h))
     {
-        if (!User::IsEnabled(h)) return 0;
         User::ButtonTracking(h,true);
         User::BeginControlCapture(h);
         // USER takes capture before setting focus. This also
@@ -5207,10 +5210,10 @@ unsigned Application::ButtonProcedure(unsigned h, unsigned m, unsigned wp, unsig
         Send(h, 0xf3, 0, 0);
         // USER changes automatic checks through BM_SETCHECK
         // before releasing capture. Subclasses see the change and its paint.
-        if(inside&&User::IsWindow(h)&&User::IsEnabled(h)){
+        if(inside&&User::IsWindow(h)){
             const unsigned type=User::Style(h)&15;
             if(type==3||type==6){
-                const unsigned check=Send(h,0xf0,0,0)&3;
+                const unsigned check=User::ControlMessage(h,0xf0,0,0)&3; // the state itself, no BM_GETCHECK
                 if(User::IsWindow(h))Send(h,0xf1,type==3?!check:(check+1)%3,0);
             }else if(type==9){
                 const unsigned parent=User::Parent(h);
@@ -5227,7 +5230,7 @@ unsigned Application::ButtonProcedure(unsigned h, unsigned m, unsigned wp, unsig
         // WM_CAPTURECHANGED must not send a second BM_SETSTATE(FALSE).
         User::ButtonTracking(h,false);
         User::CaptureOperation(9, h);
-        if (inside && User::IsWindow(h) && User::IsEnabled(h)) {
+        if (inside && User::IsWindow(h)) {
             const unsigned parent=User::Parent(h);
             if(parent)notify(parent,User::ControlID(h)&65535);
         }
@@ -5276,7 +5279,23 @@ unsigned Application::ButtonProcedure(unsigned h, unsigned m, unsigned wp, unsig
             Send(parent, 0x111, User::ControlID(h) & 0xffffu, h);
         return 0;
     }
-    if (m == 0xf5 || (m == 0x102 && wp == ' '))
+    // BM_CLICK: USER sends the button WM_LBUTTONDOWN and WM_LBUTTONUP at
+    // 0,0, through its own procedure, so a subclass sees both, and the press
+    // takes the focus and the capture, draws the button pushed and released
+    // and changes an automatic check at once, before BN_CLICKED goes to the
+    // parent (tools/button_click_fixture.c, measured in Windows 98 SE). The
+    // parent's answer can be taken up again after a load.
+    if (m == 0xf5)
+    {
+        Send(h, 0x201, 0, 0);
+        if (!User::IsWindow(h) || state == Failed || state == Exited) return 0;
+        const bool kept = (fresh || tail) && PushHostFrame(HostButtonCommand);
+        if (kept) GiveTail(TailRecord);
+        Send(h, 0x202, 0, 0);
+        if (kept) { GiveTail(TailNone); PopHostFrame(); }
+        return 0;
+    }
+    if (m == 0x102 && wp == ' ')
     {
         const bool kept = (fresh || tail) && PushHostFrame(HostButtonCommand);
         if (kept) GiveTail(TailRecord);

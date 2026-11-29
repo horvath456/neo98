@@ -61,12 +61,13 @@ struct Application::PifMgrEnvironment final : Win98PifMgr::Environment
     }
     void WindowsDirectory(char (&out)[Win98PifMgr::PathCapacity]) override { snprintf(out, sizeof out, "C:\\WINDOWS"); }
     // PATH of the environment the process started with, read natively: the
-    // DOS process has no processor of its own to read guest memory with.
+    // DOS process has no processor of its own to read guest memory with. A
+    // program the host starts itself has the session's.
     void SearchPath(char (&out)[Win98PifMgr::PathCapacity]) override
     {
-        static const char fallback[] = "PATH=C:\\WINDOWS;C:\\WINDOWS\\SYSTEM\0";
-        const char *block = app.initial_environment ? app.initial_environment : fallback;
-        const unsigned size = app.initial_environment ? app.initial_environment_size : sizeof fallback;
+        unsigned session_size = 0;
+        const char *block = app.initial_environment ? app.initial_environment : app.SessionEnvironment(session_size);
+        const unsigned size = app.initial_environment ? app.initial_environment_size : session_size;
         out[0] = 0;
         for (unsigned at = 0; at < size && block[at];)
         {

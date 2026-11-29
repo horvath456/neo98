@@ -55,3 +55,34 @@ desktop.
 
 Test: `tools/test_shell_vxd_host.py` (the fixture's lines, and the job on a
 copy of setup's drive).
+
+## How long it takes, and the restart it does not ask for
+
+The jobs of the first start are some 30 INF sections of SETUPX through
+RUNDLL.EXE, RUNONCE.EXE and GRPCONV.EXE after each, and a dozen programs.
+SETUPX's `InstallHinfSection` looks up SHELL.DLL's `RestartDialog` with
+`GetProcAddress` before every section, whether a restart will come or not,
+and calls it only for the flags 2 and 4 of its command line (3 and 1 restart
+without asking); the first start's sections all pass 64 and never restart.
+`GetProcAddress` did not know the name, although the ordinal (157, handed to
+SHELL32's `RestartDialog`) was served, and logged a missing export for every
+section (`Application::Win16SystemOrdinal`).
+
+The real Windows 98 SE under QEMU (no hardware help, on a busy machine)
+showed its "Windows is now setting up the following items" list for about
+30 seconds before its restart, and the desktop with its icons 32 seconds
+after the restart's logo (`GetTickCount` 38 s when the first program
+started). Neo98 needs about 35 seconds of its processor for the same jobs on
+a free disk, most of it in the 16-bit calls of SETUPX into KERNEL and USER
+(about 115,000 for one section, `lstrcmpi`, `lstrcpy` and `AnsiUpper`
+above all), each a trap of the host.
+
+On a busy disk it took far longer: every change of a folder rewrote the
+folder's `.neo98-index` beside it, through a new file renamed over the old
+one, and ext4 writes the new file out before such a rename (`auto_da_alloc`),
+which waited a third of a second each time for the disk; the first start
+changes folders some 190 times, and the taskbar had not come after 150
+seconds. The volume now takes the old index away first, so the rename
+replaces nothing (`tools/host_volume.h`); the taskbar came after 63 seconds
+on the same disk. Tests that need a finished desktop start from the kept
+first logon (`tools/first_logon.py`), not from setup's drive.

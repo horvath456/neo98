@@ -307,5 +307,5 @@ transient  X86::Application::DebugApi sites=1  # waits for a debuggee lifecycle 
 transient  X86::Application::HalDrawPrimitives2 sites=1  # DDRAW RVA 1B178..1B1F4 parses one opaque token without calls/waits; cursor, output allocation and remaining DP2 commands must finish before saving
 transient  X86::Application::ServeHostDesktopIcons sites=1  # original ImageList_GetIcon while refreshing the host's desktop mask; no save inside the temporary snapshot
 
-resumable  X86::Application::ButtonProcedure sites=3  # records only final parent notifications and the zero return
+resumable  X86::Application::ButtonProcedure sites=6  # records only final parent notifications and the zero return; BM_CLICK sends the press untracked (brief, transient) and records the release, which holds the parent notification
 resumable  X86::Application::ButtonProcedure::lambda::call sites=3  # parent notification after capture and check-state work
