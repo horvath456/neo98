@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Exercise the packaged setup's real folder and image choosers with X11 input."""
+if __name__ == '__main__':
+    import shutil as _shutil, sys as _sys
+    _missing = [_t for _t in ['patchelf'] if not _shutil.which(_t)]
+    if _missing:  # tools/linux_app.py packs the setup with it; docs/BUILDING.md
+        print('SKIP: needs ' + ', '.join(_missing))
+        _sys.exit(77)
 import argparse
 import ctypes as C
 import json
