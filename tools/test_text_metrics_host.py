@@ -8,7 +8,8 @@ pixels, 270 fonts, and writes for each its TEXTMETRIC, the rows of ink of
 "H", "g" and A ring drawn with TA_TOP and of "H" with TA_BASELINE, the rows
 an opaque run fills, GetGlyphOutline's origin of "H" and a hash of every
 pixel of "Hg" and A ring. EXPECTED is Windows 98 SE under QEMU, the same
-fixture; the ems from 6 to 50 hold every size the phone's 144 dots per inch
+fixture (Windows 95 OSR2 the same but for the widest character, which its
+older font files make narrower: WINDOWS95_MAXIMUM); the ems from 6 to 50 hold every size the phone's 144 dots per inch
 and the desktop's 96 and 120 ask for (a point size is an em in pixels at
 the resolution, and the TrueType driver hints by the em).
 
@@ -319,6 +320,68 @@ tm Courier New -50 h=53 a=39 d=14 il=3 el=0 av=30 mx=33 H=10,38 g=47 A=0 base=-2
 tm Courier New 50 h=50 a=37 d=13 il=3 el=0 av=28 mx=31 H=10,36 g=45 A=0 base=-27 box=0,49 ggo=27,27 ink=c1e28e52
 '''
 
+# Windows 95 OSR2 under QEMU, the same fixture: every line as in Windows 98
+# but tmMaxCharWidth, which both take from the width of the font's bounding
+# box (head xMin..xMax); the font files of Windows 95 are older and their
+# boxes narrower (Arial -94..2048, where Windows 98's is wider). Face (an
+# underscore for a space), height and the maximum width of Windows 95 for
+# the lines that differ.
+WINDOWS95_MAXIMUM = '''
+Arial:-6:6 Arial:6:5 Arial:-7:7 Arial:7:7 Arial:-8:8 Arial:8:7 Arial:-9:9 Arial:9:7 Arial:-10:10
+Arial:10:8 Arial:-11:12 Arial:11:8 Arial:-12:13 Arial:12:9 Arial:-13:14 Arial:13:10 Arial:-14:15
+Arial:14:12 Arial:-15:16 Arial:15:13 Arial:-16:17 Arial:16:14 Arial:-17:18 Arial:17:16 Arial:-18:19
+Arial:18:17 Arial:-19:20 Arial:19:18 Arial:-20:21 Arial:20:18 Arial:-21:22 Arial:21:19 Arial:-22:23
+Arial:22:20 Arial:-23:24 Arial:23:21 Arial:-24:25 Arial:24:22 Arial:-25:26 Arial:25:23 Arial:-26:27
+Arial:26:24 Arial:-27:28 Arial:27:25 Arial:-28:29 Arial:28:26 Arial:-29:30 Arial:29:26 Arial:-30:31
+Arial:30:26 Arial:-31:32 Arial:31:27 Arial:-32:33 Arial:32:28 Arial:-33:35 Arial:33:30 Arial:-34:36
+Arial:34:30 Arial:-35:37 Arial:35:31 Arial:-36:38 Arial:36:33 Arial:-37:39 Arial:37:33 Arial:-38:40
+Arial:38:35 Arial:-39:41 Arial:39:36 Arial:-40:42 Arial:40:37 Arial:-41:43 Arial:41:38 Arial:-42:44
+Arial:42:39 Arial:-43:45 Arial:43:40 Arial:-44:46 Arial:44:41 Arial:-45:47 Arial:45:42 Arial:-46:48
+Arial:46:42 Arial:-47:49 Arial:47:43 Arial:-48:50 Arial:48:44 Arial:-49:51 Arial:49:45 Arial:-50:52
+Arial:50:46 Times_New_Roman:-6:7 Times_New_Roman:6:7 Times_New_Roman:-7:8 Times_New_Roman:7:7
+Times_New_Roman:-8:9 Times_New_Roman:8:8 Times_New_Roman:-9:10 Times_New_Roman:9:8
+Times_New_Roman:-10:11 Times_New_Roman:10:9 Times_New_Roman:-11:12 Times_New_Roman:11:9
+Times_New_Roman:-12:13 Times_New_Roman:12:10 Times_New_Roman:-13:14 Times_New_Roman:13:11
+Times_New_Roman:-14:15 Times_New_Roman:14:12 Times_New_Roman:-15:16 Times_New_Roman:15:13
+Times_New_Roman:-16:17 Times_New_Roman:16:15 Times_New_Roman:-17:18 Times_New_Roman:17:16
+Times_New_Roman:-18:20 Times_New_Roman:18:16 Times_New_Roman:-19:21 Times_New_Roman:19:17
+Times_New_Roman:-20:22 Times_New_Roman:20:20 Times_New_Roman:-21:23 Times_New_Roman:21:21
+Times_New_Roman:-22:24 Times_New_Roman:22:22 Times_New_Roman:-23:25 Times_New_Roman:23:23
+Times_New_Roman:-24:26 Times_New_Roman:24:23 Times_New_Roman:-25:27 Times_New_Roman:25:24
+Times_New_Roman:-26:28 Times_New_Roman:26:25 Times_New_Roman:-27:29 Times_New_Roman:27:26
+Times_New_Roman:-28:30 Times_New_Roman:28:26 Times_New_Roman:-29:31 Times_New_Roman:29:27
+Times_New_Roman:-30:33 Times_New_Roman:30:28 Times_New_Roman:-31:34 Times_New_Roman:31:29
+Times_New_Roman:-32:35 Times_New_Roman:32:29 Times_New_Roman:-33:36 Times_New_Roman:33:30
+Times_New_Roman:-34:37 Times_New_Roman:34:33 Times_New_Roman:-35:38 Times_New_Roman:35:34
+Times_New_Roman:-36:39 Times_New_Roman:36:35 Times_New_Roman:-37:40 Times_New_Roman:37:36
+Times_New_Roman:-38:41 Times_New_Roman:38:36 Times_New_Roman:-39:42 Times_New_Roman:39:37
+Times_New_Roman:-40:43 Times_New_Roman:40:38 Times_New_Roman:-41:45 Times_New_Roman:41:39
+Times_New_Roman:-42:46 Times_New_Roman:42:40 Times_New_Roman:-43:47 Times_New_Roman:43:41
+Times_New_Roman:-44:48 Times_New_Roman:44:42 Times_New_Roman:-45:49 Times_New_Roman:45:42
+Times_New_Roman:-46:50 Times_New_Roman:46:43 Times_New_Roman:-47:51 Times_New_Roman:47:45
+Times_New_Roman:-48:52 Times_New_Roman:48:46 Times_New_Roman:-49:53 Times_New_Roman:49:47
+Times_New_Roman:-50:54 Times_New_Roman:50:47 Courier_New:-13:8 Courier_New:-16:10 Courier_New:16:8
+Courier_New:18:10 Courier_New:-19:12 Courier_New:19:10 Courier_New:21:12 Courier_New:-22:14
+Courier_New:24:14 Courier_New:-33:21 Courier_New:-36:23 Courier_New:-39:25 Courier_New:-42:27
+Courier_New:42:25 Courier_New:-45:29 Courier_New:45:27 Courier_New:-48:31 Courier_New:48:29
+'''
+
+
+def expected(windows95):
+    lines = EXPECTED.strip().splitlines()
+    if not windows95:
+        return lines
+    maximum = {}
+    for entry in WINDOWS95_MAXIMUM.split():
+        face, height, value = entry.rsplit(':', 2)
+        maximum[(face.replace('_', ' '), int(height))] = value
+    out = []
+    for line in lines:
+        m = re.match(r'tm (.+?) (-?\d+) ', line)
+        key = (m.group(1), int(m.group(2)))
+        out.append(re.sub(r' mx=\d+ ', f' mx={maximum[key]} ', line) if key in maximum else line)
+    return out
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -333,6 +396,7 @@ def main():
     WORK.mkdir(parents=True)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
+    windows95 = win98_c.kernel_version(pristine) < (4, 10)
     subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
@@ -362,13 +426,14 @@ def main():
         m = re.match(r'tm (.+?) (-?\d+) ', line)
         return (m.group(1), int(m.group(2))) if m else None
     got = {key(line): line for line in lines if line.startswith('tm ')}
-    want = EXPECTED.strip().splitlines()
+    want = expected(windows95)
     checks = {f'the host ran: {result.returncode}': result.returncode == 0 and 'done' in lines}
     wrong = [line for line in want if got.get(key(line)) != line]
     for line in wrong[:12]:
         print(f'  Windows 98: {line}')
         print(f'  Neo98:      {got.get(key(line))}')
-    checks[f'{len(want) - len(wrong)} of {len(want)} fonts as in Windows 98 (metrics, glyph rows, pixels)'] = not wrong
+    windows = 'Windows 95' if windows95 else 'Windows 98'
+    checks[f'{len(want) - len(wrong)} of {len(want)} fonts as in {windows} (metrics, glyph rows, pixels)'] = not wrong
     checks['Courier New of 50 pixels is still Courier New after 269 other sizes'] = \
         got.get(('Courier New', -50), '').startswith('tm Courier New -50 h=53 ')
     failed = [name for name, passed in checks.items() if not passed]
