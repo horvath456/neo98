@@ -1425,9 +1425,19 @@ bool Application::DialogMessage(unsigned hwnd, User::Message &message)
             // button or a check box in the focus it is the default button's
             // (the hidden radio button of SYSDM's "Confirm Device Removal",
 
+            // The pressed button is the focus window itself, which may sit
+            // deeper than the dialog's own children: a button of a property
+            // sheet's page is a child of the page, and the sheet's
+            // GetDlgItem does not find it (Enter on Display Properties'
+            // "Browse..." did nothing).
+            unsigned button = 0;
             if (message.wparam == 13 && User::IsButton(message.hwnd) && (code & 0x30))
+            {
                 id = User::ControlID(message.hwnd);
-            unsigned button = User::GetDlgItem(hwnd, id);
+                button = message.hwnd;
+            }
+            else
+                button = User::GetDlgItem(hwnd, id);
             if ((!button && message.wparam == 27) ||
                 (User::IsEnabled(button) && (User::Style(button) & 0x10000000u)))
             {

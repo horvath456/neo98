@@ -25,3 +25,25 @@ for a program of the time that runs Windows 95's COMCTL32 as well.
 
 `tools/test_sheet_keys_host.py` presses the four keys and TAB alone in a
 modal and in a modeless sheet of three pages (`tools/sheet_keys_fixture.c`).
+
+## Enter on a button of a page
+
+ENTER goes to `IsDialogMessage` of the sheet. When the focus is on a push
+button, it sends the sheet `WM_COMMAND` with that button's ID and window,
+and the sheet hands the command to its page: the button is pressed, as a
+click would press it. With the focus elsewhere (a check box, a list), ENTER
+goes to the default button `DM_GETDEFID` names, or OK. USER of Windows 98
+(`IsDialogMessage`, USER.EXE) presses the focus window itself when it
+answers `WM_GETDLGCODE` with `DLGC_DEFPUSHBUTTON`. Measured in Windows 98
+SE with `tools/sheet_enter_fixture.c`: Enter on the page's push button
+gives the page a `BN_CLICKED`.
+
+Neo98's `DialogMessage` (`src/x86_dialog.cpp`) took the button's ID from
+the focus and looked the button up again with `GetDlgItem` of the sheet,
+which knows only the sheet's own children; a button of a page is the page's
+child, was not found, and ENTER did nothing: "Browse..." of Display
+Properties and "Change Windows Password..." of Passwords, among all the
+buttons of Control Panel's pages, could not be pressed from the keyboard.
+It now presses the focus window itself.
+
+`tools/test_sheet_enter_host.py` runs the fixture.
