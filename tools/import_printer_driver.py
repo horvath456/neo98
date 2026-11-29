@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Andreas Horvath
-"""Unpack the PostScript printer driver of the Win98 SE CD into build/printer-driver.
+"""Unpack the printer drivers of the Win98 SE CD into build/printer-driver.
 
 The files are the [PSCRIPT] section of MSPRINT.INF for the model "Apple LaserWriter Plus"
 (APPLE380.SPD): PSCRIPT.DRV, PSCRIPT.HLP, PSCRIPT.INI, TESTPS.TXT, APPLE380.SPD, FONTS.MFM,
-ICONLIB.DLL and PSMON.DLL; MSPRINT.INF itself is in the tree (WINDOWS\\INF). They are in the one cabinet set of the
+ICONLIB.DLL and PSMON.DLL; LWNT_470.SPD of "Apple LaserWriter II NT"; and the sections TTY
+and UNI of "Generic / Text Only": TTY.DRV, TTY.HLP, UNIDRV.DLL and UNIDRV.HLP. MSPRINT.INF
+itself is in the tree (WINDOWS\\INF). They are in the one cabinet set of the
 WIN98 directory of the CD, which runs from BASE4.CAB over the DRIVER, NET and WIN98_nn cabinets;
-cabextract follows the set, so the whole directory is unpacked for the extraction and removed
-again. Nothing of the CD is checked in; the files only go to build/.
+cabextract follows the set, so the whole directory is unpacked for the extraction (with bsdtar,
+or 7-Zip where there is none) and removed again. Nothing of the CD is checked in; the files only go to build/.
 
     build/analysis-venv/bin/python tools/import_printer_driver.py [--iso PATH]
 """
@@ -32,6 +34,12 @@ FILES = {
     'FONTS.MFM': '4e8fa2d66eca983f0e14c9338e6f81a06998a490c865d96abe6616f12fe68296',
     'ICONLIB.DLL': '19361e16c8fe6bf08fb309bf111b11d3f78472aff31f907184eda5afeb324794',
     'PSMON.DLL': '980de80f16d9d296d1580bda8a3284675d6d8b2f724ddc220b146675e943341e',
+    # Read from the same CD on 29 November 2026.
+    'LWNT_470.SPD': '98c3dd2cc4d27c0671c974b11687c7aa31ec2e97d823898ccb78657c650c06c4',
+    'TTY.DRV': '1fc0ebb46836011340551e2104a314fd6eae13a9b66ffb173c699e83ff399331',
+    'TTY.HLP': '6a2813b3a1fb674333d19627135a977f31d3f9dd84f73c936e87fe2cd7d90496',
+    'UNIDRV.DLL': 'e7cf042257de1823fa42681572b535cb7171a2377d522475cbfe5e62b3f572a6',
+    'UNIDRV.HLP': '73f2db0ba252399532a5ae4f26b93191d8f906daa892390216bb8f2f3aefd3ad',
 }
 
 
@@ -45,9 +53,15 @@ def main():
     files = OUT / 'files'
     cabinets.mkdir(parents=True, exist_ok=True)
     files.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['bsdtar', '-xf', str(args.iso), '-C', str(cabinets), '--strip-components', '1',
-                    '--include', 'win98/*.CAB', '--exclude', 'win98/WIN98_OL.CAB',
-                    '--exclude', 'win98/PRECOPY*.CAB'], check=True)
+    if shutil.which('bsdtar'):
+        subprocess.run(['bsdtar', '-xf', str(args.iso), '-C', str(cabinets), '--strip-components', '1',
+                        '--include', 'win98/*.CAB', '--exclude', 'win98/WIN98_OL.CAB',
+                        '--exclude', 'win98/PRECOPY*.CAB'], check=True)
+    else:
+        seven = (shutil.which('7zz') or shutil.which('7z')
+                 or str(ROOT / 'build/toolchain/usr/bin/7zz'))
+        subprocess.run([seven, 'e', '-y', '-bso0', '-bsp0', '-o' + str(cabinets), str(args.iso), 'win98/*.CAB',
+                        '-x!win98/WIN98_OL.CAB', '-x!win98/PRECOPY*.CAB'], check=True)
     for path in cabinets.iterdir():
         path.chmod(0o644)
     for name in FILES:
