@@ -298,6 +298,19 @@ than the answer of a thread of its own process, half a second at most
 hook too. `NEO98_TEST_HOLD_STARTER` holds the starter instead and still
 brings the old order about, as it is meant to.
 
+That the time is what decides, and no rule of the foreground, was measured
+in Windows 98 SE with `tools/foreground_handoff_fixture.c`: a window in front
+that hands the foreground to a window of another thread itself, as the Run
+box hands it to the desktop before it starts the program, is deactivated
+during its `SetForegroundWindow` (its thread's `GetActiveWindow` is 0
+afterwards), and its `SetFocus` activates it again with
+`WM_ACTIVATEAPP(TRUE)`. Only a queue that another thread takes the
+foreground from keeps its window until it reads its messages (below). So in
+Windows too a program that showed its window before the Run thread's
+`SetFocus` would lose the foreground to the desktop; the wait of the new
+process stands for the time its start takes there. Test:
+`tools/test_foreground_handoff_host.py`.
+
 ## A queue that loses the foreground to another thread
 
 When a thread takes the foreground from another queue, USER's switch makes
