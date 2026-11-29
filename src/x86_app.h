@@ -2893,7 +2893,8 @@ private:
     unsigned ActivationApi(ApiName, const unsigned *);
     unsigned ActivateWindow(unsigned, bool mouse = false);
     bool ForegroundPermission();
-    unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags);
+    unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags, unsigned other = 0);
+    void DeactivateQueue(unsigned by, unsigned window);
     // carried: the number of a request another queue posted to this one,
     // which this call carries out; 0 for a new request.
     unsigned SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried = 0);

@@ -154,6 +154,11 @@ bool Application::ModalMessage(User::Message &message, bool remove)
     ProcessSentMessages();
     // The foreground left the guest (LeaveForeground): an open menu ends here.
     if (User::TakeQueueLeave(ThreadId())) LeaveForeground();
+    {
+        unsigned by = 0, window = 0;
+        if (User::TakeQueueDeactivation(ThreadId(), by, window)) DeactivateQueue(by, window);
+        if (state == Failed || state == Exited) return false;
+    }
     if (User::PeekMessage(&message, 0, 0, 0, remove, current_thread != InputThread() || !InputPending()))
         return true;
     // Packets held back behind an unread press of another thread of this

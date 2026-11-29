@@ -374,7 +374,7 @@ bool Application::ForegroundPermission()
 }
 // USER in the given queue. The queue is the caller's own, or the
 // queue of the window that just made the foreground.
-unsigned Application::ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags)
+unsigned Application::ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags, unsigned other)
 {
     ActivationEnvironment environment(*this);
     environment.acting = queue;
@@ -389,8 +389,56 @@ unsigned Application::ActivateInQueue(unsigned queue, unsigned hwnd, unsigned fl
             User::WriteActivationQueue(q);
         return 1;
     }
-    const auto previous = environment.Read(q.active).task;
+    const auto previous = other ? other : environment.Read(q.active).task;
     return Win98Activation::Activate(environment, hwnd, flags, previous);
+}
+// The event USER posts a queue that another thread took the foreground from
+// (SwitchForeground), read in the queue's own thread: unless the queue is the
+// foreground again, its active window hears WM_NCACTIVATE(FALSE) and
+// WM_ACTIVATE(WA_INACTIVE), the windows of its task WM_ACTIVATEAPP(FALSE)
+// with the new foreground's thread, its focus window WM_KILLFOCUS; the queue
+// keeps no active window and keeps its focus for the way back.
+void Application::DeactivateQueue(unsigned by, unsigned window)
+{
+    const unsigned queue = ThreadId();
+    if (!queue || User::ForegroundQueue() == queue)
+        return;
+    const auto q = User::ThreadActivation(queue);
+    const unsigned old = q.active;
+    if (ActivationTrace())
+        fprintf(stderr, "FOREGROUND deferred process=%u thread=%u active=%u focus=%u by=%u window=%u\n", ProcessId(), queue,
+                old, q.focus, by, window);
+    if (old && User::IsWindow(old))
+    {
+        ActivationEnvironment e(*this);
+        e.acting = queue;
+        const unsigned minimized = Win98Activation::Iconic(e, old) ? 0x20 : 0;
+        const unsigned task = e.Read(old).task;
+        e.Message(old, 0x86, 0, User::IsWindow(window) ? window : 0, minimized);
+        if (state == Failed || state == Exited)
+            return;
+        if (User::IsWindow(old))
+            e.Message(old, 6, 0, User::IsWindow(window) ? window : 0, minimized);
+        if (state == Failed || state == Exited)
+            return;
+        e.AppMessage(task, by, false);
+        if (state == Failed || state == Exited)
+            return;
+    }
+    // A window procedure may have taken the foreground back meanwhile.
+    if (User::ForegroundQueue() == queue)
+        return;
+    const auto now = User::ThreadActivation(queue);
+    if (now.active != old)
+        return;
+    Win98Activation::Queue left = {};
+    left.previous = old;
+    User::WriteThreadActivation(queue, left);
+    User::KeepQueueFocus(queue, now.focus);
+    // The new focus is in another queue: wParam 0, as in Windows 98
+    // (tools/test_foreground_event_host.py).
+    if (now.focus && User::IsWindow(now.focus))
+        Send(now.focus, 8, 0, 0);
 }
 // USER: the queue of hwnd becomes the foreground, then hwnd is
 // activated in it. The record of the old foreground is the one the
@@ -466,12 +514,46 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
         }
         return User::IsWindow(hwnd) && User::ForegroundQueue() == target;
     }
+    // USER's switch of the foreground posts the old foreground queue an
+    // event and leaves the deactivation of its active window to that queue's
+    // own thread, at its next GetMessage or PeekMessage; until then the old
+    // queue keeps its active window and its focus, and a wait for the answer
+    // of a SendMessage does not read the event (measured in Windows 98 SE,
+    // tools/foreground_deferred_fixture.c). The new queue activates the
+    // window on its own record, and its task hears WM_ACTIVATEAPP from the
+    // old foreground's thread. A switch carried out for the old foreground's
+    // own request deactivates that queue's window from here, as before.
+    const unsigned requester = carried && carried != ~0u ? User::ForegroundRequester(carried) : 0;
+    const bool deferred = old && old != target && (!carried || (requester && requester != old));
     User::SetForegroundQueue(target);
-    // The receiving queue temporarily reuses the foreground record to
-    // deactivate the previous window. Its owner still reads its own active
+    // Otherwise the receiving queue temporarily reuses the foreground record
+    // to deactivate the previous window. Its owner still reads its own active
     // window and focus during WM_NCACTIVATE / WM_ACTIVATE callbacks.
     if (old) User::WriteThreadActivation(old, before);
-    const unsigned result = ActivateInQueue(target, hwnd, activation);
+    if (deferred)
+    {
+        User::WriteActivationQueue(parked);
+        User::PostQueueDeactivation(old, target, hwnd);
+    }
+    // The window is the active one of its queue already (activated there
+    // without the foreground): USER sends it WM_NCACTIVATE(TRUE), brings it
+    // to the top and tells its task WM_ACTIVATEAPP, without the activation.
+    if (deferred && parked.active == hwnd)
+    {
+        SendActivation(hwnd, 0x86, 1, 0);
+        if (User::IsWindow(hwnd) && !(activation & 8))
+        {
+            unsigned position[1][7] = {{hwnd, 0, 0, 0, 0, 0, 3}};
+            PositionWindows(1, position);
+        }
+        if (User::IsWindow(hwnd) && User::ForegroundQueue() == target)
+        {
+            ActivationEnvironment environment(*this);
+            environment.AppMessage(target, old, true);
+        }
+    }
+    const unsigned result = deferred && parked.active == hwnd ? (User::IsWindow(hwnd) ? 1u : 0u)
+                                                              : ActivateInQueue(target, hwnd, activation, deferred ? old : 0);
     if (ActivationTrace())
         fprintf(stderr, "FOREGROUND switch process=%u hwnd=%u from=%u to=%u result=%u active=%u\n", ProcessId(), hwnd, old,
                 target, result, User::ActivationQueue().active);
@@ -483,6 +565,17 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
     if (User::ActivationQueue().active != hwnd)
     {
         if (ActivationTrace()) fprintf(stderr, "FOREGROUND rollback process=%u from=%u to=%u expected=%u active=%u\n", ProcessId(), target, old, hwnd, User::ActivationQueue().active);
+        if (deferred)
+        {
+            // The old queue never heard of it: its record is the foreground's
+            // again.
+            const auto mine = User::ActivationQueue();
+            User::PostQueueDeactivation(old, 0, 0);
+            User::SetForegroundQueue(old);
+            User::WriteActivationQueue(User::ThreadActivation(old).active ? User::ThreadActivation(old) : before);
+            User::WriteThreadActivation(target, mine);
+            return 0;
+        }
         User::SetForegroundQueue(old);
         User::WriteThreadActivation(target, parked);
         return 0;
@@ -501,7 +594,7 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
         if (Win98Activation::Root(f, kept) == hwnd && User::ActivationQueue().focus != kept)
             Win98Focus::Set(f, kept);
     }
-    if (old)
+    if (old && !deferred)
     {
         // The old foreground's focus window got WM_KILLFOCUS in the
         // activation above, and its queue keeps no focus: the deactivation

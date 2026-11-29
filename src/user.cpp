@@ -324,7 +324,7 @@ unsigned requested_foreground=0,foreground_requests=0;
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
 Win98Activation::Globals activation_globals;
-struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;unsigned system=0;bool input=false;} thread_queues[256];
+struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;unsigned system=0;bool input=false;unsigned deactivate_by=0,deactivate_for=0;} thread_queues[256];
 unsigned active_process=0,active_thread=0;
 ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid==pid&&pid)return p;return nullptr;}
 
@@ -3942,12 +3942,16 @@ void WriteActivationQueue(const Win98Activation::Queue &q)
     dirty = true;
 }
 unsigned ForegroundQueue() { return foreground_queue; }
+static unsigned foreground_requester = 0;
 unsigned BeginForegroundRequest(unsigned queue)
 {
     requested_foreground = queue;
+    foreground_requester = active_thread;
     return ++foreground_requests;
 }
 bool ForegroundRequestCurrent(unsigned request) { return request == foreground_requests; }
+// The thread that made the request, while it is the latest.
+unsigned ForegroundRequester(unsigned request) { return request == foreground_requests ? foreground_requester : 0; }
 void EndForegroundRequest(unsigned request)
 {
     if (request == foreground_requests) requested_foreground = 0;
@@ -4046,7 +4050,25 @@ unsigned TakeQueueActivation(unsigned thread)
     slot->activation = 0;
     return hwnd;
 }
-bool HasQueueActivation(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && (slot->activation || slot->mouse_activation || slot->leave); }
+bool HasQueueActivation(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && (slot->activation || slot->mouse_activation || slot->leave || slot->deactivate_by); }
+// When another thread takes the foreground from a queue, USER posts the
+// queue an event (5) and the queue's own thread deactivates its active
+// window when it next reads its messages (GetMessage, PeekMessage); until
+// then the queue keeps its active window and its focus. `by` is the thread
+// of the new foreground, `window` its new active window; a later switch
+// of the same queue replaces the event, and by zero takes it back.
+void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window)
+{
+    if (auto *slot = QueueSlot(thread, by != 0)) { slot->deactivate_by = by; slot->deactivate_for = window; }
+}
+bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window)
+{
+    auto *slot = QueueSlot(thread, false);
+    if (!slot || !slot->deactivate_by) return false;
+    by = slot->deactivate_by; window = slot->deactivate_for;
+    slot->deactivate_by = slot->deactivate_for = 0;
+    return true;
+}
 // with no window: the foreground leaves the guest's queues. The old
 // foreground queue hears of it when its thread next reads its queue.
 void PostQueueLeave(unsigned thread, bool leave) { if (auto *slot = QueueSlot(thread, leave)) slot->leave = leave; }

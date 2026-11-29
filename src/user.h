@@ -354,6 +354,7 @@ unsigned ForegroundQueue();
 // it; RequestedForeground is the queue of the latest while it waits.
 unsigned BeginForegroundRequest(unsigned queue);
 bool ForegroundRequestCurrent(unsigned request);
+unsigned ForegroundRequester(unsigned request);
 void EndForegroundRequest(unsigned request);
 unsigned RequestedForeground();
 Win98Activation::Globals &ActivationGlobals(); // USER's activation globals, one set per session
@@ -374,6 +375,8 @@ unsigned KeptQueueFocus(unsigned thread);
 void PostQueueActivation(unsigned thread, unsigned hwnd);
 unsigned TakeQueueActivation(unsigned thread);
 bool HasQueueActivation(unsigned thread);
+void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window);
+bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window);
 // The foreground goes to a window that is no window of the guest
 // (Application::HostActivation); the queue that had it deactivates its window
 // when its thread next reads the queue.

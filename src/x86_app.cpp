@@ -9203,6 +9203,13 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         ProcessSentMessages();
         ProcessWinEvents(); // out-of-context WinEvents wait in the queue too (src/x86_win_event.cpp)
+        {
+            // The queue lost the foreground to another thread (SwitchForeground).
+            unsigned by = 0, window = 0;
+            if (User::TakeQueueDeactivation(ThreadId(), by, window))
+                DeactivateQueue(by, window);
+            if (state == Failed || state == Exited) return 0;
+        }
         if (const unsigned posted = User::TakeQueueActivation(ThreadId()))
             if (User::IsWindow(posted) && User::ForegroundQueue() == ThreadId())
                 ActivateInQueue(ThreadId(), posted, 2);
