@@ -27,6 +27,22 @@ of drive C::
           rectangle is the old one.
           The box of the start of a drag (SM_CXDRAG, SM_CYDRAG) is 2 by 2
           pixels without DragWidth and DragHeight in the registry.
+  log     the same windows and a fourth with both scroll bars, the scroll
+          bars 4 pixels wider as well, with SPIF_UPDATEINIFILE |
+          SPIF_SENDCHANGE: every message each window gets while the call
+          runs, compared with what Windows 98 SE sent under QEMU (WINDOWS98):
+          the frames top to bottom, each child after its parent, the window
+          with a sizing border asked for WM_GETMINMAXINFO and told WM_SIZE
+          when its client area changed (the scroll bars); then WM_SYNCPAINT to
+          each top-level window, top to bottom, whose DefWindowProc sends it
+          and its children WM_NCPAINT with 1 and WM_ERASEBKGND; last the
+          WM_SETTINGCHANGE broadcast with SPI_SETNONCLIENTMETRICS and USER's
+          section name 0, "Windows", to the top-level windows. WM_PAINT comes
+          later, from the queue. Under QEMU Explorer's taskbar grew as well:
+          it set the work area while the call ran (a WM_SETTINGCHANGE with
+          SPI_SETWORKAREA first) and moved two windows into it after; those
+          entries are taken out of the comparison, the test runs without
+          Explorer.
   minset  SPI_SETMINIMIZEDMETRICS with SPIF_UPDATEINIFILE
   minget  a new session starts with these minimized metrics: USER reads
           MinWidth, MinHorzGap, MinVertGap and MinArrange of
@@ -66,6 +82,17 @@ FRAMES = {'drag box': 202, 'set': 1, 'caption': 10, 'menu bar': 6, 'sizing borde
 for _window, _sides in SIDES.items():
     FRAMES.update({f'{_window} {name}': value for name, value in zip(('left', 'top', 'right', 'bottom'), _sides)})
     FRAMES.update({f'{_window} {name}': value for name, value in MESSAGES.items()})
+# The messages of the log mode while SPI_SETNONCLIENTMETRICS ran in Windows 98
+# SE (tools/frame_metrics_fixture.c under QEMU, 640 by 480 pixels): a letter
+# for the window (a main, b child, c popup, d scroll), the message in hex and
+# what it carried. Explorer's work area (d1a:47, c1a:47, a1a:47 first) is
+# left out.
+WINDOWS98 = ('d46:13c:297,297,306,216 d24 d83:1 d47:13c:297,297,306,216 d3 d5:0:272,153 d80:2 '
+             'c80:2 c46:13e:0,0,200,130 c83:1 c47:93e:520,60,200,130 c3 '
+             'a46:13c:57,57,426,342 a24 a83:1 a47:93c:57,57,426,342 a3 a80:2 '
+             'b46:13c:17,17,226,156 b24 b83:1 b47:93c:17,17,226,156 b3 b80:2 '
+             'd88 d85:1 d14 c88 c85:1 c14 a88 a85:1 a14 b85:1 b14 '
+             'd1a:42:Windows c1a:42:Windows a1a:42:Windows').split()
 # ARW_TOPRIGHT | ARW_DOWN is 7.
 MINIMIZED = {'get': 1, 'width': 200, 'horizontal gap': 7, 'vertical gap': 9, 'arrange': 7, 'minimized window': 200,
              'cell wider': 7, 'cell higher': 9}
@@ -112,11 +139,11 @@ def main():
             try:
                 found[name] = int(number)
             except ValueError:
-                pass
+                found[name] = number
         return found
 
     try:
-        runs = {name: session(name) for name in ('', 'minset', 'minget')}
+        runs = {name: session(name) for name in ('', 'minset', 'minget', 'log')}
     finally:
         (WORK / 'log.txt').write_text('\n'.join(logs))
         if not args.keep:
@@ -134,6 +161,14 @@ def main():
     for window in SIDES:
         wrong = differing(frames, {name: value for name, value in FRAMES.items() if name.startswith(window + ' ')})
         checks[f'the {window} window has its new frame, its client area and the messages: {wrong}'] = not wrong
+    log = runs['log']
+    sequence = ''.join(str(log.get(f'seq{n:02d}', '')) for n in range(99)).split('|')[0].split()
+    checks[f'the messages while the call runs are those of Windows 98: {" ".join(sequence)}'] = sequence == WINDOWS98
+    checks[f'the scroll bars are 4 pixels wider: {log.get("scroll bar")}'] = log.get('scroll bar') == 4
+    wanted = {'scroll left': -3, 'scroll top': -3, 'scroll right': 3, 'scroll bottom': 13, 'scroll client wider': -4,
+              'scroll client higher': -4, 'scroll WM_SIZE': 1}
+    checks[f'the window with scroll bars: its frame and a client area narrower by the bars: '
+           f'{differing(log, wanted)}'] = not differing(log, wanted)
     checks[f'minimized metrics, set: {differing(runs["minset"], dict(MINIMIZED, set=1))}'] = \
         not differing(runs['minset'], dict(MINIMIZED, set=1))
     checks[f'minimized metrics in a new session: {differing(runs["minget"], MINIMIZED)}'] = \

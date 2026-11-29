@@ -65,8 +65,34 @@ unsigned Application::PositionSend(unsigned hwnd, unsigned message, unsigned wp,
 //      area keeps its height. With a new caption height the window is asked
 //      to make its small icon again (WM_SETICON with 2).
 //   4  the size of a minimized window changed by dx, dy
+//      Each SetWindowPos of the walk has SWP_NOREDRAW: nothing is painted
+//      until the walk is done (SendSyncPaints), not even what a window that
+//      grew uncovered of itself.
+namespace
+{
+// The process whose walk holds back the paints at the end of SetWindowPos.
+const Application *frames_recalculating = nullptr;
+}
 void Application::RecalculateFrames(unsigned parent, unsigned flags, int dx, int dy, int caption, int menu, unsigned depth)
 {
+    struct Hold
+    {
+        const Application *outer;
+        bool top;
+        Hold(const Application *self, bool top_level) : outer(frames_recalculating), top(top_level)
+        {
+            if (top) frames_recalculating = self;
+        }
+        ~Hold()
+        {
+            if (!top) return;
+            frames_recalculating = outer;
+            // What the walk marked as uncovered is painted by the
+            // WM_SYNCPAINT that follows it.
+            unsigned due[64];
+            User::TakeSyncPaints(due, 64);
+        }
+    } hold(this, depth == 0);
     unsigned windows[User::WindowCapacity], count = 0;
     if (depth > 64 || !User::WindowSnapshot(parent, windows, User::WindowCapacity, count))
         return;
@@ -82,6 +108,8 @@ void Application::RecalculateFrames(unsigned parent, unsigned flags, int dx, int
             Gdi::POINT origin = {r.left, r.top};
             if (const unsigned above = User::Parent(hwnd); above && above != User::GetDesktopWindow())
                 User::ScreenToClient(above, &origin);
+            // With SWP_NOMOVE USER passes 0,0 (WM_WINDOWPOSCHANGING shows it).
+            if (swp & 2) origin = {0, 0};
             unsigned position[1][7] = {{hwnd, 0, unsigned(origin.x), unsigned(origin.y), unsigned(r.right - r.left),
                                         unsigned(r.bottom - r.top), swp}};
             PositionWindows(1, position);
@@ -444,8 +472,37 @@ unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],u
         }
     }
     for (unsigned i = 0; i < count; ++i) if (entries[i].block) Free(entries[i].block);
-    if (state != Failed && state != Exited) SyncPaints();
+    if (state != Failed && state != Exited && frames_recalculating != this) SyncPaints();
     return state == Failed ? 0 : result;
+}
+// USER at the end of SPI_SETNONCLIENTMETRICS, after it invalidated the whole
+// screen with the frames (RDW_INVALIDATE, RDW_ERASE, RDW_FRAME,
+// RDW_ALLCHILDREN): every visible top-level window, top to bottom, is sent
+// WM_SYNCPAINT while the call runs, and its DefWindowProc sends it and its
+// children WM_NCPAINT with 1 and WM_ERASEBKGND; WM_PAINT comes later from
+// the queue (measured in Windows 98 SE, tools/frame_metrics_fixture.c, log).
+// A window of another thread is posted the message, as by SyncPaints.
+void Application::SendSyncPaints()
+{
+    unsigned windows[User::WindowCapacity], count = 0;
+    if (!User::WindowSnapshot(0, windows, User::WindowCapacity, count))
+        return;
+    for (unsigned i = 0; i < count && state != Failed && state != Exited; ++i)
+    {
+        const unsigned hwnd = windows[i];
+        if (!User::IsWindow(hwnd) || !User::IsVisible(hwnd)) continue;
+        const unsigned owner = User::WindowProcess(hwnd);
+        if (User::WindowThread(hwnd) == ThreadId() && (!owner || owner == process_id))
+        {
+            const unsigned message[] = {hwnd, 0x88, 0, 0};
+            Api("SendMessageA", message);
+        }
+        else if (!User::SyncPaintPosted(hwnd))
+        {
+            User::SetSyncPaintPosted(hwnd, true);
+            User::PostMessage(hwnd, 0x88, 0, 0);
+        }
+    }
 }
 // USER at the end of SetWindowPos (measured in Windows 95 and 98,
 // tools/frame_direct_fixture.c): the windows the change uncovered get their

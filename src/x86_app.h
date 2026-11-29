@@ -3107,6 +3107,7 @@ private:
     bool EditDialogKey(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     void DialogRemoveDefault(unsigned dialog, unsigned from);
     void SyncPaints();
+    void SendSyncPaints();
     void DialogDefaultButton(unsigned dialog, unsigned old, unsigned now); //
     unsigned DialogFindMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //
     unsigned DialogGotoMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //

@@ -234,7 +234,10 @@ Measured in Windows 95 OSR2 and Windows 98 SE with
   then the frame and the erase inside it. Now `SettleGeometry` marks the
   windows it uncovers, and the end of `PositionWindows` serves them
   (`SyncPaints`, `src/x86_position.cpp`); `DefWindowProc` of 88h is in
-  `src/x86_activation.cpp`.
+  `src/x86_activation.cpp`. `SPI_SETNONCLIENTMETRICS` gives every window its
+  new frame with `SWP_NOREDRAW` and then sends `WM_SYNCPAINT` to every
+  visible top-level window, those of the calling thread included
+  (`SendSyncPaints`, [FONT-SIZE.md](FONT-SIZE.md)).
 - **Caption buttons.** A press on a caption button reaches the window as
   `WM_NCLBUTTONDOWN` with the button's hit code (HTCLOSE...), and USER draws
   the button pushed and released at once, in the window's DC: the window

@@ -51,7 +51,30 @@ to the size, so every size above 108 uses the fonts of 120.
   `WM_WINDOWPOSCHANGED`), one with a sizing border grows by the change of
   the border on every side, and a window gets taller by the change of its
   caption and of its menu bar, so the client area keeps its size
-  (`tools/test_frame_metrics_host.py`).
+  (`tools/test_frame_metrics_host.py`). Measured in Windows 98 SE under QEMU
+  with `tools/frame_metrics_fixture.c` (`log`), the messages while
+  `SystemParametersInfo` runs, and Neo98 sends the same ones in the same
+  order: the top-level windows top to bottom, each child after its parent;
+  a window with a sizing border gets `WM_WINDOWPOSCHANGING`,
+  `WM_GETMINMAXINFO`, `WM_NCCALCSIZE`, `WM_WINDOWPOSCHANGED`, `WM_MOVE`,
+  `WM_SIZE` only when its client area changed (wider scroll bars make it
+  smaller), then `WM_SETICON` with 2 when the caption height changed; a
+  window without one gets `WM_SETICON` first, then the same with
+  `SWP_NOMOVE` (and 0,0 as its place in `WM_WINDOWPOSCHANGING`). Every
+  `SetWindowPos` of the walk has `SWP_NOREDRAW`: nothing is painted until
+  all frames are done. Then USER invalidates the whole screen and sends each
+  visible top-level window `WM_SYNCPAINT`, top to bottom, whose
+  `DefWindowProc` sends it and its children `WM_NCPAINT` with 1 and
+  `WM_ERASEBKGND`; with `SPIF_SENDCHANGE` the top-level windows get
+  `WM_SETTINGCHANGE` last, with `SPI_SETNONCLIENTMETRICS` and "Windows",
+  USER's string 0, the section name of every action that names none.
+  `WM_PAINT` comes later from the queue. Neo98 painted each window at the
+  end of its own `SetWindowPos` (the part it uncovered of itself), sent no
+  `WM_SYNCPAINT`, passed the window's place with `SWP_NOMOVE` and an empty
+  section name. Under QEMU Explorer's taskbar grew with the caption as
+  well: it set the work area while the call ran (a `WM_SETTINGCHANGE` with
+  `SPI_SETWORKAREA` came first) and moved two windows that reached below
+  its new top or past the right edge into the work area afterwards.
 - Minimized windows: `MinWidth`, `MinHorzGap` and `MinVertGap` of the same
   key, in twips, and `MinArrange`, where `SPI_SETMINIMIZEDMETRICS` stores
   them; 154 pixels wide without them.
@@ -154,6 +177,7 @@ Windows 98 and 95. Both need an installed Windows.
 
 ## Limits
 
-A window that is open while `SPI_SETNONCLIENTMETRICS` changes the height of
-captions or menus keeps its frame until it is resized; Windows adjusts every
-window at once. Minimized windows have no width setting (`MinWidth`).
+Minimized windows have no width setting (`MinWidth`). Windows 98 moved two
+windows into the work area after its taskbar grew with the caption (see
+above); whether Neo98 moves windows into a work area that `SPI_SETWORKAREA`
+makes smaller was not tried.
