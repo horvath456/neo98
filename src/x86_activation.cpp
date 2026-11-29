@@ -389,11 +389,15 @@ unsigned Application::ActivateInQueue(unsigned queue, unsigned hwnd, unsigned fl
 // activation works on, so its active window gets WM_NCACTIVATE and
 // WM_ACTIVATE for the change; afterwards the old queue keeps no active
 // window. A refused activation leaves the old foreground in place.
-unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags)
+unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried)
 {
     if (!User::IsWindow(hwnd) || (User::Style(hwnd) & 0xc0000000) == 0x40000000)
         return 0;
     const unsigned target = User::WindowThread(hwnd), old = User::ForegroundQueue();
+    // A new request overtakes every request still waiting in another queue;
+    // one for another queue waits there as the foreground's (the API's
+    // GetForegroundWindow answers that queue's active window meanwhile).
+    const unsigned request = carried ? 0 : User::BeginForegroundRequest(target && target != ThreadId() ? target : 0);
     if (ActivationTrace())
         fprintf(stderr, "FOREGROUND begin process=%u thread=%u hwnd=%u from=%u to=%u flags=%u\n",
                 ProcessId(), ThreadId(), hwnd, old, target, flags);
@@ -406,7 +410,11 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags)
     // An internal queued operation also leaves a sleeping target nonblocking;
     // no private window-message number is exposed to guest procedures.
     if (target != ThreadId())
-        return QueueForegroundActivation(hwnd, flags);
+    {
+        const unsigned queued = QueueForegroundActivation(hwnd, flags, request);
+        if (!queued) User::EndForegroundRequest(request);
+        return queued;
+    }
     if (target == old)
         return ActivateInQueue(target, hwnd, flags);
     const auto parked = User::ThreadActivation(target);
@@ -620,8 +628,16 @@ unsigned Application::SetForegroundApi(unsigned hwnd)
     const unsigned current = ThreadId(), target = User::WindowThread(hwnd), foreground = User::ForegroundQueue();
     if (target && target == foreground)
     {
+        // The answer is the activation's, and USER's activation answers FALSE
+        // for the window that is the active one of the queue already
+        // (Windows 95 and 98 measured: SetForegroundWindow of a program on
+        // its own window in front is FALSE). ActivateInQueue answers TRUE
+        // there for its other callers.
         if (current == foreground)
-            return ActivateWindow(hwnd) ? 1 : 0;
+        {
+            const bool active = User::ThreadActivation(current).active == hwnd;
+            return ActivateWindow(hwnd) && !active ? 1 : 0;
+        }
         if (User::ThreadActivation(target).active == hwnd)
             return 1;
         return SwitchForeground(hwnd, 2) ? 1 : 0;
@@ -1279,6 +1295,15 @@ unsigned Application::DefaultWindowMessage(unsigned hwnd, unsigned message, unsi
     if (message == 0x112 && (CbtEvent(8, wp, lp) || state == Failed || !User::IsWindow(hwnd)))
         return 0;
     if (message == 0x55) return lp == 3 ? 1 : 0; // WM_NOTIFYFORMAT: NF_QUERY -> NFR_ANSI
+    // WM_SYNCPAINT, posted by a SetWindowPos of another thread that uncovered
+    // the window (Application::SyncPaints): its frame and erase, and those of
+    // its children, now.
+    if (message == 0x88)
+    {
+        User::SetSyncPaintPosted(hwnd, false);
+        RedrawImmediate(hwnd, 2, 8);
+        return 0;
+    }
     if (message == 0x83 && lp) // WM_NCCALCSIZE: first RECT in either form
     {
         Gdi::RECT rect{};

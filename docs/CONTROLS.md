@@ -84,9 +84,11 @@ lines as the box measured them.
 Neo98 made the buttons only and painted icon and text into the box itself:
 `EnumChildWindows` found no STATIC, `GetDlgItemText(box, 0xFFFF)` nothing,
 and a `WH_CBT` hook saw no control for the text (`src/x86_message_box.cpp`).
-The hook still sees two things differently: Windows' dialog manager hands it
-the class as an atom and Neo98 by name, and Neo98 adds `WS_CLIPSIBLINGS` to
-a popup before the hook and Windows after.
+The hook gets the classes as atoms, as from any template, and the box's
+style without the `WS_CLIPSIBLINGS` USER adds after it
+([WINDOW-CREATION.md](WINDOW-CREATION.md)). The box's one `MB_OK` button
+becomes `IDCANCEL`, its default id stays `IDOK`, and the button shows the
+default frame only while the box is active.
 
 A dialog's modal loop, the message box's among them, dispatches what it
 takes from the queue: a `WM_TIMER` with a procedure (SetTimer's `TIMERPROC`)
@@ -99,6 +101,96 @@ CBT hook and, from such a timer, `EnumChildWindows`, `GetDlgItem` and
 `GetDlgItemText` find; `tools/test_message_box_children_host.py` compares
 every line with the same program in Windows 98 SE (Windows 95 OSR2 answers
 the same).
+
+## The formatting rectangle of an edit
+
+The formatting rectangle is the part of an edit control its text goes in
+(`EM_GETRECT`, `EM_SETRECT`, `EM_SETRECTNP`). Measured in Windows 95 OSR2
+and Windows 98 SE, which answer alike, at 96 and 144 dots per inch with
+`tools/edit_rect_fixture.c`:
+
+- **WS_BORDER.** An edit with `WS_BORDER` and without `WS_EX_CLIENTEDGE`
+  takes the bit out of its style when it is made (`GetWindowLong` shows
+  none) and draws the border itself, one pixel of `COLOR_WINDOWFRAME` at the
+  edge of its client area, which is the whole window. With
+  `WS_EX_CLIENTEDGE` the bit stays and `DefWindowProc` draws it outside the
+  edge.
+- **The rectangle.** The client area inset by 2 for that border, by 1 for
+  `WS_EX_CLIENTEDGE`, and by the margins at the sides; it starts at the
+  inset when the client area holds a line and both insets, otherwise at the
+  top. A single-line edit's is one line high, or what the client area has.
+  A multi-line edit cuts it to whole lines; while its client area holds less
+  than a line it keeps the rectangle it had, none at first (`EM_GETRECT`
+  answers 0,0,0,0 and no text shows).
+- **EM_SETRECT, EM_SETRECTNP.** A multi-line edit insets the rectangle it is
+  given by the border the same way, cuts it to whole lines, changes nothing
+  for one lower than a line, and answers 1; without a rectangle it takes the
+  client area's again. The margins are not added to a rectangle given this
+  way, but `EM_SETMARGINS` moves the sides of the rectangle by the change of
+  the margins. A single-line edit keeps its rectangle and answers 0.
+
+Neo98 gave `WS_BORDER` a pixel of frame on each side, so the rectangle was
+two pixels narrower than Windows' and the text a pixel to the right; it gave
+a multi-line edit lower than a line a rectangle of one line, took
+`EM_SETRECT`'s rectangle as it came, answered 0 and ignored `EM_SETRECT`
+without a rectangle (`src/user.cpp`, `EditFormat`, `SetEditFormat`,
+`EditTakeBorder`).
+
+`tools/test_edit_rect_host.py` compares all 104 lines of the fixture with
+Windows', at 96 and at 144 dots per inch. One thing is left out: the outer
+pixel of an edit with both `WS_BORDER` and `WS_EX_CLIENTEDGE`, which
+`DefWindowProc` paints c0c0c0h in Windows and Neo98 808080h.
+
+## Soft line breaks in the text of an edit
+
+`EM_FMTLINES` (C8h; `WM_USER+24` from a 16-bit program) puts the line
+breaks a multi-line edit makes when it wraps into its text, or takes them
+out. The Notepad of Windows 98 sends `EM_FMTLINES(TRUE)` to its edit in
+`WM_CREATE` when it starts with Word Wrap stored. Measured in Windows 95
+OSR2 and Windows 98 SE, which answer alike, with
+`tools/fmtlines_fixture.c`:
+
+- **TRUE** puts CR CR LF into the text at each soft break as the edit has
+  laid the text out then, and answers 1. They are characters of the text:
+  `GetWindowTextLength` and `GetWindowText` count and give them, and the
+  next line starts behind them (`EM_LINEINDEX`). A hard break stays CR LF.
+- **No lasting mode.** Text typed or set afterwards gets no CR CR LF, and
+  neither does the text of an edit that got `EM_FMTLINES(TRUE)` while it was
+  empty. An edit made wider keeps the breaks it has, and still ends a line
+  at each.
+- **FALSE** takes every CR CR LF out of the text, also one the program put
+  into it with `WM_SETTEXT`, and answers 0.
+- **The selection** keeps its numbers both ways, also where the text moved
+  under it: `EM_GETSEL` answers after `EM_FMTLINES` what it answered before,
+  so a caret behind a break stands three characters further on, or back.
+- **A single-line edit** answers 0 and keeps its text.
+
+The same measurement showed how an edit wraps a line at a space: a space
+stays at the end of its line even where it passes the edge, and the word
+after it goes to the next line ("alpha beta gamma delta " in the System
+font is one line of the fixture's edit, 160 pixels wide with `WS_BORDER`,
+whose rectangle is 156 wide).
+
+Neo98 failed the program on `EM_FMTLINES(TRUE)`: Notepad started with Word
+Wrap stored stopped in `WM_CREATE` behind the box of the fault, and so did a
+16-bit program. It now keeps a soft break as CR LF in its own text, where a
+hard break is a lone LF that goes out as CR LF, so the program sees
+CR CR LF (`src/text_edit.cpp`, `TextEdit::FormatLines`; `src/user.cpp`,
+`SetEditFormatLines`; `src/x86_app.cpp`, which puts the selection back at
+its numbers). A single-line edit answers 0 to `EM_LINEINDEX` for any line,
+as in Windows. `EM_GETSEL` and `EM_SETSEL` counted the CR of each line break
+only in the first 4095 characters of the text; they count it in the whole
+text now.
+
+`tools/test_fmtlines_host.py` compares all lines of the fixture with
+Windows', and runs `tools/fmtlines_win16_fixture.asm`, which sends
+`WM_USER+24` from a 16-bit program: Windows 95 and 98 have one edit control
+for both kinds of program, so its records are those of the 32-bit lines.
+`tools/test_notepad_wrap_host.py` starts Notepad twice with Word Wrap stored
+and switches Word Wrap through its menu (`tools/notepad_wrap_fixture.c`,
+measured in both Windows). The Notepad of Windows 98 reads Word Wrap from
+the registry (`fWrap` under `HKEY_CURRENT_USER\Software\Microsoft\Notepad`);
+the Notepad of Windows 95 does not, and starts without it.
 
 ## The entries of a directory listing
 

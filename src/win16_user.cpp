@@ -1993,8 +1993,13 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         {
             // The instance CreateWindow was given; a window made
             // without one answers the instance of the module the task started
-            // from.
-            result = User::WindowInstance(arg(0));
+            // from. A window of a 32-bit program answers the instance of the
+            // 16-bit module Windows keeps for its process, the number WinExec
+            // answered for it; GWL_HINSTANCE gives the same word (measured
+            // in Windows 95 and 98).
+            result = Win16ForeignInstance(arg(0));
+            if (!result)
+                result = User::WindowInstance(arg(0));
             if (!result)
                 result = win16.state->module_count ? win16.state->modules[0].instance : 0u;
             if (ordinal == 133)

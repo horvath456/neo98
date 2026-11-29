@@ -377,7 +377,12 @@ class Application final : private Pe32::AddressSpace
     unsigned SendFromNative(unsigned hwnd,unsigned message,unsigned wp,unsigned lp);
     unsigned SendCrossProcess(unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr);
     unsigned SendCrossProcessRaw(Application*other,unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr,bool activation=false);
-    unsigned QueueForegroundActivation(unsigned hwnd, unsigned flags);
+    // request: the number of the foreground request (User::
+    // BeginForegroundRequest) the record carries to the other queue.
+    unsigned QueueForegroundActivation(unsigned hwnd, unsigned flags, unsigned request);
+    // The request a synchronous activation record carries
+    // (SendCrossProcessRaw with activation), set just before the call.
+    unsigned activation_request = 0;
     // SwitchForeground flag of ShowWindow (USER): change the foreground
     // queue without activating another window of that queue yet. Distinct
     // from the activation codes (2, and 3 for a mouse click) passed through.
@@ -409,6 +414,11 @@ class Application final : private Pe32::AddressSpace
     // process; this port has none and takes a word per process instead, above
     // 32, not 42 and apart from the low selectors of a 16-bit program.
     static unsigned Win32InstanceStandIn(unsigned process) { return 0xe007u | ((process & 0x1ffu) << 3); }
+    // The 32-bit program whose stand-in that word is, or null; and the
+    // stand-in for a window of another, 32-bit process (0 otherwise), which
+    // the 16-bit GetWindowWord and GetWindowLong answer for GWW_HINSTANCE.
+    static Application *Win32StandInProcess(unsigned word);
+    unsigned Win16ForeignInstance(unsigned hwnd) const;
     unsigned Win16StartError(const char *command);
     // The selector of the task database of a 16-bit program's process, or 0,
     // and the instance of its program.
@@ -2817,7 +2827,9 @@ private:
     unsigned ActivateWindow(unsigned, bool mouse = false);
     bool ForegroundPermission();
     unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags);
-    unsigned SwitchForeground(unsigned hwnd, unsigned flags);
+    // carried: the number of a request another queue posted to this one,
+    // which this call carries out; 0 for a new request.
+    unsigned SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried = 0);
     unsigned SendActivation(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned SetForegroundApi(unsigned hwnd);
     void HandForegroundOn();
@@ -3048,6 +3060,8 @@ private:
     unsigned DialogCode(unsigned hwnd, User::Message &);                 // WM_GETDLGCODE with the MSG
     void DialogSetFocus(unsigned hwnd);                                  //
     bool EditDialogKey(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    void DialogRemoveDefault(unsigned dialog, unsigned from);
+    void SyncPaints();
     void DialogDefaultButton(unsigned dialog, unsigned old, unsigned now); //
     unsigned DialogFindMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //
     unsigned DialogGotoMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //
@@ -3188,7 +3202,7 @@ private:
     bool SentWaitGate() const { return SentWaitGate(pending); }
     unsigned FinishSendTimeout(unsigned output, unsigned result, bool completed);
     unsigned FinishSendCopy(unsigned process, unsigned block, unsigned result, unsigned output = 0, unsigned capacity = 0);
-    void ProcessSentMessages();
+    void ProcessSentMessages(bool activations = true);
     unsigned SendCrossThread(unsigned,unsigned,unsigned,unsigned,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr);
     // SendNotifyMessage to a window of another thread: queued, no wait.
     unsigned SendNotify(unsigned hwnd,unsigned message,unsigned wp,unsigned lp);

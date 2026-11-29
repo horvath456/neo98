@@ -140,5 +140,20 @@ int main()
     edit.Metrics(widths,13,30000,13,40);                    // ES_AUTOHSCROLL: no wrap
     edit.Reset("123456789");CHECK(edit.LineOffset(0)==0);   // wider than the field: from the left
     edit.SetAlignment(TextEdit::AlignLeft);edit.Reset("2");CHECK(edit.LineOffset(0)==0);
+    // EM_FMTLINES: each soft break gets CR CR LF (kept as CR LF: the LF goes
+    // out as CR LF), which ends its line unseen; FALSE takes every one out.
+    {
+        TextEdit soft;int cells[256];for(auto &width:cells)width=6;cells[' ']=3;
+        soft.Metrics(cells,13,30,60);soft.Reset("ab cd ef gh\nij");soft.SetSelection(9,9);
+        CHECK(soft.LineCount()==3&&soft.GetLine(1).start==6);
+        CHECK(soft.FormatLines(true)&&!strcmp(soft.Data(),"ab cd \r\nef gh\nij"));
+        CHECK(soft.LineCount()==3&&soft.GetLine(0).length==6&&soft.GetLine(1).start==8&&soft.Cursor()==11);
+        CHECK(!soft.FormatLines(true)||!strcmp(soft.Data(),"ab cd \r\nef gh\nij"));
+        CHECK(soft.FormatLines(false)&&!strcmp(soft.Data(),"ab cd ef gh\nij")&&soft.Cursor()==9);
+        CHECK(!soft.FormatLines(false));
+        // A space at the edge stays on its line, the word after it wraps.
+        soft.Metrics(cells,13,27,60);soft.Reset("ab cd ef");
+        CHECK(soft.GetLine(0).length==6&&soft.GetLine(1).start==6);
+    }
     std::puts("PASS: proportional wrap, password geometry, reentrant word-break wrap/navigation, selection, undo, tabs, limits and alignment");
 }

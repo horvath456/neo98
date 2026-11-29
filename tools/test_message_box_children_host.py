@@ -14,16 +14,17 @@ icons; a long text of several lines; MB_RIGHT; a text shorter than its icon)
 and writes, from its CBT hook and from a timer while each box runs, what it
 finds. EXPECTED is the same program measured in Windows 98 SE in a virtual
 machine; Windows 95 OSR2 answers every line the same. The test compares every
-line but two things of the hook: the class, which Windows' dialog manager
-hands over as the atom of the class and Neo98 by its name, and
-WS_CLIPSIBLINGS, which Neo98 adds to a popup before the hook sees it and
-Windows after.
+line; of the class the hook sees only that it is an atom, since the numbers
+of the atoms are each system's own (tools/test_cbt_create_host.py checks
+which class they name). Neo98 gave the hook the classes by name and added
+WS_CLIPSIBLINGS to the box before the hook saw it.
 
-The single button of an MB_OK box is BS_DEFPUSHBUTTON until the box is
-activated again: Windows renumbers it to IDCANCEL but keeps IDOK as the
-default id, so an activation that passes the default on takes the style
-away (measured both ways, depending on whether another window was in front
-for a moment). EXPECTED has the box that kept its activation.
+The single button of an MB_OK box is BS_DEFPUSHBUTTON while the box is
+active: Windows renumbers it to IDCANCEL but keeps IDOK as the default id,
+and a dialog that loses the activation takes the style from its push
+buttons; the activation gives it back to the button with the focus
+(tools/test_cbt_create_host.py). EXPECTED has the box that kept its
+activation.
 
 The thread timer that ends each box runs inside the box's modal loop: the
 loop dispatches its messages, so a timer's procedure is called there, also
@@ -129,22 +130,17 @@ m4.dlgitem.20=0
 m4.result=5
 done=1
 '''
-CLASSES = {'Button': 'BUTTON', 'Static': 'STATIC'}
 
 
 def lines(text):
     return dict(line.split('=', 1) for line in text.strip().splitlines() if '=' in line)
 
 
-def hook_line(key, value, classes):
-    """A line of the CBT hook without what Windows and Neo98 hand over
-    differently: the class (an atom in Windows, the name in Neo98; the
-    name the child of the same place answers) and WS_CLIPSIBLINGS."""
+def hook_line(value):
+    """A line of the CBT hook with an atom of a class as "#atom": its number
+    is the system's own."""
     klass, rest = value.split(',', 1)
-    style = re.search(r'style=([0-9a-f]{8})', rest)
-    if style:
-        rest = rest.replace(style.group(0), f'style={int(style.group(1), 16) & ~0x04000000:08x}')
-    return classes.get(key, klass) + ',' + rest
+    return ('#atom' if re.fullmatch(r'#\d+', klass) else klass) + ',' + rest
 
 
 def main():
@@ -173,24 +169,14 @@ def main():
     got = lines(written.read_text(errors='replace')) if written else {}
     shutil.rmtree(drive, ignore_errors=True)
     expected = lines(EXPECTED)
-    # The class each hook line stands for: the hook sees the dialog and
-    # then the children in the order EnumChildWindows finds them.
-    classes = {}
-    for key in expected:
-        match = re.match(r'(m\d)\.cbt(\d+)$', key)
-        if match:
-            box, index = match.group(1), int(match.group(2))
-            child = expected.get(f'{box}.child{index - 1}', '#32770') if index else '#32770'
-            name = child.split(',')[0]
-            classes[key] = CLASSES.get(name, name)
     checks = {'the fixture ran to its end': got.get('done') == '1'}
     for key, value in expected.items():
         if key == 'done':
             continue
         mine = got.get(key)
         if '.cbt' in key:
-            value = hook_line(key, value, classes)
-            mine = hook_line(key, mine, {}) if mine else mine
+            value = hook_line(value)
+            mine = hook_line(mine) if mine else mine
         same = mine == value
         label = f'{key}: as in Windows 98'
         checks[label if same else f'{label}\n      got      {mine}\n      expected {value}'] = same

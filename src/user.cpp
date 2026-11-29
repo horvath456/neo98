@@ -131,6 +131,9 @@ struct Window {
     // asked WM_GETDLGCODE with a MSG and so stands in a dialog.
     bool edit_in_dialog = false;
     Gdi::RECT edit_format = {}; bool edit_format_set = false;
+    // WS_BORDER without WS_EX_CLIENTEDGE: the EDIT took the bit out of the
+    // style and draws the border in its client area (EditTakeBorder).
+    bool edit_border = false;
     Gdi::HFONT font = 0;
     Gdi::HDC text_dc = 0;
     // USER: the EDIT asks its parent for brush and text colour with
@@ -179,6 +182,10 @@ struct Window {
     bool frame_full = false;
     unsigned frame_signature = 0;
     bool frame_message_owed = true;
+    // Uncovered by a change of the windows' places: its frame and erase are
+    // due at the end of that SetWindowPos (TakeSyncPaints); sync_posted while
+    // a WM_SYNCPAINT for it waits in its queue.
+    bool sync_due = false, sync_posted = false;
     bool frame_update_pending = false;
     // RDW_FRAME can mark client-only rectangles too. Keep that area so
     // validation can remove its paint request without losing a partial frame.
@@ -300,6 +307,14 @@ unsigned process_count=0;
 // (3A98h = 15 s in the data segment of USER 4.10.2222; the registry value
 // ForegroundLockTimeout would override it, this installation has none).
 unsigned foreground_queue=0,last_input_queue=0,last_input_process=0,last_input_time=0;
+// A foreground request for a window of another queue (Application::
+// QueueForegroundActivation): USER of Windows 95 and 98 makes that queue the
+// foreground when the request is made and posts the activation, which the
+// queue's thread carries out at its next message read; a later request
+// overtakes it, and the thread then drops it. requested_foreground is that
+// queue while its request is the latest, foreground_requests counts the
+// requests.
+unsigned requested_foreground=0,foreground_requests=0;
 // The rest of USER's activation globals, among them ds:152h, the queue that
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
@@ -609,9 +624,21 @@ bool GuestProcedure(const Window &w) { return w.procedure && (w.procedure & 0xff
 // with scroll bars keeps its frame from the composition: its thumb moves
 // while the thread may be in a tracking loop that serves no paint.
 static bool SubclassedEdit(const Window &w) { return w.edit && GuestProcedure(w) && !(w.style & 0x00300000u); }
+// The same for a list box, a button and a static with a frame of their own
+// (WS_BORDER, a dialog frame, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE or
+// WS_EX_DLGMODALFRAME) and no scroll bar: Windows 95 and 98 send them
+// WM_NCPAINT for their first paint, a part that comes into view and
+// RDW_FRAME, none for new content or the focus, and what the program drew
+// over the frame stays (tools/control_frame_fixture.c).
+static bool SubclassedControl(const Window &w)
+{
+    if (SubclassedEdit(w)) return true;
+    const bool framed = (w.style & 0x00c00000u) || (w.extended & 0x20201u);
+    return framed && GuestProcedure(w) && !(w.style & 0x00300000u) && (w.button || w.label || w.common == 4);
+}
 static bool ThreadFrame(HWND h, const Window &w)
 {
-    return h != 0xff && w.thread && (Custom(w) || SubclassedEdit(w)) && !(w.style & 0x20000000u);
+    return h != 0xff && w.thread && (Custom(w) || SubclassedControl(w)) && !(w.style & 0x20000000u);
 }
 // Whether the caption shows active. A frame its thread paints follows the
 // frame-on bit, which DefWindowProc of WM_NCACTIVATE sets before it paints,
@@ -681,19 +708,32 @@ Gdi::POINT Origin(const Window &w, unsigned depth)
     }
     return p;
 }
-// The Win98 EDIT formatting area depends on the border, font height and
-// margins. Multiline controls keep at least one complete line, even when
-// their client is shorter. The Wine edit tests exercise each border style.
-int EditInset(const Window &w){return (w.extended&0x200)||(w.style&0xc00000)==0xc00000?1:(w.style&0x800000)?2:0;}
-Gdi::RECT EditFormat(const Window &w){
-    if(w.edit_format_set)return w.edit_format;
+// The formatting rectangle of the EDIT, measured in Windows 95 and 98 at 96
+// and 144 dots per inch (tools/edit_rect_fixture.c): the client area inset by
+// the border, 2 for the border the EDIT draws itself (edit_border), 1 for
+// WS_EX_CLIENTEDGE, and by the margins at the sides; it starts at the inset
+// when the client holds a line and both insets, else at the top. A
+// multi-line control cuts it to whole lines and keeps the rectangle it had
+// (none at first) while that is less than a line; a single-line one is a
+// line high, or what the client has below its top.
+int EditInset(const Window &w){return (w.extended&0x200)||(w.style&0xc00000)==0xc00000?1:(w.edit_border||(w.style&0x800000))?2:0;}
+static bool EditDefaultFormat(const Window &w,Gdi::RECT &out){
     const auto r=Client(w);const int inset=EditInset(w);
     const int line=w.edit?w.edit->LineHeight():16;
     const int top=r.bottom>=line+2*inset?inset:0;
     int height=r.bottom-2*top;
-    if(w.style&4){height=height/line*line;if(height<line)height=line;}
+    if(w.style&4){
+        if(line<=0||height<line)return false;
+        height=height/line*line;
+    }
     else if(height>line)height=line;
-    return {inset+int(w.edit_left_margin),top,r.right-inset-int(w.edit_right_margin),top+height};
+    out={inset+int(w.edit_left_margin),top,r.right-inset-int(w.edit_right_margin),top+height};
+    return true;
+}
+Gdi::RECT EditFormat(const Window &w){
+    if(w.edit_format_set)return w.edit_format;
+    Gdi::RECT r{};
+    return EditDefaultFormat(w,r)?r:Gdi::RECT{};
 }
 void EditVerticalBar(Window &w)
 {
@@ -1625,12 +1665,22 @@ void PaintNativeClient(HWND h, Window &w, Gdi::POINT p, Gdi::RECT client, Gdi::R
     struct CaretBack { HWND h; bool on; ~CaretBack() { if (on) ShowCaretFor(h); } } caret_back{h, caret_off};
     if (w.edit) {
         const auto cp = Gdi::POINT{p.x + ClientLeft(w), p.y + ClientTop(w)};
-        const auto format=EditFormat(w);const int vertical_clip=w.edit_format_set?format.top:(EditInset(w)>1?3:0);
+        const auto format=EditFormat(w);const int vertical_clip=w.edit_format_set?format.top:w.edit_border?1:0;
         {
             Gdi::RECT area = {cp.x, cp.y, cp.x + client.right, cp.y + client.bottom};
             if (w.edit_color_known && w.edit_brush && Gdi::GetObjectType(w.edit_brush) == 2)
                 Gdi::FillRect(screen, &area, w.edit_brush);
             else Fill(area, w.edit_color_known ? w.edit_fill : 0xffffff);
+            // The border the EDIT draws itself (EditTakeBorder), one pixel of
+            // COLOR_WINDOWFRAME around the client area.
+            if (w.edit_border && client.right > 0 && client.bottom > 0)
+            {
+                const unsigned frame = Win98Frame::SystemColors()[6];
+                Fill({area.left, area.top, area.right, area.top + 1}, frame);
+                Fill({area.left, area.bottom - 1, area.right, area.bottom}, frame);
+                Fill({area.left, area.top, area.left + 1, area.bottom}, frame);
+                Fill({area.right - 1, area.top, area.right, area.bottom}, frame);
+            }
         }
         const unsigned edit_text_color = w.edit_color_known ? w.edit_text : 0;
         if(!SystemClipRect(screen,cp.x+format.left,cp.y+vertical_clip,cp.x+format.right,cp.y+(w.edit_format_set?format.bottom:client.bottom-vertical_clip)))
@@ -1773,14 +1823,16 @@ static unsigned FrameSignature(HWND h, const Window &w)
     rect(w.client); rect(w.caption); rect(w.menu_bar);
     mix(CaptionActive(h, w)); mix(w.enabled);
     mix(w.icon_small); mix(w.icon_large); mix(w.icon_drag); mix(SystemIconSelected(h));
-    mix(w.pressed_hit); mix(w.pressed_inside); mix(w.button_slots);
+    // A pressed caption button and the selected item of the menu bar are
+    // painted at once where they change (PaintFramePart), not owed.
+    mix(w.button_slots);
     for (unsigned i = 0; i < w.button_slots && i < 4; ++i) { mix(w.button_slot[i].state); rect(w.button_slot[i].cell); }
     for (const char *t = w.title; *t; ++t) mix(unsigned(char(*t)));
     mix(w.menu); mix(w.menu_items);
     if (const auto *m = (w.nonclient_flags & 1) ? FindMenu(w.menu) : nullptr)
         for (unsigned i = 0; i < m->count && i < w.menu_items; ++i)
         {
-            mix(m->items[i].state); mix(m->items[i].type); mix(m->items[i].bitmap); mix(m->items[i].data);
+            mix(m->items[i].state & ~0x80u); mix(m->items[i].type); mix(m->items[i].bitmap); mix(m->items[i].data);
             for (const char *t = MenuText(m->items[i]); *t; ++t) mix(unsigned(char(*t)));
             rect(w.menu_item[i]);
         }
@@ -1835,6 +1887,28 @@ static void DefaultFramePaint(HWND h, unsigned region)
     if (!w || !ThreadFrame(h, *w) || !ShowsTree(h) || rendering || Locked(h)) return;
     PaintVisibleFrame(h, *w, region);
     dirty = true;
+}
+// USER paints a caption button it presses or lets go, and the item of the
+// menu bar it selects, at once with the window's DC in the thread that tracks
+// them, and owes the window no WM_NCPAINT for that (measured in Windows 95
+// and 98: what a program drew into its caption stays). For a window whose
+// thread paints its frame; the composition paints the others' anyway. part
+// is in window coordinates.
+static void PaintFramePart(HWND h, Window &w, const Gdi::RECT &part)
+{
+    if (!ThreadFrame(h, w) || !ShowsTree(h) || rendering || Locked(h)) return;
+    if (part.right <= part.left || part.bottom <= part.top) return;
+    const auto p = Origin(w);
+    const auto region = Gdi::CreateRegionRect(p.x + part.left, p.y + part.top, p.x + part.right, p.y + part.bottom);
+    if (!region) return;
+    PaintVisibleFrame(h, w, region);
+    Gdi::DeleteObject(region);
+    dirty = true;
+}
+static void PaintCaptionButton(HWND h, Window &w, unsigned hit)
+{
+    for (unsigned i = 0; i < w.button_slots && i < 4; ++i)
+        if (w.button_slot[i].hit == hit) PaintFramePart(h, w, w.button_slot[i].cell);
 }
 // Overlapping siblings share pixels if either lacks WS_CLIPSIBLINGS; the last
 // paint wins. A group box is excluded because it leaves its interior
@@ -2286,6 +2360,29 @@ void DestroyLibraryClasses(unsigned instance){const unsigned owner=class_store.C
 void OwnClassMenu(HWND h,HMENU menu){if(auto*w=Find(h))w->class_menu_owned=menu;}
 unsigned NativeClassError(){return class_store.error;}
 unsigned ClassAtomName(unsigned atom,char*out,unsigned capacity){return Win98Atoms::Name(class_store.atoms,atom,(unsigned char*)out,capacity);}
+// The windows uncovered since the last call whose frame and erase are due
+// (SettleGeometry marks them), a parent before its children.
+unsigned TakeSyncPaints(unsigned *out, unsigned capacity)
+{
+    unsigned count = 0;
+    for (unsigned pass = 0; pass < 2; ++pass)
+        for (unsigned i = 0; i < MaxWindows && count < capacity; ++i)
+        {
+            auto &w = windows[i];
+            if (!w.used || !w.sync_due) continue;
+            const auto *parent = Find(w.parent);
+            const bool child_of_due = parent && parent->sync_due && parent->thread == w.thread;
+            if (child_of_due != (pass == 1)) continue;
+            w.sync_due = false;
+            out[count++] = Handle(i);
+        }
+    for (unsigned i = 0; i < MaxWindows; ++i) windows[i].sync_due = false;
+    return count;
+}
+bool SyncPaintPosted(HWND h) { auto *w = Find(h); return w && w->sync_posted; }
+void SetSyncPaintPosted(HWND h, bool posted) { if (auto *w = Find(h)) w->sync_posted = posted; }
+// The atom of a class name ("#32770" is the integer atom 8002h), or 0.
+unsigned FindClassAtom(const char *name){return name&&*name?Win98Atoms::Search(class_store.atoms,(const unsigned char*)name,0):0;}
 const char *ClassMenuName(unsigned token){return token>65535?(const char*)class_store.memory+class_store.StringPointer(token):nullptr;}
 unsigned ClassAccess(HWND h,int index,unsigned value,unsigned flags) {
  auto*w=Find(h);if(!w||!w->class_record)return 0;
@@ -2770,7 +2867,31 @@ void ClickButton(HWND h) {
 bool IsEdit(HWND h) { auto *w = Find(h); return w && w->edit; }
 bool EditInDialog(HWND h,bool mark){auto*w=Find(h);if(!w||!w->edit)return false;if(mark)w->edit_in_dialog=true;return w->edit_in_dialog;}
 bool GetEditFormat(HWND h,Gdi::RECT&r){auto*w=Find(h);if(!w||!w->edit)return false;r=EditFormat(*w);return true;}
-bool SetEditFormat(HWND h,const Gdi::RECT&r,bool repaint){auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0||r.right<r.left||r.bottom<r.top)return false;w->edit_format=r;w->edit_format_set=true;Metrics(*w);if(repaint){dirty=true;InvalidateRect(h,nullptr,true);}return true;}
+// EM_SETRECT and EM_SETRECTNP of a multi-line EDIT: the rectangle inset by
+// the border as the client is, cut to whole lines; one lower than a line
+// changes nothing. A single-line EDIT keeps its rectangle (measured in
+// Windows 95 and 98).
+bool SetEditFormat(HWND h,const Gdi::RECT&given,bool repaint){
+    auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0)return false;
+    const int inset=EditInset(*w),line=w->edit->LineHeight();
+    Gdi::RECT r{given.left+inset,given.top+inset,given.right-inset,given.bottom-inset};
+    if(r.right<r.left||line<=0||r.bottom-r.top<line)return true;
+    r.bottom=r.top+(r.bottom-r.top)/line*line;
+    w->edit_format=r;w->edit_format_set=true;Metrics(*w);if(repaint){dirty=true;InvalidateRect(h,nullptr,true);}return true;}
+// EM_SETRECT with no rectangle: the rectangle of the client area again, when
+// it holds a line.
+bool DefaultEditFormat(HWND h,bool repaint){
+    auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0)return false;
+    Gdi::RECT r{};if(!EditDefaultFormat(*w,r))return true;
+    w->edit_format=r;w->edit_format_set=true;Metrics(*w);if(repaint){dirty=true;InvalidateRect(h,nullptr,true);}return true;}
+// The EDIT takes WS_BORDER out of its style when it has no WS_EX_CLIENTEDGE
+// and draws the border in its client area, which is the whole window then
+// (measured in Windows 95 and 98: GetWindowLong shows no WS_BORDER after the
+// creation, the client area is as large as the window, its outer pixels
+// COLOR_WINDOWFRAME). With WS_EX_CLIENTEDGE the bit stays.
+void EditTakeBorder(HWND h){
+    auto*w=Find(h);if(!w||!w->edit||(w->style&0xc00000u)!=0x800000u||(w->extended&0x200u))return;
+    w->style&=~0x800000u;w->edit_border=true;Layout(h);Metrics(*w);dirty=true;}
 bool ResetEditFormat(HWND h,bool repaint){auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0)return false;w->edit_format_set=false;Metrics(*w);if(repaint){dirty=true;InvalidateRect(h,nullptr,true);}return true;}
 bool SetEditTabStops(HWND h,const int*stops,unsigned count){auto*w=Find(h);if(!w||!w->edit||(w->style&4u)==0||count>32)return false;int pixels[32];Gdi::SIZE size{};Gdi::SaveDC(screen);Gdi::SelectObject(screen,w->font?w->font:w->edit_default_font);Gdi::GetTextExtentPoint32A(screen,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",52,&size);Gdi::RestoreDC(screen,-1);const int base=(size.cx/26+1)/2;for(unsigned i=0;i<count;++i)pixels[i]=stops[i]*base/4;return w->edit->SetTabStops(pixels,count);}
 bool EditCaretInfo(HWND h,Gdi::POINT&p,unsigned&height,bool&selected){
@@ -2784,6 +2905,13 @@ unsigned Style(HWND h)
 {
     auto *w = Find(h);
     return w ? (w->style & ~0x18000000u) | (w->visible ? 0x10000000 : 0) | (w->enabled ? 0 : 0x08000000) : 0;
+}
+// The style word alone, for the time the CBT hook of a new window runs
+// (Application::CreateWindow): nothing is laid out or drawn anew.
+void SetCreationStyle(HWND h, unsigned style)
+{
+    if (auto *w = Find(h))
+        w->style = style;
 }
 unsigned SetStyle(HWND h, unsigned style)
 {
@@ -3242,6 +3370,17 @@ unsigned GetWindowText(HWND h, char *out, unsigned capacity)
     Copy(out, w->edit ? w->edit->Data() : w->title, capacity); return Length(out);
 }
 unsigned TextLength(HWND h) { auto *w = Find(h); return !w ? 0 : w->edit ? w->edit->Length() : Length(w->title); }
+// EM_FMTLINES of a multi-line EDIT: CR CR LF put into the text at each soft
+// line break it has now, or every CR CR LF taken out (TextEdit::FormatLines).
+// Measured in Windows 95 and 98: they are characters of the text from then
+// on, which text typed or set later and a new width do not get.
+bool SetEditFormatLines(HWND h, bool on)
+{
+    auto *w = Find(h);
+    if (!w || !w->edit || !(w->style & 4u)) return false;
+    if (w->edit->FormatLines(on)) { Metrics(*w); dirty = true; InvalidateRect(h, nullptr, true); }
+    return true;
+}
 unsigned CaptionLength(HWND h){auto*w=Find(h);return w?Length(w->title):0;}
 unsigned CaptionText(HWND h,char*out,unsigned capacity){auto*w=Find(h);if(!w||!out||!capacity)return 0;Copy(out,w->title,capacity);return Length(out);}
 bool SetCaptionText(HWND h,const char*text){auto*w=Find(h);if(!w||!text)return false;Copy(w->title,text,sizeof w->title);if(w->shell_announced)NotifyShell(6,h);dirty=true;return true;}
@@ -3371,6 +3510,17 @@ void WriteActivationQueue(const Win98Activation::Queue &q)
     dirty = true;
 }
 unsigned ForegroundQueue() { return foreground_queue; }
+unsigned BeginForegroundRequest(unsigned queue)
+{
+    requested_foreground = queue;
+    return ++foreground_requests;
+}
+bool ForegroundRequestCurrent(unsigned request) { return request == foreground_requests; }
+void EndForegroundRequest(unsigned request)
+{
+    if (request == foreground_requests) requested_foreground = 0;
+}
+unsigned RequestedForeground() { return requested_foreground; }
 Win98Activation::Globals &ActivationGlobals() { return activation_globals; }
 static ThreadQueueSlot *QueueSlot(unsigned thread, bool create)
 {
@@ -3410,6 +3560,7 @@ void WriteThreadActivation(unsigned thread, const Win98Activation::Queue &q)
 void ForgetThreadQueue(unsigned thread)
 {
     if (!thread) return;
+    if (thread == requested_foreground) requested_foreground = 0;
     if (thread == foreground_queue)
     {
         foreground_queue = 0;
@@ -5138,6 +5289,8 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
     case 0xba:return e.LineCount();
     case 0xbb:
     {
+        // A single-line EDIT answers 0 for any line (measured).
+        if (!(w->style & 4u)) return 0;
         unsigned line = wp == ~0u ? e.CursorLine() : wp;
         return line < e.LineCount() ? e.GetLine(line).start : ~0u;
     }
@@ -5874,14 +6027,19 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
                                     x - origin.x, y - origin.y);
                 }
             if (tracked->pressed_inside != inside)
-            { tracked->pressed_inside = inside; dirty = true; }
+            {
+                tracked->pressed_inside = inside; dirty = true;
+                PaintCaptionButton(pressed_button_window, *tracked, tracked->pressed_hit);
+            }
             if (up || !(buttons & 1))
             {
                 const HWND owner = pressed_button_window;
+                const unsigned released = tracked->pressed_hit;
                 tracked->pressed_hit = 0;
                 tracked->pressed_inside = false;
                 pressed_button_window = 0;
                 dirty = true;
+                PaintCaptionButton(owner, *tracked, released);
                 if (up && inside && command && IsWindow(owner))
                     PostMessage(owner, 0x112, command,
                                 (unsigned short)x | ((unsigned)(unsigned short)y << 16));
@@ -5970,9 +6128,19 @@ static void RouteMouse(const InputPacket &packet, void *context, InputFocus call
                     pressed_button_window = selected;
                     dirty = true;
                     hit_button = true;
+                    PaintCaptionButton(selected, *w, w->pressed_hit);
                 }
             if (hit_button)
+            {
+                // The window gets the press, WM_NCLBUTTONDOWN with the
+                // button's hit code, as on Windows, whose DefWindowProc
+                // tracks the button from there; here the tracking is the
+                // router's, and DefWindowProc leaves the message alone.
+                if (IsWindow(selected))
+                    PostInput(packet, selected, press_message_for(selected, 0x201) - 0x160, route_hit,
+                              (unsigned short)x | (unsigned((unsigned short)y) << 16));
                 return;
+            }
         }
         if ((w->nonclient_flags & 1) && Inside(w->menu_bar, x - p.x, y - p.y) && FindMenu(w->menu))
         {
@@ -6427,13 +6595,40 @@ void PaintControlSurface(HWND h)
     w->painted_generation = generation;
     w->needs_paint = false;
     if(w->width<=0||w->height<=0)return;
-    const auto dc = Acquire(h, *w, true);
+    auto dc = Acquire(h, *w, true);
     if (!dc) return;
     USER_TRACE("PAINT control hwnd=%u thread=%u generation=%u\n", h, w->thread, generation);
     // Send WM_NCPAINT before WM_ERASEBKGND and WM_PAINT. Include the frame on
     // the first paint even if Render has not yet seen the control, so etched
     // separators appear immediately.
     if (!w->drawn) w->frame_owed = true;
+    // A control whose thread paints its frame (SubclassedControl) gets the
+    // WM_NCPAINT it is owed through its window procedure first, as BeginPaint
+    // sends it; this paint leaves its frame alone and goes on with the client.
+    // Once per paint: a control not drawn before owes its whole frame at the
+    // start of every paint, and this one must not start again (a subclassed
+    // LISTBOX painted before its first composition, Task Manager's, got
+    // WM_NCPAINT without end).
+    if (ThreadFrame(h, *w))
+    {
+        if (!w->drawn && w->frame_owed) OweFrame(*w, true);
+        w->frame_owed = false;
+        if (guest_frame && w->frame_message_owed && w->frame_update_pending)
+        {
+            Release(*w, dc, true);
+            guest_frame(CallbackContext(guest_frame_context, h), h);
+            w = Find(h);
+            if (!w) return;
+            // A frame still owed waits for the next paint.
+            if (w->frame_message_owed) w->frame_update_pending = false;
+            w->frame_owed = false;
+            w->painted_generation = generation;
+            w->needs_paint = false;
+            if (w->width <= 0 || w->height <= 0) return;
+            dc = Acquire(h, *w, true);
+            if (!dc) return;
+        }
+    }
     // This paint covers the whole window, with or without a frame.
     const bool whole = w->frame_owed ||
         (w->client.left == 0 && w->client.top == 0 && w->client.right == w->width && w->client.bottom == w->height);
@@ -6632,7 +6827,7 @@ unsigned ServeControlPaints()
         }
         // The WM_NCPAINT a subclassed EDIT is owed (ThreadFrame), on its
         // thread and through its window procedure.
-        if (w && SubclassedEdit(*w) && guest_frame && w->frame_message_owed && w->frame_update_pending &&
+        if (w && SubclassedControl(*w) && guest_frame && w->frame_message_owed && w->frame_update_pending &&
             (!active_thread || w->thread == active_thread) && (!active_process || w->process == active_process) &&
             ThreadFrame(h, *w) && IsVisible(h) && !Locked(h) && RedrawChain(h))
         {

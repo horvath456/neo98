@@ -346,12 +346,20 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
         r.left = left;
         r.top = top;
     }
+    // The dialog manager names a class of the template by its name and the
+    // dialog's own class, and the controls' classes by ordinal, by their
+    // atoms: a CBT hook finds the atom in lpcs->lpszClass (measured in
+    // Windows 95 and 98). Every dialog of a module that expects 4.0 gets
+    // DS_3DLOOK in its style.
     const char *klass = definition->klass[0] ? definition->klass : "#32770";
-    unsigned name = String(klass), title = String(definition->title);
+    unsigned name = definition->klass[0] ? 0u : User::FindClassAtom(klass), title = String(definition->title);
+    if (!name) name = String(klass);
+    const unsigned expected_module = InstanceVersion(instance);
+    const unsigned look = (definition->style & 4) || !expected_module || expected_module >= 0x400 ? 4u : 0u;
     unsigned args[] = {definition->extended,
                        name,
                        title,
-                       definition->style & ~0x10000000u,
+                       (definition->style & ~0x10000000u) | look,
                        (unsigned)r.left,
                        (unsigned)r.top,
                        (unsigned)(outer.right - outer.left),
@@ -368,7 +376,7 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
         args[10] = image.Base();
         hwnd = CreateWindow(args);
     }
-    Free(name);
+    if (name >= 0x10000) Free(name);
     Free(title);
     if (!hwnd)
     {
@@ -445,11 +453,15 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
             snprintf(ordinal, sizeof ordinal, "#%u", item.title_id);
             text = ordinal;
         }
-        unsigned class_name=String(type), title=String(text);
+        unsigned class_name=item.class_id?User::FindClassAtom(type):0u, title=String(text);
+        if(!class_name)class_name=String(type);
         // USER sets WS_EX_NOPARENTNOTIFY before creating each
         // template control, including extended templates.
         unsigned style = item.style | 0x40000000, extended = item.extended | 4u;
-        if (sunken_borders && (style & 0x00800000u))
+        // A combo box named by its ordinal gets the edge without WS_BORDER as
+        // well; by its name it needs WS_BORDER like the others (measured in
+        // Windows 95 and 98).
+        if (sunken_borders && ((style & 0x00800000u) || item.class_id == 0x85))
         {
             style &= ~0x00800000u;   // WS_BORDER
             extended |= 0x200u;      // WS_EX_CLIENTEDGE
@@ -458,7 +470,8 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
                          (unsigned)bounds.left,(unsigned)bounds.top,(unsigned)bounds.right,
                          (unsigned)bounds.bottom,hwnd,item.id,instance,0};
         unsigned control=CreateWindow(args);
-        Free(class_name);Free(title);
+        if(class_name>=0x10000)Free(class_name);
+        Free(title);
         if (!control)
         {
             // Name the item, so a report says which class or capacity it was.
@@ -1119,23 +1132,28 @@ void Application::DialogSetFocus(unsigned hwnd)
 // a push button that gets the focus and goes back to the button of
 // DM_GETDEFID when the focus leaves the push buttons. Windows 98 takes
 // BS_DEFPUSHBUTTON from every push button of the dialog first.
+// USER: BS_DEFPUSHBUTTON leaves every push button of the dialog, starting at
+// the control of `from`.
+void Application::DialogRemoveDefault(unsigned dialog, unsigned from)
+{
+    const auto alive = [&] { return state != Failed && state != Exited && User::IsWindow(dialog); };
+    const unsigned start = from && !(User::ExtendedStyle(from) & 0x10000u)
+                               ? User::DialogChildControl(dialog, from)
+                               : User::DialogNextControl(dialog, 0, 3);
+    unsigned control = start;
+    for (unsigned n = 0; control && n < 1024 && alive(); ++n)
+    {
+        if (User::IsWindow(control) && (Send(control, 0x87, 0, 0) & 0x10))
+            Send(control, 0xf4, 0, 1);
+        control = User::DialogNextControl(dialog, control, 0);
+        if (control == start) break;
+    }
+}
 void Application::DialogDefaultButton(unsigned dialog, unsigned old, unsigned now)
 {
     const auto alive = [&] { return state != Failed && state != Exited && User::IsWindow(dialog); };
     const auto code = [&](unsigned h) { return h && User::IsWindow(h) ? Send(h, 0x87, 0, 0) : 0u; };
-    const auto clear = [&](unsigned from) {
-        const unsigned start = from && !(User::ExtendedStyle(from) & 0x10000u)
-                                   ? User::DialogChildControl(dialog, from)
-                                   : User::DialogNextControl(dialog, 0, 3);
-        unsigned control = start;
-        for (unsigned n = 0; control && n < 1024 && alive(); ++n)
-        {
-            if (code(control) & 0x10)
-                Send(control, 0xf4, 0, 1);
-            control = User::DialogNextControl(dialog, control, 0);
-            if (control == start) break;
-        }
-    };
+    const auto clear = [&](unsigned from) { DialogRemoveDefault(dialog, from); };
     const auto default_id = [&] {
         const unsigned answer = Send(dialog, 0x400, 0, 0);
         return (answer >> 16) == 0x534b ? answer & 0xffff : 1u;
@@ -1529,12 +1547,22 @@ unsigned Application::DialogDefault(unsigned hwnd, unsigned message, unsigned wp
         // USER saves a focused descendant on deactivation; 2A40
         // consumes that saved handle when focus returns. WM_SETFOCUS then
         // falls back to the first tab stop.
+        // With the focus it saves, USER takes BS_DEFPUSHBUTTON from every
+        // push button; the activation gives it back to the push button with
+        // the focus, or else to the button of DM_GETDEFID (measured in
+        // Windows 95 and 98: an MB_OK box, whose default id IDOK names no
+        // control, shows its button without the default frame while it is
+        // inactive).
         if (message == 6 && !(wp & 0xffffu))
         {
             const unsigned focus = queue_focus();
             unsigned parent = User::Parent(focus);
             for (unsigned n = 0; parent && parent != hwnd && n < 192; ++n) parent = User::Parent(parent);
-            if (parent == hwnd && !dialog->saved_focus) dialog->saved_focus = focus;
+            if (parent == hwnd && !dialog->saved_focus)
+            {
+                dialog->saved_focus = focus;
+                DialogRemoveDefault(hwnd, focus);
+            }
             return 0;
         }
         if (User::Style(hwnd) & 0x20000000u) return 0;

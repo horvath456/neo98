@@ -1756,6 +1756,29 @@ unsigned Application::Win16StartError(const char *command)
     return 2;
 }
 
+Application *Application::Win32StandInProcess(unsigned word)
+{
+    if ((word & 0xe007u) != 0xe007u || word > 0xffffu)
+        return nullptr;
+    for (unsigned i = 0; i < User::ProcessContextCount(); ++i)
+    {
+        auto *other = static_cast<Application *>(User::ProcessContextAt(i));
+        if (other && !other->Win16Process() && other->state != Exited && other->state != Failed &&
+            Win32InstanceStandIn(other->process_id) == word)
+            return other;
+    }
+    return nullptr;
+}
+
+unsigned Application::Win16ForeignInstance(unsigned hwnd) const
+{
+    const unsigned process = User::WindowProcess(hwnd);
+    if (!process || process == process_id)
+        return 0;
+    const auto *other = static_cast<const Application *>(User::ProcessContextOf(process));
+    return other && !other->Win16Process() ? Win32InstanceStandIn(process) : 0u;
+}
+
 unsigned Application::Win16TaskSelector() const
 {
     return win16.state ? win16.state->task : 0;
@@ -3382,6 +3405,30 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         char system[260];
         if (!path && Win16SystemModulePath(handle, system, sizeof system))
             path = system;
+        // The instance word of a 32-bit program (GWW_HINSTANCE of its
+        // windows, what WinExec answered): Windows names the program's file
+        // as the 16-bit module keeps it, the short path in capitals
+        // ("C:\WINDOWS\CALC.EXE" for a program started as "calc").
+        char foreign[260];
+        if (!path)
+            if (const Application *other = Win32StandInProcess(handle))
+                if (other->modules[0].path[0])
+                {
+                    snprintf(foreign, sizeof foreign, "%s", other->modules[0].path);
+                    if (const unsigned scratch = Allocate(520))
+                    {
+                        Store(scratch, foreign, unsigned(strlen(foreign)) + 1);
+                        const unsigned a[] = {scratch, scratch + 260, 260};
+                        const unsigned n = Api("GetShortPathNameA", a);
+                        if (n && n < 260)
+                            snprintf(foreign, sizeof foreign, "%s", ReadString(scratch + 260));
+                        Free(scratch);
+                    }
+                    for (char *c = foreign; *c; ++c)
+                        if (*c >= 'a' && *c <= 'z')
+                            *c = char(*c - 32);
+                    path = foreign;
+                }
         // Unknown module handles leave the output buffer unchanged.
         result = path && buffer ? PutString(buffer, path, size) : 0;
         return true;

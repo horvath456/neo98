@@ -39,6 +39,10 @@ void ProtectStockBrush(unsigned handle,bool on);
 unsigned NativeClassError();
 void OwnClassMenu(HWND,HMENU);
 unsigned ClassAtomName(unsigned atom,char *out,unsigned capacity);
+unsigned FindClassAtom(const char *name);
+unsigned TakeSyncPaints(unsigned *out, unsigned capacity);
+bool SyncPaintPosted(HWND);
+void SetSyncPaintPosted(HWND, bool);
 const char *ClassMenuName(unsigned token);
 unsigned ClassAccess(HWND,int index,unsigned value,unsigned flags);
 // Project-owned shared desktop process/task routing. PID0 is standalone native USER.
@@ -157,6 +161,7 @@ unsigned Procedure(HWND);
 unsigned SetProcedure(HWND, unsigned);
 unsigned Style(HWND);
 unsigned SetStyle(HWND, unsigned);
+void SetCreationStyle(HWND, unsigned);
 // SetWindowLong stores GWL_STYLE/GWL_EXSTYLE without recalculating geometry.
 // SetWindowPos with SWP_FRAMECHANGED triggers RelayoutFrame.
 unsigned SetStyleWords(HWND, unsigned style, bool extended);
@@ -185,6 +190,9 @@ bool EditInDialog(HWND,bool mark=false);
 bool GetEditFormat(HWND,Gdi::RECT&);
 bool SetEditFormat(HWND,const Gdi::RECT&,bool repaint);
 bool ResetEditFormat(HWND,bool repaint);
+bool DefaultEditFormat(HWND,bool repaint);
+bool SetEditFormatLines(HWND, bool on);
+void EditTakeBorder(HWND);
 bool SetEditTabStops(HWND,const int*,unsigned count);
 bool EditCaretInfo(HWND,Gdi::POINT&,unsigned&,bool&);
 bool IsButton(HWND);
@@ -317,6 +325,14 @@ void WriteActivationQueue(const Win98Activation::Queue &);
 // Win98 gives every Win32 thread its own input queue. The queue is named by
 // the thread id; 0 means there is no foreground queue.
 unsigned ForegroundQueue();
+// A request for the foreground (Application::SwitchForeground): queue is the
+// other queue it is posted to, or 0 for one carried out at once. The
+// number tells whether a request is still the latest when its queue reads
+// it; RequestedForeground is the queue of the latest while it waits.
+unsigned BeginForegroundRequest(unsigned queue);
+bool ForegroundRequestCurrent(unsigned request);
+void EndForegroundRequest(unsigned request);
+unsigned RequestedForeground();
 Win98Activation::Globals &ActivationGlobals(); // USER's activation globals, one set per session
 void SetForegroundQueue(unsigned thread);
 Win98Activation::Queue ThreadActivation(unsigned thread);   // the foreground record for the foreground queue
