@@ -72,3 +72,40 @@ properties (MAINCP16) call them.
 
 The code page of the keyboard driver, the OEM code page (437 on the
 English Windows). DDEML asks for it.
+
+## USER.27 EnumProps
+
+The properties of a window through a 16-bit callback `BOOL FAR PASCAL
+(HWND, LPCSTR, HANDLE)`, in the order they were set; the name of a string
+atom is spelled out in a block of the task, an atom below C000h comes as
+itself. The answer is -1 for a window without properties and 0 otherwise,
+also when every callback answered `TRUE`. The 16-bit OLE servers' library
+(OLESVR.DLL) walks them.
+
+## USER.499 WNetErrorText
+
+The text of a network error (File Manager): string 113h plus the error of
+USER.EXE's own table, which the port reads from the file of the drive; for
+an error without a string the general text, string 113h, with the error's
+number put in (`0x0003`). That text is written whole, whatever the buffer's
+size says: 98 bytes into a buffer of 6, as in Windows 98 SE. The error
+`WN_NET_ERROR` (2) asks the network driver, which without a network gives
+nothing: the answer 0.
+
+## KERNEL.403 FarSetOwner, 404 FarGetOwner
+
+The owner of a global block (COMPOBJ.DLL of 16-bit OLE 2): the PDB of the
+task for a block of the task, or the module that holds it.
+
+## KERNEL.452, 453 and 486
+
+`LoadLibrary32`, `GetProcAddress32` and `FreeLibrary32` load, look into and
+free a 32-bit module from 16-bit code, as the generic thunks 513 to 515 do.
+The Settings page of Windows 95's display properties (DESKCP16) calls
+"DoAdvancedProperties" of DESK.CPL so.
+
+## GlobalSize
+
+KRNL386 rounds every global block up to 32 bytes: `GlobalSize` answers 32
+for a block of 1 to 32 bytes, 64 for 33, 1024 for 1000 and 70016 for 70000,
+moveable or fixed (`src/win98_ne_task.h`). Neo98 rounded to 16.

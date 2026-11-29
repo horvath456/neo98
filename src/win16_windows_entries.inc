@@ -9,7 +9,10 @@
 //         39 InternalExtractIcon (Program Manager)
 // USER    295 to 298 the monitors (DESKCP16, WINOLDAP); 372
 //         GetInternalIconHeader (Program Manager); 828 SystemParametersInfo32
-//         (DESKCP16); 831 TranslateCharsetInfo (MAINCP16)
+//         (DESKCP16); 831 TranslateCharsetInfo (MAINCP16); 27 EnumProps
+//         (OLESVR); 499 WNetErrorText (File Manager)
+// KERNEL  403 FarSetOwner, 404 FarGetOwner (COMPOBJ); 452 LoadLibrary32, 453
+//         GetProcAddress32, 486 FreeLibrary32 (DESKCP16)
 // KEYBOARD 132 GetKBCodePage (DDEML)
 namespace
 {
@@ -209,6 +212,52 @@ bool Application::Win16WindowsEntry(const char *module, unsigned ordinal, const 
         }
         return false;
     }
+    if (same(module, "KERNEL"))
+    {
+        switch (ordinal)
+        {
+        case 403: // FarSetOwner(selector, owner)
+        case 404: // FarGetOwner(selector)
+        {
+            // The owner of a block is the PDB of its task or the module
+            // that holds it (Win16Block::owner, zero for the task).
+            words = ordinal == 403 ? 2 : 1;
+            auto *block = Win16GlobalBlock(frame.Word(ordinal == 403 ? 1 : 0));
+            const unsigned pdb = win16.state->prefix;
+            result = 0;
+            if (!block)
+                return true;
+            if (ordinal == 404)
+                result = block->owner ? block->owner : pdb;
+            else
+                block->owner = frame.Word(0) == pdb ? 0 : frame.Word(0);
+            return true;
+        }
+        case 452: // LoadLibrary32(lpszLibFile), the module of the 32-bit side
+        case 486: // FreeLibrary32(hInstance)
+        {
+            words = 2;
+            const unsigned a[] = {ordinal == 452 ? frame.Pointer(0) : frame.Long(0)};
+            CpuContext *saved = nullptr;
+            unsigned top = 0;
+            if (!Win16FlatEnter(saved, top))
+                return false;
+            result = Api(ordinal == 452 ? "LoadLibraryA" : "FreeLibrary", a);
+            Win16FlatLeave(saved, top);
+            return true;
+        }
+        case 453: // GetProcAddress32(hInstance, lpszProc)
+        {
+            words = 4;
+            const unsigned name = frame.Long(0);
+            const unsigned a[] = {frame.Long(2), name >> 16 ? frame.Pointer(0) : name};
+            result = Api("GetProcAddress", a);
+            return true;
+        }
+        default:
+            return false;
+        }
+    }
     if (same(module, "KEYBOARD"))
     {
         if (ordinal == 132) // GetKBCodePage: the OEM code page the driver loaded
@@ -223,6 +272,81 @@ bool Application::Win16WindowsEntry(const char *module, unsigned ordinal, const 
         return false;
     switch (ordinal)
     {
+    case 27: // EnumProps(hwnd, lpEnumFunc): the properties through a 16-bit callback
+    {
+        // In the order they were set, a string atom spelled out; the answer
+        // is -1 for a window without properties and 0 otherwise, also when
+        // every callback answered TRUE (measured in Windows 98 SE).
+        words = 3;
+        const unsigned procedure = frame.Long(0);
+        const unsigned walked = procedure ? EnumProperties(frame.Word(2), 1, 0, false, procedure) : 0;
+        result = walked == 0xffffffffu ? 0xffff : 0;
+        return true;
+    }
+    case 499: // WNetErrorText(wError, lpBuffer, cbBuffer)
+    {
+        // USER.EXE: WN_NET_ERROR (2) asks the network driver for its own
+        // error and text, which without a network give nothing; any other
+        // error is string 113h + error of USER's table, and an error without
+        // a string gets string 113h, the general text, with the error's
+        // number put in by wsprintf, written whole whatever cbBuffer says
+        // (measured in Windows 98 SE: 98 bytes into a buffer of 6). The
+        // answer is the length.
+        words = 4;
+        const unsigned error = frame.Word(3), buffer = frame.Pointer(1), capacity = frame.Word(0);
+        result = 0;
+        if (error == 2 || !buffer)
+            return true;
+        const unsigned user = Win16SystemModule("USER");
+        result = Win16LoadStringInto(user, 0x113 + error, buffer, capacity);
+        if (result)
+            return true;
+        const unsigned scratch = Allocate(100);
+        if (!scratch)
+            return false;
+        Win16LoadStringInto(user, 0x113, scratch, 100);
+        char format[100] = {}, text[300] = {};
+        Read(scratch, format, sizeof format - 1);
+        Free(scratch);
+        // The general text has one insert, the number as %4.4X. The text is
+        // data of the drive, so only an insert of a number with its width
+        // and precision is formatted, and %% is a percent.
+        unsigned n = 0;
+        bool inserted = false;
+        for (unsigned i = 0; format[i] && n < sizeof text - 16;)
+        {
+            if (format[i] != '%')
+            {
+                text[n++] = format[i++];
+                continue;
+            }
+            unsigned j = i + 1;
+            char spec[16] = "%";
+            unsigned k = 1;
+            while (k < sizeof spec - 2 && ((format[j] >= '0' && format[j] <= '9') || format[j] == '.'))
+                spec[k++] = format[j++];
+            const char kind = format[j];
+            if (kind == '%' && j == i + 1)
+            {
+                text[n++] = '%';
+                i = j + 1;
+            }
+            else if (!inserted && (kind == 'X' || kind == 'x' || kind == 'u' || kind == 'd'))
+            {
+                spec[k++] = kind;
+                spec[k] = 0;
+                n += snprintf(text + n, sizeof text - n, spec, error);
+                inserted = true;
+                i = j + 1;
+            }
+            else
+                text[n++] = format[i++];
+        }
+        text[n < sizeof text ? n : sizeof text - 1] = 0;
+        result = strlen(text);
+        Store(buffer, text, result + 1);
+        return true;
+    }
     case 295: // MonitorFromPoint(pt, dwFlags), the point as x then y
     {
         words = 3;

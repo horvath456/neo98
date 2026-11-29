@@ -55,18 +55,14 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | --- | --- | --- | --- | --- |
 | A `WM_DROPFILES` of a 32-bit program to a 16-bit window keeps the 32-bit handle | `src/win16_user.cpp` (`Win16Deliver`) | copies the drop into a 16-bit block, which SHELL.11 to 13 read (WIN16-ENTRIES.md) | Program Manager, DESKCP16, MSVIDEO, RICHED; needs the memory of the dropping process | 1 |
 | SHELL.400 `SHFormatDrive` | `src/win16_shell.cpp` | the Format dialog of the shell | File Manager, Disk > Format Disk | 1 |
-| USER.499 `WNetErrorText` | `src/win16_user.cpp` | the text of a network error from USER's strings | File Manager | 1 |
 | SHELL.300 `SHGetFileInfoA` | `src/win16_shell.cpp` | SHELL32's `SHGetFileInfoA` through the thunk | SYSDM.CPL | 1 |
 | SHELL.263 and 264 (drive IOCTL and absolute sectors for 16-bit code) | `src/win16_shell.cpp` | the disk calls through VWIN32 | DSKMAINT.DLL (drive tools) | 1 |
-| USER.27 `EnumProps` | `src/win16_user.cpp` | the properties of a window through a 16-bit callback | OLESVR.DLL, 16-bit OLE servers | 1 |
 | GDI.175 `EnumMetaFile`, GDI.176 `PlayMetaFileRecord` | `src/win16_user.cpp` | the records of a 16-bit metafile | OLECLI.DLL, RICHED.DLL | 1 |
 | GDI.308 `GetOutlineTextMetrics`, GDI.412 `IsDCCurrentPalette`, GDI.100 `LineDDA`, GDI.493 `DeleteEnhMetaFile` | `src/win16_user.cpp` | as their 32-bit counterparts | RICHED.DLL, MSVIDEO.DLL (DrawDib), PKPD.DLL, DDEML.DLL | 1 |
-| COMMCTRL.16 `CreateUpDownControl` | `src/win16_shell.cpp` | an up-down control | DINDI.DLL | 1 |
-| KERNEL.403 and 700 | `src/ne_loader.cpp` | the owner of a selector (`FarSetOwner`), the stack of a thunked call | COMPOBJ.DLL (16-bit OLE 2) | 1 |
-| KERNEL.452, 453, 486 (`LoadLibrary32`, `GetProcAddress32`, `FreeLibrary32` by the usual names) | `src/ne_loader.cpp` | 32-bit modules from 16-bit code | DESKCP16 | 1 |
+| COMMCTRL.16 `CreateUpDownControl` stops the run | `src/win16_shell.cpp`, `src/x86_updown.cpp` | an up-down control of the 16-bit class `msctls_updown`; the port's own up-down control knows neither the alignment styles nor the `UDM_` messages | DINDI.DLL | 1 |
+| KERNEL.700 | `src/ne_loader.cpp` | the stack of a thunked call | COMPOBJ.DLL (16-bit OLE 2) | 1 |
 | USER.831 `TranslateCharsetInfo` and GDI32's `TranslateCharsetInfo` from a locale (`TCI_SRCLOCALE`) answer 0 | `src/win98_font_charset.h` | the character set of the locale (Russian: 204), from `LOCALE_FONTSIGNATURE`, which Neo98's locale tables do not carry | MAINCP16 (Keyboard properties) | 1 |
 | TOOLHELP `GlobalFirst`, `GlobalNext`, `GlobalEntryHandle`, `ModuleFirst`, `ModuleNext` answer `FALSE`; `TaskFirst` lists the program's own task only | WIN16-TOOLHELP.md | walks KERNEL's global heap, its modules and every task of the session | MSINFO32 (MSISYS.OCX): "16-bit Modules Loaded" is empty | 1 |
-| `GlobalSize` of a small block | `src/win98_ne_task.h` | 32 for blocks of four and six bytes (Neo98: 16) | every 16-bit program; seen with SHELL.39 | 2 |
 | TOOLHELP 50, 53, 55 to 58, 61, 62, 66 to 72, 77 to 86 (`GlobalInfo`, the local heap walks, `ModuleFindName`, the stack traces, `ClassFirst`, `SystemHeapInfo`, `MemManInfo`, `TerminateApp`, `MemoryRead`, `TimerCount`, `TaskSwitch` and the others) | `src/win16_toolhelp.cpp` | answers them | debuggers and system tools of Windows 3.1 | 2 |
 | KERNEL 26, 28, 31, 32, 35, 66, 67, 104, 138, 168, 196, 201, 311 answer zero (`GlobalFreeAll`, `GlobalMasterHandle`, `PostEvent`, `SetPriority`, `GetTaskQueue`, `AllocResource`, `SetResourceHandler`, `GetCodeInfo`, `GetHeapSpaces`, `DirectResAlloc`, `SelectorAccessRights`, `ReplaceInst`, `GetSetKernelDOSProc`) | `src/ne_loader.cpp` | carries them out | programs of Windows 3.1 (resource meters ask `GetHeapSpaces`) | 2 |
 | MMSYSTEM 601 to 606, the timer functions (`timeSetEvent`, `timeKillEvent`, `timeBeginPeriod`, `timeEndPeriod`, `timeGetDevCaps`, `timeGetSystemTime`) | `src/win16_shell.cpp` | the multimedia timer for 16-bit callers | 16-bit games and players | 2 |
@@ -84,7 +80,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | COMMCTRL 3, 5, 7, 13 to 15 (`ShowHideMenuCtl`, `DrawStatusText`, `CreateToolbar`, the drag list) | `src/win16_shell.cpp` | the old common controls | 16-bit programs | 2 |
 | COMMDLG 9, 16 | `src/win16_commdlg.cpp` | internal entries | no caller | 3 |
 | WIN87EM 2 to 5 | `src/win16_shell.cpp` | the emulator's entries other than `__FPMATH` | no caller on the drive | 3 |
-| KERNEL, the Windows 95 additions without a name in KRNL386's tables: 362, 365, 404, 408 to 410, 423, 434 to 451, 456 to 485, 487 to 495, 501, 531 to 543, 560 to 568, 600 to 626, 630, 652, 653, 701 to 705, 750, 802 to 864 | `src/ne_loader.cpp` | thunk and thread support for the 32-bit side | SYSTHUNK.DLL, WIN32S16.DLL, PSCRIPT.DRV, AVICAP.DLL; WINOLDAP | 2 |
+| KERNEL, the Windows 95 additions without a name in KRNL386's tables: 362, 365, 408 to 410, 423, 434 to 451, 456 to 485, 487 to 495, 501, 531 to 543, 560 to 568, 600 to 626, 630, 652, 653, 701 to 705, 750, 802 to 864 | `src/ne_loader.cpp` | thunk and thread support for the 32-bit side | SYSTHUNK.DLL, WIN32S16.DLL, PSCRIPT.DRV, AVICAP.DLL; WINOLDAP | 2 |
 | KERNEL 2, 53, 75, 108 to 110, 116, 208 to 237, 316, 327, 329, 339, 340 (`ExitKernel`, `CallProcInstance`, `OpenPathname`, `SwitchStackTo`, `SwitchStackBack`, `PatchCodeHandle`, `InitLib`, KERNEL's own entries for USER and GDI, the debug output) | `src/ne_loader.cpp` | carries them out | programs of Windows 3.0 and 3.1 | 3 |
 | `GrayString` with an output procedure, `DrawState` with `DST_COMPLEX` | `src/win16_user_more.inc` | calls the procedure to draw | 16-bit programs | 2 |
 | `FormatMessage` (USER.606) with `FORMAT_MESSAGE_FROM_SYSTEM` | `src/win16_user.cpp` | the system's message table | 16-bit programs | 3 |

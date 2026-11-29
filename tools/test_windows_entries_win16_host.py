@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Entries of the 16-bit SHELL, USER and KEYBOARD that Windows 98's own 16-bit
-programs reach, as Windows 98 SE answers them.
+"""Entries of the 16-bit KERNEL, SHELL, USER and KEYBOARD that Windows 98's own
+16-bit programs reach, as Windows 98 SE answers them.
 
-tools/windows_entries_win16_fixture.asm writes one line per measurement;
-EXPECTED is the same program in Windows 98 SE under QEMU. Before, each of
+tools/windows_entries_win16_fixture.asm and
+tools/windows_entries2_win16_fixture.asm write one line per measurement;
+EXPECTED and EXPECTED2 are the same programs in Windows 98 SE under QEMU (the
+second ran its up-down section before lib32 there; the two are independent,
+and the lines stand in the order of the program as it is now). Before, each of
 these stopped the run with "Win16 SHELL ordinal 11 is not ported yet" or
 "Win16 gate USER.295 has no native provider yet":
 
@@ -20,8 +23,19 @@ these stopped the run with "Win16 SHELL ordinal 11 is not ported yet" or
   none of an animated one.
 - USER.295 to 298 (DESKCP16, WINOLDAP): the monitor as USER.EXE names it
   (11A2h), and the 32-bit MONITORINFO and MONITORINFOEX.
-- USER.828 SystemParametersInfo32 (DESKCP16), USER.831 TranslateCharsetInfo
-  (MAINCP16): the 32-bit structures; KEYBOARD.132 GetKBCodePage (DDEML).
+- USER.828 SystemParametersInfo32 (DESKCP16): USER.483 with a long action;
+  USER.831 TranslateCharsetInfo (MAINCP16): the 16-bit CHARSETINFO;
+  KEYBOARD.132 GetKBCodePage (DDEML).
+- GlobalSize: every block is rounded up to 32 bytes (Neo98: 16).
+- KERNEL.403 FarSetOwner, 404 FarGetOwner (COMPOBJ): the PDB of the task or
+  the module; KERNEL.452, 453 and 486 (DESKCP16): LoadLibrary32,
+  GetProcAddress32 and FreeLibrary32.
+- USER.27 EnumProps (OLESVR): the properties in the order they were set, a
+  string atom spelled out, the answer 0 after the last one and -1 without
+  properties.
+- USER.499 WNetErrorText (File Manager): USER.EXE's text of the error, the
+  general text with the error's number for one without, written whole
+  whatever the buffer's size.
 
     build/analysis-venv/bin/python tools/test_windows_entries_win16_host.py [--no-build]
 """
@@ -82,16 +96,112 @@ extract.100.2=1,size=32,icons=0,destroyed=0
 DONE16
 '''
 
+EXPECTED2 = r'''
+size 1=32
+size 4=32
+size 6=32
+size 15=32
+size 16=32
+size 17=32
+size 31=32
+size 32=32
+size 33=64
+size 48=64
+size 100=128
+size 256=256
+size 1000=1024
+size 4096=4096
+size 65535=65536
+size 65536=65536
+size 70000=70016
+size 1=32
+size 6=32
+size 16=32
+size 17=32
+size 33=64
+size 100=128
+owner=p,set=m,back=p
+props=0,calls=3: Alpha=11 Gamma=33 Beta=22
+props.none=-1,calls=0
+wnet 0=79:A network error occurred that Windows could not recognize: 0x%4.4X.
+Try again l
+wnet 1=79:Your computer does not currently support this network function.
+To change your 
+wnet 2=0:
+wnet 3=98:A network error occurred that Windows could not recognize: 0x0003.
+Try again later, or check with 
+wnet 4=98:A network error occurred that Windows could not recognize: 0x0004.
+Try again later, or check with 
+wnet 5=98:A network error occurred that Windows could not recognize: 0x0005.
+Try again later, or check with 
+wnet 6=62:The password you entered was incorrect.
+Try entering it again.
+wnet 7=79:You do not have the required access to perform this task.
+Ask your network admi
+wnet 8=98:A network error occurred that Windows could not recognize: 0x0008.
+Try again later, or check with 
+wnet 9=98:A network error occurred that Windows could not recognize: 0x0009.
+Try again later, or check with 
+wnet 50=79:The device you are trying to connect to does not exist.
+Check the device name, 
+wnet.short=98:A network error occurred that Windows could not recognize: 0x0003.
+Try again later, or check with 
+lib32=1,proc=0,none=0,free=1
+updown=1,class=msctls_updown,range=3f,pos=7/1,parent=1
+DONE16B
+'''
+
 # Where Neo98 is not Windows 98 SE yet (docs/KNOWN-GAPS.md): the line of
-# Windows and what Neo98 writes there, so that a change shows.
+# Windows and what Neo98 writes there, None for a line Neo98 does not reach,
+# so that a change shows.
 GAPS = {
+    # COMMCTRL.16 CreateUpDownControl stops the run: the 16-bit COMMCTRL has
+    # its own class msctls_updown, and the port's up-down control knows
+    # neither the alignment styles nor the UDM_ messages.
+    'updown=1,class=msctls_updown,range=3f,pos=7/1,parent=1': None,
+    'DONE16B': None,
     # TranslateCharsetInfo from a locale needs LOCALE_FONTSIGNATURE, which
     # the locale tables of Neo98 do not carry.
     'charset=1,204,0,0': 'charset=0,21845,21845,55555555',
-    # GlobalSize of a block of six and of four bytes: KRNL386 gives 32.
-    'extract.0.3=1,size=32,icons=3,destroyed=3': 'extract.0.3=1,size=16,icons=3,destroyed=3',
-    'extract.100.2=1,size=32,icons=0,destroyed=0': 'extract.100.2=1,size=16,icons=0,destroyed=0',
 }
+
+
+def run(binary, out, pristine, source, program, modules, written_name):
+    """The lines one fixture writes in a run of its own on a copy of drive C:."""
+    drive = out / 'c'
+    shutil.rmtree(drive, ignore_errors=True)
+    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    if drive.is_symlink():
+        raise SystemExit(f'{drive} is a link')
+    win16_fixture.assemble(ROOT / 'tools' / source, out / program, program.split('.')[0], neo98.tool_environment(),
+                           modules=modules, stack=0x2000)
+    shutil.copyfile(out / program, drive / program)
+    env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_DEADLINE='60',
+               NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
+    for name in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_HOST_INPUT'):
+        env.pop(name, None)
+    with (out / f'log-{program}.txt').open('wb') as log:
+        subprocess.run([str(binary), '-', 'C:\\WINDOWS\\FONTS\\VGAFIX.FON', '--exe', f'C:\\{program}', '--quiet',
+                        '--system-tree', str(drive), '--drive-c', str(drive), '--registry', str(out / 'c.registry'),
+                        '--crash-report-dir', str(out / 'reports')], cwd=out, env=env, stdout=log,
+                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=180)
+    written = win98_c.path(f'C:\\{written_name}', drive)
+    got = written.read_text(errors='replace').replace('\r', '').splitlines() if written else []
+    shutil.rmtree(drive, ignore_errors=True)
+    return got
+
+
+def compare(expected, got):
+    failed = 0
+    for index, line in enumerate(expected):
+        have = got[index] if index < len(got) else None
+        okay = have == GAPS.get(line, line)
+        failed += not okay
+        note = f' (not the same as Windows 98 SE: {line})' if line in GAPS else ''
+        print(f"{'ok  ' if okay else 'FAIL'} {GAPS.get(line, line) or '(no line)'}{note}")
+        if not okay:
+            print(f'     Neo98: {have}')
+    return failed
 
 
 def main():
@@ -100,40 +210,17 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
-    drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
-    if drive.is_symlink():
-        raise SystemExit(f'{drive} is a link')
-    win16_fixture.assemble(ROOT / 'tools/windows_entries_win16_fixture.asm', out / 'ENTRY16.EXE', 'ENTRY16',
-                           neo98.tool_environment(), modules=('KERNEL', 'USER', 'SHELL', 'KEYBOARD'), stack=0x2000)
-    shutil.copyfile(out / 'ENTRY16.EXE', drive / 'ENTRY16.EXE')
-    env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_DEADLINE='60',
-               NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
-    for name in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_HOST_INPUT'):
-        env.pop(name, None)
-    with (out / 'log.txt').open('wb') as log:
-        subprocess.run([str(binary), '-', 'C:\\WINDOWS\\FONTS\\VGAFIX.FON', '--exe', 'C:\\ENTRY16.EXE', '--quiet',
-                        '--system-tree', str(drive), '--drive-c', str(drive), '--registry', str(out / 'c.registry'),
-                        '--crash-report-dir', str(out / 'reports')], cwd=out, env=env, stdout=log,
-                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=180)
-    written = win98_c.path('C:\\W16ENTRY.TXT', drive)
-    got = written.read_text(errors='replace').replace('\r', '').splitlines() if written else []
-    shutil.rmtree(drive, ignore_errors=True)
-    expected = EXPECTED.strip().splitlines()
-    failed = 0
-    for index, line in enumerate(expected):
-        have = got[index] if index < len(got) else None
-        okay = have == GAPS.get(line, line)
-        failed += not okay
-        note = f' (not the same as Windows 98 SE: {line})' if line in GAPS else ''
-        print(f"{'ok  ' if okay else 'FAIL'} {GAPS.get(line, line)}{note}")
-        if not okay:
-            print(f'     Neo98: {have}')
+    first = run(binary, out, pristine, 'windows_entries_win16_fixture.asm', 'ENTRY16.EXE',
+                ('KERNEL', 'USER', 'SHELL', 'KEYBOARD'), 'W16ENTRY.TXT')
+    second = run(binary, out, pristine, 'windows_entries2_win16_fixture.asm', 'ENTRY16B.EXE',
+                 ('KERNEL', 'USER', 'COMMCTRL'), 'W16ENTR2.TXT')
+    expected = EXPECTED.strip().splitlines(), EXPECTED2.strip().splitlines()
+    failed = compare(expected[0], first) + compare(expected[1], second)
+    total = len(expected[0]) + len(expected[1])
     if failed:
-        print(f'win16 entries: {failed} of {len(expected)} lines differ; log: {out / "log.txt"}')
+        print(f'win16 entries: {failed} of {total} lines differ; logs in {out}')
         return 1
-    print(f'win16 entries: all {len(expected)} lines as Windows 98 SE answers them '
-          f'({len(GAPS)} of them the known gaps)')
+    print(f'win16 entries: all {total} lines as Windows 98 SE answers them ({len(GAPS)} of them the known gaps)')
     return 0
 
 

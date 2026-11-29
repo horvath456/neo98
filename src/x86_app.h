@@ -1367,7 +1367,7 @@ private:
     // src/x86_dlgdir.cpp: USER behind the two DlgDirSelectEx entries.
     bool DialogDirectorySelection(unsigned list, char *out, unsigned capacity);
     // src/x86_properties.cpp: USER behind EnumPropsA and EnumPropsExA.
-    unsigned EnumProperties(unsigned hwnd, unsigned callback, unsigned parameter, bool extended);
+    unsigned EnumProperties(unsigned hwnd, unsigned callback, unsigned parameter, bool extended, unsigned far16 = 0);
     void SetSystemColour(unsigned index, unsigned colour);
     // USER keeps the saved pair in its local heap and hands back a
     // near pointer; NEO98 keeps them here and hands back a marked token.

@@ -2,6 +2,7 @@
 // Native storage/atom providers for the implemented Win98 USER property core.
 #include "win98_properties.h"
 #include "x86_app.h"
+#include "win16_machine.h"
 #include <string.h>
 namespace X86
 {
@@ -282,7 +283,7 @@ unsigned Application::PropertyApi(ApiName name, const unsigned *a)
 // callback stopped the walk and one when every row was offered. Both entries
 // are 32-bit, so they take the thirty-two-bit form of the data word.
 unsigned Application::EnumProperties(unsigned hwnd, unsigned callback, unsigned parameter,
-                                     bool extended)
+                                     bool extended, unsigned far16)
 {
     if (!User::IsWindow(hwnd)) { last_error = 1400; return 0; }
     if (!callback) { last_error = 87; return 0; }
@@ -303,6 +304,16 @@ unsigned Application::EnumProperties(unsigned hwnd, unsigned callback, unsigned 
     unsigned result = 0xffffffffu;
     const unsigned name = Allocate(256);
     if (!name) { last_error = 8; return 0; }
+    // A 16-bit callback (USER.27) reads a spelled-out name through a far
+    // pointer: a block of the task holds it.
+    const unsigned name16 = far16 ? Win16GlobalAlloc(0x40, 256) : 0;
+    auto *block16 = name16 ? Win16GlobalBlock(name16) : nullptr;
+    if (far16 && !block16) { Free(name); last_error = 8; return 0; }
+    struct Name16Back
+    {
+        Application &app; unsigned handle;
+        ~Name16Back() { if (handle) app.Win16GlobalFree(handle); }
+    } name16_back{*this, name16};
     e.state.enumerated_list = list;
     for (unsigned row = list + 2; ; )
     {
@@ -329,8 +340,24 @@ unsigned Application::EnumProperties(unsigned hwnd, unsigned callback, unsigned 
         }
         const unsigned with_parameter[] = {hwnd, pointer, data, parameter};
         const unsigned plain[] = {hwnd, pointer, data};
-        const unsigned answer = extended ? Call(callback, with_parameter, 4)
-                                         : Call(callback, plain, 3);
+        unsigned answer;
+        if (far16)
+        {
+            // BOOL FAR PASCAL (HWND, LPCSTR, HANDLE): the name in the task's
+            // block, an atom below C000h as itself; the data's low word.
+            unsigned far_name = atom;
+            if (pointer == name)
+            {
+                char text[256] = {};
+                Read(name, text, sizeof text - 1);
+                Store(block16->memory, text, strlen(text) + 1);
+                far_name = block16->selector << 16;
+            }
+            const unsigned push[] = {hwnd & 0xffff, far_name >> 16, far_name & 0xffff, data & 0xffff};
+            answer = Win16CallPascal(far16, push, 4, ~0u) & 0xffff;
+        }
+        else
+            answer = extended ? Call(callback, with_parameter, 4) : Call(callback, plain, 3);
         // The callback may have ended the window or, for a foreign window,
         // its process; then the rows are gone with their environment.
         if (owner == this ? properties != &e
