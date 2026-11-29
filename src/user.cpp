@@ -2625,6 +2625,19 @@ void DestroyLibraryClasses(unsigned instance){const unsigned owner=class_store.C
 void OwnClassMenu(HWND h,HMENU menu){if(auto*w=Find(h))w->class_menu_owned=menu;}
 unsigned NativeClassError(){return class_store.error;}
 unsigned ClassAtomName(unsigned atom,char*out,unsigned capacity){return Win98Atoms::Name(class_store.atoms,atom,(unsigned char*)out,capacity);}
+// TOOLHELP's ClassFirst and ClassNext: USER's list of the classes of the
+// system (the head at FAh of its data), the newest first. The record after
+// `after` (the first for zero), its name and the instance of its module
+// (FFFFFFFFh for USER's own).
+unsigned SystemClassNext(unsigned after,unsigned &instance,char *name,unsigned capacity){
+ using namespace Win98Classes;
+ const unsigned record=after?class_store.Read16(Local(class_store,Word(after+4))):class_store.Read16(Local(class_store,0xfa));
+ if(!record)return 0;
+ const unsigned module=class_store.Read16(Body(class_store,record)+10);
+ instance=module==0xfffe?0xffffffffu:class_store.ModuleValue(module);
+ if(!ClassAtomName(class_store.Read16(Local(class_store,record)+6),name,capacity)&&capacity)name[0]=0;
+ return record;
+}
 // The windows uncovered since the last call whose frame and erase are due
 // (SettleGeometry marks them), a parent before its children.
 unsigned TakeSyncPaints(unsigned *out, unsigned capacity)
