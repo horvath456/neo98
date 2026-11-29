@@ -590,6 +590,9 @@ private:
     unsigned DecommitSessionPages(SessionBlock &, unsigned page, unsigned count);
     bool AttachSessionBlock(SessionBlock &, bool loaded_section = false);
     void ReleaseSessionBlock(SessionBlock &);
+    // This process lets the block of a view go; everywhere: every process
+    // that holds it lets it go, and it leaves the session.
+    void ReleaseSessionView(unsigned base, bool everywhere);
     bool HoldsSessionBlock(const SessionBlock &) const;
     void ShareImageSections(unsigned module);
     // The address a module of the session got when its preferred base was
