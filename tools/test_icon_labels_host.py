@@ -34,6 +34,7 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/icon-labels'
@@ -72,21 +73,11 @@ def lines(picture, box, colour):
 
 
 def window_origin(picture):
-    """The top left of the window with the active caption: its caption begins
-    inside the sizing frame of 4 with the dark blue of the active caption.
-    My Computer opens where USER places a window by default, which the windows
-    before it decide; the bands below are those of a window at 64,55."""
+    """The top left of the window with the active caption. My Computer opens
+    where USER places a window by default, which the windows before it
+    decide; the bands below are those of a window at 64,55."""
     width, height, _ = picture
-    navy = b'\0\0\x80'
-
-    def blue(x, y):
-        r, g, b = pixel(picture, x, y)
-        return b >= 128 and b > r + 60 and b >= g
-    for y in range(min(height, 400)):
-        for x in range(min(width - 40, 600)):
-            if pixel(picture, x, y) == navy and all(blue(x + i, y) for i in range(0, 40, 4)):
-                return x - 4, y - 4
-    return 64, 55
+    return active_window_origin(lambda x, y: tuple(pixel(picture, x, y)), width, height) or (64, 55)
 
 
 def dotted(picture, left, right, y):
