@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
 #include "win98_environment_public.h"
+#include "win98_boot_environment.h"
 #include <stdlib.h>
 #include <string.h>
 namespace X86
@@ -88,32 +89,65 @@ struct Application::ProcessEnvironment
         input = reinterpret_cast<const unsigned char *>(text); input_size = bytes; return true;
     }
 };
+namespace
+{
+// The environment of the session (Application::SessionEnvironment), part of
+// the machine like the rest of what Windows read when it started.
+Win98BootEnvironment::Block session_environment;
+bool session_environment_built = false;
+} // namespace
+// Built once, from the drive C: of the first program that needs it: Windows
+// reads CONFIG.SYS and AUTOEXEC.BAT when it starts, and a change to them
+// waits for the next start (a restart starts the host anew).
+const char *Application::SessionEnvironment(unsigned &size)
+{
+    if (!session_environment_built)
+    {
+        constexpr unsigned Limit = 65536;
+        char *config = static_cast<char *>(malloc(Limit)), *autoexec = static_cast<char *>(malloc(Limit));
+        auto read = [&](const char *path, char *out, unsigned &length) {
+            unsigned handle = 0, status = 0, done = 0;
+            length = 0;
+            if (!out || files.Open(path, 1, 3, 3, 0x80, handle, status)) return false;
+            const bool ok = !files.Read(handle, out, Limit, done);
+            files.Close(handle);
+            length = done;
+            return ok;
+        };
+        unsigned config_size = 0, autoexec_size = 0;
+        const bool has_config = read("C:\\CONFIG.SYS", config, config_size);
+        const bool has_autoexec = read("C:\\AUTOEXEC.BAT", autoexec, autoexec_size);
+        auto folder = [&](const char *path) {
+            char full[260];
+            unsigned node = 0;
+            if (files.FullPath(path, full) || files.store.Lookup(full, node)) return false;
+            const Files::Node *n = files.store.Get(node);
+            return n && (n->attributes & 0x10);
+        };
+        Win98BootEnvironment::Build(has_config ? config : nullptr, config_size, has_autoexec ? autoexec : nullptr,
+                                    autoexec_size, "C:\\WINDOWS", folder, session_environment);
+        free(config);
+        free(autoexec);
+        session_environment_built = true;
+    }
+    size = session_environment.used + 1;
+    return session_environment.text;
+}
 bool Application::InitializeProcessEnvironment()
 {
     if (process_environment) return state != Failed;
-    // This is the ARM process profile, not an implementation of CONFIG.SYS,
-    // AUTOEXEC.BAT or process inheritance. Both host platforms use these same bytes.
-    // The environment a program of Windows 98 starts with when AUTOEXEC.BAT
-    // sets nothing: IO.SYS sets TMP and TEMP (the TEMP folder Setup creates
-    // below the Windows folder), PROMPT, winbootdir and PATH, the Windows
-    // folder and its COMMAND folder, and COMSPEC, and Windows adds windir.
-    // Windows 95 sets the same. A SET or PATH line of AUTOEXEC.BAT puts its
-    // variable at the end, and COMMAND.COM then starts WIN.COM with
-    // CMDLINE=WIN; ShellExecute puts the Path of the program's App Paths key
-    // in front of PATH (tools/path_environment_fixture.c, measured in
-    // Windows 95 and 98 with and without an AUTOEXEC.BAT). The system folder
-    // is no part of PATH; LoadLibrary, SearchPath and CreateProcess look there
-    // by themselves.
+    // A program that nobody hands an environment starts with the one of the
+    // session: the strings IO.SYS makes of CONFIG.SYS, COMMAND.COM of
+    // AUTOEXEC.BAT, and windir (SessionEnvironment, docs/ENVIRONMENT.md).
     // MSVCRT snapshots COMSPEC into its own environment at process startup.
     // Its system(NULL) checks that interpreter, independently of later
-    // SetEnvironmentVariable calls. Keep the standard Win98 command processor
-    // in the default profile; an explicitly inherited block stays untouched.
-    static const char initial[] =
-        "TMP=C:\\WINDOWS\\TEMP\0TEMP=C:\\WINDOWS\\TEMP\0PROMPT=$p$g\0winbootdir=C:\\WINDOWS\0"
-        "PATH=C:\\WINDOWS;C:\\WINDOWS\\COMMAND\0COMSPEC=C:\\WINDOWS\\COMMAND.COM\0windir=C:\\WINDOWS\0";
+    // SetEnvironmentVariable calls; an explicitly inherited block stays
+    // untouched.
+    unsigned session_size = 0;
+    const char *session = initial_environment ? nullptr : SessionEnvironment(session_size);
     ProcessEnvironment e(*this);
-    e.Source(initial_environment ? initial_environment : initial,
-             initial_environment ? initial_environment_size : sizeof initial);
+    e.Source(initial_environment ? initial_environment : session,
+             initial_environment ? initial_environment_size : session_size);
     process_environment = Win98Environment::CreateBlock(e, ProcessEnvironment::Input, 0);
     return process_environment && state != Failed;
 }

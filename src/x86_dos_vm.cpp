@@ -1667,6 +1667,37 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
         l.prelude[used++] = '\n';
         l.prelude[used] = 0;
     };
+    // The environment: an MS-DOS window of Windows 98 gets the session's,
+    // not the one of the program that starts it, also when CreateProcess
+    // names a block of its own (docs/ENVIRONMENT.md). The machine's shell
+    // keeps its own COMSPEC, and its own programs stay on the path; the PIF's
+    // lines below keep the larger part of the space. MS-DOS mode leaves
+    // Windows, whose session is not there.
+    if (!(Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit) & 0x8))
+    {
+        unsigned size = 0;
+        const char *block = SessionEnvironment(size);
+        for (unsigned at = 0; at + 1 < size && block[at];)
+        {
+            const char *entry = block + at;
+            at += (unsigned)strlen(entry) + 1;
+            if (SamePrefix(entry, "COMSPEC=", 8)) continue;
+            char line[1100];
+            unsigned n = (unsigned)snprintf(line, sizeof line, "SET ");
+            // The machine runs these lines as a batch file, and its SET
+            // expands the value once more: a % is written four times.
+            for (const char *p = entry; *p && n + 8 < sizeof line; ++p)
+            {
+                if (*p == '%')
+                    for (unsigned k = 0; k < 3; ++k) line[n++] = '%';
+                line[n++] = *p;
+            }
+            if (SamePrefix(entry, "PATH=", 5)) n += (unsigned)snprintf(line + n, sizeof line - n, ";Z:\\");
+            line[n] = 0;
+            if (used + n + 2 > sizeof l.prelude / 2) break;
+            add(line);
+        }
+    }
     // Conventional memory below 640 KB (Memory page): LOADFIX without a
     // program allocates the difference at the bottom of memory and keeps it
     // for the session, so the program loads above it and its own return
