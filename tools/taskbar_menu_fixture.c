@@ -6,7 +6,8 @@
    the keyboard. When the menu loop is first idle (WM_ENTERIDLE, the menu's
    window in lParam) it writes down the menu's rectangle on the screen and
    those of the taskbar's window and of its band of buttons; it ends the
-   menu three seconds after it sent the message, and half a second after that
+   menu three seconds after it sent the message (EndMenu, or Escape on
+   Windows 95, whose USER32 has no EndMenu), and half a second after that
    it writes C:\TASKMENU.TXT and closes:
 
        sent
@@ -30,7 +31,9 @@ API void PostQuitMessage(int);
 API U SendMessageA(U, U, U, U);
 API U SetTimer(U, U, U, U);
 API int KillTimer(U, U);
-API int EndMenu(void);
+API void *GetProcAddress(U, const char *);
+API void keybd_event(unsigned char, unsigned char, U, U);
+API U MapVirtualKeyA(U, U);
 API U FindWindowA(const char *, const char *);
 API U FindWindowExA(U, U, const char *, const char *);
 API int GetWindowRect(U, int *);
@@ -90,7 +93,19 @@ static U __stdcall Procedure(U window, U message, U wparam, U lparam)
             SetTimer(window, 3, 500, 0);
         }
         else if (wparam == 2)
-            EndMenu();
+        {
+            /* EndMenu is a function of Windows 98's USER32; Windows 95's has
+               none, and a program that imports it does not start there.
+               Where it is missing, Escape ends the menu, as a user would. */
+            int (__stdcall *end)(void) = (int (__stdcall *)(void))GetProcAddress(GetModuleHandleA("USER32.DLL"), "EndMenu");
+            if (end)
+                end();
+            else
+            {
+                keybd_event(0x1b, (unsigned char)MapVirtualKeyA(0x1b, 0), 0, 0);
+                keybd_event(0x1b, (unsigned char)MapVirtualKeyA(0x1b, 0), 2, 0);
+            }
+        }
         else
         {
             U written = 0, file;
