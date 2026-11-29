@@ -68,6 +68,7 @@ struct DibRecord {
   bool colours_only = false;
 };
 bool DeviceSurface(const Object &o) { return o.dib && o.dib->colours_only; }
+bool Surface565(const Object &o) { return o.dib && o.dib->format.rgb565; }
 void DestroyDib(DibRecord *record) {
   if (!record)
     return;

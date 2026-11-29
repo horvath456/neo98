@@ -268,22 +268,31 @@ the pixel ([POPUP-MENUS.md](POPUP-MENUS.md), The menu bar;
 scheme with a program of its own (`tools/appearance_preview_fixture.c`),
 which cuts the picture at the preview control's own rectangle, read from
 the dialog, at 800 by 600 pixels and 16 bits per pixel, the mode Windows 98
-under QEMU offers, at 96 and 120 dots per inch: 36 of the 66 previews are
-the same to the pixel in the 5, 6 and 5 bits of that mode, and 25 more
-differ only where Windows dithers a colour that mode cannot show (averaged
-over 3 by 3 pixels, every channel within 16); Neo98 draws the nearest
-colour, and at 32 bits there is nothing to dither. The large High Contrast
+under QEMU offers, at 96 and 120 dots per inch: 62 of the 66 previews are
+the same to the pixel in the 5, 6 and 5 bits of that mode. The page makes
+the brushes it hands `SetSysColorsTemp` of the nearest colours the display
+shows (`GetNearestColor`), all but those of `COLOR_SCROLLBAR`,
+`COLOR_BACKGROUND`, the two border colours, `COLOR_APPWORKSPACE`,
+`COLOR_INFOBK` and 25, and hands its colours as they are: USER fills the
+faces with the brushes, flat, and draws the captions' gradients from the
+colours, a dither of two levels where 16 bits cannot show them
+([DISPLAY-MODE.md](DISPLAY-MODE.md), Colours at 16 bits per pixel). Neo98
+drew every colour flat, and 25 previews were the same only averaged over 3
+by 3 pixels. The large High Contrast
 schemes showed a second sunken line under the bar: the preview draws the
 client edge of its window first and the bar over it, and where the scheme's
 menu font does not let the items fit in one row, USER wraps them into rows
 below, fills and draws every row and answers the strip's height
 (`DrawMenuBarTemp`, measured with `tools/menu_bar_look_fixture.c`); Neo98
-drew the first row alone. Left, and listed by the test: the three extra
-large High Contrast schemes and High Contrast White extra large at 96 dots
-per inch, where the client edge still shows a few rows above where the
-wrapped bar covers it in Windows, and High Contrast White at both sizes,
-whose items Disabled and Selected stand two pixels further right in
-Windows.
+drew the first row alone. In High Contrast White the items Disabled and
+Selected stood one and two pixels left of Windows': the scheme's menu font
+is MS Sans Serif made bold by GDI, and the extent of such a text has the
+overhang of one pixel more than its characters ("Normal" 40, not 39;
+`tools/test_menu_temp_host.py`). Left, and listed by the test: the three
+extra large High Contrast schemes and High Contrast White extra large at 96
+dots per inch, where the client edge still shows a few rows above where the
+wrapped bar covers it in Windows; `DrawMenuBarTemp` draws and answers as
+Windows for their font (Arial of 30 pixels), so the cause lies elsewhere.
 
 
 ## Display, Effects

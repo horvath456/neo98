@@ -1384,7 +1384,7 @@ private:
     // near pointer; NEO98 keeps them here and hands back a marked token.
     static constexpr unsigned SystemColourCookie = 0x53434f00;  // 'SCO'
     struct SystemColourSave { bool used = false; unsigned cookie = 0, count = 0,
-                              colours[32] = {}, brushes[32] = {}; };
+                              colours[32] = {}, answers[32] = {}, brushes[32] = {}; };
     SystemColourSave system_colour_saves[4] = {};
     unsigned WindowExportApi(ApiName, const unsigned *);
     // src/x86_window_icon.cpp: the WM_QUERYDRAGICON step of USER.

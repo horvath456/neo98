@@ -214,6 +214,8 @@ void DetachDibLeases(void *context);
 HBRUSH CreateSolidBrush(COLORREF);
 // GDI.604 SetSolidBrush: recolour a solid brush without changing its handle.
 bool SetSolidBrushColour(HBRUSH, COLORREF);
+// The colour a solid brush fills with, or fallback for any other brush.
+COLORREF SolidBrushColour(HBRUSH, COLORREF fallback);
 HBRUSH CreateNullBrush();
 void ProtectStockBrush(HBRUSH, bool);
 bool ProtectedStockBrush(HBRUSH);
