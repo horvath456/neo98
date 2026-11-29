@@ -3197,10 +3197,25 @@ private:
         unsigned hwnd = 0, id = 0, thread = 0, procedure = 0, interval = 0;
         unsigned long long deadline = 0;
         User::Message message = {};
-    } timers[64];
+    };
+    // The timers of the process: Windows 98 SE gives a process 2509, on a
+    // window or without one (docs/USER-TIMERS.md). A loop over the table
+    // walks the places taken so far, up to `top`.
+    struct TimerTable
+    {
+        static constexpr unsigned Capacity = 2509;
+        Timer slots[Capacity];
+        unsigned top = 0;
+        Timer *begin() { return slots; }
+        Timer *end() { return slots + top; }
+        const Timer *begin() const { return slots; }
+        const Timer *end() const { return slots + top; }
+    } timers;
     // A slot SetTimer may take: unused, or left by a destroyed window or an
     // ended thread (src/x86_timers.cpp).
     bool TimerSlotFree(const Timer &) const;
+    // Such a slot, or a new one while the table has room; null when full.
+    Timer *TakeTimerSlot();
     unsigned next_timer = 0x1000;
     // A timer of this port's own (the DOS window's service timer while its
     // property sheet runs) keeps the period it asks for; the next SetTimer

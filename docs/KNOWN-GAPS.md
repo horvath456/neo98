@@ -133,7 +133,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | An embedded Paint picture in WordPad shows an empty box when it is not active | OLE | shows its picture | 2 |
 | WordPad: the lines of Print Preview at Zoom In overlap; Page Setup's sample stays upright in Landscape (not measured) | — | to measure | 3 |
 | After Enter pressed a page's button, a property sheet still reports OK as its default | PROPERTY-SHEET-KEYS.md | reports the page's button | 3 |
-| A process has 64 USER timers | USER-TIMERS.md | 1000 and more | 2 |
 | `STARTUPINFO` flags 8, 10h, 20h, 1000h and 80000000h are refused (error 50) | `src/x86_process_children.inc` | accepts them all, passes them to `GetStartupInfo`, applies none; the console is 80 by 24, the largest window 102 by 37 | 2 |
 | `SetWindowLong(GWL_STYLE)` leaves `WS_EX_WINDOWEDGE` as it was | WINDOW-CREATION.md | recomputes it from the new style before `WM_STYLECHANGED` | 3 |
 | COMMCTRL's `CreateMappedBitmap` without `CMB_MASKED` | FIRST-START.md | a bitmap twice as wide, the right half the mask | 3 |

@@ -50,18 +50,11 @@ unsigned Application::TimerApi(ApiName name, const unsigned *a)
         // never does: every closed folder window of Explorer took its timers
         // with it out of the 64, until the tray clock's SetTimer failed and
         // the clock stopped.
-        for (auto &t : timers)
-            if (TimerSlotFree(t))
-            {
-                timer = &t;
-                t = Timer{};
-                break;
-            }
+        timer = TakeTimerSlot();
+        // Windows 98 answers 0 without an error of its own when all its
+        // timers are taken.
         if (!timer)
-        {
-            last_error = 8;
             return 0;
-        }
         timer->hwnd = a[0];
         timer->id = a[0] ? a[1] : next_timer++;
         timer->thread = owner;
@@ -82,6 +75,20 @@ unsigned Application::TimerApi(ApiName name, const unsigned *a)
     timer->interval = a[2] < floor ? floor : a[2] > 0x7fffffff ? 0x7fffffff : a[2];
     timer->deadline = Now() + (unsigned long long)timer->interval * 1000;
     return timer->id ? timer->id : 1;
+}
+Application::Timer *Application::TakeTimerSlot()
+{
+    for (auto &t : timers)
+        if (TimerSlotFree(t))
+        {
+            t = Timer{};
+            return &t;
+        }
+    if (timers.top == TimerTable::Capacity)
+        return nullptr;
+    Timer *t = &timers.slots[timers.top++];
+    *t = Timer{};
+    return t;
 }
 bool Application::TimerSlotFree(const Timer &t) const
 {
