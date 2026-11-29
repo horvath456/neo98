@@ -77,6 +77,9 @@ from native_app import ROOT, build_host  # noqa: E402
 import hardware_setup  # noqa: E402
 import win98_c  # noqa: E402
 
+# System Properties opens where USER places a window by default (the windows
+# before it decide); the clicks are points in it (and in the sheets and boxes
+# it opens, which open from its place), as in a sheet at 64,55 less 64,55.
 COMMAND = 'RUNDLL32.EXE shell32.dll,Control_RunDLL sysdm.cpl,,1'
 
 
@@ -162,7 +165,7 @@ class Script:
 
     def expand_all(self):
         # Down, Right over every row: Right opens a closed class.
-        self.add('click=155,157')
+        self.add('click=91,102@#32770|System Properties')
         for _ in range(45):
             self.add('key=28', 0.15).add('key=27', 0.15)
         return self
@@ -280,7 +283,7 @@ def sheet_steps(script, pages=4):
 
 def select(script, row):
     """The row of the opened tree by the keyboard: Home and Down."""
-    script.add('click=300,157', 0.3).add('key=24', 0.2)
+    script.add('click=236,102@#32770|System Properties', 0.3).add('key=24', 0.2)
     for _ in range(row):
         script.add('key=28', 0.12)
 
@@ -291,7 +294,7 @@ def sheets(binary, out, tree, journal, devices, check, report, label, environmen
     script = Script().expand_all()
     for row, name in devices:
         select(script, row)
-        script.add('click=133,431', 0.5).add(f'wait=|{name} Properties', 1.0)
+        script.add('click=69,376@#32770|System Properties', 0.5).add(f'wait=|{name} Properties', 1.0)
         sheet_steps(script)
     script.add('tops=1')
     code, text, run = host(binary, out, 'sheets', 'C:\\WINDOWS\\RUNDLL32.EXE', COMMAND, script.steps,
@@ -353,11 +356,11 @@ def driver_files(binary, out, tree, journal, devices, pages, check, label, folde
     script = Script().expand_all()
     for row, name in devices:
         select(script, row)
-        script.add('click=133,431', 0.5).add(f'wait=|{name} Properties', 1.0)
+        script.add('click=69,376@#32770|System Properties', 0.5).add(f'wait=|{name} Properties', 1.0)
         script.add('keydown=a2', 0.1)
         for _ in range(pages[name].index('Driver')):
             script.add('key=09', 0.3)
-        script.add('keyup=a2', 0.5).add('click=247,483', 0.5).add('wait=|Driver File Details', 0.8)
+        script.add('keyup=a2', 0.5).add('click=183,428@#32770|System Properties', 0.5).add('wait=|Driver File Details', 0.8)
         script.add('trees=1', 0.3).add('key=1b', 0.8).add('key=1b', 1.0)
     code, text, run = host(binary, out, 'files', 'C:\\WINDOWS\\RUNDLL32.EXE', COMMAND, script.steps,
                            int(script.time) + 40, tree, journal)
@@ -380,8 +383,9 @@ def computer(binary, out, tree, journal, check, report, label):
     """Computer Properties: the four lists of View Resources."""
     table = resources()
     script = Script()
-    script.add('click=155,157').add('click=133,431', 0.5).add('wait=|Computer Properties', 1.5)
-    for radio in ('127,192', '127,210', '265,192', '265,210'):   # IRQ, I/O, DMA, memory
+    script.add('click=91,102@#32770|System Properties').add('click=69,376@#32770|System Properties', 0.5).add('wait=|Computer Properties', 1.5)
+    for radio in ('63,137@#32770|System Properties', '63,155@#32770|System Properties',
+                  '201,137@#32770|System Properties', '201,155@#32770|System Properties'):   # IRQ, I/O, DMA, memory
         script.add(f'click={radio}', 1.2).add('tops=2', 0.2).add('lists=1', 0.4)
     script.add('shot={out}/computer.ppm').add('key=1b', 1.0).add('tops=1')
     code, text, run = host(binary, out, 'computer', 'C:\\WINDOWS\\RUNDLL32.EXE', COMMAND, script.steps,
@@ -442,11 +446,11 @@ def disable(binary, out, pristine, rows, check, hardware):
     script = Script().expand_all()
     for name in names:
         select(script, at[name])
-        script.add('click=133,431', 0.5).add(f'wait=|{name} Properties', 1.0)
+        script.add('click=69,376@#32770|System Properties', 0.5).add(f'wait=|{name} Properties', 1.0)
         script.add('button=Disable in this hardware profile', 0.6).add('button=OK', 2.0)
     for name in without:
         select(script, at[name])
-        script.add('click=133,431', 0.5).add(f'wait=|{name} Properties', 1.0).add('tops=2', 0.3).add('key=1b', 1.0)
+        script.add('click=69,376@#32770|System Properties', 0.5).add(f'wait=|{name} Properties', 1.0).add('tops=2', 0.3).add('key=1b', 1.0)
     script.add('tops=2', 0.3).add('trees=1')
     code, text, first = host(binary, out, 'disable', program, COMMAND, script.steps, int(script.time) + 50,
                              pristine, win98_c.journal(pristine))
@@ -465,7 +469,7 @@ def disable(binary, out, pristine, rows, check, hardware):
     script = Script().expand_all()
     for name in names:
         select(script, at[name])
-        script.add('click=133,431', 0.5).add(f'wait=|{name} Properties', 1.0).add('tops=2', 0.3)
+        script.add('click=69,376@#32770|System Properties', 0.5).add(f'wait=|{name} Properties', 1.0).add('tops=2', 0.3)
         if name == hardware['SoundName']:
             script.add('button=Enable Device', 2.0).add('tops=2', 0.3)
             script.add('key=1b', 1.0)
@@ -507,7 +511,7 @@ def disable(binary, out, pristine, rows, check, hardware):
     script = Script().expand_all()
     for name in names[:3]:
         select(script, at[name])
-        script.add('click=133,431', 0.5).add(f'wait=|{name} Properties', 1.0).add('tops=2', 0.3).add('key=1b', 1.0)
+        script.add('click=69,376@#32770|System Properties', 0.5).add(f'wait=|{name} Properties', 1.0).add('tops=2', 0.3).add('key=1b', 1.0)
     code, text, third = host(binary, out, 'disable-third-start', program, COMMAND, script.steps, int(script.time) + 50,
                              pristine, second / 'c.registry')
     status = general(text)
@@ -524,9 +528,9 @@ def profiles(binary, out, pristine, check):
         return [entry['lists'][0] for entry in dumps(text) if isinstance(entry, dict) and entry['lists']]
 
     script = Script()
-    script.add('click=262,96', 1.5).add('tops=2', 0.2).add('lists=1', 0.3)
-    script.add('click=148,336', 0.5).add('wait=|Copy Profile', 1.0).add('tops=2', 0.3)
-    script.add('type=Docked', 0.8).add('key=0d', 2.0).add('tops=2', 0.2).add('lists=1', 0.3).add('click=346,481', 4.0)
+    script.add('click=198,41@#32770|System Properties', 1.5).add('tops=2', 0.2).add('lists=1', 0.3)
+    script.add('click=84,281@#32770|System Properties', 0.5).add('wait=|Copy Profile', 1.0).add('tops=2', 0.3)
+    script.add('type=Docked', 0.8).add('key=0d', 2.0).add('tops=2', 0.2).add('lists=1', 0.3).add('click=282,426@#32770|System Properties', 4.0)
     code, text, first = host(binary, out, 'profiles', program, COMMAND, script.steps, int(script.time) + 15,
                              pristine, win98_c.journal(pristine))
     lists = rows(text)
@@ -541,11 +545,11 @@ def profiles(binary, out, pristine, check):
     check('OK ends the program (profiles copied)', code == 0 and not failures(text))
 
     script = Script()
-    script.add('click=262,96', 1.5).add('tops=2', 0.2).add('lists=1', 0.3)
-    script.add('click=150,217', 0.5).add('click=268,336', 0.5).add('wait=|Rename Profile', 1.0)
+    script.add('click=198,41@#32770|System Properties', 1.5).add('tops=2', 0.2).add('lists=1', 0.3)
+    script.add('click=86,162@#32770|System Properties', 0.5).add('click=204,281@#32770|System Properties', 0.5).add('wait=|Rename Profile', 1.0)
     script.add('type=Travel', 0.8).add('key=0d', 2.0).add('tops=2', 0.2).add('lists=1', 0.3)
-    script.add('click=150,230', 0.5).add('click=388,336', 1.5).add('tops=2', 0.3).add('key=0d', 2.0)
-    script.add('tops=2', 0.2).add('lists=1', 0.3).add('click=346,481', 4.0)
+    script.add('click=86,175@#32770|System Properties', 0.5).add('click=324,281@#32770|System Properties', 1.5).add('tops=2', 0.3).add('key=0d', 2.0)
+    script.add('tops=2', 0.2).add('lists=1', 0.3).add('click=282,426@#32770|System Properties', 4.0)
     code, text, second = host(binary, out, 'profiles-next-start', program, COMMAND, script.steps,
                               int(script.time) + 15, pristine, first / 'c.registry')
     lists = rows(text)
@@ -558,7 +562,7 @@ def profiles(binary, out, pristine, check):
     check('OK ends the program (profile renamed and deleted)', code == 0 and not failures(text))
 
     script = Script()
-    script.add('click=262,96', 1.5).add('tops=2', 0.2).add('lists=1', 0.3).add('tops=1')
+    script.add('click=198,41@#32770|System Properties', 1.5).add('tops=2', 0.2).add('lists=1', 0.3).add('tops=1')
     code, text, third = host(binary, out, 'profiles-third-start', program, COMMAND, script.steps,
                              int(script.time) + 10, pristine, second / 'c.registry')
     check('at the third start one profile is left', rows(text)[:1] == [['Original Configuration']])
@@ -581,7 +585,7 @@ def midi(binary, out, pristine, check, hardware):
 
     # Ctrl+Tab twice: Audio, Video, MIDI. The first row of the tree, OK.
     steps = ['0:wait=|Multimedia Properties', '3:keydown=a2', '3.1:key=09', '3.6:key=09', '4:keyup=a2', '6:tops=2',
-             '6.5:click=150,196', '7.5:tops=2', '8:shot={out}/midi.ppm', '8.5:button=OK']
+             '6.5:click=86,141@#32770|Multimedia Properties', '7.5:tops=2', '8:shot={out}/midi.ppm', '8.5:button=OK']
     code, text, first = host(binary, out, 'midi', program, command, steps, 25, pristine, win98_c.journal(pristine))
     found = edits(text)
     check('Multimedia, MIDI: "Single instrument" and its list are enabled', len(found) == 2 and found[0][1])
@@ -609,7 +613,7 @@ def print_report(binary, out, pristine, rows, check, hardware):
                        stdout=subprocess.DEVNULL)
 
     script = Script()
-    script.add('click=403,431', 1.0).add('wait=|Print', 0.5).add('tops=2', 0.3)
+    script.add('click=339,376@#32770|System Properties', 1.0).add('wait=|Print', 0.5).add('tops=2', 0.3)
     script.add('button=All devices and system summary', 0.5).add('button=OK', 25.0).add('tops=1')
     code, text, run = host(binary, out, 'print', 'C:\\WINDOWS\\RUNDLL32.EXE', COMMAND, script.steps,
                            int(script.time) + 15, pristine, win98_c.journal(pristine), prepare=prepare,
@@ -728,14 +732,14 @@ def main():
         script.add('trees=1')                                    # 3 three steps of a trackpad, a row each
         script.add('key=23').add('trees=1')                      # 4 End
         script.add('key=24').add('trees=1')                      # 5 Home again
-        script.add('click=434,401').add('trees=1')               # 6 the arrow down of the bar
+        script.add('click=370,346@#32770|System Properties').add('trees=1')               # 6 the arrow down of the bar
         script.add('key=24').add('down=434,172', 0.3).add('move=434,230', 0.3).add('move=434,290', 0.3)
         script.add('up=434,290').add('trees=1').add('shot={out}/dragged.ppm')  # 7 the thumb dragged down
         # Pixel/row rounding can shift the grab offset on release. Drag into
         # the top arrow to test the clamped endpoint, not an exact inverse.
         script.add('down=434,290', 0.3).add('move=434,230', 0.3).add('move=434,150', 0.3)
         script.add('up=434,150').add('trees=1')                    # 8 thumb back at the top
-        script.add('click=300,157').add('key=24').add('key=22').add('trees=1')  # 9 Page Down from the first row
+        script.add('click=236,102@#32770|System Properties').add('key=24').add('key=22').add('trees=1')  # 9 Page Down from the first row
         code, text, run = host(binary, out, 'tree', program, COMMAND, script.steps, int(script.time) + 10,
                                pristine, win98_c.journal(pristine))
         found = trees(text)
@@ -761,16 +765,16 @@ def main():
     if not arguments.user_clone and wanted('pages'):
         # Part 3: the pages that ended the host.
         script = Script()
-        script.add('click=122,175', 1.0).add('click=200,193', 0.6).add('click=133,431', 0.5)
-        script.add('wait=|NEO98 CD-ROM Properties', 1.0).add('click=179,162', 2.0)
+        script.add('click=58,120@#32770|System Properties', 1.0).add('click=136,138@#32770|System Properties', 0.6).add('click=69,376@#32770|System Properties', 0.5)
+        script.add('wait=|NEO98 CD-ROM Properties', 1.0).add('click=115,107@#32770|System Properties', 2.0)
         script.add('shot={out}/cd-settings.ppm').add('close=*', 1.5)
-        script.add('dblclick=200,193', 1.5).add('close=*', 1.5)      # the properties again, by a double click
-        script.add('click=262,96', 1.5).add('click=148,336', 0.5).add('wait=|Copy Profile', 1.0).add('key=1b', 1.5)
-        script.add('click=346,96', 1.5).add('click=379,421', 0.5).add('wait=|Virtual Memory', 1.0)
+        script.add('dblclick=136,138@#32770|System Properties', 1.5).add('close=*', 1.5)      # the properties again, by a double click
+        script.add('click=198,41@#32770|System Properties', 1.5).add('click=84,281@#32770|System Properties', 0.5).add('wait=|Copy Profile', 1.0).add('key=1b', 1.5)
+        script.add('click=282,41@#32770|System Properties', 1.5).add('click=315,366@#32770|System Properties', 0.5).add('wait=|Virtual Memory', 1.0)
         script.add('shot={out}/virtual-memory.ppm').add('key=1b', 1.5)
-        script.add('click=154,421', 0.5).add('wait=|File System Properties', 1.0).add('close=*', 1.5)
+        script.add('click=90,366@#32770|System Properties', 0.5).add('wait=|File System Properties', 1.0).add('close=*', 1.5)
         # Inspect guest windows directly: windows= lists the macOS seamless view.
-        script.add('click=109,96', 1.5).add('trees=1').add('tops=1')
+        script.add('click=45,41@#32770|System Properties', 1.5).add('trees=1').add('tops=1')
         code, text, run = host(binary, out, 'pages', program, COMMAND, script.steps, int(script.time) + 25,
                                pristine, win98_c.journal(pristine))
         reached = re.findall(r'NEO98 HOST input wait=\|(.+?) reached', text)
@@ -807,7 +811,7 @@ def main():
                                                       {name: record['pages'] for name, record in seen.items()},
                                                       check, label, folder)
         script = Script()
-        script.add('click=250,130', 1.0).expand_all()
+        script.add('click=186,75@#32770|System Properties', 1.0).expand_all()
         script.add('trees=1').add('shot={out}/connection.ppm')
         code, text, run = host(binary, out, 'connection', program, COMMAND, script.steps, int(script.time) + 10,
                                folder, journal)
@@ -833,7 +837,7 @@ def main():
         sound = next(row for row, _depth, _chosen, text in rows if text == hardware['SoundName'])
         script = Script().expand_all()
         select(script, sound)
-        script.add('click=313,431', 0.5).add('wait=|Confirm Device Removal', 1.0).add('tops=2', 0.5)
+        script.add('click=249,376@#32770|System Properties', 0.5).add('wait=|Confirm Device Removal', 1.0).add('tops=2', 0.5)
         script.add('key=0d', 3.0).add('tops=2', 0.5).add('trees=1')
         code, text, run = host(binary, out, 'remove', program, COMMAND, script.steps, int(script.time) + 15,
                                pristine, win98_c.journal(pristine))

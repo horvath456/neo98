@@ -253,13 +253,15 @@ def devices(binary, out, check, report):
     # opened with Right, its first row, and Properties. The tree there is
     # COMCTL32's own, so its rows are not dumped: the title of the sheet names
     # the row.
-    steps = ['0:wait=|Multimedia Properties', '3:click=365,96', '4.5:click=120,140', '5:key=24']
+    # Points in the sheet, which opens where USER places a window by default.
+    sheet = '@#32770|Multimedia Properties'
+    steps = ['0:wait=|Multimedia Properties', f'3:click=301,41{sheet}', f'4.5:click=56,85{sheet}', '5:key=24']
     time = 5.3
     for _ in range(8):
         steps.append(f'{time:.1f}:key=28')
         time += 0.2
     steps += [f'{time:.1f}:key=27', f'{time + 0.5:.1f}:key=28', f'{time + 1:.1f}:shot={{out}}/devices.ppm',
-              f'{time + 1.4:.1f}:click=357,436', f'{time + 1.6:.1f}:wait=|NEO98 Camera Properties',
+              f'{time + 1.4:.1f}:click=293,381{sheet}', f'{time + 1.6:.1f}:wait=|NEO98 Camera Properties',
               f'{time + 2.6:.1f}:tops=2', f'{time + 2.9:.1f}:shot={{out}}/camera.ppm']
     code, text, run = host(binary, out, 'multimedia', 'C:\\WINDOWS\\RUNDLL32.EXE',
                            'RUNDLL32.EXE shell32.dll,Control_RunDLL mmsys.cpl', steps, 40, tree, journal,
