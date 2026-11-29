@@ -169,6 +169,11 @@ struct Window {
     // Invalidation and last painted state for content USER draws itself: the
     // frame, EDIT and SCROLLBAR (PaintWindow).
     bool native_invalid = true;
+    // When the window last became invalid, when its own procedure last began
+    // a paint (BeginPaint) and when the composition last drew it, on one
+    // clock of the session (paint_clock): the order of paints among siblings
+    // that overlap without WS_CLIPSIBLINGS (PaintWindow).
+    unsigned invalid_mark = 0, paint_mark = 0, drawn_mark = 0;
     // A part of the window came into view (SettleGeometry): a control's
     // frame owed for it needs a paint of its own (PaintWindow).
     bool native_exposed = false;
@@ -366,6 +371,8 @@ struct DirtyFlag {
     operator bool() const { return value; }
 };
 DirtyFlag dirty;
+// The clock of Window::invalid_mark, paint_mark and drawn_mark.
+unsigned paint_clock = 0;
 // The screen changed without requiring USER repainting, for example through
 // application drawing or cursor movement.
 bool screen_touched = true;
@@ -2213,21 +2220,40 @@ void PaintWindow(HWND h, Window &w)
             // button paints on its own thread and may have done so before
             // this composition; it owes that paint again. TIMEDATE lays the
             // two ':' STATICs of its time field over the disabled frame EDIT.
+            // A sibling whose own procedure paints (an up-down beside its
+            // edit) and that painted after this control became invalid would
+            // have painted after it in Windows: it owes the part that overlaps
+            // again. One that painted before, or a redraw of this control
+            // for its own change (its text, its caret), leaves this one on top,
+            // as in Windows (measured in Windows 98 SE with
+            // tools/sibling_paint_fixture.c: an EDIT above a window of its
+            // own class, both invalid with their parent, ends under it; the
+            // EDIT invalid alone ends over it).
             if (shared && !ControlContent(w))
             {
                 const auto r = WindowScreenRect(w);
+                const bool for_invalidation = !Custom(w) && w.invalid_mark > w.drawn_mark;
                 for (HWND s = w.next; s;)
                 {
                     auto *o = Find(s); if (!o) break;
-                    if (ControlContent(*o) && Shows(*o) && !GroupBox(*o))
+                    const auto q = WindowScreenRect(*o);
+                    const bool overlaps = q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom;
+                    if (overlaps && ControlContent(*o) && Shows(*o) && !GroupBox(*o))
+                    { o->native_invalid = true; dirty = true; }
+                    else if (overlaps && for_invalidation && Custom(*o) && Shows(*o) && o->redraw &&
+                             o->paint_mark > w.invalid_mark && !(o->style & 0x04000000u))
                     {
-                        const auto q = WindowScreenRect(*o);
-                        if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom)
-                        { o->native_invalid = true; dirty = true; }
+                        const auto c = ClientScreenRect(*o);
+                        const Gdi::RECT part{(r.left > q.left ? r.left : q.left) - c.left,
+                                             (r.top > q.top ? r.top : q.top) - c.top,
+                                             (r.right < q.right ? r.right : q.right) - c.left,
+                                             (r.bottom < q.bottom ? r.bottom : q.bottom) - c.top};
+                        InvalidateOne(s, &part, true);
                     }
                     s = o->next;
                 }
             }
+            w.drawn_mark = ++paint_clock;
         }
         Gdi::RestoreDC(screen, window_save);
     }
@@ -2759,7 +2785,7 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
     if(c&&class_fields[4]>256)return 0;
     for (unsigned i = 0; i < MaxWindows; ++i) if (!windows[i].used) {
         auto &w = windows[i]; const unsigned generation = w.generation; w = Window{}; w.generation = generation; w.used = true;
-        Copy(w.class_name,name,sizeof w.class_name);w.class_record=record;w.parent = (style&0xc0000000u)==0x40000000u?parent:0; w.owner = w.parent?0:TopLevelOwner(parent); w.button=button;w.label=label;w.enabled=!(style&0x08000000); w.procedure = c ? class_fields[2] : 0; w.style = style; w.parameter = parameter;
+        Copy(w.class_name,name,sizeof w.class_name);w.class_record=record;w.parent = (style&0xc0000000u)==0x40000000u?parent:0; w.owner = w.parent?0:TopLevelOwner(parent); w.button=button;w.label=label;w.invalid_mark=++paint_clock;w.enabled=!(style&0x08000000); w.procedure = c ? class_fields[2] : 0; w.style = style; w.parameter = parameter;
         w.menu = menu;
         w.extra_size = c ? class_fields[4] : dialog ? 30 : 0;
         w.background=c?class_fields[8]:0;
@@ -4881,7 +4907,7 @@ void InvalidateOne(HWND h, const Gdi::RECT *rect, bool erase)
     const auto client=Client(*w);Gdi::RECT clipped;
     if(!Win98::IntersectRect(&clipped,rect?rect:&client,&client))return;
     if(!w->update.Add(clipped))return;
-    w->native_invalid=true;
+    w->native_invalid=true;w->invalid_mark=++paint_clock;
     USER_TRACE("INVALIDATE hwnd=%u rect=%d,%d,%d,%d erase=%u settle=%u\n",h,clipped.left,clipped.top,clipped.right,clipped.bottom,erase?1u:0u,settling?1u:0u);
     w->wait_paint_observed=false;
     if(erase){w->erase_pending=true;++w->erase_serial;}
@@ -5375,6 +5401,7 @@ Gdi::HDC BeginPaint(HWND h,Paint &paint)
     // window valid. Returning early with the region in place made the thread
     // receive the same WM_PAINT forever; Dev-C++'s tab control then drew with
     // a DC of zero in an endless loop (comctl32.dll+0x586ED).
+    w->paint_mark=++paint_clock;
     const auto consume=[&]{w->update.Clear();w->erase_pending=false;w->frame_update_pending=false;w->frame_update.Clear();w->internal_paint=false;};
     const auto dc=Acquire(h,*w,true);if(!dc){consume();return 0;}
     if(!Gdi::IntersectClipRegion(dc,w->update.rectangles,w->update.count))

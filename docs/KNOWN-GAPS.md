@@ -89,7 +89,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | --- | --- | --- | --- | --- |
 | `EnumFontsA` and `EnumFontFamiliesA` without a face | `src/x86_font_query.cpp` | measured: the TrueType Symbol beside the raster one (21 faces on the drive, Neo98 20), the TrueType faces in the order of their registration (Marlett first), each at the size of an em of 32 units (Arial 36 pixels high, Neo98 18), the full name and the style empty for `EnumFontsA` | font lists of programs | 2 |
 | A journal record hook also hears the move USER makes at the pointer when a window of the top level appears elsewhere | `src/x86_app.cpp` (`PointerMoveInPlace`) | records the move after a window goes, not this one (HOOK-TYPES.md) | NetMeeting's whiteboard | 3 |
-| Overlapping sibling windows without `WS_CLIPSIBLINGS`: an up-down aligned with its buddy, where Windows paints the up-down over the edit, is sometimes covered by the edit | `src/user.cpp` | paints the lower sibling last (measured with three alignments, CONTROLS.md) | dialogs with up-downs (DINDI, Date/Time) | 2 |
 | `SetMagicColors` on a device with a palette | `src/x86_gdi32_gates.cpp` | rewrites the system palette | none found | 3 |
 | An NT system call through INT 2Eh, other interrupts from 32-bit code | `src/x86_interrupts.cpp` | the fault or the VxD's answer | none found | 3 |
 
@@ -124,6 +123,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Windows Help: the Contents tree draws a grey background with white boxes behind its items; after Index, the Search page keeps two rows of the Index list | `src/x86_tree.cpp` | draws the tree in the window colour; repaints the page | 2 |
 | An embedded Paint picture in WordPad shows an empty box when it is not active | OLE | shows its picture | 2 |
 | WordPad: the lines of Print Preview at Zoom In overlap; Page Setup's sample stays upright in Landscape (not measured) | — | to measure | 3 |
+| Siblings that overlap without `WS_CLIPSIBLINGS`: one that moves or is shown again sends the siblings it uncovers no `WM_PAINT`; at a parent's first show all children get `WM_ERASEBKGND` before the first `WM_PAINT`; the window under an EDIT gets one `WM_PAINT` more (the pixels are Windows') | WINDOW-ORDER.md | `WM_PAINT` for the uncovered part; erase and paint window by window | 3 |
 | `GetLargestConsoleWindowSize` answers 80 by 25 | `src/x86_console.inc` | the columns and rows of the console's font that fit the screen: 102 by 37 at 640 by 480 | 3 |
 | A console program's console has no window a program can find by its title (`SetConsoleTitle`, `FindWindow`) | `src/x86_console.inc` | a window of class tty with the title | 3 |
 | A bordered scroll bar control that `SetScrollPos` or `SetScrollRange` redraws is drawn in place | FRAME-PAINT.md | draws the track and thumb through the window DC at client coordinates, one border up and left, until the next paint | 3 |

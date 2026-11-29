@@ -306,8 +306,8 @@ way. A message of the control's range it does not know answers 0
 (measured in Windows 98 SE, `tools/windows_entries3_fixture.c`: the
 geometry of ten cases, the `UDM_` messages, the pixels of the right-aligned
 control). Where the up-down overlaps its buddy, Windows paints the up-down
-over the edit; Neo98 sometimes the edit over the up-down
-([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+over the edit: it is below the edit in the order and paints after it
+([WINDOW-ORDER.md](WINDOW-ORDER.md)); Neo98 does the same now.
 
 ## The messages of controls across processes
 

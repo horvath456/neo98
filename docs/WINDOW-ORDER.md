@@ -65,3 +65,35 @@ has shown, opens the menu with the tip over it in Windows 98 as now in
 Neo98; Windows 95 hides the tip while its menu is open. Measured with
 `tools/start_tip_fixture.c` (screenshots under QEMU); test:
 `tools/test_start_tip_host.py`.
+
+## The paint order of siblings that overlap
+
+A child window created later goes below the children there already
+(`GW_CHILD` names the first one created). USER hands `WM_PAINT` to the parent
+before its children and to the children of one parent front to back, so
+where siblings overlap without `WS_CLIPSIBLINGS` the one lower in the order
+paints last and ends on top; a sibling invalidated alone paints over the
+others. Neo98 does the same for windows whose procedure paints
+(`NextPaintWindow`). The content of its own controls (an EDIT, a scroll bar)
+the composition draws after the programs have painted, so an EDIT above a
+window of the program ended on top of it where Windows paints that window
+last: the up-down of COMCTL32 aligned with its edit, which Windows draws
+over the edit's border, was covered by the edit. Each window now carries
+when it became invalid, when its procedure last painted and when the
+composition last drew it (`invalid_mark`, `paint_mark`, `drawn_mark`); when
+the composition draws an EDIT for an invalidation and a sibling below it
+that overlaps has painted since, that sibling owes the overlapping part
+again and paints it over the EDIT. A redraw of the EDIT for a change of its
+own (its text, the caret) leaves it on top, as Windows' EDIT draws its text
+at once.
+
+Measured in Windows 98 SE with `tools/sibling_paint_fixture.c`: three
+children of a class of the program and an EDIT with such a child in both
+orders, after showing, invalidating the parent or a single child, moving one
+to the top or the bottom, `RedrawWindow` with `RDW_ALLCHILDREN`; test:
+`tools/test_sibling_paint_host.py` (the order of the children and the
+colours where they overlap). Two things differ in the messages, not in the
+pixels: the window under the EDIT gets the extra `WM_PAINT`, and a sibling
+that moves or is shown again does not make the siblings it uncovers paint
+(Windows sends them `WM_PAINT` for the uncovered part).
+
