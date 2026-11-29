@@ -5339,6 +5339,20 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
         GiveTail(tail);
         return Win16Deliver(procedure, arguments[0], arguments[1], arguments[2], arguments[3]);
     }
+    // The output procedure of a 16-bit GrayString (hdc, lpData, nCount) or
+    // DrawState (hdc, lData, wData, cx, cy), both Pascal.
+    if (procedure == Win16DrawStateToken && count == 5 && win16_draw_state_procedure)
+    {
+        const unsigned data = win16_draw_state_data;
+        if (win16_draw_state_gray)
+        {
+            const unsigned push[] = {arguments[0] & 0xffff, data >> 16, data & 0xffff, arguments[2] & 0xffff};
+            return Win16CallPascal(win16_draw_state_procedure, push, 4, ~0u) & 0xffff;
+        }
+        const unsigned push[] = {arguments[0] & 0xffff, data >> 16, data & 0xffff, arguments[2] & 0xffff,
+                                 arguments[3] & 0xffff, arguments[4] & 0xffff};
+        return Win16CallPascal(win16_draw_state_procedure, push, 6, ~0u) & 0xffff;
+    }
     // A hook procedure of the 16-bit side: code, wParam, lParam.
     if (Win16IsMark(procedure) && count == 3)
         return Win16HookCallback(procedure, arguments[0], arguments[1], arguments[2]);
