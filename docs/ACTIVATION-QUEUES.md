@@ -178,10 +178,28 @@ Explorer's queue took the last input (Enter): the program ends behind the
 desktop, as `tools/test_run_foreground_host.py` shows under the hook.
 Windows 95 and 98 take each of these steps the same way (measured with
 `tools/foreground_return_fixture.c`, test
-`tools/test_foreground_return_host.py`); in Windows the order hardly comes
-up, since Explorer's thread goes on after `CreateProcess` while the new
-program starts. What is left of the race in Neo98 is that order, which
-depends on the turns of the threads, not a step of USER.
+`tools/test_foreground_return_host.py`).
+
+What keeps Windows' order is neither a rule of the foreground nor one of the
+scheduler: it is how long the new program takes. The same fixture starts a
+program that shows its window at its very start, sends a message to a
+second thread right after `CreateProcess` and sets the focus again, as the
+Run thread does. Windows runs the new process at once (in Windows 98 its
+window existed while the second thread answered, in Windows 95 even before
+`CreateProcess` returned), but it shows it and takes the foreground only
+after those steps: it comes in front, and the starter hears no
+`WM_ACTIVATEAPP`. Neo98 runs a child in its parent's place whenever the
+parent's round ends, which a busy machine brings about at any point;
+`NEO98_TEST_SEND_YIELDS=1`, a hook for tests, ends the round of a process
+where one of its threads starts to wait for another thread of its own, and
+showed the race without the other hook: the new program came in front while
+the starter waited for its second thread, and lost the foreground to the
+starter's window. A process another one has just
+started now waits while the thread that started it goes on, until that
+thread waits for something other than the answer of a thread of its own
+process, half a second at most (`Application::HeldByStarter`); the program
+then comes in front under the hook too. `NEO98_TEST_HOLD_STARTER` holds the
+starter instead and still brings the old order about, as it is meant to.
 
 ## Hot keys and a program that does not read its messages
 

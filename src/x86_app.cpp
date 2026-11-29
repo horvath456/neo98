@@ -4834,6 +4834,16 @@ Application::State Application::Pump(unsigned slices)
         HandSendOver(index);
         if (state == Failed || state == Exited)
             return state;
+        // NEO98_TEST_SEND_YIELDS=1, for the tests of an order a busy machine
+        // brings about: the round of a process ends where one of its threads
+        // starts to wait for the answer of another thread of its own, and
+        // the other processes run before that thread answers.
+        static const bool send_yields = getenv("NEO98_TEST_SEND_YIELDS") != nullptr;
+        if (send_yields && threads[index].block == 8 && SendsWithinProcess(index))
+        {
+            state = Running;
+            return state;
+        }
         if (!budget && remaining == 0)
         {
             state = Running;

@@ -1578,6 +1578,12 @@ private:
     // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
     // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
     bool injected_move = false;
+    // The thread of the parent that started this process, and until when
+    // the parent's thread goes first (HeldByStarter).
+    unsigned starter_thread = 0;
+    unsigned long long starter_until = 0;
+    bool HeldByStarter();
+    bool SendsWithinProcess(unsigned index);
     // NEO98_TEST_HOLD_STARTER: the thread that started a program, the new
     // process and the end of the hold (CreateProcessA, Runnable).
     unsigned hold_starter_thread = 0, hold_starter_child = 0;
