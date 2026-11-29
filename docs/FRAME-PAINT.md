@@ -159,9 +159,11 @@ as often, now in the edit's thread.
   its text, and Neo98, which painted the whole frame there, does so now.
   Left: the combo box, the scroll bar control and an edit with scroll bars
   keep their frame from the composition (Windows keeps the red border of
-  the latter two; the combo box's own paint covers it there too); the list
-  box gets no `WM_NCPAINT` for `RDW_FRAME` (its border stays): its frame
-  update is consumed by a paint before the message goes out. Windows 95
+  the latter two; the combo box's own paint covers it there too). The list
+  box gets its `WM_NCPAINT` for `RDW_FRAME` now: it answered `WM_PAINT`
+  with a `ValidateRect` that took the frame's update along, so the message
+  never went out; it validates its client area alone, as `ValidateRect` of
+  Windows does, and its thread sends the message. Windows 95
   OSR2 gives every line as Windows 98 (measured again; an earlier run whose
   screen was disturbed had given other numbers). The owed
   `WM_NCPAINT` goes out once per paint of the control: a list box painted

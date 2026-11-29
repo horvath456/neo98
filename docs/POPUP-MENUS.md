@@ -32,7 +32,8 @@ below the item's top for MS Sans Serif 8 in an item of 17 rows, where Neo98
 had two. Its text begins at the column of the check marks and bitmaps or,
 in a menu without one, at the check mark's width rounded by the border
 (USER's `Scale`: 21 pixels at 96 dots per inch); Neo98 began it at a fixed
-20. Windows 95 OSR2 places the frame, the client area and the labels the
+20. The text after a tab begins at the column's origin plus the menu font's
+average width: 9 empty pixels after "Find Next" in Notepad's Search menu. Windows 95 OSR2 places the frame, the client area and the labels the
 same way.
 
 ## Owner-drawn items
