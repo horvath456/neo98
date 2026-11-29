@@ -55,3 +55,13 @@ its pop-ups above it. Test: `tools/test_explorer_raise_host.py`.
 
 A window of the top level whose place in the order changes makes the window
 under the pointer take a move ([MOUSE-MESSAGES.md](MOUSE-MESSAGES.md)).
+
+The tooltip of the Start button shows the same: Explorer brings the
+taskbar to the front when the Start menu opens, and in Windows 98 the
+taskbar then covers the tip that was showing (its window stays visible); the
+tip is not on the screen over the open menu. Neo98 lost that raise in the
+owner pass and left the tip over the menu. A press at once, before the tip
+has shown, opens the menu with the tip over it in Windows 98 as now in
+Neo98; Windows 95 hides the tip while its menu is open. Measured with
+`tools/start_tip_fixture.c` (screenshots under QEMU); test:
+`tools/test_start_tip_host.py`.
