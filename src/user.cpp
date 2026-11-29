@@ -2612,11 +2612,10 @@ void CompleteCreation(HWND h)
 {
     if (auto *w = Find(h)) { w->ready = true; ShellVisibility(h, *w); }
 }
-HWND FindWindow(const char *klass,const char *title) {
-    for(unsigned i=0;i<MaxWindows;++i){const auto &w=windows[i];
-        if(w.used&&!w.parent&&(!klass||Equal(klass,w.class_name))&&(!title||Equal(title,w.title)))return Handle(i);}
-    return 0;
-}
+// FindWindow is FindWindowEx with no parent (below): the desktop's children
+// front to back, also a WS_CHILD window of the desktop such as the open list
+// of a combo box (src/x86_combobox.cpp).
+HWND FindWindow(const char *klass,const char *title) { return FindWindowEx(0,0,klass,title); }
 // USER32!FindWindowA is four instructions that push two zeros in
 // front of the caller's two arguments and jump into FindWindowExA, so both share one body. FindWindowExA walks the sibling chain of
 // the given parent, or the desktop's children for parent zero, and starts

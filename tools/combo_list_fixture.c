@@ -147,6 +147,7 @@ void mainCRTStartup(void)
     put("dropped.visible", IsWindowVisible(list) != 0);
     put("dropped.exstyle", GetWindowLongA(list, GWL_EXSTYLE));
     put("dropped.top", GetTopWindow(0) == list);
+    put("dropped.findwindow", FindWindowA("ComboLBox", 0) == list);
     put("dropped.active", GetActiveWindow() == frame);
     put("dropped.mouseactivate",
         SendMessageA(list, WM_MOUSEACTIVATE, (WPARAM)frame, MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)));

@@ -11,7 +11,8 @@ that has the focus unless the window pressed is that box or a WS_CHILD of
 the desktop. The port made the list a popup owned by the top-level window,
 so in WordPad (font size) and Imaging (zoom) the list closed before the
 press reached it, nothing was chosen, and the press then activated the
-hidden list, so the program lost the activation.
+hidden list, so the program lost the activation. FindWindowA("ComboLBox")
+finds the open list, as FindWindowExA from the desktop does.
 
 tools/combo_list_fixture.c, measured with the same program in Windows 98 SE
 under QEMU (docs/CONTROLS.md): the list's style and relations, then a press
@@ -48,6 +49,9 @@ EXPECTED = {
     'simple.found': '1', 'simple.style': '54000000', 'simple.exstyle': '200', 'simple.parent': '2',
     'simple.owner': '0', 'simple.ischild_frame': '1', 'simple.ischild_combo': '1',
     'dropped': '1', 'dropped.visible': '1', 'dropped.exstyle': '88', 'dropped.top': '1', 'dropped.active': '1',
+    # FindWindowA is FindWindowExA from the desktop's first child, which the
+    # open list is (dropped.top), so it finds that list.
+    'dropped.findwindow': '1',
     'click.cancelled': '0', 'click.selection': '3', 'click.selendok': '1', 'click.dropped': '0',
     'click.active': '1', 'click.foreground': '1',
 }
