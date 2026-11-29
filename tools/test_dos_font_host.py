@@ -30,10 +30,14 @@ pixels high. Twice:
   the cells that Windows measures with Courier New): eight sizes, 7 x 15
   among them and 560 pixels wide when chosen, drawn with Courier New
 
-and both times Auto is PIFMGR's choice for the window USER makes in the work
-area (docs/DOS-WINDOW-START.md, measured in Windows 95 and 98 with
-tools/dos_auto_font_fixture.c), in the one of the screen and in the smaller
-one, a raster or a TrueType size. The window's text area is four pixels
+and both times Auto, chosen in the box, is PIFMGR's choice for the window as
+it is (docs/DOS-WINDOW-START.md: in Windows 95 and 98 a window that showed
+4 x 6 kept it when Auto was chosen), after the TrueType size and after the
+first raster size in a work area 300 pixels high, scored the way
+tools/dos_auto_font_fixture.c measured it. The fixture chooses with
+CBN_CLOSEUP, which WINOLDAP takes; before, it sent CBN_SELCHANGE, which
+Windows does not take, and the test expected Auto for the window USER makes,
+which was not measured. The window's text area is four pixels
 wider and higher than the cells, as WINOLDAP's. Windows 95 as installed is
 the second case (its SYSTEM.INI keeps the cells it measured with Courier
 New), and the test runs it once there.
@@ -127,16 +131,12 @@ def main():
         strip = found.get('truetype height', 0) - 25 * 15 - margin
         frame = (found.get('frame width', 0), found.get('frame height', 0))
 
-        def auto(work_height):
-            # PIFMGR's choice for WINOLDAP (docs/DOS-WINDOW-START.md): the
-            # area is the client area of USER's default window in the work
-            # area (three quarters of its width, at least 492, three quarters
-            # of its height less 18; WINOLDAP's frame of 4 and caption of 19)
-            # with the strip, at most 348 high, less the strip and the
-            # margin; every size scored by how 80 x 25 cells fill it.
-            width = max(found.get('work width', 0) * 3 // 4, 492) - 8 - margin
-            client = min(work_height * 3 // 4 - 18 - 27 + strip, 348)
-            height = client - strip - margin
+        def auto(client_width, client_height):
+            # PIFMGR's choice for WINOLDAP (docs/DOS-WINDOW-START.md) for the
+            # window as it is: its client area less the strip and the margin;
+            # every size scored by how 80 x 25 cells fill it.
+            width = (client_width or 0) - margin
+            height = (client_height or 0) - strip - margin
 
             def score(text, area):
                 if text == area:
@@ -163,15 +163,17 @@ def main():
             f'above a strip, with the margin: {found.get("truetype width")} x {found.get("truetype height")}':
                 chosen in truetype and found.get('truetype width') == 80 * chosen[0] + margin and 0 <= strip <= 40,
             f'{name}: it is drawn with {family}: {face}': face == (family, '1'),
-            f'{name}: Auto is PIFMGR\'s choice for the window of a work area of '
-            f'{found.get("work width")} x {found.get("work height")}: '
-            f'{found.get("auto width")} x {found.get("auto height")}, expected {auto(found.get("work height", 0))}':
-                (found.get('auto width'), found.get('auto height')) == auto(found.get('work height', 0)) != (margin, strip + margin),
-            f'{name}: and in a work area 300 pixels high: {found.get("auto small width")} x '
-            f'{found.get("auto small height")}, expected {auto(300)}':
+            f'{name}: Auto is PIFMGR\'s choice for the window as it is, after the size 15 high: '
+            f'{found.get("auto width")} x {found.get("auto height")}, '
+            f'expected {auto(found.get("truetype width"), found.get("truetype height"))}':
+                (found.get('auto width'), found.get('auto height'))
+                == auto(found.get('truetype width'), found.get('truetype height')) != (margin, strip + margin),
+            f'{name}: and after the first raster size in a work area 300 pixels high: '
+            f'{found.get("auto small width")} x {found.get("auto small height")}, '
+            f'expected {auto(found.get("first width"), found.get("first height"))}':
                 found.get('work area set') == 1
-                and (found.get('auto small width'), found.get('auto small height')) == auto(300) != (margin, strip + margin)
-                and auto(300) != auto(found.get('work height', 0)),
+                and (found.get('auto small width'), found.get('auto small height'))
+                == auto(found.get('first width'), found.get('first height')) != (margin, strip + margin),
         }
 
     checks = {}

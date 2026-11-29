@@ -41,7 +41,9 @@ static void choose(HWND window, HWND box, int index, const char *name)
     int waited;
     GetClientRect(window, &before);
     SendMessageA(box, CB_SETCURSEL, index, 0);
-    SendMessageA(window, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(box), CBN_SELCHANGE), (LPARAM)box);
+    /* WINOLDAP takes the item when the list closes (CBN_CLOSEUP; measured
+       with tools/dos_window_fixture.c, CBN_SELCHANGE does nothing). */
+    SendMessageA(window, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(box), CBN_CLOSEUP), (LPARAM)box);
     for (waited = 0; waited < 5000; waited += 100)
     {
         pump(100);
