@@ -65,7 +65,7 @@ void run_crt_args_test(void)
           3653);
     check(GetProcAddress(dll, "_acmdln") == (U)command_slot && GetProcAddress(dll, "_pgmptr") == (U)program_slot,
           3654);
-    check(contains(*environment_slot, "PATH=C:\\WINDOWS;C:\\WINDOWS\\SYSTEM") &&
+    check(contains(*environment_slot, "PATH=C:\\WINDOWS;C:\\WINDOWS\\COMMAND") &&
               contains(*environment_slot, "windir=C:\\WINDOWS"),
           3655); /* _environ exists before the first __getmainargs. */
     char *saved_command = *command_slot;

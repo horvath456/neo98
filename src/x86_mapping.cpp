@@ -57,7 +57,33 @@ struct Application::MappingSystem
         // the block means the same thing on both sides. See
         //
         bool session = false;
+        // An object without a name is one too: Windows 95 and 98 put every
+        // view in the shared arena above 80000000h, at the same address in
+        // every process and readable by every process, whether or not it
+        // mapped the object (tools/shared_view_fixture.c). Its block is named
+        // for the session alone (AnonymousSession), so no name of a program
+        // finds it, and it leaves every process with the last object record
+        // that uses it.
+        bool anonymous = false;
     } objects[64];
+    static U anonymous_serial;
+    static void AnonymousSession(Record &record)
+    {
+        if (record.session || record.named || record.section) return;
+        snprintf(record.name, sizeof record.name, "\x01mapping %u", ++anonymous_serial);
+        record.session = record.anonymous = true;
+    }
+    // Whether another process still has an object record on this block.
+    bool AnonymousInUse(const Record &record) const
+    {
+        for (auto *other = systems; other; other = other->next_system)
+        {
+            if (other == this) continue;
+            for (const auto &peer : other->objects)
+                if (peer.used && peer.anonymous && !strcmp(peer.name, record.name)) return true;
+        }
+        return false;
+    }
     static void ReleaseSection(Record &record)
     {
         if (record.section && !--record.section->references) { free(record.section->bytes); delete record.section; }
@@ -424,11 +450,19 @@ struct Application::MappingSystem
             return ~0u;
         // A named object gets its address from the session, so every process
         // maps its view at the same place. This is the shared-memory behavior that the
-        // shared bytes alone could not give.
-        if (auto *record = Find(*active); record && record->session)
+        // shared bytes alone could not give. An object without a name gets its
+        // own block of the session the same way; one larger than a block of
+        // the arena keeps the pages of this process.
+        if (auto *record = Find(*active))
         {
-            const U base = app.ReserveSessionView(record->name, active->size);
-            return base ? base : ~0u;
+            AnonymousSession(*record);
+            if (record->session)
+            {
+                const U base = app.ReserveSessionView(record->name, active->size);
+                if (base || !record->anonymous) return base ? base : ~0u;
+                record->session = record->anonymous = false;
+                record->name[0] = 0;
+            }
         }
         // Mapping identity belongs to the original object; Space owns native
         // address allocation and page metadata. It is a separate owner class.
@@ -557,7 +591,12 @@ struct Application::MappingSystem
         // of the session lets go.
         if (session)
         {
-            if (auto *block = Application::FindSessionBlock(base)) app.ReleaseSessionBlock(*block);
+            // The block of an object without a name goes with the last
+            // record of any process on it: the other processes only saw it.
+            const Record *anonymous = nullptr;
+            for (auto &record : objects)
+                if (record.used && record.data.base == base && record.anonymous) anonymous = &record;
+            app.ReleaseSessionView(base, anonymous && !AnonymousInUse(*anonymous));
             return;
         }
         if (flags != 0x10 || !app.ReleaseMappingPages(base))
@@ -623,6 +662,30 @@ unsigned Application::DuplicateMappingFrom(Application &source, unsigned object)
     auto &record = source.mapping_system->objects[object];
     const unsigned size = record.data.size;
     if (!size) return 0;
+    // An object without a name: this process's record is bound to the same
+    // block of the session, and its views lie where the source's lie.
+    if (!record.data.base) MappingSystem::AnonymousSession(record);
+    if (record.anonymous && record.session)
+    {
+        if (!mapping_system)
+        {
+            mapping_system = new MappingSystem(*this);
+            if (!mapping_system) return 0;
+        }
+        auto &e = *mapping_system;
+        e.create_protection = record.data.protection ? record.data.protection : 4;
+        const unsigned handle = Win98Mapping::Create(e, e.state, ~0u, 0, e.create_protection, 0, size, 0);
+        if (!handle) return 0;
+        if (auto *entry = FindKernelHandle(handle); entry && entry->kind == 5 && entry->object < 64)
+        {
+            auto &mine = e.objects[entry->object];
+            MappingSystem::ReleaseSection(mine);
+            mine.session = mine.anonymous = true;
+            strcpy(mine.name, record.name);
+        }
+        if (log) { char line[160]; snprintf(line, sizeof line, "Mapping shared with process %u: size=%u, in the session", source.ProcessId(), size); log(line); }
+        return handle;
+    }
     if (!record.section)
     {
         auto *section = new MappingSystem::Record::Section;
@@ -657,6 +720,7 @@ unsigned Application::DuplicateMappingFrom(Application &source, unsigned object)
     return handle;
 }
 Application::MappingSystem::Named Application::MappingSystem::named[64];
+unsigned Application::MappingSystem::anonymous_serial = 0;
 Application::MappingSystem *Application::MappingSystem::systems = nullptr;
 bool Application::MappingNameTaken(const char *name)
 {

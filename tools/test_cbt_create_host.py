@@ -32,6 +32,11 @@ same (both measured again with the ComboLBox atom named).
   the end of the box (style 54808041h asked for, 44808041h in GetWindowLong,
   WS_EX_TOOLWINDOW, id 1000), in Windows 95 and 98 alike. Neo98 made the
   list past the hook.
+- A CBS_DROPDOWN or CBS_SIMPLE box makes its field (class Edit) the same
+  way after its list: style 50000300h asked for (WS_CHILD, WS_VISIBLE,
+  ES_NOHIDESEL and ES_COMBOBOX), 40000300h in GetWindowLong, no extended
+  style, id 1001; the list of CBS_SIMPLE asks for 54008041h with
+  WS_EX_CLIENTEDGE. Neo98 made the field past the hook.
 
 The atoms of the classes are numbers of each system; the lines name them by
 the class whose atom they are (the "atoms" line of the same run, which names
@@ -101,6 +106,14 @@ edit.after=made,style=40800000,ex=00000200
 combo.cbt="combobox",style=40000003,ex=00000000,get=40000003,id=9,classname=ComboBox
 combo.cbt=#49219,style=54808041,ex=00000080,get=44808041,id=1000,classname=ComboLBox
 combo.after=made,style=40000203,ex=00000000
+dropdown.cbt="combobox",style=40000002,ex=00000000,get=40000002,id=10,classname=ComboBox
+dropdown.cbt=#49219,style=54808041,ex=00000080,get=44808041,id=1000,classname=ComboLBox
+dropdown.cbt=#49202(SysCH),style=50000300,ex=00000000,get=40000300,id=1001,classname=Edit
+dropdown.after=made,style=40000202,ex=00000000
+simple.cbt="combobox",style=40000001,ex=00000000,get=40000001,id=11,classname=ComboBox
+simple.cbt=#49219,style=54008041,ex=00000200,get=44008041,id=1000,classname=ComboLBox
+simple.cbt=#49202(SysCH),style=50000300,ex=00000000,get=40000300,id=1001,classname=Edit
+simple.after=made,style=40000201,ex=00000000
 dialogclass.cbt="#32770",style=80c00000,ex=00000100,get=80c00000,id=0,classname=#32770
 dialogclass.after=made,style=84c00000,ex=00000100
 dialogatom.cbt=#32770(#32770),style=80c00000,ex=00000100,get=80c00000,id=0,classname=#32770

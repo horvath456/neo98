@@ -575,6 +575,60 @@ static void NotifyShellActivation(HWND h)
     shell_fullscreen = fullscreen;
     NotifyShell(4, h, fullscreen ? 1 : 0);
 }
+// USER keeps windows of programs for Windows 3.x on the taskbar by their
+// look. A window 100 pixels right of and below the monitor is one such a
+// program parked out of sight; one that covers the monitor counts as
+// captioned.
+static bool ParkedWindow(const Window &w)
+{
+    return w.x == settings.monitor[2] + 100 && w.y == settings.monitor[3] + 100;
+}
+static bool CoversMonitor(const Window &w)
+{
+    return w.x <= settings.monitor[0] && w.y <= settings.monitor[1] && w.x + w.width >= settings.monitor[2] &&
+           w.y + w.height >= settings.monitor[3];
+}
+static bool OldButtonLook(const Window &w)
+{
+    const unsigned look = (w.style >> 16) & 0xffu;
+    return CoversMonitor(w) || ((look & 0x0au) && ((look & 0xc0u) || (w.style & 0x20000000u)));
+}
+// USER: whether the owner of a window lets it have a button: a window
+// without an owner unless it is parked, none under an owner that is a tool
+// window, and under one with a system menu or a minimize box only when that
+// owner is captioned (or minimized, or covers the monitor) and parked.
+static bool OwnerLeavesButton(const Window &w)
+{
+    const auto *owner = w.owner ? Find(w.owner) : nullptr;
+    if (!owner) return !ParkedWindow(w);
+    if (owner->extended & 0x80u) return false;
+    const unsigned look = (owner->style >> 16) & 0xffu;
+    if (CoversMonitor(*owner) || ((look & 0x0au) && ((look & 0xc0u) || (owner->style & 0x20000000u))))
+        return ParkedWindow(*owner);
+    return true;
+}
+// USER: whether a window of the top level has a button of the taskbar.
+// WS_EX_APPWINDOW has one, WS_EX_TOOLWINDOW none, a window of a module for
+// 4.0 one when it has no owner and none under an owner for 4.0; every other
+// one by the look of a program for 3.x: a system menu or a minimize box, a
+// caption (or minimized, or covering the monitor), and what its owner leaves
+// it (OwnerLeavesButton). Measured in Windows 95 and 98 with
+// tools/top_owner_fixture.c: a captioned window of a program under a bare
+// pop-up of a library for 3.10 has a button of its own, one under a parked
+// window of such a library too, and the parked window none.
+static bool TaskbarButton(const Window &w)
+{
+    if (w.parent || (w.style & 0x40000000u)) return false;
+    if (w.extended & 0x40000u) return true;
+    if (w.extended & 0x80u) return false;
+    if (w.nonclient_flags & 0x00400000u)
+    {
+        const auto *owner = w.owner ? Find(w.owner) : nullptr;
+        if (!owner) return true;
+        if (owner->nonclient_flags & 0x00400000u) return false;
+    }
+    return OldButtonLook(w) && OwnerLeavesButton(w);
+}
 void ShellVisibility(HWND hwnd, Window &w)
 {
     if (!w.visible) TouchCancelWindow(hwnd);
@@ -582,12 +636,10 @@ void ShellVisibility(HWND hwnd, Window &w)
     // Shown again while it is still the active window of the foreground queue
     // (nothing took over when it was hidden), it is the visible foreground again.
     else if (w.visible && !foreground && !w.parent && activation_queue.active == hwnd) foreground = hwnd;
-    // Show a visible parentless window in the taskbar if it has
-    // WS_EX_APPWINDOW, or if it has neither an owner nor WS_EX_TOOLWINDOW. An
-    // explicit WS_EX_APPWINDOW request also applies to owned windows.
+    // A visible window of the top level is on the taskbar when USER gives
+    // it a button (TaskbarButton): USER tells the shell of it when it shows.
     const bool top = w.ready && w.visible && !w.parent && !(w.style & 0x40000000);
-    const bool visible = top && ((w.extended & 0x40000) ||
-                                 (!w.owner && !(w.extended & 0x80)));
+    const bool visible = top && TaskbarButton(w);
     if (w.shell_announced == visible) return;
     w.shell_announced = visible;
     NotifyShell(visible ? 1 : 2, hwnd);
@@ -2336,8 +2388,56 @@ void ApplyNonClientMetrics(Win98Metrics::NonClient sizes)
                                       settings.menu_cell.height) & ~1) - 1);
     settings.metrics[71] = settings.metrics[72] = (unsigned short)check;
 }
-namespace { InstanceVersion instance_version = nullptr; }
+namespace { InstanceVersion instance_version = nullptr; StartupPlacement startup_placement = nullptr; }
 void SetInstanceVersionProvider(InstanceVersion provider) { instance_version = provider; }
+void SetStartupPlacementProvider(StartupPlacement provider) { startup_placement = provider; }
+namespace {
+// USER's counter of the windows it placed by default: one for each monitor
+// in Windows 98 (the one monitor here), one in all in Windows 95.
+unsigned short default_count = 0;
+int MulDivRound(int a, int b, int c)
+{
+    const long long n = (long long)a * b;
+    return int(n >= 0 ? (n + c / 2) / c : -((-n + c / 2) / c));
+}
+// USER, CreateWindowEx: where the next window of the top level placed by
+// default goes. The area is the work area less one row of minimized
+// windows at the corner they are arranged from (SM_ARRANGE without
+// ARW_HIDE: a row of SM_CYMINSPACING at the bottom or the top, a column of
+// SM_CXMINSPACING at the left or the right). The window is moved down and
+// right by the counter times a caption button and a sizing frame
+// (SM_CXSIZE + SM_CXFRAME, SM_CYSIZE + SM_CYFRAME); once that is more than
+// a quarter of the area's width or height the counter starts again at
+// zero. A class with CS_BYTEALIGNCLIENT puts the client area on a multiple
+// of eight. The window is three quarters of the area wide and high, and
+// the counter goes up by one. At 640 by 480 with the taskbar: 480 by 321
+// at 0,0, 22,22, 44,44, 66,66 and 88,88, then at 0,0 again.
+Gdi::RECT NextDefaultRect(unsigned class_style)
+{
+    const auto &m = settings.metrics;
+    Gdi::RECT area{settings.work[0], settings.work[1], settings.work[2], settings.work[3]};
+    switch (m[56] & ~8u)
+    {
+    case 0: case 1: area.bottom -= m[48]; break;
+    case 2: case 3: area.top += m[48]; break;
+    case 4: case 6: area.left += m[47]; break;
+    case 5: case 7: area.right -= m[47]; break;
+    default: break;
+    }
+    const int width = area.right - area.left, height = area.bottom - area.top;
+    int x = short((m[30] + m[32]) * default_count), y = short((m[31] + m[33]) * default_count);
+    if (width / 4 < x || height / 4 < y)
+    {
+        default_count = 0;
+        x = y = 0;
+    }
+    x += area.left;
+    y += area.top;
+    if (class_style & 0x1000u) x = ((x + m[32] + 7) & ~7) - m[32];
+    ++default_count;
+    return {x, y, x + MulDivRound(width, 3, 4), y + MulDivRound(height, 3, 4)};
+}
+}
 void ConfigureVersion(unsigned version) { settings.expected = version;if(auto*p=Process(active_process))p->version=version; }
 
 namespace {
@@ -2592,8 +2692,64 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
         // although SHELL32 had inserted its five items.
         w.common=(!c||(class_fields[2]&0xffff0000u)==0x71000000u)?common:0; // a token, not a guest DLL at 71xxxxxxh
         if(w.common&&!w.procedure)w.procedure=0x71000000+w.common;
-        w.x = x == (int)0x80000000 ? 64 : x; w.y = x == (int)0x80000000 || y == (int)0x80000000 ? 55 : y;
-        w.width = width == (int)0x80000000 ? ((style&0xc00000)?672:0) : width; w.height = height == (int)0x80000000 || (width == (int)0x80000000 && (style&0xc00000)) ? 480 : height;
+        // USER, CreateWindowEx. A child or a pop-up asking for the default
+        // place gets 0,0, for the default size 0 by 0. A window of the top
+        // level takes its place and its size from the next default
+        // rectangle (NextDefaultRect, which every such window advances;
+        // one at a place of its own takes the step back), or from
+        // STARTUPINFO's position and size, which only the first window
+        // asking for them uses. With a default size the window reaches to
+        // the right and bottom of that rectangle from where it is; a
+        // window placed by default with a size of its own is moved left and
+        // up to stay on the monitor. y is then the show command (the
+        // caller's), and a default y or height with a place or a size of
+        // the caller's stays as it is.
+        const int use_default = int(0x80000000u);
+        // The 16-bit USER sees CW_USEDEFAULT as 8000h.
+        const auto narrow = [](int value) { return value == int(0x80000000u) ? -32768 : value; };
+        int place_x = narrow(x), place_y = narrow(y), place_width = narrow(width), place_height = narrow(height);
+        if (style & 0xc0000000u)
+        {
+            if (x == use_default) place_x = place_y = 0;
+            if (width == use_default) place_width = place_height = 0;
+        }
+        else
+        {
+            void *context = CurrentContext(nullptr);
+            const Gdi::RECT next = NextDefaultRect(c ? class_fields[1] : 0);
+            bool placed = false;
+            if (x == use_default)
+            {
+                int a = 0, b = 0;
+                if (startup_placement && context && startup_placement(context, 1, &a, &b)) place_x = a, place_y = b;
+                else place_x = next.left, place_y = next.top;
+                placed = true;
+            }
+            else if (default_count)
+                --default_count;
+            if (width == use_default)
+            {
+                int a = 0, b = 0;
+                if (startup_placement && context && startup_placement(context, 2, &a, &b))
+                    place_width = a, place_height = b;
+                else place_width = next.right - place_x, place_height = next.bottom - place_y;
+            }
+            else if (placed)
+            {
+                const short *monitor = settings.monitor;
+                if (place_x + place_width > monitor[2])
+                {
+                    place_x = monitor[2] - place_width;
+                    if (place_x < monitor[0]) place_x = monitor[0];
+                }
+                if (place_y + place_height > monitor[3])
+                {
+                    place_y = monitor[3] - place_height;
+                    if (place_y < monitor[1]) place_y = monitor[1];
+                }
+            }
+        }
+        w.x = place_x; w.y = place_y; w.width = place_width; w.height = place_height;
         if (!(style&0xc0000000u)) {
             if(w.width<int(settings.Word(0x322)))w.width=settings.Word(0x322);
             if(w.height<int(settings.Word(0x324)))w.height=settings.Word(0x324);
@@ -3048,6 +3204,13 @@ void RelayoutFrame(HWND h)
     dirty = true;
 }
 bool ModernWindow(HWND h) { auto *w = Find(h); return w && (w->nonclient_flags & 0x00400000) != 0; }
+unsigned WithWindowEdge(HWND h, unsigned extended)
+{
+    auto *w = Find(h);
+    if (!w) return extended;
+    return Win98Nonclient::HasWindowEdge(w->style, extended, bool(w->nonclient_flags & 0x00400000)) ? extended | 0x100u
+                                                                                                  : extended & ~0x100u;
+}
 unsigned FrameParts(HWND h) { auto *w = Find(h); return w ? w->nonclient_flags & 15u : 0; }
 void ShiftSavedPlacement(HWND h, int dx, int dy)
 {
@@ -3765,15 +3928,6 @@ void NotifyActivation(HWND h)
 {
     auto *w = Find(h);
     if (!w || !w->ready || !w->visible || w->parent) return;
-    // USER: an active tool window has no button, and the shell hears
-    // HSHELL_WINDOWACTIVATED with no window, so the taskbar lifts
-    // the button that was pressed. Progman, the desktop, is one: minimizing
-    // the last folder window left its button pressed.
-    if (!w->owner)
-    {
-        NotifyShellActivation(w->extended & 0x80 ? 0 : h);
-        return;
-    }
     // An owned window: USER lets the shell hear of it only when the
     // top owner of the window is a visible window of the top level. A top
     // owner without a button of the taskbar tells nothing, or, as a tool
@@ -3785,6 +3939,21 @@ void NotifyActivation(HWND h)
     // only if it was in front when the taskbar added it. Measured in
     // Windows 98 SE and 95 OSR2. Neo98 told nothing for an owned window,
     // or lifted the button for an owned tool window.
+    //
+    // USER goes to the top owner (the window itself without an owner). A
+    // top owner of a module for 4.0: the activated window when it is one
+    // for 4.0 with a button (TaskbarButton), else the top owner when it has
+    // one, else none. A top owner for 3.x: a tool window tells none, one that
+    // looks like a window with a button (OldButtonLook) tells itself when
+    // its owner leaves it the button (OwnerLeavesButton) and none otherwise;
+    // any other goes on to its last active pop-up, judged the same way
+    // once (by the rule of 4.0 when that is a window for 4.0). Measured in
+    // Windows 95 and 98 (tools/top_owner_fixture.c): a box under a bare pop-up
+    // of a library for 3.10 presses its own button, a box under a parked
+    // window of such a library presses none. USER also asks that the top
+    // owner shares the queue in front; the owner in another thread, in
+    // another process or given later with SetWindowLong(GWL_HWNDPARENT)
+    // passes that test there, so the port leaves it out.
     HWND root = h;
     for (unsigned n = 0; n < MaxWindows; ++n)
     {
@@ -3794,12 +3963,34 @@ void NotifyActivation(HWND h)
     }
     const auto *r = Find(root);
     if (!r || !r->visible || r->parent) return;
-    if (!r->shell_announced)
+    const auto modern = [&](HWND top, const Window &t) {
+        if ((w->nonclient_flags & 0x00400000u) && TaskbarButton(*w)) NotifyShellActivation(h);
+        else NotifyShellActivation(TaskbarButton(t) ? top : 0);
+    };
+    HWND candidate = root;
+    const Window *c = r;
+    for (unsigned round = 0; round < 2; ++round)
     {
-        if (r->extended & 0x80) NotifyShellActivation(0);
-        return;
+        if (c->nonclient_flags & 0x00400000u)
+        {
+            modern(candidate, *c);
+            return;
+        }
+        if (c->extended & 0x80u)
+        {
+            NotifyShellActivation(0);
+            return;
+        }
+        if (OldButtonLook(*c))
+        {
+            NotifyShellActivation(OwnerLeavesButton(*c) ? candidate : 0);
+            return;
+        }
+        if (round) return;
+        candidate = r->popup;
+        c = candidate ? Find(candidate) : nullptr;
+        if (!c) return;
     }
-    NotifyShellActivation(w->shell_announced ? h : root);
 }
 void RefreshShellActivation()
 {

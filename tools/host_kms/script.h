@@ -18,7 +18,9 @@ namespace HostKms
 // (until the pixel of the screen has about that colour; the time since the
 // step before goes to stderr), click=X,Y,
 // dblclick=X,Y, move=X,Y, down=X,Y and up=X,Y (the left button pressed and
-// let go in steps of their own, a move between them drags with it held),
+// let go in steps of their own, a move between them drags with it held; a
+// point X,Y@CLASS|TITLE or X,Y@CLASS is X,Y from the top left of that visible
+// window when the step runs, for a window USER places by default),
 // drag=X1,Y1,X2,Y2 (guest coordinates), key=VK,
 // ctrl=VK and alt=VK (hexadecimal), keydown=VK and keyup=VK (a key held over
 // the steps between them), type=TEXT, shot=PATH (the screen as PNG), quit=1
@@ -46,6 +48,35 @@ class Script
         const unsigned char *q = pixels + (size_t(y) * width + x) * 4;
         return abs(q[2] - int((want >> 16) & 255)) <= 48 && abs(q[1] - int((want >> 8) & 255)) <= 48 &&
                abs(q[0] - int(want & 255)) <= 48;
+    }
+    // X,Y, or X,Y@NAME from the top left of the visible window NAME (as
+    // in Window). False when the value names no point or no such window.
+    static bool Point(const std::string &value, int &x, int &y)
+    {
+        if (sscanf(value.c_str(), "%d,%d", &x, &y) != 2) return false;
+        const auto at_sign = value.find('@');
+        if (at_sign == std::string::npos) return true;
+        const std::string name = value.substr(at_sign + 1);
+        unsigned h = 0;
+        if (const auto bar = name.find('|'); bar != std::string::npos)
+        {
+            const std::string klass = name.substr(0, bar), title = name.substr(bar + 1);
+            h = User::FindWindow(klass.empty() ? nullptr : klass.c_str(), title.empty() ? nullptr : title.c_str());
+        }
+        else
+        {
+            unsigned windows[User::WindowCapacity], count = 0;
+            if (User::WindowSnapshot(0, windows, User::WindowCapacity, count))
+                for (unsigned i = 0; i < count && !h; ++i)
+                {
+                    char klass[256]; User::GetClassName(windows[i], klass, sizeof klass);
+                    if (name == klass && User::IsVisible(windows[i])) h = windows[i];
+                }
+        }
+        Gdi::RECT r{};
+        if (!h || !User::IsVisible(h) || !User::GetWindowRect(h, &r)) return false;
+        x += r.left; y += r.top;
+        return true;
     }
     static bool Window(const std::string &name)
     {
@@ -174,7 +205,7 @@ class Script
         else if (step.action == "down" || step.action == "up")
         {
             int x = 0, y = 0;
-            if (sscanf(step.value.c_str(), "%d,%d", &x, &y) == 2)
+            if (Point(step.value, x, y))
             {
                 held = step.action == "down" ? 1 : 0;
                 app.MouseButtons(x, y, held);
@@ -183,13 +214,13 @@ class Script
         else if (step.action == "move" && held)
         {
             int x = 0, y = 0;
-            if (sscanf(step.value.c_str(), "%d,%d", &x, &y) == 2) app.MouseButtons(x, y, held);
+            if (Point(step.value, x, y)) app.MouseButtons(x, y, held);
         }
         else if (step.action == "click" || step.action == "dblclick" || step.action == "rclick" || step.action == "move")
         {
             // rclick= is a click of the right button, as the other hosts have it.
             int x = 0, y = 0;
-            if (sscanf(step.value.c_str(), "%d,%d", &x, &y) == 2)
+            if (Point(step.value, x, y))
             {
                 app.MouseButtons(x, y, 0);
                 const unsigned button = step.action == "rclick" ? 2 : 1;

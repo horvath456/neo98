@@ -65,9 +65,10 @@ import win98_c  # noqa: E402
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/network-identification'
 COMMAND = 'RUNDLL32.EXE SHELL32.DLL,Control_RunDLL NETCPL.CPL'
-# The Identification tab and the end of the description field of the sheet
-# at its place on an 800x600 desktop.
-TAB, FIELD = '185,95', '300,296'
+# The Identification tab and the end of the description field, relative to
+# the sheet, which opens where USER places the window of RUNDLL32 (it asks
+# for the default place).
+TAB, FIELD = '121,40@#32770|Network', '236,241@#32770|Network'
 RESTART = 'System Settings Change'
 
 

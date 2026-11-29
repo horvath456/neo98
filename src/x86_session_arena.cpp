@@ -598,6 +598,18 @@ void Application::ReleaseSessionBlock(SessionBlock &block)
     delete[] block.committed;
     block = {};
 }
+// The block of a mapping's view. A view of an object without a name leaves
+// the session with the last process that has the object: the others only
+// saw it (src/x86_mapping.cpp).
+void Application::ReleaseSessionView(unsigned base, bool everywhere)
+{
+    auto *block = FindSessionBlock(base);
+    if (!block || block->kind != KindView) return;
+    if (everywhere)
+        for (auto *holder : block->holders)
+            if (holder && holder != this && block->kind) holder->ReleaseSessionBlock(*block);
+    if (block->kind) ReleaseSessionBlock(*block);
+}
 // The loader is about to unmap a whole image. Every session section inside it
 // gives its backing back first, and the hole gets ordinary pages again so the
 // caller can unmap one contiguous range.

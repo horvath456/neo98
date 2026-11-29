@@ -1,0 +1,57 @@
+# The first start after setup
+
+Setup's drive has not seen a user yet: Setup leaves jobs under
+`HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce` and the per-user
+stubs of Active Setup, and the first start of EXPLORER.EXE runs them before
+the desktop is there (RUNONCE.EXE for each INF section of the user, then
+the RunOnce list: the Control Panel's cache, GRPCONV, the index of Windows
+Help, PIFMGR's registry entries, ...). `tools/first_logon.py` runs this
+once for the tests that need a finished desktop; `neo98.py run` without
+`--drive-c` meets it on setup's own drive.
+
+RUNONCE.EXE starts its jobs with `STARTF_USEPOSITION` in `STARTUPINFO`.
+`CreateProcess` refused that flag (error 50) until it took the place for the
+first default window of the program (`docs/WINDOW-CREATION.md`, "Where a
+window goes by default"); until then every one of these jobs failed without
+a word.
+
+## PIFMGR's job
+
+`RUNDLL.EXE PIFMGR.DLL,InitPIFRegEntries` fills
+`HKLM\Software\Microsoft\Windows\CurrentVersion\MS-DOS Emulation\AppCompat`
+from APPS.INF. It loads the original 16-bit PIFMGR.DLL, and PIFMGR's
+LibEntry needs two things of the port:
+
+- COMMCTRL's `CreateMappedBitmap` (16-bit ordinal 8, `src/win16_shell.cpp`
+  with `Application::Win16LoadBitmap`), for the picture of its sheets
+  (bitmap 100). COMMCTRL.DLL copies the header and colour table of
+  the resource, compares the first 16 entries of the table, the reserved byte
+  cleared, with the "from" colours of the caller's COLORMAP (at most 16
+  pairs) or, without one, of its own table of six (black, grey, light grey,
+  white, blue and magenta to COLOR_BTNTEXT, COLOR_BTNSHADOW, COLOR_BTNFACE,
+  COLOR_BTNHIGHLIGHT, COLOR_HIGHLIGHT and COLOR_WINDOW), writes the first
+  match's "to" colour over the entry and makes a bitmap of the display from
+  it. `CMB_MASKED` is not ported.
+- The protected-mode entry of the SHELL VxD, which `int 2Fh` AX=1684h BX=17h
+  hands out and PIFMGR calls without a test for 0:0. The port answered 0:0
+  for every VxD but CONFIGMG, and the far call went to 0:0. Function 104h
+  (DX), ECX a handle (0 at first), ES:EDI a buffer of 100 bytes, walks the
+  property hooks of the VxDs; PIFMGR loads the library named at 14h of each
+  answer (none has one) and stops when ECX comes back 0, refusing to load on
+  a carry. `Application::Win16ShellVxdCall` (`src/ne_loader.cpp`) answers as
+  Windows does; any other function stops with its number.
+
+Measured in Windows 98 SE and 95 OSR2 under QEMU, which answer alike, with
+`tools/shell_vxd_win16_fixture.asm`: seven answers with the word 5, 3, 2, 4,
+0Ah, 1 and 0 at the start of the buffer (the PIF groups keyboard, video,
+tasks, memory, environment and program), nothing else in its first 14h bytes
+and no name, carry clear, EDX still 104h, ECX the next handle (an address in
+the VxD's ring 0) and 0 after the seventh. Bitmap 100 of PIFMGR, 20 by 24:
+LoadBitmap gives 72 black, 62 grey, 173 blue and 173 magenta pixels,
+CreateMappedBitmap 72 black, 62 grey, 173 white and 173 navy (the window
+colour and the highlight of the standard scheme). Without the two, PIFMGR's
+job stopped with a fault box at the first start, and the box stayed over the
+desktop.
+
+Test: `tools/test_shell_vxd_host.py` (the fixture's lines, and the job on a
+copy of setup's drive).

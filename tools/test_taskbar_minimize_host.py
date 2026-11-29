@@ -54,11 +54,13 @@ def main():
     policy = r'HKEY_USERS\.Default\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
     registry.write_bytes(registry.read_bytes() + journal_record(3, policy, 'NoDriveTypeAutoRun')
                          + struct.pack('<III', 4, 4, 255))
-    # My Computer at 38,22 on the desktop; its window at 64,55..576,512 with
-    # the Minimize button at 530,66; the taskbar button at 220,585.
+    # My Computer at 38,22 on the desktop; its window, 512 by 461, where USER
+    # places a window by default (the windows before it decide), with the
+    # Minimize button at 466,11 in it; the taskbar button at 220,585.
+    minimize = 'click=466,11@CabinetWClass|My Computer'
     steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer',
-             f'6:shot={out}/open.ppm', '7:click=530,66', f'9:shot={out}/min.ppm', '10:click=220,585',
-             f'13:shot={out}/back.ppm', '14:click=530,66', '16:dblclick=38,22', '21:tops=1']
+             f'6:shot={out}/open.ppm', f'7:{minimize}', f'9:shot={out}/min.ppm', '10:click=220,585',
+             f'13:shot={out}/back.ppm', f'14:{minimize}', '16:dblclick=38,22', '21:tops=1']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
                NEO98_HOST_DEADLINE='50', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_TRACE_CALLS_FROM'):
