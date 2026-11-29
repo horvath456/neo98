@@ -408,7 +408,10 @@ static void dos_case(const char *name, char mode, const char *text, int n, int s
             }
         }
     }
-    end_window(name, tty, 60);
+    /* A program that ends at the last pasted key leaves its paste unended
+       and its window as it is, in Windows and Neo98: ten seconds, then the
+       window is closed. A window that closes does so at once. */
+    end_window(name, tty, 10);
 }
 
 static BOOL CALLBACK close_welcome(HWND w, LPARAM unused)
@@ -646,7 +649,7 @@ void mainCRTStartup(void)
                 character(got[i]);
             add("\"");
             flush();
-            end_window("command", tty, 60);
+            end_window("command", tty, 10);
         }
     }
     lstrcpyA(line, "done=1");

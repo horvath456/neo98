@@ -202,6 +202,13 @@ struct Application::DosVmState
     // asked it ("Closing - " in the title) and waits for its answer; once it
     // acknowledged, the window goes when the program has ended.
     bool closing = false, close_acknowledged = false;
+    // WINOLDAP's clipboard of the DOS program (INT 2Fh AX=1701h): the window
+    // has the clipboard open for it until 1708h.
+    bool clip_open = false;
+    // The program ended at the last key of a paste without asking for
+    // another: WINOLDAP never learns that the paste ended, and the window
+    // stays as it is, with its title, until it is closed.
+    bool paste_unended = false;
     // Something has been on the screen: text other than blanks, or a
     // graphics mode. A program that ends without ever having shown anything
     // closes its window also without "Close on exit", as in Windows 95 and
@@ -404,7 +411,7 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         d.toolbar = (Win98PifMgr::Detail::Word(win) & 2) != 0; // WIN_TOOLBAR
         d.pif_flags = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit);
         d.hotkey = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgHotKey);
-        DosVmLiveSettings(*record);
+        DosVmLiveSettings(*record, true);
         snprintf(d.title, sizeof d.title, "%s", reinterpret_cast<const char *>(prg + Win98PifMgr::PrgTitle));
         snprintf(d.icon_file, sizeof d.icon_file, "%s", reinterpret_cast<const char *>(prg + Win98PifMgr::PrgIconFile));
         d.icon_index = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgIconIndex);
@@ -710,6 +717,7 @@ bool Application::AttachProcessor()
 void Application::DosVmTitle()
 {
     auto &d = *dos_vm;
+    if (d.paste_unended) return;
     char text[120];
     if (d.finished) snprintf(text, sizeof text, "Finished - %s", d.title);
     else if (d.closing) snprintf(text, sizeof text, "Closing - %s", d.title);
@@ -1197,12 +1205,17 @@ bool Application::DosVmTextPicture()
     unsigned columns = 0, rows = 0;
     if (!provider->ScreenText(provider->owner, d.session, columns, rows, cells, 80 * 60) || !columns || !rows) return false;
     // The face: the size of the FNT group, the nearest raster height for a
-    // TrueType size, or for Auto the largest size whose window fits the
-    // work area of the 800x600 screen.
+    // TrueType size, or for Auto PIFMGR's choice (DosVmAutoChoice).
     // A TrueType size (FNT 0x800 without Auto): the cell size of the group,
     // the glyphs of Lucida Console.
     if (!(d.fnt_flags & 0x10) && (d.fnt_flags & 0x800) && d.fnt_width && d.fnt_height && DosVmLoadTrueType())
         return DosVmTextCells(cells, columns, rows, nullptr, d.fnt_width, d.fnt_height);
+    // Auto may choose a TrueType size.
+    unsigned auto_width = 0, auto_height = 0;
+    bool auto_truetype = false;
+    if ((d.fnt_flags & 0x10) && DosVmAutoChoice(columns, rows, DosVmZoomed(), auto_width, auto_height, auto_truetype) &&
+        auto_truetype && DosVmLoadTrueType())
+        return DosVmTextCells(cells, columns, rows, nullptr, auto_width, auto_height);
     if (!DosVmLoadFont()) return false;
     const unsigned face = DosVmFace(columns, rows, DosVmZoomed());
     if (face >= d.face_count) return false;
@@ -1241,48 +1254,121 @@ unsigned Application::DosVmFace(unsigned columns, unsigned rows, bool zoomed)
     }
     else
     {
-        unsigned cells[16][2] = {};
-        for (unsigned i = 0; i < d.face_count && i < 16; ++i) cells[i][0] = d.faces[i].width, cells[i][1] = d.faces[i].height;
-        const unsigned found = DosVmAutoCell(cells, d.face_count, columns, rows, d.Strip(), zoomed);
-        if (found < d.face_count) face = &d.faces[found];
+        // Auto: the raster face of the choice (DosVmAutoChoice).
+        unsigned width = 0, height = 0;
+        bool truetype = false;
+        if (DosVmAutoChoice(columns, rows, zoomed, width, height, truetype) && !truetype)
+            for (unsigned i = 0; i < d.face_count && !face; ++i)
+                if (d.faces[i].width == width && d.faces[i].height == height) face = &d.faces[i];
     }
     return face ? (unsigned)(face - d.faces) : d.face_count;
 }
 
-// The size "Auto" takes: the largest raster cell (width first, then height)
-// whose window of columns x rows cells, with its frame and the toolbar strip,
-// fits the work area of the screen. A
-// maximized window has its frame outside the screen. Answers the index into
-// `cells`, or `count` when none fits.
-unsigned Application::DosVmAutoCell(const unsigned (*cells)[2], unsigned count, unsigned columns, unsigned rows, int strip,
-                                    bool zoomed)
+// The area the text of "Auto" fills, as WINOLDAP hands it to PIFMGR
+// (measured in Windows 95 OSR2 and 98 SE with tools/dos_auto_font_fixture.c
+// at four screen sizes and a work area 300 pixels high): maximized, the work
+// area below the caption and the strip, the window's frame outside the
+// screen; otherwise the client area of the window USER makes for
+// CW_USEDEFAULT (three quarters of the work area's width, at least 492
+// pixels, and three quarters of its height less 18), the strip added below
+// the caption, at most 348 pixels high, less the strip and the margin of
+// the text area.
+void Application::DosVmAutoArea(int strip, bool zoomed, int &width, int &height)
 {
-    Gdi::RECT frame = {0, 0, 0, strip};
-    User::AdjustWindowRect(&frame, WindowStyle, 0, 0);
-    // The two borders of one direction; a maximized window has them
-    // outside the screen.
-    const int borders = zoomed ? frame.right - frame.left : 0;
-    // The work area of the screen, what the taskbar and other bars leave
-    // (SPI_GETWORKAREA): a taskbar of 28 pixels at the bottom of the screen
-    // was assumed here, whatever the shell had reserved and wherever.
+    Gdi::RECT frame = {0, 0, 0, 0};
+    User::AdjustWindowRect(&frame, 0x00cf0000u, 0, 0x100u); // WS_OVERLAPPEDWINDOW, WS_EX_WINDOWEDGE: WINOLDAP's frame
+    const int caption = frame.left - frame.top;
     Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
     User::WorkArea(&work);
-    const int room_x = (work.right - work.left) - (frame.right - frame.left) + borders;
-    const int room_y = (work.bottom - work.top) - (frame.bottom - frame.top) + borders;
+    if (zoomed)
+    {
+        width = work.right - work.left;
+        height = work.bottom - work.top - caption - strip;
+        return;
+    }
+    int window_width = (work.right - work.left) * 3 / 4;
+    if (window_width < 492) window_width = 492;
+    const int window_height = (work.bottom - work.top) * 3 / 4 - 18;
+    width = window_width - (frame.right - frame.left) - TextMargin;
+    int client = window_height - (frame.bottom - frame.top) + strip;
+    if (client > 348) client = 348;
+    height = client - strip - TextMargin;
+}
+
+// PIFMGR's choice of a size for "Auto": every size of the list (raster and
+// TrueType ones, as the FNT group allows them) is scored by how its text of
+// columns x rows fills the area, in each direction 1000 - 1000 * text /
+// area where it fits and 6000 - 1000 * area / text where it does not
+// (MulDiv, rounded), a TrueType size one more; the least score wins, the
+// later of equal ones. Answers the index into `cells`, `count` without one.
+unsigned Application::DosVmAutoCell(const unsigned (*cells)[3], unsigned count, unsigned columns, unsigned rows,
+                                    int area_width, int area_height)
+{
+    auto muldiv = [](int a, int b, int c) {
+        if (!c) return -1;
+        const long long v = (long long)a * b, d = c < 0 ? -c : c;
+        long long q = ((v < 0 ? -v : v) + d / 2) / d;
+        return (int)(((v < 0) != (c < 0)) ? -q : q);
+    };
+    auto score = [&](int text, int area) {
+        if (text == area) return 0;
+        if (text > area) return 6000 - muldiv(1000, area, text);
+        return 1000 - muldiv(1000, text, area);
+    };
     unsigned best = count;
+    int best_score = 0x7fff;
     for (unsigned i = 0; i < count; ++i)
     {
-        const unsigned w = cells[i][0], h = cells[i][1];
-        if ((int)(columns * w) + TextMargin > room_x || (int)(rows * h) + TextMargin > room_y) continue;
-        if (best == count || w > cells[best][0] || (w == cells[best][0] && h > cells[best][1])) best = i;
+        const int s = (cells[i][2] ? 1 : 0) + score((int)(columns * cells[i][0]), area_width) +
+                      score((int)(rows * cells[i][1]), area_height);
+        if (s <= best_score) { best_score = s; best = i; }
     }
     return best;
+}
+
+// The sizes "Auto" chooses from, raster ones first (the faces of WOAFont)
+// and then the TrueType ones (DosVmTrueTypeCells), as the FNT flags allow
+// them (4 raster, 8 TrueType): width, height and 1 for TrueType.
+unsigned Application::DosVmAutoCells(unsigned (*cells)[3], unsigned capacity, unsigned flags)
+{
+    auto &d = *dos_vm;
+    unsigned count = 0;
+    if ((flags & 4) && DosVmLoadFont())
+        for (unsigned i = 0; i < d.face_count && count < capacity; ++i)
+            cells[count][0] = d.faces[i].width, cells[count][1] = d.faces[i].height, cells[count++][2] = 0;
+    if (flags & 8)
+    {
+        unsigned truetype[32][2];
+        const unsigned n = DosVmTrueTypeCells(truetype, 32);
+        for (unsigned i = 0; i < n && count < capacity; ++i)
+            cells[count][0] = truetype[i][0], cells[count][1] = truetype[i][1], cells[count++][2] = 1;
+    }
+    return count;
+}
+
+// The cell of "Auto" for the window's text of columns x rows, maximized or
+// not: its size and whether it is a TrueType one.
+bool Application::DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, unsigned &width, unsigned &height,
+                                  bool &truetype)
+{
+    auto &d = *dos_vm;
+    unsigned cells[48][3];
+    const unsigned count = DosVmAutoCells(cells, 48, d.fnt_flags);
+    int area_width = 0, area_height = 0;
+    DosVmAutoArea(d.Strip(), zoomed, area_width, area_height);
+    const unsigned found = DosVmAutoCell(cells, count, columns, rows, area_width, area_height);
+    if (found >= count) return false;
+    width = cells[found][0];
+    height = cells[found][1];
+    truetype = cells[found][2] != 0;
+    return true;
 }
 
 // The cell "Auto" stands for on the Font page: in the process of a running
 // MS-DOS window the one its text takes now, otherwise the one an 80 x 25
 // window with or without the toolbar would take.
-bool Application::DosVmAutoFor(const unsigned (*cells)[2], unsigned count, bool toolbar, unsigned &width, unsigned &height)
+bool Application::DosVmAutoFor(const unsigned (*cells)[3], unsigned count, bool toolbar, unsigned &width,
+                               unsigned &height, bool &truetype)
 {
     unsigned columns = 80, rows = 25;
     int strip = toolbar ? ToolbarHeight : 0;
@@ -1293,10 +1379,13 @@ bool Application::DosVmAutoFor(const unsigned (*cells)[2], unsigned count, bool 
         strip = dos_vm->Strip();
         zoomed = DosVmZoomed();
     }
-    const unsigned found = DosVmAutoCell(cells, count, columns, rows, strip, zoomed);
+    int area_width = 0, area_height = 0;
+    DosVmAutoArea(strip, zoomed, area_width, area_height);
+    const unsigned found = DosVmAutoCell(cells, count, columns, rows, area_width, area_height);
     if (found >= count) return false;
     width = cells[found][0];
     height = cells[found][1];
+    truetype = cells[found][2] != 0;
     return true;
 }
 
@@ -1312,6 +1401,15 @@ bool Application::DosVmPictureSize(bool zoomed, unsigned &width, unsigned &heigh
         {
             width = d.text_columns * d.fnt_width;
             height = d.text_rows * d.fnt_height;
+            return true;
+        }
+        unsigned auto_width = 0, auto_height = 0;
+        bool auto_truetype = false;
+        if ((d.fnt_flags & 0x10) && DosVmAutoChoice(d.text_columns, d.text_rows, zoomed, auto_width, auto_height, auto_truetype) &&
+            auto_truetype && DosVmLoadTrueType())
+        {
+            width = d.text_columns * auto_width;
+            height = d.text_rows * auto_height;
             return true;
         }
         if (DosVmLoadFont())
@@ -1477,12 +1575,16 @@ void Application::DosVmScale()
 
 // The Misc page as the window applies it, at the start and after every
 // Apply: always suspend (TSK_BACKGROUND 0x2 clear), the question on close
-// (TSK_NOWARNTERMINATE 0x10), Alt+Enter and Alt+Space left to the program
-// (KBD_NOALTENTER 0x100, KBD_NOALTSPACE 0x80), QuickEdit (MSE_WINDOWENABLE
-// 0x1 clear) and the exclusive mouse (MSE_EXCLUSIVE 0x2). The other
-// shortcut keys of the page, Alt+Tab, Ctrl+Esc and the rest, are the
-// desktop's to take; the window never sees them either way.
-void Application::DosVmLiveSettings(Win98PifMgr::Record &record)
+// (TSK_NOWARNTERMINATE 0x10), QuickEdit (MSE_WINDOWENABLE 0x1 clear), the
+// exclusive mouse (MSE_EXCLUSIVE 0x2) and fast pasting (KBD 0x1); Alt+Enter
+// and Alt+Space left to the program (KBD_NOALTENTER 0x100, KBD_NOALTSPACE
+// 0x80) only at the start: Windows 95 and 98 keep the shortcut keys a
+// program started with (tools/dos_settings_effect_fixture.c, Alt+Enter left
+// to the program in the sheet of the running window still switched it to
+// the full screen). The other shortcut keys of the page, Alt+Tab, Ctrl+Esc
+// and the rest, are the desktop's to take; the window never sees them
+// either way.
+void Application::DosVmLiveSettings(Win98PifMgr::Record &record, bool starting)
 {
     auto &d = *dos_vm;
     unsigned char tsk[14] = {}, kbd[18] = {}, mse[4] = {};
@@ -1493,8 +1595,11 @@ void Application::DosVmLiveSettings(Win98PifMgr::Record &record)
                    mouse = Win98PifMgr::Detail::Word(mse);
     d.background = (task & 0x2) != 0;
     d.warn_close = !(task & 0x10);
-    d.alt_enter = !(keys & 0x100);
-    d.alt_space = !(keys & 0x80);
+    if (starting)
+    {
+        d.alt_enter = !(keys & 0x100);
+        d.alt_space = !(keys & 0x80);
+    }
     d.quickedit = !(mouse & 0x1);
     d.exclusive = (mouse & 0x2) != 0;
     d.launch.fast_paste = (keys & 0x1) != 0;
@@ -1623,10 +1728,11 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     l.options[n] = 0;
 }
 
-// After a page of the property sheet applied its groups: the toolbar (WIN)
-// and "always suspend" (TSK) take effect in the running window, as they do
-// under WINOLDAP; memory, the machine and the sound options wait for the
-// next start of the program.
+// After a page of the property sheet applied its groups: the toolbar (WIN),
+// the font (FNT), "Close on exit" (PRG), Full-screen or Window (VID) and
+// the Misc page take effect in the running window, as they do under
+// WINOLDAP; memory, the machine and the sound options wait for the next
+// start of the program.
 void Application::DosVmReloadSettings()
 {
     auto &d = *dos_vm;
@@ -1638,7 +1744,13 @@ void Application::DosVmReloadSettings()
         Win98PifMgr::Get(*record, Win98PifMgr::GroupWin, win, sizeof win, 0);
         const bool toolbar = (Win98PifMgr::Detail::Word(win) & 2) != 0;
         const unsigned font_before = d.fnt_flags | d.fnt_width << 16 | d.fnt_height << 24;
-        DosVmLiveSettings(*record);
+        const bool fast_before = d.launch.fast_paste;
+        DosVmLiveSettings(*record, false);
+        // "Fast pasting" takes effect at the next paste (Windows 98: a paste
+        // after it was switched off came through the keyboard interrupt).
+        if (d.launch.fast_paste != fast_before && d.session)
+            if (const auto *provider = DosVm::Current())
+                if (provider->PasteMode) provider->PasteMode(provider->owner, d.session, d.launch.fast_paste);
         // The Font page chose another size: the window draws with it now,
         // and the size box shows it.
         if ((d.fnt_flags | d.fnt_width << 16 | d.fnt_height << 24) != font_before)
@@ -1653,6 +1765,24 @@ void Application::DosVmReloadSettings()
             const unsigned hotkey = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgHotKey);
             if (hotkey != d.hotkey && d.window) Send(d.window, 0x32, hotkey, 0);
             d.hotkey = hotkey;
+            // "Close on exit" of the Program page decides at the end of the
+            // program, also when the sheet of the running window changed it
+            // (Windows 95 and 98: the window goes with the program then).
+            d.launch.close_on_exit = (Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlags) & Win98PifMgr::PrgCloseOnExit) != 0;
+            if (DosVm::EndsWithProgram() && !(record->flags & Win98PifMgr::RecordFileNamed)) d.launch.close_on_exit = true;
+        }
+        // Full-screen or Window of the Screen page: the window changes at
+        // once, as WINOLDAP's does. Only a change of the setting does it;
+        // Alt+Enter in between leaves it as it is.
+        unsigned char vid[12] = {};
+        if (Win98PifMgr::Get(*record, Win98PifMgr::GroupVid, vid, sizeof vid, 0))
+        {
+            const bool fullscreen = (Win98PifMgr::Detail::Word(vid) & 0x0100) != 0;
+            if (fullscreen != d.launch.fullscreen)
+            {
+                d.launch.fullscreen = fullscreen;
+                if (d.window && !d.finished) DosVmFullscreen(fullscreen);
+            }
         }
         if (toolbar != d.toolbar)
         {
@@ -2085,6 +2215,13 @@ bool Application::DosVmService(bool modal)
            provider->WindowsProgram(provider->owner, d.session, program, sizeof program, arguments, sizeof arguments,
                                     directory, sizeof directory, wait))
         DosVmRunWindowsProgram(program, arguments, directory, wait);
+    DosVm::ClipboardCall clipboard_call;
+    if (provider->TakeClipboardCall && provider->AnswerClipboardCall && d.session &&
+        provider->TakeClipboardCall(provider->owner, d.session, clipboard_call))
+    {
+        DosVmClipboardCall(clipboard_call);
+        if (d.session) provider->AnswerClipboardCall(provider->owner, d.session, clipboard_call);
+    }
     if (d.waiting_process && d.session)
     {
         const unsigned out = Allocate(4);
@@ -2162,6 +2299,27 @@ bool Application::DosVmService(bool modal)
         // same, as WINOLDAP does (tools/dos_title_fixture.c: a program of a
         // PIF of its own with "Close on exit" off that prints a line, or its
         // batch file that echoes one, stays; one that prints nothing goes).
+        // The clipboard a program left open is closed with its end.
+        if (d.clip_open)
+        {
+            const unsigned none[1] = {0};
+            Api("CloseClipboard", none);
+            d.clip_open = false;
+        }
+        // A program that ended at the last key of a paste, without asking
+        // for another: Windows 95 and 98 never end that paste, and
+        // the window stays as it is, neither closed nor "Finished - ",
+        // whatever the PIF says; keys do nothing, Close closes it without a
+        // question (tools/dos_clipboard_fixture.c).
+        if (!crashed && !d.closing && provider->PasteUnended && provider->PasteUnended(provider->owner, d.session))
+        {
+            d.paste_unended = true;
+            if (d.fullscreen) DosVmFullscreen(false);
+            DosVmRestoreCursor();
+            provider->Stop(provider->owner, d.session);
+            d.session = nullptr;
+            return true;
+        }
         if (d.launch.close_on_exit || crashed || d.closing || !d.screen_written) { DosVmExit(code); return false; }
         // Win98 keeps the window with the last screen and "Finished -";
         // a program that ended in the full screen gives the display back to
@@ -2585,6 +2743,106 @@ char *Application::DosVmClipboardGet(unsigned hwnd)
     return text;
 }
 
+// A call of WINOLDAP's clipboard by the DOS program (INT 2Fh AX=1701h to
+// 170Ah, tools/dosbox_pure_clipboard.inc), made with the clipboard functions
+// of USER in the window's name, as WINOLDAP makes it. Measured in Windows 95
+// OSR2 and 98 SE (tools/dos_clipboard_fixture.c, docs/DOS-WINDOW-CLIPBOARD.md):
+// open stays open until close, and a second open of the program answers 1;
+// empty, set, the size and the data need it open (AX=0, a size of 0
+// otherwise); the data is the clipboard's as USER gives it, CF_OEMTEXT made
+// of CF_TEXT and the other way round; a size is that of the block in the
+// global heap of Windows, rounded up to 32 bytes, and the data fills it, its
+// end zero; compact answers 00FF0000h; 170Ah answers GetDeviceCaps of the
+// display.
+void Application::DosVmClipboardCall(DosVm::ClipboardCall &call)
+{
+    auto &d = *dos_vm;
+    auto rounded = [](unsigned n) { return (n + 31u) & ~31u; };
+    const unsigned none[1] = {0};
+    switch (call.function)
+    {
+    case 0x01:
+        if (!d.clip_open)
+        {
+            const unsigned open[] = {d.window};
+            d.clip_open = d.window && Api("OpenClipboard", open) != 0;
+        }
+        call.ax = d.clip_open ? 1 : 0;
+        break;
+    case 0x02:
+        call.ax = d.clip_open && Api("EmptyClipboard", none) ? 1 : 0;
+        break;
+    case 0x03:
+    {
+        if (!d.clip_open || call.size > call.capacity) break;
+        const unsigned alloc[] = {0x2002, call.size ? call.size : 1}; // GMEM_MOVEABLE | GMEM_DDESHARE
+        const unsigned handle = Api("GlobalAlloc", alloc);
+        const unsigned pointer = handle ? Api("GlobalLock", &handle) : 0;
+        bool ok = pointer && (!call.size || Store(pointer, call.data, call.size));
+        if (pointer) Api("GlobalUnlock", &handle);
+        if (ok)
+        {
+            const unsigned set[] = {call.format, handle};
+            ok = Api("SetClipboardData", set) != 0;
+        }
+        if (!ok && handle) Api("GlobalFree", &handle);
+        call.ax = ok ? 1 : 0;
+        break;
+    }
+    case 0x04: case 0x05:
+    {
+        if (!d.clip_open) break;
+        const unsigned format[] = {call.format};
+        const unsigned handle = Api("GetClipboardData", format);
+        if (!handle) break;
+        const unsigned size = Api("GlobalSize", &handle), block = rounded(size);
+        if (call.function == 0x04)
+        {
+            call.ax = block & 0xffff;
+            call.dx = block >> 16;
+            break;
+        }
+        if (block > call.capacity) break;
+        const unsigned pointer = Api("GlobalLock", &handle);
+        memset(call.data, 0, block);
+        const bool ok = !size || (pointer && Read(pointer, call.data, size));
+        if (pointer) Api("GlobalUnlock", &handle);
+        if (!ok) break;
+        call.length = block;
+        call.ax = 1;
+        break;
+    }
+    case 0x08:
+        if (!d.clip_open) break;
+        Api("CloseClipboard", none);
+        d.clip_open = false;
+        call.ax = 1;
+        break;
+    case 0x09:
+        call.ax = 0;
+        call.dx = 0xff;
+        break;
+    case 0x0a:
+    {
+        const unsigned screen[] = {0};
+        const unsigned dc = Api("GetDC", screen);
+        if (!dc) break;
+        const unsigned query[] = {dc, call.format};
+        call.ax = GdiApi("GetDeviceCaps", query) & 0xffff;
+        const unsigned release[] = {0, dc};
+        Api("ReleaseDC", release);
+        break;
+    }
+    }
+    if (log)
+    {
+        char text[120];
+        snprintf(text, sizeof text, "DOSVM clipboard %02xh format=%x size=%u ax=%x dx=%x", call.function, call.format,
+                 call.size, call.ax, call.dx);
+        log(text);
+    }
+}
+
 // The keys the machine holds down go up: the window loses the keyboard, or
 // its menu takes the keys (Alt+Space: the release of Alt goes to the menu,
 // and the program would keep Alt pressed, so that a later paste or typing
@@ -2601,6 +2859,33 @@ void Application::DosVmReleaseKeys()
                 provider->Key(provider->owner, d.session, d.keys_down_vk[e][sc], sc, e != 0, false);
                 d.keys_down[e][sc] = 0;
             }
+}
+
+// The menu has let go of the keyboard: the machine gets the shift keys that
+// are down now, as Windows 95 and 98 hand the keyboard back to the DOS
+// machine when the menu loop ends (WINOLDAP at WM_EXITMENULOOP). Shift held
+// while the menu closed types a capital letter after it. The keys it holds
+// down went up when the menu opened (DosVmReleaseKeys).
+void Application::DosVmHoldShiftKeys()
+{
+    auto &d = *dos_vm;
+    const auto *provider = DosVm::Current();
+    if (!d.session || !provider) return;
+    // Left and right of Shift, Ctrl and Alt: their own virtual keys when the
+    // host tells them apart, else the key of either side counts as the left.
+    static const struct { unsigned key, side, scan; bool extended; } keys[] = {
+        {0x10, 0xa0, 0x2a, false}, {0x10, 0xa1, 0x36, false}, {0x11, 0xa2, 0x1d, false},
+        {0x11, 0xa3, 0x1d, true},  {0x12, 0xa4, 0x38, false}, {0x12, 0xa5, 0x38, true}};
+    for (unsigned i = 0; i < sizeof keys / sizeof *keys; ++i)
+    {
+        const auto &k = keys[i];
+        const bool sides_known = User::PhysicalKeyDown(k.side & ~1u) || User::PhysicalKeyDown(k.side | 1u);
+        const bool down = sides_known ? User::PhysicalKeyDown(k.side) : (!(k.side & 1) && User::PhysicalKeyDown(k.key));
+        if (!down || d.keys_down[k.extended][k.scan]) continue;
+        provider->Key(provider->owner, d.session, k.key, k.scan, k.extended, true);
+        d.keys_down[k.extended][k.scan] = 1;
+        d.keys_down_vk[k.extended][k.scan] = k.key;
+    }
 }
 
 // Paste of the system menu and the strip: the clipboard's text in the OEM
@@ -3217,6 +3502,10 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
     case 0x0211: // WM_ENTERMENULOOP: the menu takes the keys from here on,
                  // the releases of those held down among them.
         if (d) DosVmReleaseKeys();
+        return DefaultWindowMessage(hwnd, message, wp, lp);
+    case 0x0212: // WM_EXITMENULOOP: the keys come back, the shift keys held
+                 // now with them.
+        if (d && d->window == hwnd && User::GetFocus() == hwnd) DosVmHoldShiftKeys();
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x0002: // WM_DESTROY
         if (d && d->captured) DosVmReleaseMouse();

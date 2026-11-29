@@ -38,12 +38,14 @@ INTERFACE = ROOT / 'tools/dosbox_pure_neo98.h'
 EXTRA = {'neo98_adc.inc': ROOT / 'tools/dosbox_pure_adc.inc', 'dos_voodoo_frame.h': ROOT / 'src/dos_voodoo_frame.h', 'neo98_voodoo.inc': ROOT / 'tools/dosbox_pure_voodoo.inc',
          'neo98_serial.inc': ROOT / 'tools/dosbox_pure_serial.inc',
          'neo98_paste.inc': ROOT / 'tools/dosbox_pure_paste.inc',
-         'neo98_files.inc': ROOT / 'tools/dosbox_pure_files.inc'}
+         'neo98_files.inc': ROOT / 'tools/dosbox_pure_files.inc',
+         'neo98_clipboard.inc': ROOT / 'tools/dosbox_pure_clipboard.inc'}
 # An extra file only one translation unit includes: a change compiles that unit alone.
 INCLUDED_BY = {'neo98_adc.inc': 'src/hardware/sblaster.cpp', 'neo98_voodoo.inc': 'src/hardware/voodoo.cpp',
                'neo98_serial.inc': 'src/hardware/serialport/serialport.cpp',
                'neo98_paste.inc': 'dosbox_pure_libretro.cpp',
-               'neo98_files.inc': 'dosbox_pure_libretro.cpp'}
+               'neo98_files.inc': 'dosbox_pure_libretro.cpp',
+               'neo98_clipboard.inc': 'dosbox_pure_libretro.cpp'}
 LIBRARY_NAME = 'libdosbox-pure.a'
 # The same objects as a dynamic library that exports the libretro entry points
 # and the shared state alone. The host loads one copy of it per DOS session,
@@ -205,10 +207,14 @@ static bool DBP_Neo98CloseAware()
 	}
 	return false;
 }
+// NEO98: WINOLDAP's clipboard (INT 2Fh AX=17xxh, neo98_clipboard.inc).
+#include "neo98_clipboard.inc"
 static void DBP_Neo98Mount()
 {
 	DOS_DelMultiplexHandler(DBP_Neo98CloseAware);
 	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
+	DOS_DelMultiplexHandler(DBP_Neo98Clipboard);
+	DOS_AddMultiplexHandler(DBP_Neo98Clipboard);
 	for (unsigned i = 0; i != DBP_Neo98.drive_count && i != Neo98DbpState::DriveCapacity; i++)
 	{
 		const Neo98DbpDrive& d = DBP_Neo98.drives[i];
@@ -1415,8 +1421,8 @@ def patch_paste_int16(text):
     # Windows' keyboard driver answers INT 16h while it pastes.
     text = patch_paste_bios(text)
     return replace_once(text, 'static Bitu INT16_Handler(void) {\n\tBit16u temp=0;\n',
-                        'void DBP_Neo98PasteFill();\nstatic Bitu INT16_Handler(void) {\n\tBit16u temp=0;\n'
-                        '\tif (reg_ah == 0x00 || reg_ah == 0x01 || reg_ah == 0x10 || reg_ah == 0x11) DBP_Neo98PasteFill();\n')
+                        'void DBP_Neo98PasteAsked();\nstatic Bitu INT16_Handler(void) {\n\tBit16u temp=0;\n'
+                        '\tif (reg_ah == 0x00 || reg_ah == 0x01 || reg_ah == 0x10 || reg_ah == 0x11) DBP_Neo98PasteAsked();\n')
 
 
 PATCHES['src/hardware/keyboard.cpp'] = patch_paste_keyboard

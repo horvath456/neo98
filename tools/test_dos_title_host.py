@@ -17,14 +17,16 @@ that does not know it, and reads where a white screen lies in the window.
 Not compared:
 
 - PIFMGR's answer for COMMAND.COM other than its title and "Close on
-  exit": Windows found C:\\COMMAND.PIF of its boot drive beside the
-  fixture, Neo98 takes the line of APPS.INF; both say "MS-DOS Prompt";
+  exit": Windows found C:\\COMMAND.PIF of its boot drive in the current
+  folder of the fixture (tools/test_dos_pif_search_host.py); both say
+  "MS-DOS Prompt";
 - EDIT's end and the PASTEDOS window that ends at once: the keys typed do
   not reach EDIT in Windows, and Windows closed the other window before the
   fixture saw it;
 - what INT 2Fh AX=1600h and 1700h answer: Windows says it is there (4.00 or
-  4.10) and offers WINOLDAP's clipboard (2.00); Neo98 says neither, so that
-  DOS programs that refuse a DOS box of Windows still run;
+  4.10) and offers WINOLDAP's clipboard (2.00); Neo98 offers the clipboard
+  (tools/test_dos_clipboard_host.py) but does not say Windows is there, so
+  that DOS programs that refuse a DOS box of Windows still run;
 - the size of the window: the virtual machine's screen is 640 x 480, and
   "Auto" takes another font there.
 
