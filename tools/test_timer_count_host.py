@@ -40,6 +40,9 @@ EXPECTED = [
 
 
 def main():
+    if win98_c.kernel_version(win98_c.use_pristine()) < (4, 10):
+        print('SKIP: measured in Windows 98 SE only')
+        return 77
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     pristine = win98_c.use_pristine()
     out = neo98.output_directory('timer-count')

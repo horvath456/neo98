@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import plain_fixture  # noqa: E402
+import win98_c  # noqa: E402
 
 # Windows 98 SE and Windows 95 OSR2 under QEMU, line for line; the lines of
 # restyle (SetWindowLong(GWL_STYLE)) measured in Windows 98 SE.
@@ -110,11 +111,16 @@ def main():
     plain_fixture.build('dialog_edge_old_dll.c', drive / 'DLGEDGE' / 'DLGOLD.DLL', ('kernel32',), (3, 10))
     plain_fixture.build('dialog_edge_fixture.c', drive / 'DLGEDGE' / 'DLGEDGE.EXE')
     got, log = plain_fixture.run(out, binary, drive, 'C:\\DLGEDGE\\DLGEDGE.EXE', 'C:\\DLGEDGE\\RESULT.TXT')
+    expected = EXPECTED
+    if win98_c.kernel_version(drive) < (4, 10):
+        # The restyle cases were measured in Windows 98 SE only.
+        expected = [line for line in EXPECTED if '.restyle.' not in line]
+        got = [line for line in got if '.restyle.' not in line]
     checks = {}
-    for i, line in enumerate(EXPECTED):
+    for i, line in enumerate(expected):
         have = got[i] if i < len(got) else None
         checks[line if have == line else f'{line}\n      got {have}'] = have == line
-    checks[f'no more lines than in Windows ({len(got)} of {len(EXPECTED)})'] = len(got) == len(EXPECTED)
+    checks[f'no more lines than in Windows ({len(got)} of {len(expected)})'] = len(got) == len(expected)
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)
     if not all(checks.values()):
