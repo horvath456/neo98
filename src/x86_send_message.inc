@@ -238,7 +238,10 @@ void Application::ProcessSentMessages(bool activations){
    // window procedure hooks of this thread stay out, as for a dispatched one.
    const bool outer=dispatching_posted;
    dispatching_posted=true;
-   result=Send(r->hwnd,r->message,r->wp,r->lp);
+   // A drop of a 16-bit program of another process to a 32-bit window
+   // (CarryDrop); a 16-bit window takes it where it is delivered.
+   const unsigned wp=r->message==0x233&&!Win16IsMark(User::Procedure(r->hwnd))?Win32CarriedDrop(r->wp):r->wp;
+   result=Send(r->hwnd,r->message,wp,r->lp);
    dispatching_posted=outer;
   }
   GiveTail(TailNone);

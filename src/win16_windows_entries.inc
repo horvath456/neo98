@@ -156,7 +156,14 @@ constexpr unsigned CarriedDropMark = 0xd2000000u;
 unsigned Application::CarryDrop(unsigned hwnd, unsigned drop)
 {
     const unsigned process = User::WindowProcess(hwnd);
-    if (!drop || !process || process == process_id || !Win16IsMark(User::Procedure(hwnd)))
+    // To a 16-bit window of another process, and the block of a 16-bit
+    // program to a 32-bit window of another process: Windows 98 copies the
+    // block, whatever it holds, into a global block of the receiving side of
+    // its size and frees the sender's handle (measured: a DROPFILESTRUCT of
+    // 16-bit and a DROPFILES of 32-bit layout arrive byte for byte in a
+    // block of 128 bytes, and SHELL32's DragQueryFile reads both).
+    const bool sixteen_bit_drop = win16.state && drop < 0x10000;
+    if (!drop || !process || process == process_id || (!Win16IsMark(User::Procedure(hwnd)) && !sixteen_bit_drop))
         return drop;
     unsigned char *bytes = nullptr;
     unsigned size = 0;
@@ -198,6 +205,33 @@ unsigned Application::CarryDrop(unsigned hwnd, unsigned drop)
     slot.size = size;
     slot.bytes = bytes;
     return slot.token;
+}
+// The 32-bit handle of a carried drop in the receiving process, a moveable
+// block of the size the sender's had; the same handle for a message peeked
+// before it is taken. Any other wParam is its own value.
+unsigned Application::Win32CarriedDrop(unsigned token)
+{
+    if ((token & 0xff000000u) != CarriedDropMark)
+        return token;
+    for (auto &slot : carried_drops)
+    {
+        if (slot.token != token)
+            continue;
+        if (slot.handle || slot.process != process_id || !slot.bytes)
+            return slot.handle;
+        const unsigned a[] = {0x2002, slot.size}; // GMEM_MOVEABLE | GMEM_DDESHARE
+        const unsigned handle = Api("GlobalAlloc", a);
+        const unsigned at = handle ? Api("GlobalLock", &handle) : 0;
+        if (!at)
+            return 0;
+        Store(at, slot.bytes, slot.size);
+        Api("GlobalUnlock", &handle);
+        free(slot.bytes);
+        slot.bytes = nullptr;
+        slot.handle = handle;
+        return handle;
+    }
+    return 0;
 }
 // The 16-bit handle of a carried drop in the receiving task; the same handle
 // for a message peeked before it is taken. Any other wParam is its own word.
