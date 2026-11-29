@@ -276,7 +276,8 @@ def select(hives, whole_hives=False):
     # Ndi\Default of Microsoft Family Logon when Windows Logon becomes the
     # primary network logon (tools/network_setup.py).
     removed = set()
-    for hive, path, source in [*network_setup.removals(), *hardware_setup.removals(hives['SYSTEM.DAT']['tree'])]:
+    for hive, path, source in [*network_setup.removals(hives['SYSTEM.DAT']['tree']),
+                               *hardware_setup.removals(hives['SYSTEM.DAT']['tree'])]:
         at = index_of.get((hive, path.lower()))
         if at is not None:
             removed.add(at)

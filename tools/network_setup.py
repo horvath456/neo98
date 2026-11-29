@@ -321,7 +321,7 @@ def additions(hive_tree, user_tree=None):
             for (hive, _), entry in grouped.items()]
 
 
-def removals():
+def removals(hive_tree):
     """Keys to take away: [(hive, path, source)].
 
     NETDI reads the primary network logon from the clients, not from
@@ -330,8 +330,14 @@ def removals():
     Configuration selects that client in "Primary Network Logon"; with none,
     it selects "Windows Logon" (, string 11006). Setup marked
     Microsoft Family Logon so, to match its PrimaryProvider. For Windows Logon
-    the mark goes, and Client for Microsoft Networks gets none.
+    the mark goes, and Client for Microsoft Networks gets none. An
+    installation that gets no network (additions) keeps its own primary
+    logon and the mark with it, as the hive import does
+    (src/registry_hives.h): Windows 95 set up without Family Logon marks
+    Client for Microsoft Networks.
     """
+    if not additions(hive_tree):
+        return []
     return [('SYSTEM.DAT', CLASS + '\\NetClient\\0000\\Ndi\\Default',
              'NETCPL, Primary Network Logon: Windows Logon')]
 
