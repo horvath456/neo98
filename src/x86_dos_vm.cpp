@@ -2603,6 +2603,33 @@ void Application::DosVmReleaseKeys()
             }
 }
 
+// The menu has let go of the keyboard: the machine gets the shift keys that
+// are down now, as Windows 95 and 98 hand the keyboard back to the DOS
+// machine when the menu loop ends (WINOLDAP at WM_EXITMENULOOP). Shift held
+// while the menu closed types a capital letter after it. The keys it holds
+// down went up when the menu opened (DosVmReleaseKeys).
+void Application::DosVmHoldShiftKeys()
+{
+    auto &d = *dos_vm;
+    const auto *provider = DosVm::Current();
+    if (!d.session || !provider) return;
+    // Left and right of Shift, Ctrl and Alt: their own virtual keys when the
+    // host tells them apart, else the key of either side counts as the left.
+    static const struct { unsigned key, side, scan; bool extended; } keys[] = {
+        {0x10, 0xa0, 0x2a, false}, {0x10, 0xa1, 0x36, false}, {0x11, 0xa2, 0x1d, false},
+        {0x11, 0xa3, 0x1d, true},  {0x12, 0xa4, 0x38, false}, {0x12, 0xa5, 0x38, true}};
+    for (unsigned i = 0; i < sizeof keys / sizeof *keys; ++i)
+    {
+        const auto &k = keys[i];
+        const bool sides_known = User::PhysicalKeyDown(k.side & ~1u) || User::PhysicalKeyDown(k.side | 1u);
+        const bool down = sides_known ? User::PhysicalKeyDown(k.side) : (!(k.side & 1) && User::PhysicalKeyDown(k.key));
+        if (!down || d.keys_down[k.extended][k.scan]) continue;
+        provider->Key(provider->owner, d.session, k.key, k.scan, k.extended, true);
+        d.keys_down[k.extended][k.scan] = 1;
+        d.keys_down_vk[k.extended][k.scan] = k.key;
+    }
+}
+
 // Paste of the system menu and the strip: the clipboard's text in the OEM
 // code page goes to the machine, which types it; the title says "Paste - "
 // meanwhile (DosVmService).
@@ -3217,6 +3244,10 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
     case 0x0211: // WM_ENTERMENULOOP: the menu takes the keys from here on,
                  // the releases of those held down among them.
         if (d) DosVmReleaseKeys();
+        return DefaultWindowMessage(hwnd, message, wp, lp);
+    case 0x0212: // WM_EXITMENULOOP: the keys come back, the shift keys held
+                 // now with them.
+        if (d && d->window == hwnd && User::GetFocus() == hwnd) DosVmHoldShiftKeys();
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x0002: // WM_DESTROY
         if (d && d->captured) DosVmReleaseMouse();

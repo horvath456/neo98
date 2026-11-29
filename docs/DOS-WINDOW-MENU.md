@@ -47,6 +47,36 @@ page of the properties leaves the key to the program (`KBD_NOALTSPACE`,
 80h). Neo98 gave the key to the program, so where the window's caption has no
 system menu box, the menu could not be reached.
 
+## The keys around a menu
+
+While a menu of the window is open, the keys go to the menu, not to the DOS
+program: WINOLDAP hands the keyboard of the DOS machine to the system at
+`WM_ENTERMENULOOP` and back at `WM_EXITMENULOOP`, also for a menu another
+program's hook opens with `TrackPopupMenu` in the window's process (as a
+shell does). Measured in Windows 95 OSR2 and Windows 98 SE with
+`tools/dos_menu_keys_fixture.c` and its hook `tools/dos_menu_keys_dll_fixture.c`
+(keybd_event into `tools/dos_probe_fixture.asm`, which writes down the keys
+it reads), the two versions agree:
+
+- Alt+Space, Alt let go while the system menu is open, Escape twice (the
+  first closes the popup, the second ends USER's menu mode), then B: the
+  program reads "b", without Alt;
+- Alt held while the hook's menu opens, let go while it is open, Escape,
+  then C: "c", without Alt;
+- Shift held while the hook's menu opens and closes, then D with Shift still
+  down: "D". The machine gets the shift keys held when the menu ends.
+
+Neo98's window lets go of the keys it holds for the machine at
+`WM_ENTERMENULOOP` (`DosVmReleaseKeys`) and gives it the Shift, Ctrl and Alt
+keys held down at `WM_EXITMENULOOP` (`DosVmHoldShiftKeys`); before, the
+machine got nothing at the end of the menu, and "d" came in place of "D".
+Windows gives the machine each key with the shift state it was typed with,
+so the BIOS shift flags never showed a shift key alone; Neo98 gives the
+machine the shift keys as they go down and up, and a program that reads the
+flags sees them (`tools/test_dos_menu_keys_host.py` compares the keys).
+
+## In Neo98
+
 In Neo98 the MS-DOS window (`src/x86_dos_vm.cpp`) builds the same menu from
 the same module (`DosVmSystemMenu`), sets its items on `WM_INITMENU`
 (`DosVmMenuStates`) and takes the commands with `WM_SYSCOMMAND`

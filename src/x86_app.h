@@ -2008,6 +2008,7 @@ private:
     char *DosVmClipboardGet(unsigned hwnd);
     void DosVmPasteState();
     void DosVmReleaseKeys();
+    void DosVmHoldShiftKeys();
     void DosVmCloseQuestion(char *out, unsigned capacity);
     void DosVmPaste();
     bool DosVmWindowsPath(const char *dos, char (&out)[260]);
