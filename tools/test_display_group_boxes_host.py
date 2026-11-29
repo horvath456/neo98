@@ -34,31 +34,39 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/display-group-boxes'
-# On the page Settings of Display Properties as it opens on 1024x768: the
+# On the page Settings of Display Properties, relative to the sheet: the
 # slider of the screen area, the button Apply, and the groups Colors and
-# Screen area.
-SLIDER, APPLY = (385, 385), (420, 481)
-GROUPS = {'Colors': (89, 357, 262, 422), 'Screen area': (272, 357, 445, 422)}
+# Screen area. The sheet opens where USER places the window of RUNDLL32,
+# which asks for the default place.
+SLIDER, APPLY = (321, 330), (356, 426)
+GROUPS = {'Colors': (25, 302, 198, 367), 'Screen area': (208, 302, 381, 367)}
+SHEET = '@#32770|Display Properties'
 # Windows 95's page has the groups Color palette and Desktop area higher,
-# above Font size, the thumb of its slider at 385,318. A smaller desktop area
-# at the same colours, which the display adapter's modes have, asks for no
-# Compatibility Warning in Windows 95 OSR2: after Apply "Windows will now
-# adjust your display settings" (OK), then whether to keep the setting in a
-# box titled Display Settings, where N goes back, as Enter does in Windows
-# 98's box (docs/DISPLAY-MODE.md).
-SLIDER_95 = (385, 318)
-GROUPS_95 = {'Color palette': (89, 291, 262, 353), 'Desktop area': (272, 291, 443, 353)}
+# above Font size, the thumb of its slider at 321,263 of the sheet. A smaller
+# desktop area at the same colours, which the display adapter's modes have,
+# asks for no Compatibility Warning in Windows 95 OSR2: after Apply "Windows
+# will now adjust your display settings" (OK), then whether to keep the
+# setting in a box titled Display Settings, where N goes back, as Enter does
+# in Windows 98's box (docs/DISPLAY-MODE.md).
+SLIDER_95 = (321, 263)
+GROUPS_95 = {'Color palette': (25, 236, 198, 298), 'Desktop area': (208, 236, 379, 298)}
 BLACK = b'\0\0\0'
 
 
 def black(picture, box):
-    """Black pixels in the box, three more on every side: Windows centres the
-    sheet again after each change, so it may stand a pixel apart."""
-    width, _, data = picture
-    left, top, right, bottom = box
+    """Black pixels in the box, relative to the active window of the
+    picture, three more on every side: Windows centres the sheet again after
+    each change, so it may stand a pixel apart."""
+    width, height, data = picture
+    origin = active_window_origin(lambda x, y: tuple(data[(y * width + x) * 3:(y * width + x) * 3 + 3]),
+                                  width, height, frame=3)
+    if not origin:
+        return -1
+    left, top, right, bottom = box[0] + origin[0], box[1] + origin[1], box[2] + origin[0], box[3] + origin[1]
     return sum(data[(y * width + x) * 3:(y * width + x) * 3 + 3] == BLACK
                for y in range(top - 3, bottom + 3) for x in range(left - 3, right + 3))
 
@@ -85,9 +93,9 @@ def main():
     windows95 = win98_c.kernel_version(drive) < (4, 10)
     slider, groups = (SLIDER_95, GROUPS_95) if windows95 else (SLIDER, GROUPS)
     keep = 'Display Settings' if windows95 else 'Monitor Settings'
-    steps = ['0:wait=#32770|Display Properties', '0:idle=1000', f'0:shot={before}',
-             f'0.5:click={slider[0]},{slider[1]}', '0.5:idle=500', '1:key=25', '1:idle=1000',
-             f'1.5:click={APPLY[0]},{APPLY[1]}']
+    steps = ['0:wait=#32770|Display Properties', '0:move=1000,700', '0:idle=1000', f'0:shot={before}',
+             f'0.5:click={slider[0]},{slider[1]}{SHEET}', '0.5:idle=500', '1:key=25', '1:idle=1000',
+             f'1.5:click={APPLY[0]},{APPLY[1]}{SHEET}']
     if windows95:
         steps += ['2:wait=#32770|Display Properties', '2:idle=1000', '2.1:key=0d',
                   f'2.5:wait=#32770|{keep}', '2.6:idle=1000', '3:type=n',
@@ -121,7 +129,7 @@ def main():
         counts = [black(picture, box) for picture in pictures] if all(pictures) else [0, -1]
         # The labels are black in both; an inside left black adds thousands.
         checks[f'{name}: the inside of the group is not black after (black pixels {counts[0]} -> {counts[1]})'] = \
-            0 <= counts[1] <= counts[0] + 100
+            0 <= counts[0] and 0 <= counts[1] <= counts[0] + 100
     for name, passed in checks.items():
         print(('ok  ' if passed else 'FAIL'), name, flush=True)
     print(f'Pictures and log in {WORK}', flush=True)

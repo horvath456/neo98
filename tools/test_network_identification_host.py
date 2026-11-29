@@ -65,9 +65,10 @@ import win98_c  # noqa: E402
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/network-identification'
 COMMAND = 'RUNDLL32.EXE SHELL32.DLL,Control_RunDLL NETCPL.CPL'
-# The Identification tab and the end of the description field of the sheet
-# at its place on an 800x600 desktop.
-TAB, FIELD = '185,95', '300,296'
+# The Identification tab and the end of the description field, relative to
+# the sheet, which opens where USER places the window of RUNDLL32 (it asks
+# for the default place).
+TAB, FIELD = '121,40@#32770|Network', '236,241@#32770|Network'
 RESTART = 'System Settings Change'
 
 
@@ -146,7 +147,7 @@ def main():
         started = time.time()
         changed_code, changed = session('the description changed', [
             '0:wait=#32770|Network', '0:idle=2500', f'1:click={TAB}', f'2:click={FIELD}', '2.5:key=23',
-            '3:type= Phone', '4:key=0d', f'4:wait=#32770|{RESTART}', '4:idle=500', '5:key=4e'])
+            '3:type= Desk', '4:key=0d', f'4:wait=#32770|{RESTART}', '4:idle=500', '5:key=4e'])
         after = system_files()
         copied = sorted(p.name for p, mtime in after.items()
                         if mtime >= started - 2 and p.suffix.lower() in ('.vxd', '.dos', '.exe', '.sys', '.dll')
@@ -167,7 +168,7 @@ def main():
         'the description changed and OK: no disk question of SETUPX': disk not in changed,
         f'a file of the network copied from the cabinets: {", ".join(copied) or "none"}': bool(copied),
         f'the description stored: {comment.rstrip(bytes(1)).decode("latin-1")!r}':
-            comment.rstrip(bytes(1)).endswith(b' Phone'),
+            comment.rstrip(bytes(1)).endswith(b' Desk'),
         'the restart question (RestartDialog, EW_RESTARTWINDOWS)':
             f'MessageBox caption={RESTART}' in changed and 'SHELL.157 #157 arg=0042' in changed,
         'and the applet ends after No': changed_code == 0,

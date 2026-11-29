@@ -175,3 +175,32 @@ def pe_exports(path):
         start = offset(struct.unpack_from('<I', data, names + 4 * i)[0])
         found.add(data[start:data.index(b'\0', start)].decode('ascii', 'replace'))
     return found
+
+def window_frame(text, title, klass=None):
+    """The frame (left, top, right, bottom) of the last visible window of
+    the top level with this title in a host log's tops= listing, or None. A
+    window that asks for the default place lies where USER's counter of
+    default windows puts it, which the windows before it decide."""
+    import re
+    found = None
+    for match in re.finditer(r'^NEO98 HOST top id=\w+ visible=1 frame=(-?\d+),(-?\d+),(-?\d+),(-?\d+) .*?'
+                             r'class=(\S*) title=(.*)$', text, re.M):
+        if match[6] == title and (klass is None or match[5] == klass):
+            found = tuple(int(match[i]) for i in range(1, 5))
+    return found
+
+
+def active_window_origin(pixel, width, height, frame=4):
+    """The top left of the first window from the top whose caption has the
+    active colours of Windows 98 (navy, then towards light blue), the
+    caption inside a sizing frame of `frame`; None when there is none.
+    `pixel(x, y)` answers (r, g, b)."""
+    def blue(x, y):
+        r, g, b = pixel(x, y)
+        return b >= 128 and b > r + 60 and b >= g
+    for y in range(min(height, 600)):
+        for x in range(min(width - 40, 800)):
+            if tuple(pixel(x, y)) == (0, 0, 128) and all(blue(x + i, y) for i in range(0, 40, 4)):
+                return x - frame, y - frame
+    return None
+

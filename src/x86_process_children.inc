@@ -149,6 +149,31 @@ void Application::OrphanChildren(){for(auto &c:children){
     }
 }}
 void Application::FreeChildHandles(){for(auto &h:kernel_handles)if(h.kind==6||h.kind==7){unsigned i=h.object;h.kind=0;ReleaseChild(i);}}
+// A program another one has just started waits while the thread that
+// started it goes on, until that thread waits for something other than the
+// answer of a thread of its own process, half a second at most. Windows
+// starts the new process at once, but its start up to its window takes
+// longer than what the starter still does: Explorer's Run thread sends the
+// taskbar a WM_NOTIFY after CreateProcess and only then ends its box, and a
+// new program that came in front before that end lost the foreground to the
+// desktop again. Measured in Windows 95 and 98 with
+// tools/foreground_return_fixture.c: a program that shows its window at its
+// start comes in front after its starter sent a message to a second thread
+// of its own and set the focus again, and the starter hears no
+// WM_ACTIVATEAPP; here a process ran in its parent's place whenever the
+// parent's round ended before that, as on a busy machine.
+bool Application::HeldByStarter(){
+    if(!starter_until)return false;
+    Application*starter=parent_process;
+    if(!starter||Now()>=starter_until||starter->state==Failed||starter->state==Exited||starter->debug_stopped){starter_until=0;return false;}
+    for(unsigned i=0;i<ThreadCapacity;++i){
+        auto&t=starter->threads[i];
+        if(!t.fiber||t.id!=starter_thread)continue;
+        if(!t.done&&(starter->Runnable(i)||(t.block==8&&starter->SendsWithinProcess(i))))return true;
+        break;
+    }
+    starter_until=0;return false;
+}
 void Application::PumpChildren(unsigned slices){
     if(pumping_children)return;
     // This entry is a host scheduler boundary. Never recursively run a child
@@ -158,6 +183,7 @@ void Application::PumpChildren(unsigned slices){
     for(auto &c:children){
         auto *app=c.app;if(!app)continue;
         if(app->debug_stopped&&app->state!=Exited&&app->state!=Failed)continue;
+        if(app->state!=Exited&&app->state!=Failed&&app->HeldByStarter())continue;
         app->Pump(slices);
         if(app->threads[0].done){c.thread_done=true;c.thread_result=app->threads[0].result;}
         if(app->state!=Exited&&app->state!=Failed)continue;
@@ -362,11 +388,14 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     // STARTF_FORCEONFEEDBACK (0x40) and STARTF_FORCEOFFFEEDBACK (0x80) select
     // the launch cursor; KERNEL32 reads them out of the new process's
     // own STARTUPINFO and passes the answer to USER's signal proc.
+    // STARTF_USESIZE (2) and STARTF_USEPOSITION (4) give the first window of
+    // the top level that asks for a default size or place its size or place
+    // (User::SetStartupPlacementProvider).
     // lpDesktop names a window station and desktop, which Windows 98 does
     // not have; the creation service never reads it. MSI passes
     // "WinSta0\Default" for the EXE of a custom action. The child's
     // copy gets no pointer into the creator's memory.
-    if(s->startup[1]||(startup_flags&~0xfc1u)){if(log){char text[200];snprintf(text,sizeof text,"CreateProcess rejected: STARTUPINFO reserved=%08x desktop=%08x flags=%08x show=%08x cbReserved2=%08x std=%08x,%08x,%08x",s->startup[1],s->startup[2],s->startup[11],s->startup[12],s->startup[13],s->startup[14],s->startup[15],s->startup[16]);log(text);}last_error=50;return 0;}
+    if(s->startup[1]||(startup_flags&~0xfc7u)){if(log){char text[200];snprintf(text,sizeof text,"CreateProcess rejected: STARTUPINFO reserved=%08x desktop=%08x flags=%08x show=%08x cbReserved2=%08x std=%08x,%08x,%08x",s->startup[1],s->startup[2],s->startup[11],s->startup[12],s->startup[13],s->startup[14],s->startup[15],s->startup[16]);log(text);}last_error=50;return 0;}
     s->reserved_size=s->startup[12]>>16;
     if(s->reserved_size&&!e.Span(s->startup[13],s->reserved,s->reserved_size)){last_error=998;return 0;}
     if(use_std_handles){
@@ -471,6 +500,8 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     auto *child=new(storage)Application(log);
     ReturnZeroPages(*child);
     child->parent_process=this;
+    // The thread that starts the program goes on first (HeldByStarter).
+    child->starter_thread=ThreadId();child->starter_until=Now()+500000ull;
     child->trace_calls=trace_calls;child->trace_from=trace_from?1:0; // a traced parent traces its children from their start
     // A route override stays in the child: a test that runs one of our
     // implementations keeps it for the programs the run starts.

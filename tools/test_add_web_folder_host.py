@@ -30,11 +30,15 @@ import neo98  # noqa: E402
 import first_logon  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import test_support  # noqa: E402
+from test_support import window_frame  # noqa: E402
 import win98_c  # noqa: E402
 
 FRAMES = 60
-# The dialog at 64,55: the top edge of the etched static's box at y 275, the
-# separator above Back, Next and Cancel at y 328, both through x 300.
+# The windows open where USER places a window by default (the windows before
+# them decide); the places are those in a dialog at 64,55, moved by where it
+# is (the host's tops= listing): the top edge of the etched static's box at
+# y 275, the separator above Back, Next and Cancel at y 328, both through
+# x 300.
 BOX = (300, 275)
 SEPARATOR = (300, 328)
 SHADOW = (128, 128, 128)
@@ -57,10 +61,10 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive, registry = first_logon.clone(out / 'session')
-    # My Computer at 38,22 on the desktop; Web Folders at 332,265 in its
-    # window; Add Web Folder at 257,190 in that folder.
-    steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer', '6:dblclick=332,265',
-             '10:dblclick=257,190']
+    # My Computer at 38,22 on the desktop; Web Folders at 268,210 in its
+    # window; Add Web Folder at 193,135 in that folder.
+    steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer',
+             '6:dblclick=268,210@CabinetWClass|My Computer', '10:dblclick=193,135@CabinetWClass|Web Folders']
     steps += [f'{10.3 + i * 0.03:.2f}:shot={out}/f{i:02d}.ppm' for i in range(FRAMES)]
     # The script ends the host; the deadline of the clock only guards
     # against a hang (the script's clock stops while it waits for the shell,
@@ -79,12 +83,15 @@ def main():
     text = (out / 'host.log').read_text(errors='replace')
     shots = [out / f'f{i:02d}.ppm' for i in range(FRAMES)] + [out / 'end.ppm']
     have = all(p.is_file() for p in shots)
+    frame = window_frame(text, 'Add Web Folder', '#32770') or (64, 55)
+    BOX_HERE = (BOX[0] + frame[0] - 64, BOX[1] + frame[1] - 55)
+    SEPARATOR_HERE = (SEPARATOR[0] + frame[0] - 64, SEPARATOR[1] + frame[1] - 55)
     # A picture with the dialog: its separator is drawn.
-    dialog = [p for p in shots if have and pixel(p, SEPARATOR) == SHADOW]
-    boxed = [p.stem for p in dialog if pixel(p, BOX) == SHADOW]
+    dialog = [p for p in shots if have and pixel(p, SEPARATOR_HERE) == SHADOW]
+    boxed = [p.stem for p in dialog if pixel(p, BOX_HERE) == SHADOW]
     checks = {
         'all pictures taken': have,
-        'the wizard is open, its sunken separator drawn': have and pixel(shots[-1], SEPARATOR) == SHADOW,
+        'the wizard is open, its sunken separator drawn': have and pixel(shots[-1], SEPARATOR_HERE) == SHADOW,
         'no picture shows the box of the etched static': have and bool(dialog) and not boxed,
         'no crash': 'NEO98 HOST failed' not in text and 'CRASHREPORT' not in text and code == 0,
     }

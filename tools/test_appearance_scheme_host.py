@@ -39,7 +39,9 @@ import win98_c  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/appearance-scheme'
-APPLY = (421, 481)
+# Apply, relative to Display Properties, which opens where USER places the
+# window of RUNDLL32 (it asks for the default place).
+APPLY = (357, 426)
 FONTS = ('CaptionFont', 'SmCaptionFont', 'MenuFont', 'StatusFont', 'MessageFont')
 # HKEY_CURRENT_USER is the key of the user under HKEY_USERS.
 METRICS = '\\Control Panel\\Desktop\\WindowMetrics'
@@ -91,7 +93,7 @@ def main():
     # Each step waits for the sheet or for a quiet machine: the scheme is
     # chosen, then applied, which broadcasts the new metrics to every window.
     steps = ['0:wait=#32770|Display Properties', '0:idle=1000', '0.3:key=28', '0.3:idle=1000',
-             '0.3:shot={out}/scheme.png', f'0.6:click={APPLY[0]},{APPLY[1]}', '0.6:idle=2000',
+             '0.3:shot={out}/scheme.png', f'0.6:click={APPLY[0]},{APPLY[1]}@#32770|Display Properties', '0.6:idle=2000',
              '0.6:shot={out}/applied.png', '0.9:quit=1']
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
                NEO98_HOST_INPUT=';'.join(steps).replace('{out}', str(WORK)))

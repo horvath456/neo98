@@ -23,16 +23,18 @@ def main():
     shots = {name: out / (name + '.ppm') for name in ('before', 'indexed', 'restored')}
     for shot in shots.values():
         shot.unlink(missing_ok=True)
-    # Windows 95's page has the list of colours (Color palette) higher, at
-    # 242,316, and its warning says "Apply the settings without restarting?".
+    # The colour list of the Settings page, in the sheet where USER places it
+    # by default. Windows 95's page has it (Color palette) higher, at 178,261
+    # of the sheet, and its warning says "Apply the settings without
+    # restarting?".
     windows95 = win98_c.kernel_version(drive) < (4, 10)
-    colours, apply = ((242, 316), 'Apply the settings without restarting?') if windows95 else \
-        ((240, 382), 'Apply the new color settings without restarting?')
+    colours, apply = ((178, 261), 'Apply the settings without restarting?') if windows95 else \
+        ((176, 327), 'Apply the new color settings without restarting?')
     steps = ['0:wait=|Display Properties', '1:idle=500', '2:move=700,540', f'2.5:shot={shots["before"]}']
     # Home picks 256 colours: the list has the colours of the display
     # adapter's modes (8, 16, 24 and 32 bits) in Windows 98 and in Windows 95.
-    for name, keys, start in (('indexed', ['24'], 3), ('restored', ['23'], 13)):
-        steps += [f'{start}:click={colours[0]},{colours[1]}', *[f'{start+1}:key={key}' for key in keys],
+    for name, key, start in (('indexed', '24', 3), ('restored', '23', 13)):
+        steps += [f'{start}:click={colours[0]},{colours[1]}@#32770|Display Properties', f'{start+1}:key={key}',
                   f'{start+1.2}:key=0d',
                   f'{start+2}:button=Apply', f'{start+3}:wait=|Compatibility Warning',
                   f'{start+4}:button={apply}',

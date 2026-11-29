@@ -34,12 +34,15 @@ import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 from test_mnemonic_host import alt, pixels  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import window_frame  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 LINE = 'abcdefghijklmnopqrstuvwxyz0123456789 hello world line and more text to the right'
 BLACK = 0x000000
-# Notepad's window stands at the same place in every run. The first text line
-# in screen pixels; an empty line keeps the caret below this sampled band.
+# The first text line in screen pixels of a Notepad at 64,55; an empty line
+# keeps the caret below this sampled band. Notepad opens where USER places
+# the first default window (the menu and Save As open relative to it), and
+# the band moves by where the host's tops= listing has it.
 ROW = range(103, 118)
 UNDER_MENU = range(72, 180)       # covered by the popup File
 RIGHT_OF_MENU = range(190, 480)
@@ -47,9 +50,9 @@ UNDER_DIALOG = range(72, 490)     # covered by Save As
 RIGHT_OF_DIALOG = range(500, 700)
 
 
-def region(shot, xs):
+def region(shot, xs, dx=0, dy=0):
     pixel = pixels(shot)
-    return [pixel(x, y) for y in ROW for x in xs]
+    return [pixel(x + dx, y + dy) for y in ROW for x in xs]
 
 
 def run(out, steps, drive_c, registry, binary):
@@ -82,7 +85,7 @@ def main():
     binary = ROOT / 'build/native-app/neo98-host'
     if '--no-build' not in sys.argv:
         binary = build_host()
-    steps = ['0:wait=Notepad', '0:idle=1500', f'1:type={LINE}', '1:key=0d', '1:key=0d', '1:type=second line',
+    steps = ['0:wait=Notepad', '0:idle=1500', '0:tops=1', f'1:type={LINE}', '1:key=0d', '1:key=0d', '1:type=second line',
              '1:idle=800', f'1:shot={shots["before"]}',
              *alt(2, '46'), '2:wait=#32768', '2:idle=800', f'2:shot={shots["menu"]}',
              '2:key=1b', '2:key=1b', '2:idle=800', f'2:shot={shots["after-menu"]}',
@@ -96,17 +99,21 @@ def main():
               'the menu File opened': 'input wait=#32768 reached' in text,
               'Save As opened': 'input wait=#32770|Save As reached' in text,
               'screenshots written': have}
+    frame = window_frame(text, 'Untitled - Notepad', 'Notepad') or (64, 55)
+    at = (frame[0] - 64, frame[1] - 55)
     if have:
-        before = {name: region(shots['before'], xs) for name, xs in
+        before = {name: region(shots['before'], xs, *at) for name, xs in
                   (('under menu', UNDER_MENU), ('right of menu', RIGHT_OF_MENU),
                    ('under dialog', UNDER_DIALOG), ('right of dialog', RIGHT_OF_DIALOG))}
         checks.update({
             'the typed line is on screen': all(BLACK in part for part in before.values()),
-            'text right of the open menu stays': region(shots['menu'], RIGHT_OF_MENU) == before['right of menu'],
-            'text under the menu comes back': region(shots['after-menu'], UNDER_MENU) == before['under menu'],
-            'text right of Save As stays': region(shots['save-as'], RIGHT_OF_DIALOG) == before['right of dialog'],
+            'text right of the open menu stays':
+                region(shots['menu'], RIGHT_OF_MENU, *at) == before['right of menu'],
+            'text under the menu comes back': region(shots['after-menu'], UNDER_MENU, *at) == before['under menu'],
+            'text right of Save As stays':
+                region(shots['save-as'], RIGHT_OF_DIALOG, *at) == before['right of dialog'],
             'text under Save As comes back':
-                region(shots['after-save-as'], UNDER_DIALOG) == before['under dialog'],
+                region(shots['after-save-as'], UNDER_DIALOG, *at) == before['under dialog'],
         })
     checks['host ended'] = code == 0
     (out / 'results.json').write_text(json.dumps({'steps': steps, 'checks': checks},

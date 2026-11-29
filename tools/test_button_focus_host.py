@@ -32,11 +32,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import window_frame  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 FACE, BLACK, HIGHLIGHT = 0xc0c0c0, 0x000000, 0x000080
-# Notepad and its dialogs stand at the same place in every run. Notepad's
-# client area begins at 68,97: its frame at 64,55, the sizing border of 4,
+# Notepad opens where USER places a window by default (the first one of the
+# run at 0,0); its dialogs follow it. The rectangles below are those of a
+# Notepad at 64,55 and are moved by where it is (the host's tops= listing).
+# Notepad's client area begins at 68,97: its frame at 64,55, the sizing border of 4,
 # the caption of 19 (SM_CYCAPTION) and the menu bar of 19 (SM_CYMENU, 18
 # from MenuHeight -270 twips and one border). COMDLG32 places Find at 30,73
 # dialog units from there (45,119 pixels with the base units 6 by 13), at
@@ -177,7 +180,7 @@ def main():
     binary = ROOT / 'build/native-app/neo98-host'
     if '--no-build' not in sys.argv:
         binary = build_host()
-    steps = ['0:wait=Notepad', '0:idle=1500',
+    steps = ['0:wait=Notepad', '0:idle=1500', '0:tops=1',
              # Search, Find from the keyboard.
              *alt(1, '53'), '1:wait=#32768', '1:idle=500', '1:type=f',
              '1:wait=#32770|Find', '1:idle=1500', '2:type=abc', '2:idle=800', f'2:shot={shots["edit"]}',
@@ -196,9 +199,12 @@ def main():
     # The desktop wallpaper also contains alternating black/blue pixels.
     # Inspect the whole Notepad window, including every tested dialog, so
     # wallpaper rectangles do not masquerade as control focus frames.
-    boxes = {name: dotted(shot, bounds=(64, 55, 736, 535)) if shot.exists() else None
-             for name, shot in shots.items()}
-    highlight = image(shots['combo'])[2](*HIGHLIGHT_PIXEL) if shots['combo'].exists() else None
+    frame = window_frame(text, 'Untitled - Notepad', 'Notepad') or (64, 55, 736, 535)
+    dx, dy = frame[0] - 64, frame[1] - 55
+    boxes = {name: [[l - dx, t - dy, r - dx, b - dy] for l, t, r, b in dotted(shot, bounds=frame)]
+             if shot.exists() else None for name, shot in shots.items()}
+    highlight = image(shots['combo'])[2](HIGHLIGHT_PIXEL[0] + dx, HIGHLIGHT_PIXEL[1] + dy) \
+        if shots['combo'].exists() else None
     checks = {
         'Notepad open': 'input wait=Notepad reached' in text,
         'Save As and Find opened': 'input wait=#32770|Save As reached' in text

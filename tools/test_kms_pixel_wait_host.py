@@ -39,10 +39,12 @@ from test_media_center_host import read_png  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/kms-pixel-wait'
-# Notepad at its first place on 1024x768: a point of its edit, and the stem
-# of the fourth character of "MMMM" in its first line.
-EDIT = (400, 300)
-FOURTH_M = (96, 108)
+# Notepad at its first place on 1024x768, the place USER gives the first
+# window that asks for the default: 4,0, since Notepad's class has
+# CS_BYTEALIGNCLIENT and its client starts on a multiple of 8. A point of its
+# edit, and the stem of the fourth character of "MMMM" in its first line.
+EDIT = (340, 245)
+FOURTH_M = (36, 53)
 
 
 def main():

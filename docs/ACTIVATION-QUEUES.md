@@ -153,6 +153,39 @@ Measured in Windows 98 SE and 95 OSR2 with `tools/taskbar_button_fixture.c`
 shown without the activation while another window is in front, then
 activated). Test: `tools/test_taskbar_button_host.py`.
 
+Which window has a button is USER's decision too, made when the window
+shows (`TaskbarButton`): `WS_EX_APPWINDOW` has one, `WS_EX_TOOLWINDOW` none,
+a window of a module for 4.0 one when it has no owner and none under an
+owner for 4.0. Every other window is judged as a window of a program for
+3.x: it needs a system menu or a minimize box and a caption (or to be
+minimized, or to cover the monitor), and its owner must leave it the button:
+an owner that is a tool window does not, and an owner that itself looks like
+a window with a button leaves it one only while that owner is parked 100
+pixels right of and below the monitor, where programs for 3.x hid their
+main windows; a window without an owner has none while it is parked.
+
+For the activation USER goes to the top owner. A top owner for 4.0: the
+activated window when it is one for 4.0 with a button, else the top owner
+when it has one, else none. A top owner for 3.x is judged by its look: a
+tool window tells none, a window that looks like one with a button tells
+itself when its owner leaves it the button and none otherwise, and any
+other goes on to its last active pop-up, judged the same way once (by the
+rule of 4.0 if that is a window for 4.0). USER also asks that the top owner
+belongs to the queue in front; a top owner in another thread or another
+process, or one given with `SetWindowLong(GWL_HWNDPARENT)`, passes that test
+in Windows 95 and 98 alike, so the port leaves it out.
+
+Measured in Windows 98 SE and 95 OSR2 with `tools/top_owner_fixture.c`
+under Explorer, with the windows of a library for 3.10
+(`tools/dialog_edge_old_dll.c`): a captioned window of the program under a
+bare pop-up of the library has a button of its own and presses it, so does
+a captioned pop-up of the library under such a pop-up; a pop-up under an
+overlapped window of the library presses the owner's; one under a parked
+window of the library presses none, and the parked window has no button.
+Neo98 gave only a window without an owner or with `WS_EX_APPWINDOW` a
+button and named the top owner when it had one. Test:
+`tools/test_top_owner_host.py`.
+
 ## A program started from the Run box
 
 A program that Explorer starts from Start > Run comes to the front, whether
@@ -178,10 +211,28 @@ Explorer's queue took the last input (Enter): the program ends behind the
 desktop, as `tools/test_run_foreground_host.py` shows under the hook.
 Windows 95 and 98 take each of these steps the same way (measured with
 `tools/foreground_return_fixture.c`, test
-`tools/test_foreground_return_host.py`); in Windows the order hardly comes
-up, since Explorer's thread goes on after `CreateProcess` while the new
-program starts. What is left of the race in Neo98 is that order, which
-depends on the turns of the threads, not a step of USER.
+`tools/test_foreground_return_host.py`).
+
+What keeps Windows' order is neither a rule of the foreground nor one of the
+scheduler: it is how long the new program takes. The same fixture starts a
+program that shows its window at its very start, sends a message to a
+second thread right after `CreateProcess` and sets the focus again, as the
+Run thread does. Windows runs the new process at once (in Windows 98 its
+window existed while the second thread answered, in Windows 95 even before
+`CreateProcess` returned), but it shows it and takes the foreground only
+after those steps: it comes in front, and the starter hears no
+`WM_ACTIVATEAPP`. Neo98 runs a child in its parent's place whenever the
+parent's round ends, which a busy machine brings about at any point;
+`NEO98_TEST_SEND_YIELDS=1`, a hook for tests, ends the round of a process
+where one of its threads starts to wait for another thread of its own, and
+showed the race without the other hook: the new program came in front while
+the starter waited for its second thread, and lost the foreground to the
+starter's window. A process another one has just
+started now waits while the thread that started it goes on, until that
+thread waits for something other than the answer of a thread of its own
+process, half a second at most (`Application::HeldByStarter`); the program
+then comes in front under the hook too. `NEO98_TEST_HOLD_STARTER` holds the
+starter instead and still brings the old order about, as it is meant to.
 
 ## Hot keys and a program that does not read its messages
 

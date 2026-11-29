@@ -27,14 +27,16 @@ def main():
         print(f'SKIP: this Windows has no {PROGRAM}', flush=True)
         return 77
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
-    steps = ['0:wait=|Microsoft System Information', '3:click=130,153', '4:key=6a']
+    # Points in the window, which opens where USER places a window by default.
+    window = '@|Microsoft System Information'
+    steps = ['0:wait=|Microsoft System Information', f'3:click=66,98{window}', '4:key=6a']
     at = 6
     for label in ['conflicts', 'dma', 'forced', 'io', 'irq', 'memory']:
         steps += [f'{at}:key=28', f'{at+3}:shot={{out}}/{label}.ppm']
         if label == 'io':
-            steps += [f'{at+2.2}:move=500,300', f'{at+2.4}:wheel=-8', f'{at+3.2}:shot={{out}}/io-bottom.ppm']
+            steps += [f'{at+2.2}:move=436,245{window}', f'{at+2.4}:wheel=-8', f'{at+3.2}:shot={{out}}/io-bottom.ppm']
         at += 8
-    steps += [f'{at}:click=130,265', f'{at+1}:key=27', f'{at+2}:key=28', f'{at+3}:key=27',
+    steps += [f'{at}:click=66,210{window}', f'{at+1}:key=27', f'{at+2}:key=28', f'{at+3}:key=27',
               f'{at+4}:key=28', f'{at+7}:shot={{out}}/audio.ppm', f'{at+8}:key=28',
               f'{at+11}:shot={{out}}/video.ppm', f'{at+12}:tops=1']
     code, text, run = host(binary, out, 'original', PROGRAM, 'MSINFO32.EXE', steps, at+15,

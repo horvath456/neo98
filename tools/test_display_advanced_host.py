@@ -47,16 +47,19 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/display-advanced'
-# Advanced... on the page Settings, and the page area of the sheet of the
-# adapter that opens over Display Properties.
-ADVANCED = (403, 441)
-PAGE = (90, 120, 470, 475)
+# Advanced... on the page Settings, relative to Display Properties, and the
+# page area of the sheet of the adapter that opens over it, relative to that
+# sheet. The sheets open where USER places the window of RUNDLL32 and of the
+# fixture, which ask for the default place.
+ADVANCED = (339, 386)
+PAGE = (10, 49, 390, 404)
 PAGES = 5
 # The page area of the sheet of COMMAND.COM, below its two rows of tabs.
-MSDOS_PAGE = (75, 125, 420, 455)
+MSDOS_PAGE = (11, 70, 356, 400)
 
 
 def area(picture, box):
@@ -88,8 +91,18 @@ def walk(name, count):
 
 
 def pages(name, count, box):
+    """The page area of each picture, `box` relative to the window that
+    is active in the first (its caption inside a dialog frame of 3)."""
     pictures = [read_png(WORK / f'{name}{n}.png') if (WORK / f'{name}{n}.png').is_file() else None
                 for n in range(count)]
+    if not pictures[0]:
+        return pictures
+    width, height, data = pictures[0]
+    origin = active_window_origin(lambda x, y: tuple(data[(y * width + x) * 3:(y * width + x) * 3 + 3]),
+                                  width, height, frame=3)
+    if not origin:
+        return [None] * count
+    box = (box[0] + origin[0], box[1] + origin[1], box[2] + origin[0], box[3] + origin[1])
     return [area(picture, box) if picture else None for picture in pictures]
 
 
@@ -117,9 +130,12 @@ def main():
         # Each step waits for its sheet or for a quiet machine.
         text = session(args.kms, drive, 'C:\\WINDOWS\\RUNDLL32.EXE',
                        'rundll32.exe shell32.dll,Control_RunDLL desk.cpl,,3',
-                       ['0:wait=#32770|Display Properties', '0:idle=1000', f'0:click={ADVANCED[0]},{ADVANCED[1]}',
+                       ['0:wait=#32770|Display Properties', '0:idle=1000',
+                        f'0:click={ADVANCED[0]},{ADVANCED[1]}@#32770|Display Properties',
                         '0:wait=#32770|NEO98 Display Adapter Properties', *walk('page', PAGES)], 120)
-        msdos = session(args.kms, drive, 'C:\\PROPS.EXE', None, ['0:wait=#32770', *walk('msdos', 3)], 120)
+        # The pointer leaves the corner of the screen, where the sheet opens.
+        msdos = session(args.kms, drive, 'C:\\PROPS.EXE', None, ['0:wait=#32770', '0:move=1000,700', *walk('msdos', 3)],
+                        120)
     finally:
         if not args.keep:
             shutil.rmtree(drive, ignore_errors=True)

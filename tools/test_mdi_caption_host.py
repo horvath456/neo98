@@ -43,12 +43,16 @@ import native_app  # noqa: E402
 import neo98  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/mdi-caption'
 # A point of the caption of File Manager's window of drive C: on 1024x768,
 # left of its buttons, and one of Program Manager's first group.
 WINFILE_CAPTION = (600, 102)
+# A point of the caption of the new group in a Program Manager at 64,55;
+# Program Manager opens where USER places a window by default, and the point
+# moves with it (its own active caption in the picture says where).
 PROGMAN_CAPTION = (450, 110)
 IMPORTS = {
     'KERNEL32': {'ExitProcess': 4, 'GetModuleHandleA': 4, 'CreateFileA': 28, 'WriteFile': 20, 'CloseHandle': 4,
@@ -164,7 +168,12 @@ def main():
     points = [(r[2] - 80, r[1] + 12) for r in rectangles] if len(rectangles) == 2 else []
     fixture = {name: [pixel(pictures[name], *point) for point in points] for name in names[3:6]
                if pictures[name] and points}
-    group = pixel(pictures['progman-group'], *PROGMAN_CAPTION) if pictures['progman-group'] else None
+    group = None
+    if pictures['progman-group']:
+        width, height, _ = pictures['progman-group']
+        x0, y0 = active_window_origin(lambda x, y: tuple(pixel(pictures['progman-group'], x, y)), width, height) \
+            or (64, 55)
+        group = pixel(pictures['progman-group'], PROGMAN_CAPTION[0] + x0 - 64, PROGMAN_CAPTION[1] + y0 - 55)
     timed_out = [line for line in log.splitlines() if 'timed out after' in line]
     checks = {
         'every session runs without a stop': not stops and all(pictures.values()) and len(points) == 2,

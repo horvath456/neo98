@@ -247,7 +247,7 @@ unsigned Application::ComboBoxMessage(unsigned hwnd,unsigned message,unsigned wp
   // rest of the screen this way (WS_CHILD and the desktop as parent) and
   // otherwise closes the list before the press reaches it (WordPad's font
   // size, Imaging's zoom). Measured with tools/combo_list_fixture.c.
-  b->list=User::CreateWindow("ComboLBox","",ls,0,s.height+6,s.width,s.list_height,(s.flags&2)?User::GetDesktopWindow():hwnd,1000,0,ThreadId(),instance);
+  b->list=User::CreateWindow("ComboLBox","",CbtPresent()?ls&~0x10000000u:ls,0,s.height+6,s.width,s.list_height,(s.flags&2)?User::GetDesktopWindow():hwnd,1000,0,ThreadId(),instance);
   if(b->list&&!(s.flags&2))User::SetExtendedStyle(b->list,User::ExtendedStyle(b->list)|0x200);
   if(b->list&&(s.flags&2))User::SetExtendedStyle(b->list,User::ExtendedStyle(b->list)|0x80);
   // Windows' combo box makes its list through CreateWindowEx, with the atom
@@ -268,7 +268,29 @@ unsigned Application::ComboBoxMessage(unsigned hwnd,unsigned message,unsigned wp
   }
   if(!b->list||!CallWindow(b->list,0x81,0,0)){b->building=false;return ~0u;}CallWindow(b->list,1,0,0);
   if(!b->hwnd)return ~0u;
-  if(!(s.flags&0x10)){b->edit=User::CreateWindow("EDIT","",Win98ComboBox::EditStyle(style,s.flags),3,3,s.width>((s.flags&2)?22u:6u)?s.width-((s.flags&2)?22u:6u):0,s.height,hwnd,1001,0,ThreadId(),instance);if(!b->edit){b->building=false;return ~0u;}CallWindow(b->edit,0x81,0,0);CallWindow(b->edit,1,0,0);}
+  // The field of a CBS_SIMPLE or CBS_DROPDOWN box is made the same way,
+  // after the list: the hook sees the atom of Edit, the style asked for
+  // (WS_CHILD, WS_VISIBLE, ES_NOHIDESEL and ES_COMBOBOX) without WS_VISIBLE
+  // in GetWindowLong, no extended style and id 1001 (Windows 95 and 98,
+  // tools/cbt_create_fixture.c). A list of CBS_SIMPLE asks for WS_VISIBLE
+  // the same way.
+  if(b->list&&(ls&0x10000000u)&&CbtPresent()&&User::IsWindow(b->list))User::SetStyleWords(b->list,User::Style(b->list)|0x10000000u,false);
+  if(!(s.flags&0x10)){
+   const unsigned es=Win98ComboBox::EditStyle(style,s.flags);
+   b->edit=User::CreateWindow("EDIT","",CbtPresent()?es&~0x10000000u:es,3,3,s.width>((s.flags&2)?22u:6u)?s.width-((s.flags&2)?22u:6u):0,s.height,hwnd,1001,0,ThreadId(),instance);if(!b->edit){b->building=false;return ~0u;}
+   if(CbtPresent()){
+    Gdi::RECT r{};User::GetWindowRect(b->edit,&r);Gdi::POINT at{r.left,r.top};User::ScreenToClient(hwnd,&at);
+    const unsigned values[]={0,instance,1001,hwnd,unsigned(r.bottom-r.top),unsigned(r.right-r.left),unsigned(at.y),unsigned(at.x),
+                             es,0,User::FindClassAtom("Edit"),User::ExtendedStyle(b->edit)};
+    const unsigned create=Allocate(sizeof values);
+    if(!create){User::DestroyWindow(b->edit);b->edit=0;b->building=false;return ~0u;}
+    Store(create,values,sizeof values);
+    const bool made=CbtCreate(b->edit,create);Free(create);
+    if(!made){if(User::IsWindow(b->edit))CbtDestroyWindow(b->edit,true);b->edit=0;b->building=false;return ~0u;}
+    if(!User::IsWindow(b->edit)){b->edit=0;b->building=false;return ~0u;}
+    User::SetStyleWords(b->edit,User::Style(b->edit)|(es&0x10000000u),false);
+   }
+   CallWindow(b->edit,0x81,0,0);CallWindow(b->edit,1,0,0);}
   b->building=false;b->Layout();return 0;
  }
  if(message==2){unsigned list=b->list;b->list=0;if(list&&User::IsWindow(list))Api("DestroyWindow",&list);return 0;}

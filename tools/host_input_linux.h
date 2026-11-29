@@ -44,7 +44,10 @@ inline std::function<bool()> hold_steps;
 // met, and give up after 240 s; the seconds of later steps count from then.
 class Script
 {
-    struct Step { double time; std::string action, value; int x = 0, y = 0; };
+    // A point "X,Y@CLASS|TITLE" (or "X,Y@CLASS") is X,Y from the top left of
+    // that visible window when the step runs: a window placed by USER's
+    // default rule lies where the windows before it put it.
+    struct Step { double time; std::string action, value; int x = 0, y = 0; std::string anchor; };
     std::vector<Step> steps;
     size_t at = 0;
     unsigned held = 0;
@@ -67,6 +70,34 @@ class Script
             if (name == klass && User::IsVisible(windows[i])) return true;
         }
         return false;
+    }
+    static unsigned Find(const std::string &name)
+    {
+        if (const auto bar = name.find('|'); bar != std::string::npos)
+        {
+            const std::string klass = name.substr(0, bar), title = name.substr(bar + 1);
+            const unsigned h = User::FindWindow(klass.empty() ? nullptr : klass.c_str(), title.empty() ? nullptr : title.c_str());
+            return h && User::IsVisible(h) ? h : 0;
+        }
+        unsigned windows[User::WindowCapacity], count = 0;
+        if (!User::WindowSnapshot(0, windows, User::WindowCapacity, count)) return 0;
+        for (unsigned i = 0; i < count; ++i)
+        {
+            char klass[256]; User::GetClassName(windows[i], klass, sizeof klass);
+            if (name == klass && User::IsVisible(windows[i])) return windows[i];
+        }
+        return 0;
+    }
+    // The canvas point of an anchored step; false when its window is gone.
+    static bool Anchor(const Step &step, int &x, int &y)
+    {
+        x = step.x; y = step.y;
+        if (step.anchor.empty()) return true;
+        const unsigned h = Find(step.anchor);
+        Gdi::RECT r{};
+        if (!h || !User::GetWindowRect(h, &r)) return false;
+        x += r.left; y += r.top;
+        return true;
     }
     static std::string Title(unsigned h)
     {
@@ -144,7 +175,12 @@ class Script
                 step.x = atoi(step.value.c_str());
             else if (step.action == "keydown" || step.action == "keyup")
                 step.x = int(strtoul(step.value.c_str(), nullptr, 16));
-            else sscanf(step.value.c_str(), "%d,%d", &step.x, &step.y);
+            else
+            {
+                sscanf(step.value.c_str(), "%d,%d", &step.x, &step.y);
+                if (const auto at_sign = step.value.find('@'); at_sign != std::string::npos)
+                    step.anchor = step.value.substr(at_sign + 1);
+            }
             steps.push_back(step);
         }
     }
@@ -504,21 +540,25 @@ class Script
                 // release= are the left button of the host's mouse, which
                 // the Linux host hands to the guest the same way.
                 if (step.action != "move") held = step.action == "down" || step.action == "press" ? 1 : 0;
-                int x = step.x, y = step.y;
+                int x = 0, y = 0;
+                if (!Anchor(step, x, y)) Say("NEO98 HOST input %s: no window %s\n", step.action.c_str(), step.anchor.c_str());
+                const int canvas_x = x, canvas_y = y;
                 CanvasToGuest(x, y);
                 app.MouseButtons(x, y, held);
-                Say("NEO98 HOST input %s %d,%d\n", step.action.c_str(), step.x, step.y);
+                Say("NEO98 HOST input %s %d,%d\n", step.action.c_str(), canvas_x, canvas_y);
             }
             else if (step.action == "click" || step.action == "dblclick" || step.action == "rclick" || step.action == "move")
             {
                 const unsigned button = step.action == "rclick" ? 2 : 1;
                 const unsigned presses = step.action == "dblclick" ? 2 : step.action == "move" ? 0 : 1;
-                int x = step.x, y = step.y;
+                int x = 0, y = 0;
+                if (!Anchor(step, x, y)) Say("NEO98 HOST input %s: no window %s\n", step.action.c_str(), step.anchor.c_str());
+                const int canvas_x = x, canvas_y = y;
                 CanvasToGuest(x, y);
                 app.MouseButtons(x, y, 0);
                 for (unsigned i = 0; i < presses; ++i)
                 { app.MouseButtons(x, y, button); app.MouseButtons(x, y, 0); }
-                Say("NEO98 HOST input %s %d,%d\n", step.action.c_str(), step.x, step.y);
+                Say("NEO98 HOST input %s %d,%d\n", step.action.c_str(), canvas_x, canvas_y);
             }
             else fprintf(stderr, "Unknown Linux test input: %s\n", step.action.c_str());
             static const char *const inputs[] = {"key", "keydown", "keyup", "type", "ctrl", "down", "up", "press", "release", "hand",
