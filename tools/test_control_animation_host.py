@@ -12,10 +12,10 @@ went. WINDOWS98 is Windows 98 SE under QEMU (docs/CONTROL-PANEL.md,
 Display, Effects).
 
 Compared: the switches, and every case with them off, which opens and
-scrolls in one step in Windows and in Neo98. Listed as known: the steps of
-the animations themselves (Neo98 opens and scrolls at once), the list of a
-combo box near the bottom of the screen, which Windows opens above the box,
-and the journal hooks, which Neo98 does not offer, so that USER's rule of
+scrolls in one step in Windows and in Neo98, the list of a combo box near
+the bottom of the screen above the box included (Neo98 opened it below
+before). Listed as known: the steps of the animations themselves (Neo98
+opens and scrolls at once) and the journal hooks, which Neo98 does not offer, so that USER's rule of
 skipping the animations after a playback hook never applies.
 
     build/analysis-venv/bin/python tools/test_control_animation_host.py [--no-build]
@@ -59,7 +59,7 @@ WINDOWS98 = {
     'journal record hook': '1',
     'journal playback hook': '1',
 }
-KNOWN = {'off combo-above', 'journal record hook', 'journal playback hook'}
+KNOWN = {'journal record hook', 'journal playback hook'}
 
 
 def summary(lines):
