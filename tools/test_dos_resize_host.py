@@ -19,9 +19,9 @@ of Size. Measured in the real Windows with the same program
   keeps the size asked and the text area shows a scroll bar for it.
 
 The window's place is not compared (where USER puts a window of
-CW_USEDEFAULT), nor the keys of Size beyond the first edge: Windows' frame
-tracking keeps the rectangle WM_SIZING gave back for the next step, and the
-font Auto then follows a narrower window.
+CW_USEDEFAULT: tools/test_dos_window_host.py), nor the keys of Size beyond
+the first edge: taking the bottom edge up, WINOLDAP of Windows 98 narrows
+the window by a rule not found yet (docs/DOS-WINDOW-START.md).
 
 The same fixture compares the size list of the Font page and of the
 toolbar's box (PIFMGR's table: the OEM font's 8 x 12 first, then the

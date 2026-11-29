@@ -243,8 +243,12 @@ inline void DefaultVmm40(unsigned char *v)
     static const unsigned char kbd[18] = {0x01, 0, 0, 0, 0x05, 0, 0x19, 0, 0x03, 0, 0xc8, 0, 0xe8, 0x03, 0x02, 0, 0x0a, 0};
     static const unsigned char mse[4] = {0x01, 0, 0, 0};
     static const unsigned char fnt[16] = {0x1c, 0, 0, 0, 0, 0, 0, 0, 0x07, 0, 0x0c, 0, 'T', 'e', 'r', 'm'};
-    static const unsigned char win[38] = {0x03, 0, 0, 0, 0x50, 0, 0x19, 0, 0x30, 0x02, 0x2c, 0x01, 0x3c, 0x02, 0x67, 0x01, 0x16, 0, 0, 0,
-                                          0x01, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0};
+    // WIN: the toolbar and "save settings", the length of the placement and
+    // nothing else, as PIFMGR makes a new PIF and answers a program without
+    // one (measured in Windows 98 SE with tools/dos_window_fixture.c); the
+    // window fills in the rest when it goes (DosVmKeepPlace).
+    static const unsigned char win[38] = {0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x16, 0, 0, 0,
+                                          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     Move(v + 0xaa, tsk, sizeof tsk);
     Move(v + 0xb8, vid, sizeof vid);
     Move(v + 0xc4, kbd, sizeof kbd);

@@ -180,7 +180,10 @@ struct Application::DosVmState
     // The full screen the host wants for the window, as the state had it:
     // -1 none, 0 a window, 1 the full screen.
     int wanted_fullscreen = -1;
-    unsigned client_width = TextWidth, client_height = TextHeight;
+    // The picture the window was last fitted to; none at first, so the
+    // first picture fits the window also when it is 640 x 400 (50 lines of
+    // 8 x 8: Windows 98 made that window 652 x 459).
+    unsigned client_width = 0, client_height = 0;
     // The text area, the child "ttyGrab" below the toolbar: its scroll bars
     // show where the window is smaller than the picture, and the view starts
     // at scroll_x, scroll_y of the picture.
@@ -256,6 +259,12 @@ struct Application::DosVmState
     unsigned long long sound_submitted = 0; // bytes given to it so far
     // The file the property sheet of the window opens: the PIF or the program.
     char props_path[260] = {};
+    // The program has a PIF file of its own: WINOLDAP keeps the window's
+    // place there when the window goes (the WIN group), and with "Restore
+    // settings on startup" (flWinInit bit 0 clear) the window opens where
+    // the group's rcNormalPosition says (`placed`, `place`).
+    bool own_pif = false, placed = false;
+    int place[4] = {};
     // The Misc page, applied by the window while the program runs: the
     // question on close (TSK_NOWARNTERMINATE clear), Alt+Enter kept by
     // Windows (KBD_NOALTENTER clear), QuickEdit (MSE_WINDOWENABLE clear:
@@ -448,6 +457,14 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         Win98PifMgr::Get(*record, Win98PifMgr::GroupTsk, tsk, sizeof tsk, 0);
         Win98PifMgr::Get(*record, Win98PifMgr::GroupWin, win, sizeof win, 0);
         d.toolbar = (Win98PifMgr::Detail::Word(win) & 2) != 0; // WIN_TOOLBAR
+        d.own_pif = (record->flags & Win98PifMgr::RecordFileNamed) != 0;
+        {
+            // rcNormalPosition of the WIN group, words 15 to 18.
+            const int left = (short)Win98PifMgr::Detail::Word(win + 30), top = (short)Win98PifMgr::Detail::Word(win + 32),
+                      right = (short)Win98PifMgr::Detail::Word(win + 34), bottom = (short)Win98PifMgr::Detail::Word(win + 36);
+            d.placed = !(Win98PifMgr::Detail::Word(win + 2) & 1) && right > left && bottom > top;
+            d.place[0] = left, d.place[1] = top, d.place[2] = right, d.place[3] = bottom;
+        }
         d.pif_flags = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit);
         d.hotkey = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgHotKey);
         DosVmLiveSettings(*record, true);
@@ -1067,24 +1084,23 @@ bool Application::DosVmCreateWindow()
     const unsigned klass = String("tty"), title = String(d.title);
     if (!klass || !title) { Fail("DOS window strings could not be allocated"); return false; }
     snprintf(d.shown_title, sizeof d.shown_title, "%s", d.title);
-    // A second MS-DOS window cascades below the ones already open, a caption
-    // height down and to the right, the way new windows cascade under Win98;
-    // the first one takes the default place.
+    // Every MS-DOS window takes the place USER gives CW_USEDEFAULT, in the
+    // one sequence of default places all windows of the top level take
+    // (measured in Windows 98 SE with tools/dos_window_fixture.c, "place":
+    // windows of a program and MS-DOS windows started between them opened at
+    // 0, 22, 44, 66, 88 and from 0 again, a second MS-DOS window too). Before,
+    // a second one cascaded from 64,55 by a place of its own. A program
+    // whose PIF kept the window's place opens there, at that size, the font
+    // Auto chosen for it ("win": 40,30,452,289 kept and taken again).
     unsigned x = 0x80000000u, y = 0x80000000u;
+    if (d.placed)
     {
-        unsigned nodes[192], count = 0, open = 0;
-        if (User::WindowSnapshot(0, nodes, 192, count))
-            for (unsigned i = 0; i < count; ++i)
-            {
-                char klass_name[16] = {};
-                User::GetClassName(nodes[i], klass_name, sizeof klass_name);
-                if (!strcmp(klass_name, "tty") && User::IsVisible(nodes[i])) ++open;
-            }
-        if (open)
-        {
-            x = 64 + 22 * (open % 8);
-            y = 55 + 22 * (open % 8);
-        }
+        x = (unsigned)d.place[0];
+        y = (unsigned)d.place[1];
+        frame = {0, 0, d.place[2] - d.place[0], d.place[3] - d.place[1]};
+        d.asked_width = frame.right;
+        d.asked_height = frame.bottom;
+        d.resized = true;
     }
     // WS_EX_ACCEPTFILES: WINOLDAP accepts files dropped on its window
     // (DragAcceptFiles) and types the first one's name (WM_DROPFILES).
@@ -1370,9 +1386,15 @@ unsigned Application::DosVmFace(unsigned columns, unsigned rows, bool zoomed)
 // screen; otherwise the client area of the window USER makes for
 // CW_USEDEFAULT (three quarters of the work area's width, at least 492
 // pixels, and three quarters of its height less 18), the strip added below
-// the caption, at most 348 pixels high, less the strip and the margin of
-// the text area.
-void Application::DosVmAutoArea(int strip, bool zoomed, int &width, int &height)
+// the caption, less the strip and the margin of the text area. That client
+// area is no higher than the rows of the text in the 12-pixel cell of the
+// OEM font, with the margin, a horizontal scroll bar and the strip: 348
+// for 25 rows. It is the limit WINOLDAP's WM_WINDOWPOSCHANGING sets the
+// window it creates before a font is chosen (measured in Windows 98 SE with
+// tools/dos_window_fixture.c at 1024 x 768: PIFs whose FNT group held 4 x 6,
+// 10 x 18 or 12 x 16 opened alike, 8 x 12 in 652 x 359; one of 50 lines
+// opened 8 x 8 in 652 x 459, past 348).
+void Application::DosVmAutoArea(int strip, bool zoomed, int &width, int &height, unsigned rows)
 {
     Gdi::RECT frame = {0, 0, 0, 0};
     User::AdjustWindowRect(&frame, 0x00cf0000u, 0, 0x100u); // WS_OVERLAPPEDWINDOW, WS_EX_WINDOWEDGE: WINOLDAP's frame
@@ -1398,7 +1420,9 @@ void Application::DosVmAutoArea(int strip, bool zoomed, int &width, int &height)
     const int window_height = (work.bottom - work.top) * 3 / 4 - 18;
     width = window_width - (frame.right - frame.left) - TextMargin;
     int client = window_height - (frame.bottom - frame.top) + strip;
-    if (client > 348) client = 348;
+    const unsigned horizontal[] = {3}; // SM_CYHSCROLL
+    const int most = (int)rows * 12 + TextMargin + (int)Api("GetSystemMetrics", horizontal) + strip;
+    if (client > most) client = most;
     height = client - strip - TextMargin;
 }
 
@@ -1462,7 +1486,7 @@ bool Application::DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, 
     unsigned cells[48][3];
     const unsigned count = DosVmAutoCells(cells, 48, d.fnt_flags);
     int area_width = 0, area_height = 0;
-    DosVmAutoArea(d.Strip(), zoomed, area_width, area_height);
+    DosVmAutoArea(d.Strip(), zoomed, area_width, area_height, rows);
     const unsigned found = DosVmAutoCell(cells, count, columns, rows, area_width, area_height);
     if (found >= count) return false;
     width = cells[found][0];
@@ -1487,7 +1511,7 @@ bool Application::DosVmAutoFor(const unsigned (*cells)[3], unsigned count, bool 
         zoomed = DosVmZoomed();
     }
     int area_width = 0, area_height = 0;
-    DosVmAutoArea(strip, zoomed, area_width, area_height);
+    DosVmAutoArea(strip, zoomed, area_width, area_height, rows);
     const unsigned found = DosVmAutoCell(cells, count, columns, rows, area_width, area_height);
     if (found >= count) return false;
     width = cells[found][0];
@@ -1680,6 +1704,19 @@ void Application::DosVmScale()
             window_width = d.asked_width;
             window_height = d.asked_height;
             DosVmFit(window_width, window_height, width, height);
+        }
+        else
+        {
+            // No larger than USER's maximized window, the work area with the
+            // frame outside it (Windows 98: 10 x 18 maximized at 640 x 480
+            // was 648 x 460 with both scroll bars, 4 x 6 as large as its text).
+            Gdi::RECT border = {0, 0, 0, 0}, work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
+            User::AdjustWindowRect(&border, User::Style(d.window), 0, User::ExtendedStyle(d.window));
+            User::WorkArea(&work);
+            const int most_width = work.right - work.left - 2 * border.left,
+                      most_height = work.bottom - work.top - 2 * border.left;
+            if (window_width > most_width) window_width = most_width;
+            if (window_height > most_height) window_height = most_height;
         }
         User::GetWindowRect(d.window, &window);
         const bool self = d.sizing_self;
@@ -2304,6 +2341,39 @@ void Application::DosVmRestoreCursor()
 }
 
 // The end of the machine, from the program's end or from the window.
+// The window goes: WINOLDAP keeps its place in the program's own PIF, the
+// WIN group's cells, the text area, the window's size and its placement
+// (measured in Windows 98 SE with tools/dos_window_fixture.c: a window moved
+// to 40,30 and sized 412 x 259 whose program ended with "Close on exit"
+// left 80, 25, 400, 200, 412, 259, the length 22, flags 0, SW_SHOWNORMAL,
+// -1,-1, -1,-1 and 40,30,452,289; a program without a PIF of its own
+// got none).
+void Application::DosVmKeepPlace()
+{
+    auto &d = *dos_vm;
+    if (!d.own_pif || !d.props_path[0] || !d.window || !User::IsWindow(d.window) || d.fullscreen) return;
+    Gdi::RECT window = {}, text = {};
+    User::GetWindowRect(d.window, &window);
+    if (DosVmZoomed()) return; // the place of a maximized window is not measured
+    if (d.grab && User::IsWindow(d.grab)) User::GetClientRect(d.grab, &text);
+    const unsigned props = PifMgrOpenHandle(d.props_path);
+    if (!props) return;
+    unsigned char win[38] = {};
+    if (PifMgrGroup(props, Win98PifMgr::GroupWin, win, sizeof win))
+    {
+        const int words[17] = {(int)(d.text_columns ? d.text_columns : 80), (int)(d.text_rows ? d.text_rows : 25),
+                               text.right, text.bottom, window.right - window.left, window.bottom - window.top,
+                               22, 0, 1, -1, -1, -1, -1, window.left, window.top, window.right, window.bottom};
+        for (unsigned i = 0; i < 17; ++i)
+        {
+            win[4 + i * 2] = (unsigned char)words[i];
+            win[5 + i * 2] = (unsigned char)(words[i] >> 8);
+        }
+        if (PifMgrSetGroup(props, Win98PifMgr::GroupWin, win, sizeof win)) PifMgrFlushHandle(props);
+    }
+    PifMgrCloseHandle(props);
+}
+
 void Application::DosVmExit(unsigned code)
 {
     if (!dos_vm) { threads[0].done = true; return; }
@@ -2920,25 +2990,59 @@ void Application::DosVmChooseFont(unsigned data)
         snprintf(text, sizeof text, "DOSVM font box flags=%04x cell=%ux%u", d.fnt_flags, d.fnt_width, d.fnt_height);
         log(text);
     }
-    // A size chosen in the box, Auto too: the window as large as the text in
-    // it, no larger than the work area, Auto chosen for the window USER
-    // makes. Neo98's rule from before the sizing frame, kept: what Windows
-    // does here is not measured (docs/DOS-WINDOW-START.md).
-    unsigned picture_width = 0, picture_height = 0;
-    if (d.window && !d.fullscreen && !DosVmZoomed()) d.resized = false;
-    if (d.window && !d.fullscreen && !DosVmZoomed() && DosVmPictureSize(false, picture_width, picture_height))
+    // A size chosen in the box (measured in Windows 98 SE with
+    // tools/dos_window_fixture.c, "box" and "more", at 640 x 480): the
+    // window becomes as large as the text in the new size, no larger than the
+    // work area with six pixels more on each side, into which it is moved
+    // (8 x 12 from 22,22 became -6,22 652 x 359; 10 x 18 -6,-6 652 x 464 with
+    // both scroll bars); a window that shows scroll bars, smaller than its
+    // text, keeps its size as the limit (8 x 12 chosen in a window sized
+    // 300 x 200 stayed 300 x 200; 7 x 12 in 652 x 464 became 572 x 359).
+    // SetWindowPos may make it larger than the work area afterwards, up to
+    // the whole text (812 x 509). Maximized, the window is as large as the
+    // text up to the maximized size and stays maximized. Auto is chosen for
+    // the window as it is.
+    Gdi::RECT now = {};
+    if (d.window) User::GetWindowRect(d.window, &now);
+    if (automatic && d.window && !d.fullscreen && !DosVmZoomed())
     {
-        Gdi::RECT frame_rect = {0, 0, (int)picture_width + TextMargin, (int)picture_height + d.Strip() + TextMargin};
-        User::AdjustWindowRect(&frame_rect, User::Style(d.window), 0, User::ExtendedStyle(d.window));
-        Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
-        User::WorkArea(&work);
-        const int most_width = work.right - work.left, most_height = work.bottom - work.top;
-        d.asked_width = frame_rect.right - frame_rect.left < most_width ? frame_rect.right - frame_rect.left : most_width;
-        d.asked_height = frame_rect.bottom - frame_rect.top < most_height ? frame_rect.bottom - frame_rect.top : most_height;
+        d.asked_width = now.right - now.left;
+        d.asked_height = now.bottom - now.top;
+        d.resized = true;
+    }
+    Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
+    User::WorkArea(&work);
+    const Gdi::RECT bounds = {work.left - 6, work.top - 6, work.right + 6, work.bottom + 6};
+    if (!automatic && d.window && !d.fullscreen && !DosVmZoomed())
+    {
+        const int most_width = bounds.right - bounds.left, most_height = bounds.bottom - bounds.top;
+        const bool bars = d.grab && User::IsWindow(d.grab) && (User::Style(d.grab) & 0x00300000u); // WS_HSCROLL, WS_VSCROLL
+        d.asked_width = bars ? now.right - now.left : most_width;
+        d.asked_height = bars ? now.bottom - now.top : most_height;
+        if (d.asked_width > most_width) d.asked_width = most_width;
+        if (d.asked_height > most_height) d.asked_height = most_height;
         d.resized = false;
     }
     d.client_width = d.client_height = 0;
     DosVmScale();
+    if (!automatic && d.window && User::IsWindow(d.window) && !d.fullscreen && !DosVmZoomed())
+    {
+        Gdi::RECT after = {};
+        User::GetWindowRect(d.window, &after);
+        const int width = after.right - after.left, height = after.bottom - after.top;
+        int x = after.left, y = after.top;
+        if (x + width > bounds.right) x = bounds.right - width;
+        if (x < bounds.left) x = bounds.left;
+        if (y + height > bounds.bottom) y = bounds.bottom - height;
+        if (y < bounds.top) y = bounds.top;
+        if (x != after.left || y != after.top)
+        {
+            const bool self = d.sizing_self;
+            d.sizing_self = true;
+            User::MoveWindow(d.window, x, y, width, height);
+            d.sizing_self = self;
+        }
+    }
     Api("SetFocus", &d.window);
 }
 
@@ -3532,15 +3636,33 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
     case 0x0014: // WM_ERASEBKGND: the picture covers the client area
         return 1;
     case 0x0024: // WM_GETMINMAXINFO: maximized, the window is as large as
-                 // its picture (DosVmZoomed), not as the screen.
+                 // its picture (DosVmZoomed), not as the screen; it may be
+                 // sized as large as its whole text, past the screen
+                 // (Windows 98: SetWindowPos of 2000 x 2000 after 10 x 18 at
+                 // 640 x 480 made it 812 x 509).
     {
         const unsigned result = DefaultWindowMessage(hwnd, message, wp, lp);
         unsigned width = 0, height = 0;
+        if (d && d->window == hwnd && !d->fullscreen && lp && !DosVmZoomed() && DosVmPictureSize(false, width, height))
+        {
+            Gdi::RECT frame = {0, 0, (int)width + TextMargin, (int)height + d->Strip() + TextMargin};
+            User::AdjustWindowRect(&frame, User::Style(hwnd), 0, User::ExtendedStyle(hwnd));
+            int track[2] = {};
+            Read(lp + 0x20, track, sizeof track); // ptMaxTrackSize
+            if (frame.right - frame.left > track[0]) track[0] = frame.right - frame.left;
+            if (frame.bottom - frame.top > track[1]) track[1] = frame.bottom - frame.top;
+            Store(lp + 0x20, track, sizeof track);
+        }
         if (d && d->window == hwnd && !d->fullscreen && lp && DosVmPictureSize(true, width, height))
         {
             Gdi::RECT frame = {0, 0, (int)width + TextMargin, (int)height + d->Strip() + TextMargin};
             User::AdjustWindowRect(&frame, User::Style(hwnd), 0, User::ExtendedStyle(hwnd));
-            const int size[2] = {frame.right - frame.left, frame.bottom - frame.top};
+            // No larger than USER's maximized size: 10 x 18 maximized at
+            // 640 x 480 was 648 x 460 with both scroll bars in Windows 98.
+            int size[2] = {frame.right - frame.left, frame.bottom - frame.top}, most[2] = {};
+            Read(lp + 8, most, sizeof most);
+            if (most[0] > 0 && size[0] > most[0]) size[0] = most[0];
+            if (most[1] > 0 && size[1] > most[1]) size[1] = most[1];
             Store(lp + 8, size, sizeof size); // ptMaxSize
         }
         return result;
@@ -3850,8 +3972,13 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         }
         CbtDestroyWindow(hwnd, false);
         return 0;
-    case 0x0111: // WM_COMMAND: CBN_SELCHANGE of the size box
-        if (d && (wp & 0xffff) == DosVmFontBoxId && (wp >> 16) == 1 && d->font_box)
+    case 0x0111: // WM_COMMAND: CBN_CLOSEUP of the size box. WINOLDAP takes
+                 // the item when the list closes, not as the selection moves
+                 // (measured in Windows 98 SE with tools/dos_window_fixture.c:
+                 // of CBN_SELCHANGE, CBN_SELENDOK, CBN_CLOSEUP,
+                 // CBN_SELENDCANCEL and CBN_DBLCLK sent by another program
+                 // only CBN_CLOSEUP changed the size).
+        if (d && (wp & 0xffff) == DosVmFontBoxId && (wp >> 16) == 8 && d->font_box)
         {
             const unsigned get[] = {d->font_box, 0x147, 0, 0}; // CB_GETCURSEL
             const unsigned at = Api("SendMessageA", get);
@@ -3894,6 +4021,7 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x0002: // WM_DESTROY
         if (d && d->captured) DosVmReleaseMouse();
+        if (d && d->window == hwnd) DosVmKeepPlace();
         if (d && d->window == hwnd) { d->closed = true; d->window = 0; }
         return DefaultWindowMessage(hwnd, message, wp, lp);
     default:

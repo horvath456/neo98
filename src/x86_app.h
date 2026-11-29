@@ -2024,7 +2024,7 @@ private:
     unsigned DosVmFace(unsigned columns,unsigned rows,bool zoomed);
     static unsigned DosVmAutoCell(const unsigned (*cells)[3], unsigned count, unsigned columns, unsigned rows,
                                   int area_width, int area_height);
-    void DosVmAutoArea(int strip, bool zoomed, int &width, int &height);
+    void DosVmAutoArea(int strip, bool zoomed, int &width, int &height, unsigned rows = 25);
     unsigned DosVmAutoCells(unsigned (*cells)[3], unsigned capacity, unsigned flags);
     bool DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, unsigned &width, unsigned &height, bool &truetype);
     bool DosVmAutoFor(const unsigned (*cells)[3], unsigned count, bool toolbar, unsigned &width, unsigned &height,
@@ -2051,6 +2051,7 @@ private:
     void DosVmRunWindowsProgram(const char *program, const char *arguments, const char *directory, bool wait);
     void DosVmTitle();
     void DosVmExit(unsigned code);
+    void DosVmKeepPlace();
     bool DosVmPath(const char *guest, char (&out)[260]);
     unsigned DosVmWindowMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
