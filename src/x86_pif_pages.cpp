@@ -1640,23 +1640,30 @@ unsigned Application::PifFontDrawItem(unsigned lp, bool compact)
 }
 
 // The cell the previews show for the FNT group: its size, or for Auto
-// (FNT 0x10) the raster cell the MS-DOS window takes (DosVmAutoFor; the WIN
-// group's bit 2 is the toolbar). TrueType for FNT 0x800.
+// (FNT 0x10) the cell the MS-DOS window takes (DosVmAutoFor; the WIN group's
+// bit 2 is the toolbar). TrueType for FNT 0x800, or a TrueType size of Auto.
 bool Application::PifFontCell(const unsigned char *fnt, const unsigned char *win, unsigned &width, unsigned &height,
-                              bool &truetype)
+                              bool &truetype_cell)
 {
     const unsigned flags = Word(fnt);
-    truetype = false;
+    truetype_cell = false;
     if (!(flags & 0x10) && Word(fnt + 8) && Word(fnt + 0xa))
     {
         width = Word(fnt + 8);
         height = Word(fnt + 0xa);
-        truetype = (flags & 0x800) != 0;
+        truetype_cell = (flags & 0x800) != 0;
         return true;
     }
-    unsigned cells[32][2];
-    const unsigned count = PifWoaCells(cells, 32);
-    return count && DosVmAutoFor(cells, count, (Word(win) & 2) != 0, width, height);
+    // The sizes Auto chooses from: the raster ones of WOAFont, then the
+    // TrueType ones, as the flags allow them (4 raster, 8 TrueType).
+    unsigned raster[32][2], truetype[32][2], cells[64][3];
+    unsigned count = 0;
+    const unsigned rasters = (flags & 4) ? PifWoaCells(raster, 32) : 0;
+    for (unsigned i = 0; i < rasters; ++i) cells[count][0] = raster[i][0], cells[count][1] = raster[i][1], cells[count++][2] = 0;
+    const unsigned truetypes = (flags & 8) ? DosVmTrueTypeCells(truetype, 32) : 0;
+    for (unsigned i = 0; i < truetypes; ++i)
+        cells[count][0] = truetype[i][0], cells[count][1] = truetype[i][1], cells[count++][2] = 1;
+    return count && DosVmAutoFor(cells, count, (Word(win) & 2) != 0, width, height, truetype_cell);
 }
 
 // The two previews below the size list, WOAWinPreview and WOAFontPreview.

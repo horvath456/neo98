@@ -1205,12 +1205,17 @@ bool Application::DosVmTextPicture()
     unsigned columns = 0, rows = 0;
     if (!provider->ScreenText(provider->owner, d.session, columns, rows, cells, 80 * 60) || !columns || !rows) return false;
     // The face: the size of the FNT group, the nearest raster height for a
-    // TrueType size, or for Auto the largest size whose window fits the
-    // work area of the 800x600 screen.
+    // TrueType size, or for Auto PIFMGR's choice (DosVmAutoChoice).
     // A TrueType size (FNT 0x800 without Auto): the cell size of the group,
     // the glyphs of Lucida Console.
     if (!(d.fnt_flags & 0x10) && (d.fnt_flags & 0x800) && d.fnt_width && d.fnt_height && DosVmLoadTrueType())
         return DosVmTextCells(cells, columns, rows, nullptr, d.fnt_width, d.fnt_height);
+    // Auto may choose a TrueType size.
+    unsigned auto_width = 0, auto_height = 0;
+    bool auto_truetype = false;
+    if ((d.fnt_flags & 0x10) && DosVmAutoChoice(columns, rows, DosVmZoomed(), auto_width, auto_height, auto_truetype) &&
+        auto_truetype && DosVmLoadTrueType())
+        return DosVmTextCells(cells, columns, rows, nullptr, auto_width, auto_height);
     if (!DosVmLoadFont()) return false;
     const unsigned face = DosVmFace(columns, rows, DosVmZoomed());
     if (face >= d.face_count) return false;
@@ -1249,48 +1254,121 @@ unsigned Application::DosVmFace(unsigned columns, unsigned rows, bool zoomed)
     }
     else
     {
-        unsigned cells[16][2] = {};
-        for (unsigned i = 0; i < d.face_count && i < 16; ++i) cells[i][0] = d.faces[i].width, cells[i][1] = d.faces[i].height;
-        const unsigned found = DosVmAutoCell(cells, d.face_count, columns, rows, d.Strip(), zoomed);
-        if (found < d.face_count) face = &d.faces[found];
+        // Auto: the raster face of the choice (DosVmAutoChoice).
+        unsigned width = 0, height = 0;
+        bool truetype = false;
+        if (DosVmAutoChoice(columns, rows, zoomed, width, height, truetype) && !truetype)
+            for (unsigned i = 0; i < d.face_count && !face; ++i)
+                if (d.faces[i].width == width && d.faces[i].height == height) face = &d.faces[i];
     }
     return face ? (unsigned)(face - d.faces) : d.face_count;
 }
 
-// The size "Auto" takes: the largest raster cell (width first, then height)
-// whose window of columns x rows cells, with its frame and the toolbar strip,
-// fits the work area of the screen. A
-// maximized window has its frame outside the screen. Answers the index into
-// `cells`, or `count` when none fits.
-unsigned Application::DosVmAutoCell(const unsigned (*cells)[2], unsigned count, unsigned columns, unsigned rows, int strip,
-                                    bool zoomed)
+// The area the text of "Auto" fills, as WINOLDAP hands it to PIFMGR
+// (measured in Windows 95 OSR2 and 98 SE with tools/dos_auto_font_fixture.c
+// at four screen sizes and a work area 300 pixels high): maximized, the work
+// area below the caption and the strip, the window's frame outside the
+// screen; otherwise the client area of the window USER makes for
+// CW_USEDEFAULT (three quarters of the work area's width, at least 492
+// pixels, and three quarters of its height less 18), the strip added below
+// the caption, at most 348 pixels high, less the strip and the margin of
+// the text area.
+void Application::DosVmAutoArea(int strip, bool zoomed, int &width, int &height)
 {
-    Gdi::RECT frame = {0, 0, 0, strip};
-    User::AdjustWindowRect(&frame, WindowStyle, 0, 0);
-    // The two borders of one direction; a maximized window has them
-    // outside the screen.
-    const int borders = zoomed ? frame.right - frame.left : 0;
-    // The work area of the screen, what the taskbar and other bars leave
-    // (SPI_GETWORKAREA): a taskbar of 28 pixels at the bottom of the screen
-    // was assumed here, whatever the shell had reserved and wherever.
+    Gdi::RECT frame = {0, 0, 0, 0};
+    User::AdjustWindowRect(&frame, 0x00cf0000u, 0, 0x100u); // WS_OVERLAPPEDWINDOW, WS_EX_WINDOWEDGE: WINOLDAP's frame
+    const int caption = frame.left - frame.top;
     Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
     User::WorkArea(&work);
-    const int room_x = (work.right - work.left) - (frame.right - frame.left) + borders;
-    const int room_y = (work.bottom - work.top) - (frame.bottom - frame.top) + borders;
+    if (zoomed)
+    {
+        width = work.right - work.left;
+        height = work.bottom - work.top - caption - strip;
+        return;
+    }
+    int window_width = (work.right - work.left) * 3 / 4;
+    if (window_width < 492) window_width = 492;
+    const int window_height = (work.bottom - work.top) * 3 / 4 - 18;
+    width = window_width - (frame.right - frame.left) - TextMargin;
+    int client = window_height - (frame.bottom - frame.top) + strip;
+    if (client > 348) client = 348;
+    height = client - strip - TextMargin;
+}
+
+// PIFMGR's choice of a size for "Auto": every size of the list (raster and
+// TrueType ones, as the FNT group allows them) is scored by how its text of
+// columns x rows fills the area, in each direction 1000 - 1000 * text /
+// area where it fits and 6000 - 1000 * area / text where it does not
+// (MulDiv, rounded), a TrueType size one more; the least score wins, the
+// later of equal ones. Answers the index into `cells`, `count` without one.
+unsigned Application::DosVmAutoCell(const unsigned (*cells)[3], unsigned count, unsigned columns, unsigned rows,
+                                    int area_width, int area_height)
+{
+    auto muldiv = [](int a, int b, int c) {
+        if (!c) return -1;
+        const long long v = (long long)a * b, d = c < 0 ? -c : c;
+        long long q = ((v < 0 ? -v : v) + d / 2) / d;
+        return (int)(((v < 0) != (c < 0)) ? -q : q);
+    };
+    auto score = [&](int text, int area) {
+        if (text == area) return 0;
+        if (text > area) return 6000 - muldiv(1000, area, text);
+        return 1000 - muldiv(1000, text, area);
+    };
     unsigned best = count;
+    int best_score = 0x7fff;
     for (unsigned i = 0; i < count; ++i)
     {
-        const unsigned w = cells[i][0], h = cells[i][1];
-        if ((int)(columns * w) + TextMargin > room_x || (int)(rows * h) + TextMargin > room_y) continue;
-        if (best == count || w > cells[best][0] || (w == cells[best][0] && h > cells[best][1])) best = i;
+        const int s = (cells[i][2] ? 1 : 0) + score((int)(columns * cells[i][0]), area_width) +
+                      score((int)(rows * cells[i][1]), area_height);
+        if (s <= best_score) { best_score = s; best = i; }
     }
     return best;
+}
+
+// The sizes "Auto" chooses from, raster ones first (the faces of WOAFont)
+// and then the TrueType ones (DosVmTrueTypeCells), as the FNT flags allow
+// them (4 raster, 8 TrueType): width, height and 1 for TrueType.
+unsigned Application::DosVmAutoCells(unsigned (*cells)[3], unsigned capacity, unsigned flags)
+{
+    auto &d = *dos_vm;
+    unsigned count = 0;
+    if ((flags & 4) && DosVmLoadFont())
+        for (unsigned i = 0; i < d.face_count && count < capacity; ++i)
+            cells[count][0] = d.faces[i].width, cells[count][1] = d.faces[i].height, cells[count++][2] = 0;
+    if (flags & 8)
+    {
+        unsigned truetype[32][2];
+        const unsigned n = DosVmTrueTypeCells(truetype, 32);
+        for (unsigned i = 0; i < n && count < capacity; ++i)
+            cells[count][0] = truetype[i][0], cells[count][1] = truetype[i][1], cells[count++][2] = 1;
+    }
+    return count;
+}
+
+// The cell of "Auto" for the window's text of columns x rows, maximized or
+// not: its size and whether it is a TrueType one.
+bool Application::DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, unsigned &width, unsigned &height,
+                                  bool &truetype)
+{
+    auto &d = *dos_vm;
+    unsigned cells[48][3];
+    const unsigned count = DosVmAutoCells(cells, 48, d.fnt_flags);
+    int area_width = 0, area_height = 0;
+    DosVmAutoArea(d.Strip(), zoomed, area_width, area_height);
+    const unsigned found = DosVmAutoCell(cells, count, columns, rows, area_width, area_height);
+    if (found >= count) return false;
+    width = cells[found][0];
+    height = cells[found][1];
+    truetype = cells[found][2] != 0;
+    return true;
 }
 
 // The cell "Auto" stands for on the Font page: in the process of a running
 // MS-DOS window the one its text takes now, otherwise the one an 80 x 25
 // window with or without the toolbar would take.
-bool Application::DosVmAutoFor(const unsigned (*cells)[2], unsigned count, bool toolbar, unsigned &width, unsigned &height)
+bool Application::DosVmAutoFor(const unsigned (*cells)[3], unsigned count, bool toolbar, unsigned &width,
+                               unsigned &height, bool &truetype)
 {
     unsigned columns = 80, rows = 25;
     int strip = toolbar ? ToolbarHeight : 0;
@@ -1301,10 +1379,13 @@ bool Application::DosVmAutoFor(const unsigned (*cells)[2], unsigned count, bool 
         strip = dos_vm->Strip();
         zoomed = DosVmZoomed();
     }
-    const unsigned found = DosVmAutoCell(cells, count, columns, rows, strip, zoomed);
+    int area_width = 0, area_height = 0;
+    DosVmAutoArea(strip, zoomed, area_width, area_height);
+    const unsigned found = DosVmAutoCell(cells, count, columns, rows, area_width, area_height);
     if (found >= count) return false;
     width = cells[found][0];
     height = cells[found][1];
+    truetype = cells[found][2] != 0;
     return true;
 }
 
@@ -1320,6 +1401,15 @@ bool Application::DosVmPictureSize(bool zoomed, unsigned &width, unsigned &heigh
         {
             width = d.text_columns * d.fnt_width;
             height = d.text_rows * d.fnt_height;
+            return true;
+        }
+        unsigned auto_width = 0, auto_height = 0;
+        bool auto_truetype = false;
+        if ((d.fnt_flags & 0x10) && DosVmAutoChoice(d.text_columns, d.text_rows, zoomed, auto_width, auto_height, auto_truetype) &&
+            auto_truetype && DosVmLoadTrueType())
+        {
+            width = d.text_columns * auto_width;
+            height = d.text_rows * auto_height;
             return true;
         }
         if (DosVmLoadFont())
