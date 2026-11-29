@@ -106,10 +106,13 @@ def main():
               f'{at + 0.7:.2f}:key=51']
     try:
         codes = [session('TRAILS.EXE set 5', steps, key='set'), session('TRAILS.EXE get', [], key='get')]
-        # Mouse, Motion (the third page): "Show pointer trails" and OK, twice:
-        # the box is ticked for the stored 5 and goes off, then on again.
+        # Mouse, Motion (the third page): "Show pointer trails" (at 104,186 in
+        # the sheet, which opens where USER places a window by default) and
+        # OK, twice: the box is ticked for the stored 5 and goes off, then on
+        # again.
         page = ['0:wait=#32770|Mouse Properties', '0:idle=500', '0.3:ctrl=09', '0.3:idle=300', '0.4:ctrl=09',
-                '0.4:idle=500', '0.5:click=168,241', '0.5:idle=300', '0.7:key=0d', '0.7:idle=500', '1:quit=1']
+                '0.4:idle=500', '0.5:click=104,186@#32770|Mouse Properties', '0.5:idle=300', '0.7:key=0d',
+                '0.7:idle=500', '1:quit=1']
         for name in ('off', 'on'):
             codes.append(session('CONTROL.EXE MAIN.CPL', page, exe='C:\\WINDOWS\\CONTROL.EXE', size='800x600'))
             codes.append(session('TRAILS.EXE get', [], key=name))

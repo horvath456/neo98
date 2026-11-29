@@ -34,13 +34,18 @@ def build(source: str, target: Path, libraries=('kernel32', 'user32', 'gdi32', '
                     *[f'-l{name}' for name in libraries], '-o', str(target)], check=True)
 
 
-def run(out: Path, binary: Path, source: str, exe: str, folder: str, seconds: int = 240):
-    """Lines of C:\\FOLDER\\RESULT.TXT and the host's log."""
+def run(out: Path, binary: Path, source: str, exe: str, folder: str, seconds: int = 240, desktop: str = '800x600',
+        extra=(), env_extra=None):
+    """Lines of C:\\FOLDER\\RESULT.TXT and the host's log. extra: files
+    (host path, name in C:\\) put beside the fixture; env_extra: more
+    variables of the host's environment."""
     out.mkdir(parents=True, exist_ok=True)
     drive, registry = first_logon.clone(out / 'session')
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     build(source, drive / exe)
+    for source_file, name in extra:
+        shutil.copyfile(source_file, drive / name)
     # WIN.INI of the session, or setup's when the first logon left it as it
     # was (the drive holds only what the logon wrote).
     ini = win98_c.path('C:\\WINDOWS\\WIN.INI', drive)
@@ -56,12 +61,12 @@ def run(out: Path, binary: Path, source: str, exe: str, folder: str, seconds: in
     steps = ['0:wait=Shell_TrayWnd', f'0:waitfile={drive / folder / "DONE.TXT"}', '1:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
                NEO98_HOST_DEADLINE=str(seconds), NEO98_SETTINGS_DIR=str(out / 'settings'),
-               NEO98_LOG_DIR=str(out / 'logs'), NEO98_TEST_CAMERA='none', NEO98_KEYMAP='US')
+               NEO98_LOG_DIR=str(out / 'logs'), NEO98_TEST_CAMERA='none', NEO98_KEYMAP='US', **(env_extra or {}))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU'):
         env.pop(key, None)
     with (out / 'host.log').open('w') as log:
         subprocess.run([str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'), '--system-tree',
-                        '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--desktop', '800x600', '--drive-c', str(drive),
+                        '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--desktop', desktop, '--drive-c', str(drive),
                         '--registry', str(registry), '--crash-report-dir', str(out / 'reports')], cwd=ROOT, env=env,
                        stdout=log, stderr=subprocess.STDOUT, timeout=seconds + 120)
     written = win98_c.path(f'C:\\{folder}\\RESULT.TXT', drive)

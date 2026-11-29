@@ -75,7 +75,17 @@ def main():
     process,stream = launch('seamless',steps,'--exe',r'C:\WINDOWS\NOTEPAD.EXE','--seamless',settings=settings)
     try:
         native = wait(lambda: next((w for w in x.windows(process.pid) if 'Notepad' in w['title']),None))
-        assert (native['width'],native['height'])==(672,480),native
+        # Notepad asks for the default place and size: USER gives it 3/4 of the
+        # width of the desktop (the area the host's dump of the seamless view
+        # names) and 3/4 of its height less the row of minimized windows
+        # (SM_CYMINSPACING, 24).
+        def area():
+            dump = out / 'seamless.windows'
+            found = re.search(r'area=(-?\d+),(-?\d+),(-?\d+),(-?\d+)', dump.read_text()) if dump.exists() else None
+            return tuple(int(v) for v in found.groups()) if found else None
+        left,top,right,bottom = wait(area)
+        expected = ((right-left)*3+2)//4, ((bottom-top-24)*3+2)//4
+        assert (native['width'],native['height'])==expected,(native,expected)
         x.capture(native['id'],out / 'seamless.png')
         shape = C.CDLL('libXext.so.6')
         shape.XShapeGetRectangles.argtypes=[P,U,I,C.POINTER(I),C.POINTER(I)]

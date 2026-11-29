@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
-from test_support import active_caption_pair  # noqa: E402
+from test_support import active_caption_pair, window_frame  # noqa: E402
 import win98_c  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
@@ -96,7 +96,7 @@ def main():
              '10.5:wait=#32770|Shut Down Windows', '10.5:idle=1000', f'14:shot={shots["dialog"]}',
              '15:move=423,310', '15.5:click=423,310', '15.5:idle=1000',
              '18:dblclick=757,587', '18:wait=#32770|Date/Time Properties', '18:idle=200',
-             f'20:shot={shots["clock"]}', '21:menu=quit']
+             f'20:shot={shots["clock"]}', '20.5:tops=1', '21:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))
     env.pop('NEO98_HOST_ATTACHED', None)
@@ -122,9 +122,13 @@ def main():
         dialog = pixels(shots['dialog'])
         check('fast click opens Shut Down',
               active_caption_pair(at(dialog, 245, 166), at(dialog, 300, 166)))
+        # Date/Time Properties opens where the window of RUNDLL32 lies, which
+        # asks for the default place; the caption is 12 below its top.
         clock = pixels(shots['clock'])
+        frame = window_frame(text, 'Date/Time Properties', '#32770') or (64, 55)
         check('clock double click shows Date/Time',
-              active_caption_pair(at(clock, 300, 67), at(clock, 400, 67)))
+              active_caption_pair(at(clock, frame[0] + 236, frame[1] + 12),
+                                  at(clock, frame[0] + 336, frame[1] + 12)))
     check('Explorer starts timedate.cpl', 'Control_RunDLL timedate.cpl' in text)
     check('host ended', result.returncode == 0)
     report = {'log': str(log_path), 'exit_code': result.returncode, 'steps': steps, 'checks': checks}

@@ -1626,6 +1626,54 @@ bool Application::Win16CommonControlCall(unsigned ordinal, const Win16Frame &fra
         Free(klass);
         return true;
     }
+    case 8: // CreateMappedBitmap(instance, id, flags, colour map, count), six
+            // words, as COMMCTRL.DLL's own: the bitmap resource with colours
+            // of its table replaced, by at most 16 of the caller's COLORMAP
+            // pairs (from, to) or, without a map, by the six of the buttons
+            // (COMMCTRL's table: black to COLOR_BTNTEXT, the grey to
+            // COLOR_BTNSHADOW, the light grey to COLOR_BTNFACE, white to
+            // COLOR_BTNHIGHLIGHT, blue to COLOR_HIGHLIGHT, magenta to
+            // COLOR_WINDOW). PIFMGR's LibEntry makes the pictures of its
+            // sheets this way. CMB_MASKED (2), a bitmap twice as wide with a
+            // mask beside it, is not ported.
+    {
+        words = 6;
+        const unsigned instance = frame.Word(5), id = frame.Word(4), flags = frame.Word(3);
+        const unsigned colours = frame.Pointer(1);
+        unsigned count = frame.Word(0);
+        if (flags & 2)
+        {
+            Fail("Win16 COMMCTRL CreateMappedBitmap with CMB_MASKED is not ported yet");
+            return false;
+        }
+        unsigned map[32];
+        if (colours)
+        {
+            if (int(short(count)) < 0)
+                count = 0;
+            if (count > 16)
+                count = 16;
+            for (unsigned i = 0; i < count; ++i)
+            {
+                map[i * 2] = Read32(colours + i * 8);
+                map[i * 2 + 1] = Read32(colours + i * 8 + 4);
+            }
+        }
+        else
+        {
+            static const unsigned buttons[] = {0x000000, 18, 0x808080, 16, 0xc0c0c0, 15,
+                                               0xffffff, 20, 0xff0000, 13, 0xff00ff, 5};
+            count = 6;
+            for (unsigned i = 0; i < count; ++i)
+            {
+                const unsigned index[] = {buttons[i * 2 + 1]};
+                map[i * 2] = buttons[i * 2];
+                map[i * 2 + 1] = Api("GetSysColor", index);
+            }
+        }
+        result = Win16LoadBitmap(instance, 0x8000 | (id & 0x7fff), "", 0, map, count);
+        return true;
+    }
     case 20: // CreateToolbarEx, fifteen words
         words = 15;
         return Win16CreateToolbarEx(frame, result);

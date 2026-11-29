@@ -14,6 +14,7 @@ import win98_c
 from native_app import ROOT, build_host
 from test_device_manager_host import host, failures, Script, select, trees, dumps, COMMAND
 from test_wheel_host import picture
+from test_support import window_frame
 
 
 def main():
@@ -23,12 +24,12 @@ def main():
     pristine = win98_c.use_pristine()
     script = Script().expand_all()
     select(script, 6)
-    script.add('click=133,431',1).add('wait=|NEO98 Display Adapter Properties',1)
+    script.add('click=69,376@#32770|System Properties',1).add('wait=|NEO98 Display Adapter Properties',1)
     script.add('move=500,550',.5).add('shot={out}/before.ppm',.5)
     script.add('button=Remove from this hardware profile',1).add('shot={out}/checked.ppm',.5)
     script.add('button=OK',2).add('tops=2',.5).add('trees=1',.5)
     select(script,6)
-    script.add('click=133,431',1).add('wait=|NEO98 Display Adapter Properties',1)
+    script.add('click=69,376@#32770|System Properties',1).add('wait=|NEO98 Display Adapter Properties',1)
     script.add('move=500,550',.5).add('shot={out}/reopened.ppm',.5).add('tops=2',.5)
     script.add('button=Cancel',1).add('button=Close',2).add('tops=2',.5).add('button=No',1)
     code,text,run = host(binary,out,'original','C:\\WINDOWS\\RUNDLL32.EXE',COMMAND,script.steps,
@@ -37,7 +38,11 @@ def main():
     checks = {}
     def check(name,yes):
         checks[name]=bool(yes);print(('ok  ' if yes else 'FAIL'),name,flush=True)
-    shots={n:picture(run,n,(133,470,146,483)) for n in ['before','checked','reopened']
+    # The check box at 53,399 in the device's sheet, which opens from System
+    # Properties, where USER places a window by default (the host's tops=).
+    sheet=window_frame(text,'NEO98 Display Adapter Properties','#32770') or (80,71)
+    box=(sheet[0]+53,sheet[1]+399,sheet[0]+66,sheet[1]+412)
+    shots={n:picture(run,n,box) for n in ['before','checked','reopened']
            if (run/(n+'.ppm')).exists()}
     check('the checkbox is checked and resets on reopening, as in original Win98',len(shots)==3
           and shots['before']!=shots['checked'] and shots['before']==shots['reopened'])

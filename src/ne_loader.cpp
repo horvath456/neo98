@@ -2159,6 +2159,52 @@ void Application::Win16GateReturn(unsigned sp, unsigned cs, unsigned ip, unsigne
 }
 // Everything the 16-bit KERNEL answers for. `words` is the number of argument
 // words the callee removes, so it is part of the contract of every ordinal.
+// The protected-mode entry of the SHELL VxD (device 17h) that `int 2Fh`
+// AX=1684h BX=17h hands out: a far call with the function in DX and the
+// answer in registers and the carry. PIFMGR.DLL is its only caller among the
+// 16-bit modules the port runs (USER.EXE, MSGSRV32.EXE and WINOA386.MOD ask
+// for it too, and none of them runs here). Its LibEntry calls function 104h
+// with ECX 0 and ES:EDI a buffer of 100 bytes, and again with
+// the ECX that came back until that is 0; a carry makes PIFMGR refuse to
+// load, and a name at 14h of the buffer is a library of property sheets for
+// MS-DOS programs that PIFMGR loads (its export LoadPropertyLib). Measured in
+// Windows 98 SE and 95 OSR2 alike (tools/shell_vxd_win16_fixture.asm under
+// tools/measure_original.py): seven answers, the word at 0 of the buffer 5,
+// 3, 2, 4, 0Ah, 1 and 0 (the PIF groups the VxDs hook: keyboard, video,
+// tasks, memory, environment, program), the rest of the first 14h bytes and
+// the name empty, carry clear, EAX 0 and EDX still 104h; ECX is the next
+// handle (an address of the VxD's ring 0 there, 1 to 6 here) and 0 after the
+// seventh. So PIFMGR loads no library.
+bool Application::Win16ShellVxdCall(unsigned &result, unsigned &words)
+{
+    words = 0;
+    const unsigned function = Register(Reg::Edx) & 0xffff;
+    if (function == 0x104)
+    {
+        static const unsigned char groups[] = {5, 3, 2, 4, 10, 1, 0};
+        const unsigned index = Register(Reg::Ecx);
+        if (index >= sizeof groups)
+        {
+            Fail("SHELL VxD function 104h with a handle it did not hand out");
+            return false;
+        }
+        unsigned char head[0x15] = {groups[index]};
+        const unsigned buffer = Win16Linear(Register(Reg::Es) & 0xffff, Register(Reg::Edi));
+        if (!buffer || !Store(buffer, head, sizeof head))
+        {
+            Fail("SHELL VxD function 104h without a buffer");
+            return false;
+        }
+        Register(Reg::Ecx, index + 1 < sizeof groups ? index + 1 : 0);
+        Register(Reg::Eflags, Register(Reg::Eflags) & ~1u);
+        result = 0x104u << 16;
+        return true;
+    }
+    char text[120];
+    snprintf(text, sizeof text, "SHELL VxD function %04xh in protected mode is not ported yet", function);
+    Fail(text);
+    return false;
+}
 bool Application::Win16Call(Import &item, const Win16Frame &frame, unsigned &result, unsigned &words)
 {
     const unsigned ordinal = item.id;
@@ -2213,6 +2259,8 @@ bool Application::Win16Call(Import &item, const Win16Frame &frame, unsigned &res
         return Win16CommonControlCall(ordinal, frame, result, words);
     if (Same(item.dll, "CONFIGMG"))
         return Win16ConfigManagerCall(result, words);
+    if (Same(item.dll, "VSHELL"))
+        return Win16ShellVxdCall(result, words);
     if (Same(item.dll, "VER"))
         return Win16VersionCall(ordinal, frame, result, words);
     if (Same(item.dll, "TOOLHELP"))
@@ -5832,11 +5880,16 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
             app.Register(Reg::Eax, (app.Register(Reg::Eax) & 0xffff0000u) | 0x0a04u);
         if ((app.Register(Reg::Eax) & 0xffff) == 0x1684)
         {
-            // CONFIGMG (33h) is the exception: its protected-mode API is
-            // native, src/win16_config_manager.cpp.
+            // CONFIGMG (33h) and SHELL (17h) are the exceptions: their
+            // protected-mode APIs are native, src/win16_config_manager.cpp
+            // and Application::Win16ShellVxdCall. PIFMGR.DLL calls the entry
+            // of SHELL in its LibEntry without a test for 0:0.
             unsigned entry = 0;
             if ((app.Register(Reg::Ebx) & 0xffff) == 0x33)
                 if (const unsigned gate = app.Win16Gate("CONFIGMG", "PM_API", 1))
+                    entry = app.Win16GatePointer(gate);
+            if ((app.Register(Reg::Ebx) & 0xffff) == 0x17)
+                if (const unsigned gate = app.Win16Gate("VSHELL", "PM_API", 1))
                     entry = app.Win16GatePointer(gate);
             app.Register(Reg::Es, entry >> 16);
             app.Register(Reg::Edi, (app.Register(Reg::Edi) & 0xffff0000u) | (entry & 0xffff));

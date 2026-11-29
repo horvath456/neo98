@@ -34,6 +34,7 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/icon-labels'
@@ -69,6 +70,14 @@ def lines(picture, box, colour):
             count += 1
         inside = hit
     return count
+
+
+def window_origin(picture):
+    """The top left of the window with the active caption. My Computer opens
+    where USER places a window by default, which the windows before it
+    decide; the bands below are those of a window at 64,55."""
+    width, height, _ = picture
+    return active_window_origin(lambda x, y: tuple(pixel(picture, x, y)), width, height) or (64, 55)
 
 
 def dotted(picture, left, right, y):
@@ -121,10 +130,13 @@ def main():
         for name, (box, expected) in DESKTOP.items():
             found = lines(pictures[0], box, WHITE)
             checks[f'desktop: "{name}" takes {expected} line(s): {found}'] = found == expected
-        for name, (box, expected) in MY_COMPUTER.items():
-            found = lines(pictures[1], box, BLACK)
+        x0, y0 = window_origin(pictures[1])
+        dx, dy = x0 - 64, y0 - 55
+        for name, ((left, top, right, bottom), expected) in MY_COMPUTER.items():
+            found = lines(pictures[1], (left + dx, top + dy, right + dx, bottom + dy), BLACK)
             checks[f'my computer: "{name}" takes {expected} line(s): {found}'] = found == expected
         left, right, top, bottom = DRIVE_C
+        left, right, top, bottom = left + dx, right + dx, top + dy, bottom + dy
         checks['my computer: the focus rectangle of drive C: is dotted above and below its name'] = (
             dotted(pictures[1], left, right, top) and dotted(pictures[1], left, right, bottom)
             and lines(pictures[1], (left, top + 1, right, bottom), BLACK) == 1)

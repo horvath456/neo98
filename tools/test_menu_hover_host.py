@@ -27,16 +27,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import window_frame  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 
-def face_pixels(path):
-    """Menu-gray pixels where the Explorer Bar submenu opens (x 280..420, y 180..220)."""
+def face_pixels(path, left, top):
+    """Menu-gray pixels where the Explorer Bar submenu opens: x 216..356 and
+    y 125..165 of My Computer's window at left, top."""
     data = Path(path).read_bytes()
     magic, size, depth, body = data.split(b'\n', 3)
     width = int(size.split()[0])
     return sum(body[(y * width + x) * 3:(y * width + x) * 3 + 3] == b'\xc0\xc0\xc0'
-               for y in range(180, 220) for x in range(280, 420))
+               for y in range(top + 125, top + 165) for x in range(left + 216, left + 356))
 
 
 def main():
@@ -51,11 +53,13 @@ def main():
     binary = ROOT / 'build/native-app/neo98-host'
     if '--no-build' not in sys.argv:
         binary = build_host()
-    # View in the menu bar at 163,90; "Explorer Bar" at 190,147. No click on
-    # the item: the pointer only rests there for two seconds.
+    # View in the menu bar at 99,35 of My Computer's window; "Explorer Bar"
+    # at 126,92. The window opens where USER places a window by default. No
+    # click on the item: the pointer only rests there for two seconds.
+    window = '@CabinetWClass|My Computer'
     steps = ['0:wait=Shell_TrayWnd', '0:idle=2000', '1:dblclick=37,20', '1:wait=CabinetWClass',
-             '1:idle=3000', '2:click=163,90', '2:idle=1000', '3:move=190,147', '3.5:move=191,148',
-             f'5.5:shot={shot}', '6:menu=quit']
+             '1:idle=3000', '1.5:tops=1', f'2:click=99,35{window}', '2:idle=1000', f'3:move=126,92{window}',
+             f'3.5:move=127,93{window}', f'5.5:shot={shot}', '6:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU'):
@@ -70,7 +74,9 @@ def main():
                                 stdin=subprocess.DEVNULL, timeout=600)
     shutil.rmtree(drive_c, ignore_errors=True)
     checks = {'screenshot written': shot.exists()}
-    face = face_pixels(shot) if shot.exists() else 0
+    frame = window_frame(log_path.read_text(errors='replace'), 'My Computer', 'CabinetWClass')
+    checks['My Computer is open'] = frame is not None
+    face = face_pixels(shot, frame[0], frame[1]) if shot.exists() and frame else 0
     checks['submenu open without a click'] = face > 3000
     checks['host ended'] = result.returncode == 0
     (out / 'results.json').write_text(json.dumps({'face_pixels': face, 'steps': steps,

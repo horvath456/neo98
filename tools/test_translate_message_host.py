@@ -50,7 +50,7 @@ def main():
     steps = ['0:wait=Notepad', '0:idle=1500',
              '1:type=Grüße Öl, x@y € 1\\2 ', '1:key=dc', '1:type=e ', '1:key=dd', '1:type=a ',
              '1:key=dd', '1:type= !', '1:idle=1000', f'2:shot={shot}',
-             '3:click=85,86', '3:wait=#32768', '3:idle=500', '3:type=s', '3:wait=#32770|Save As', '3:idle=1000', '4:type=C:\\B2651.TXT', '4:key=0d',
+             '3:click=21,31@Notepad', '3:wait=#32768', '3:idle=500', '3:type=s', '3:wait=#32770|Save As', '3:idle=1000', '4:type=C:\\B2651.TXT', '4:key=0d',
              '4:idle=3000', '5:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))

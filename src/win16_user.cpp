@@ -4772,7 +4772,8 @@ unsigned Application::Win16MenuFromTemplate(const unsigned char *source, unsigne
 // colour table and the bits behind it. The 16-bit form carries a
 // BITMAPCOREHEADER of twelve bytes in an old module and the Windows header of
 // forty in a newer one; the first dword says which, so nothing is guessed.
-unsigned Application::Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags)
+unsigned Application::Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags,
+                                      const unsigned *map, unsigned pairs)
 {
     Win16Module &module = *Win16ModuleOf(instance);
     unsigned bytes = 0;
@@ -4859,6 +4860,28 @@ unsigned Application::Win16LoadBitmap(unsigned instance, unsigned id, const char
                 else if (rgb == 0xdfdfdf)
                     put(i, sys(22));
             }
+        }
+    }
+    // The colour map of COMMCTRL's CreateMappedBitmap: pairs of COLORREFs,
+    // from and to. COMMCTRL.DLL compares the first 16 entries of the
+    // colour table, the reserved byte cleared, with the "from" colours
+    // in their order and writes the first match's "to" colour over the
+    // entry; the bits stay as they are.
+    if (map && pairs && colours)
+    {
+        for (unsigned i = 0; i < colours && i < 16; ++i)
+        {
+            const unsigned char *e = data + header + i * entry;
+            const unsigned colour = unsigned(e[2]) | unsigned(e[1]) << 8 | unsigned(e[0]) << 16;
+            for (unsigned k = 0; k < pairs; ++k)
+                if ((map[k * 2] & 0xffffff) == colour)
+                {
+                    const unsigned to = map[k * 2 + 1];
+                    const unsigned char rgb[4] = {(unsigned char)(to >> 16), (unsigned char)(to >> 8),
+                                                  (unsigned char)to, 0};
+                    Store(block + header + i * entry, rgb, entry);
+                    break;
+                }
         }
     }
     // A screen context, because a resource bitmap is a device bitmap of the

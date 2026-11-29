@@ -76,6 +76,17 @@ and 98 alike (`tools/cbt_create_fixture.c`). The hook may refuse it, and the
 box then fails. Neo98 made the list past the hook; it calls the hook now
 with that `CREATESTRUCT` (`src/x86_combobox.cpp`).
 
+## The field
+
+A `CBS_DROPDOWN` or `CBS_SIMPLE` box makes its field after its list, through
+`CreateWindowEx` with the atom of the class `Edit`: a `WH_CBT` hook of the
+thread sees style 50000300h asked for (`WS_CHILD`, `WS_VISIBLE`,
+`ES_NOHIDESEL` and the internal `ES_COMBOBOX`), 40000300h in
+`GetWindowLong`, no extended style, id 1001, and may refuse it; the list of
+a `CBS_SIMPLE` box asks for 54008041h with `WS_EX_CLIENTEDGE`. Measured in
+Windows 95 OSR2 and 98 SE with `tools/cbt_create_fixture.c`. Neo98 made the
+field past the hook (`src/x86_combobox.cpp`).
+
 ## Tests
 
 - `tools/test_combo_enable_host.py`: enabled, disabled and enabled again.
@@ -83,4 +94,5 @@ with that `CREATESTRUCT` (`src/x86_combobox.cpp`).
 - `tools/test_combo_savebits_host.py`: the open list saves what it covers.
 - `tools/test_combo_list_host.py`: the list that drops down, and a press on it
   with MFC's test.
-- `tools/test_cbt_create_host.py`: what a `WH_CBT` hook sees of the list.
+- `tools/test_cbt_create_host.py`: what a `WH_CBT` hook sees of the list
+  and of the field.

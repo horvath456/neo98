@@ -28,6 +28,7 @@ from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
 from test_device_manager_host import failures, host  # noqa: E402
 from test_wheel_host import Steps, picture  # noqa: E402
+from test_support import window_frame  # noqa: E402
 
 
 def uniform(run, name, box):
@@ -41,10 +42,14 @@ def uniform(run, name, box):
 
 
 FRAMES = 20
-# The sheet at 64,55: the Address edit of the General page and its Delete
-# Files button below it.
+# The sheet opens where USER places a window by default; these are the
+# places in a sheet at 64,55, moved by where it is (the host's tops=
+# listing): the Address edit of the General page and its Delete Files button
+# below it, and the tab of the Connections page.
+SHEET = '#32770|Internet Properties'
 EDIT = (203, 159, 431, 177)
 BUTTON = (266, 282, 346, 305)
+TAB = (258, 95)
 
 
 def main():
@@ -63,7 +68,7 @@ def main():
         print(('ok  ' if condition else 'FAIL'), name, flush=True)
 
     steps = Steps('#32770|Internet Properties', 3.0)
-    steps.add('shot={out}/general.ppm', 0.5).add('click=258,95', 0.0)
+    steps.add('tops=1', 0.1).add('shot={out}/general.ppm', 0.5).add(f'click={TAB[0] - 64},{TAB[1] - 55}@{SHEET}', 0.0)
     for i in range(FRAMES):
         steps.add(f'shot={{out}}/f{i:02d}.ppm', 0.03)
     steps.add('shot={out}/connections.ppm', 3.0, before=3.0)
@@ -74,13 +79,17 @@ def main():
     if not all((run / f'{name}.ppm').is_file() for name in names):
         check('all pictures taken', False)
         return 1
-    edit = {name: picture(run, name, EDIT) for name in names}
-    button = {name: picture(run, name, BUTTON) for name in names}
+    sheet = window_frame(text, 'Internet Properties', '#32770') or (64, 55)
+    dx, dy = sheet[0] - 64, sheet[1] - 55
+    edit_box = (EDIT[0] + dx, EDIT[1] + dy, EDIT[2] + dx, EDIT[3] + dy)
+    button_box = (BUTTON[0] + dx, BUTTON[1] + dy, BUTTON[2] + dx, BUTTON[3] + dy)
+    edit = {name: picture(run, name, edit_box) for name in names}
+    button = {name: picture(run, name, button_box) for name in names}
     # Between the pages, with neither the General page's button nor the
     # Connections page there, the tab's body is empty where the edit was.
     between = [name for name in names[1:-1]
                if button[name] not in (button['general'], button['connections'])]
-    alone = [name for name in between if not uniform(run, name, EDIT)]
+    alone = [name for name in between if not uniform(run, name, edit_box)]
     check('the Connections page replaces the General page', edit['connections'] != edit['general'])
     check('no picture shows the Address edit without its page', not alone)
     check('no crash or call the host does not carry', code == 0 and not failures(text) and 'CRASHREPORT' not in text)

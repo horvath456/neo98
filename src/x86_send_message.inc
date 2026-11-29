@@ -138,6 +138,12 @@ Application*Application::SendReceiver(unsigned index,unsigned&receiver){
  if(!r||r->phase!=1||(r->flags&1)||!r->receiver_app||r->receiver_app==this||r->receiver_index>=ThreadCapacity)return nullptr;
  receiver=r->receiver_index;return r->receiver_app;
 }
+// Whether the thread waits in SendMessage for a thread of its own process.
+bool Application::SendsWithinProcess(unsigned index){
+ auto*s=SendState::Find(*this,false);if(!s)return false;
+ auto*r=s->waiting[index];
+ return r&&!(r->flags&1)&&(!r->receiver_app||r->receiver_app==this);
+}
 bool Application::SentMessageReady(unsigned index){
  auto*s=SendState::Find(*this,false);if(!s)return false;
  auto*r=s->waiting[index];

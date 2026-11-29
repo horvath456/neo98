@@ -84,6 +84,12 @@ void ConfigureVersion(unsigned expected_version);
 // of the new window. Zero means unknown; the process version applies then.
 using InstanceVersion = unsigned (*)(void *, unsigned instance);
 void SetInstanceVersionProvider(InstanceVersion);
+// STARTUPINFO's place (what 1, STARTF_USEPOSITION: dwX, dwY) or size (what
+// 2, STARTF_USESIZE: dwXSize, dwYSize) of the process, for the first window
+// of the top level that asks CreateWindowEx for a default one. True hands
+// it over once; the process has used it then.
+using StartupPlacement = bool (*)(void *, unsigned what, int *a, int *b);
+void SetStartupPlacementProvider(StartupPlacement);
 void Shutdown();
 unsigned RegisterClass(const char *name, unsigned procedure, unsigned menu, unsigned background,unsigned extra=0);
 bool WindowLong(HWND,int index,unsigned &value,bool write);
@@ -177,6 +183,9 @@ void RelayoutFrame(HWND);
 // Window flag for modules targeting Windows 4.0 or later. USER uses it to
 // enable WM_STYLECHANGING, among other behavior.
 bool ModernWindow(HWND);
+// An extended style with WS_EX_WINDOWEDGE as USER sets it for the window's
+// style and version (Win98Nonclient::HasWindowEdge), as SetWindowLong does.
+unsigned WithWindowEdge(HWND, unsigned extended);
 // GWL_HWNDPARENT selects the parent for WS_CHILD and the owner otherwise.
 // Children require sibling-chain updates, so return false and let the caller
 // use SetParent.
