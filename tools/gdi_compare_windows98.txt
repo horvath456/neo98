@@ -1,0 +1,2212 @@
+ell 1x1	1b188cfd5dc1cb12
+ell 2x2	4cc06f3554ddea4d
+ell 3x3	7be60d29a6c45f71
+ell 4x4	89af1e34a5e25b8e
+ell 5x5	f3f7500b5d33dd56
+ell 6x6	1b59d44f2ddbedc8
+ell 7x7	842360a07c3ddafc
+ell 8x8	a74bda460ee57fa7
+ell 9x9	32f8f80387918f8f
+ell 10x10	9a2925b14556db81
+ell 11x11	ca0ab484f115d877
+ell 12x12	7510895b6fd7e293
+ell 13x13	5348299863a3563c
+ell 16x16	bd377a00ed1957f4
+ell 17x17	714f97e2d37a6a28
+ell 20x20	75083f35b7b8f927
+ell 21x21	6cb4066a1d90f87d
+ell 31x31	d5c93e744aeeea37
+ell 32x32	e6a7a62d8bffdd48
+ell 33x33	e3aee688111970d0
+ell 64x64	e73084336f052509
+ell 65x65	f7033ac97dc084ab
+ell 100x100	546e2d4ce7e5cc37
+ell 101x101	2e010229135e141e
+ell 150x150	16f62d98bdd8ce5e
+ell 151x151	1db2d98bb6541dc3
+ell 300x300	cc98b0e02ee5156e
+ell 301x301	4edb81114636132c
+ell 2x1	b65b7294524ea08c
+ell 1x2	e9a317880d0c976c
+ell 3x2	55b7d82d010ea32a
+ell 2x5	1da53b71ad072c99
+ell 10x20	71f90cdbf1dc7147
+ell 21x10	0583d374a27edefa
+ell 40x15	1149531a8cf595c3
+ell 15x41	48fa71da2c9da79c
+ell 7x30	1edda1d756eeed74
+ell 300x100	cd32c512a289ec7d
+ell 299x301	3bdfebfdcf94785f
+ell 100x33	aa9f273005677832
+ell (150,1350,450,1650)	6446159a8f19764f
+rr (150,1350,450,1650) 40,30	23383a29941f681a
+ell (-10,-20,30,25)	f9fdcd83f8dba415
+rr (-10,-20,30,25) 40,30	12e523cf7acfae99
+ell (30,25,-10,-20)	47b1150e0def7148
+rr (30,25,-10,-20) 40,30	4fd8c392cdfb8069
+ell (5,5,5,9)	f59cfe7ef9b3a23a
+rr (5,5,5,9) 40,30	54b49715b84f981e
+ell (0,0,0,0)	b68f9ca174a5729a
+rr (0,0,0,0) 40,30	81d12b0767a7f235
+ell (7,3,8,4)	1b1a2168bb6ac7e4
+rr (7,3,8,4) 40,30	c3d919ce722804ff
+rr 3x3 1,1	0a651589bec19417
+rr 3x3 2,2	75857b5fe2c0ad51
+rr 3x3 3,5	72d0d04d8239a608
+rr 3x3 4,4	2700cca3d4c4b466
+rr 3x3 10,10	814a07f9a4b67b35
+rr 3x3 20,20	3c3314866c50e7c0
+rr 3x3 9,15	c38dc7fbf2e15f38
+rr 3x3 0,5	a12c785ce169c38c
+rr 3x3 -6,6	af96bd3adeac2cd0
+rr 3x3 full	88005dbdf0f08af7
+rr 3x3 over	7d97cc245ccfe0dd
+rr 4x4 1,1	12d4015e0c728c27
+rr 4x4 2,2	38838b244492d7ad
+rr 4x4 3,5	e8979472c6934c8a
+rr 4x4 4,4	e7de936ee61a066d
+rr 4x4 10,10	a8294ea58763a744
+rr 4x4 20,20	aa0229187a4c1fd1
+rr 4x4 9,15	9b70096c4f3aae7d
+rr 4x4 0,5	8bf0b0d050a505d5
+rr 4x4 -6,6	16b93d97bf913fcc
+rr 4x4 full	4f7fa9cf2edecf6d
+rr 4x4 over	7c39bad30d2c58a6
+rr 5x5 1,1	87bcfb3e9e07cb3f
+rr 5x5 2,2	81116de643493b46
+rr 5x5 3,5	806e45d13327e743
+rr 5x5 4,4	2defd3ad6a59cb36
+rr 5x5 10,10	812cd423d66d331e
+rr 5x5 20,20	ed4cde9156972a4a
+rr 5x5 9,15	c62342957b2f4524
+rr 5x5 0,5	9f3af80d9530eb0b
+rr 5x5 -6,6	de0a3b914960546b
+rr 5x5 full	d56ddbef2c950243
+rr 5x5 over	4859293b95621394
+rr 6x6 1,1	7c1ca32f0a049edc
+rr 6x6 2,2	043815aa3b6f0544
+rr 6x6 3,5	fc3058a6750e59ab
+rr 6x6 4,4	c0294f90b3649be1
+rr 6x6 10,10	c2c4b0abbf656cc3
+rr 6x6 20,20	e2cec0e816103290
+rr 6x6 9,15	f2722b6e0e6fa682
+rr 6x6 0,5	0d1b985db0e707f9
+rr 6x6 -6,6	f125735f85e0f0e1
+rr 6x6 full	53f5e9ac9a3bde16
+rr 6x6 over	736cfacb9a1b5007
+rr 7x7 1,1	f3fde608630dc82f
+rr 7x7 2,2	6d51ecbd7c850985
+rr 7x7 3,5	f628a5cbcb603955
+rr 7x7 4,4	96fe30cd4f7e243f
+rr 7x7 10,10	3b6008a22427e81e
+rr 7x7 20,20	8789e118ac45598a
+rr 7x7 9,15	009f7b5d5eb75e62
+rr 7x7 0,5	ee3aa1f41226da66
+rr 7x7 -6,6	1a2efeadea9a7ef5
+rr 7x7 full	57561f502199eb1a
+rr 7x7 over	ae3db211adc4f750
+rr 8x8 1,1	439c4551fe593006
+rr 8x8 2,2	1033fac823068e83
+rr 8x8 3,5	414319c38c39ec39
+rr 8x8 4,4	17605795bdc1f2bc
+rr 8x8 10,10	cb5c5814b1cf5d1c
+rr 8x8 20,20	dd00c010f0e08872
+rr 8x8 9,15	d88d763c3947bef8
+rr 8x8 0,5	a0321f321727685b
+rr 8x8 -6,6	508be72ad4c212fa
+rr 8x8 full	13b02c3850db5bfc
+rr 8x8 over	3de4f10b9f232e71
+rr 9x9 1,1	0206f7522b1d4eb6
+rr 9x9 2,2	644debd7415dfb98
+rr 9x9 3,5	1c16a6894ea85084
+rr 9x9 4,4	7e9a8c9fc7100872
+rr 9x9 10,10	4282dee19c548c87
+rr 9x9 20,20	8c4c03ce126f88fd
+rr 9x9 9,15	8f2d039453451362
+rr 9x9 0,5	2c0ea70723a4cbcd
+rr 9x9 -6,6	b6fe7bf68dcef36f
+rr 9x9 full	13324c554ac2e21a
+rr 9x9 over	adac22b933e6db25
+rr 10x10 1,1	c8167acec12daef9
+rr 10x10 2,2	cc4ecf0aaac63c7d
+rr 10x10 3,5	b8fc7ef2313160b7
+rr 10x10 4,4	c8ccb512ce56d448
+rr 10x10 10,10	c9c1b0f15d1713fa
+rr 10x10 20,20	b7f13946e8026cad
+rr 10x10 9,15	e2f8bbf1a5ef63d9
+rr 10x10 0,5	f420b7449647f8b9
+rr 10x10 -6,6	ff1400502b79bab7
+rr 10x10 full	51b5d3eba346f92e
+rr 10x10 over	7b04214e2d6977be
+rr 11x11 1,1	e8983524df88f9d3
+rr 11x11 2,2	18c0606adddd3dbe
+rr 11x11 3,5	9e0f4a1a1532b32c
+rr 11x11 4,4	00364950702cf3b2
+rr 11x11 10,10	7f1b4038e0699b91
+rr 11x11 20,20	29ee6a54df7a47ec
+rr 11x11 9,15	bc877b7405dc23f4
+rr 11x11 0,5	238ae66ef5106389
+rr 11x11 -6,6	48a701eda80e6405
+rr 11x11 full	e366f24fbfab435a
+rr 11x11 over	91160146cce52333
+rr 12x12 1,1	21cdef41e9156d17
+rr 12x12 2,2	d983e76c3edb4867
+rr 12x12 3,5	96f2eb2772c467a3
+rr 12x12 4,4	695f2bab0fa3d58d
+rr 12x12 10,10	811689e7f55c2dff
+rr 12x12 20,20	26a262cc2dbd39d4
+rr 12x12 9,15	18d66998e8ca0b4a
+rr 12x12 0,5	653ff435e7642076
+rr 12x12 -6,6	0f966cf90441ca7b
+rr 12x12 full	f05c645fdf10c288
+rr 12x12 over	ab68685535e0a134
+rr 13x13 1,1	acfda36b973023a4
+rr 13x13 2,2	6db022c6dd8fd09c
+rr 13x13 3,5	244ec71cab572277
+rr 13x13 4,4	d179c048d49fdbd5
+rr 13x13 10,10	284f65dea080042b
+rr 13x13 20,20	eaac1a34a79d3e32
+rr 13x13 9,15	18b8171d59eb27b0
+rr 13x13 0,5	891bfd45b9666855
+rr 13x13 -6,6	c0851e98db7b2bff
+rr 13x13 full	25440d5d3d124b67
+rr 13x13 over	fe2a5cbed9059986
+rr 16x16 1,1	e341f246f2d5a4f9
+rr 16x16 2,2	5ec4083ab106b687
+rr 16x16 3,5	e3f3cb0bf8a9a48e
+rr 16x16 4,4	d68347b091992b5c
+rr 16x16 10,10	9ce1333220ecfd83
+rr 16x16 20,20	76bacaf707052dce
+rr 16x16 9,15	359f02d7d1f624b0
+rr 16x16 0,5	8c7cc176bb5bdd92
+rr 16x16 -6,6	bdcc06126628a75b
+rr 16x16 full	a400c72b6af13740
+rr 16x16 over	62aeba9bdf47907b
+rr 17x17 1,1	6dba75eb4649f85e
+rr 17x17 2,2	2602b34423f6f483
+rr 17x17 3,5	9e57b20f44bcf1d9
+rr 17x17 4,4	0af673c29f27cd05
+rr 17x17 10,10	2c3d723e9c77db01
+rr 17x17 20,20	2a0eeb1e3288f30e
+rr 17x17 9,15	8f1cfc6d6fdadf4e
+rr 17x17 0,5	64f4513b75299d25
+rr 17x17 -6,6	da10219ca15ad59e
+rr 17x17 full	87311fb0d6a6eaff
+rr 17x17 over	ae29683666dd1459
+rr 20x20 1,1	9e8485cb9b8aa8d9
+rr 20x20 2,2	5132e7902fbdc685
+rr 20x20 3,5	5631a029273e46ac
+rr 20x20 4,4	e2b8f6f7ce8dce95
+rr 20x20 10,10	c44bb028bf8fadb3
+rr 20x20 20,20	fe0858027ddf4c8e
+rr 20x20 9,15	34e6dfd4304ace4d
+rr 20x20 0,5	69f7925a05796559
+rr 20x20 -6,6	46937614f82d2739
+rr 20x20 full	e5aebf651cf13aa6
+rr 20x20 over	ceafdd1aafaa3e66
+rr 21x21 1,1	5284b71c4e7807ac
+rr 21x21 2,2	9da1c57fc54a1ab0
+rr 21x21 3,5	11666d02131ee703
+rr 21x21 4,4	0a49f8c89f19db85
+rr 21x21 10,10	09196efab1e623d0
+rr 21x21 20,20	5c721aad2a694be8
+rr 21x21 9,15	a6b04fd3f128d34c
+rr 21x21 0,5	710210b876578c6c
+rr 21x21 -6,6	3cf1952d5c21c7e8
+rr 21x21 full	4317e755c325a97c
+rr 21x21 over	4b7ae56235b06cc5
+rr 31x31 1,1	5bea63d380c53f95
+rr 31x31 2,2	4d8307a2fdbfbe49
+rr 31x31 3,5	02007af66d6ab0fa
+rr 31x31 4,4	3735dd7883586713
+rr 31x31 10,10	9de978f41626b5fe
+rr 31x31 20,20	4689d87d4519b64b
+rr 31x31 9,15	78525a0bd1c13df1
+rr 31x31 0,5	9742d9ab0e130668
+rr 31x31 -6,6	af2f49446f448957
+rr 31x31 full	a4dee41ba350001b
+rr 31x31 over	be4fcbabf02ee044
+rr 32x32 1,1	ac0dfb70494f2f75
+rr 32x32 2,2	07be69d9f335f425
+rr 32x32 3,5	efd4ff2f02c009ea
+rr 32x32 4,4	7f872d7867a89a72
+rr 32x32 10,10	ddce11f8ca4a98f0
+rr 32x32 20,20	ad004a375253e1c4
+rr 32x32 9,15	f2b1a8e2135c5ac5
+rr 32x32 0,5	e9759381ea869351
+rr 32x32 -6,6	bce5af60916d18b9
+rr 32x32 full	f8579648e0c60b2b
+rr 32x32 over	9a1383c36211edb6
+rr 33x33 1,1	b1cf24cb8679493f
+rr 33x33 2,2	31b7c7de57d0ec98
+rr 33x33 3,5	3c2654dfcb8d659b
+rr 33x33 4,4	d83fbdccc447018c
+rr 33x33 10,10	f2de2f585813fb7e
+rr 33x33 20,20	2acb775d5f1157b1
+rr 33x33 9,15	d0ed4c407d4e6d93
+rr 33x33 0,5	13ffd03022d0fc84
+rr 33x33 -6,6	18edf99742da5549
+rr 33x33 full	71a65b3ea90afc8f
+rr 33x33 over	ff3ca62e1a609e34
+rr 64x64 1,1	5b372cd87a0a4520
+rr 64x64 2,2	d4f6848962efec6a
+rr 64x64 3,5	be80382bcb7c797a
+rr 64x64 4,4	307297d847ca0846
+rr 64x64 10,10	ae879059bd0ab0ce
+rr 64x64 20,20	3ad17dc57deaac08
+rr 64x64 9,15	5b62abc1246ce991
+rr 64x64 0,5	17d2e16d1c962268
+rr 64x64 -6,6	1754005236bbf5df
+rr 64x64 full	2cc6cfc0ee459f11
+rr 64x64 over	7b9890ab847617e0
+rr 65x65 1,1	f62d6e656c0eddbb
+rr 65x65 2,2	00cf793bad76bf80
+rr 65x65 3,5	9701c1d90d3e7528
+rr 65x65 4,4	c8fc2c7e80d6a87b
+rr 65x65 10,10	596388306c64698c
+rr 65x65 20,20	8f81475a9081aaee
+rr 65x65 9,15	73e8867ecb5772b7
+rr 65x65 0,5	cebb4b43a9afe155
+rr 65x65 -6,6	acd00df6b70aa51f
+rr 65x65 full	0827bf2d1b566413
+rr 65x65 over	33cd1c02778c4cc0
+rr 100x100 1,1	8a88f222a0dd12b5
+rr 100x100 2,2	04ceffc4bd983d67
+rr 100x100 3,5	23441cbd476e16d7
+rr 100x100 4,4	0cfa5885bc9c1302
+rr 100x100 10,10	6d5584d9b0b715e2
+rr 100x100 20,20	8319d28ae5a5eee8
+rr 100x100 9,15	2342b3bec4ddc3b3
+rr 100x100 0,5	84435bfbf1ae10e9
+rr 100x100 -6,6	e201219ed241dfab
+rr 100x100 full	9c9972e3292a6ccf
+rr 100x100 over	15d3e5d186d7a096
+rr 101x101 1,1	d70d6460efca57c5
+rr 101x101 2,2	9747806b9e08f6a4
+rr 101x101 3,5	c8c567c0a05d1433
+rr 101x101 4,4	04cf13b25dc904bf
+rr 101x101 10,10	c46480dcb52130f6
+rr 101x101 20,20	e52e4ba14a8ea08c
+rr 101x101 9,15	97a2c178ab7ebcd3
+rr 101x101 0,5	43780e5184b1ae5c
+rr 101x101 -6,6	31e8abdece8b9ec3
+rr 101x101 full	9c10d7857747a76d
+rr 101x101 over	6526f881449f8f96
+rr 150x150 1,1	ed3ee6ed92e478cd
+rr 150x150 2,2	9748a87d67da9da4
+rr 150x150 3,5	79b8a4d2d8a02b51
+rr 150x150 4,4	da67d1d1a765d019
+rr 150x150 10,10	ca1728c058314e07
+rr 150x150 20,20	539564fda65984b4
+rr 150x150 9,15	43080ce5ed4220bd
+rr 150x150 0,5	93aebe53d76e25f3
+rr 150x150 -6,6	a7d337620be99e5b
+rr 150x150 full	a1abf02e14bf2502
+rr 150x150 over	51bdbf9af9135bb7
+rr 151x151 1,1	71c1fa5c38cd8d41
+rr 151x151 2,2	4c91727b1171040e
+rr 151x151 3,5	51bcc4847711311c
+rr 151x151 4,4	7e8786fadfe9097c
+rr 151x151 10,10	5f75eca44c224dc2
+rr 151x151 20,20	8fe9ef93c6e28f72
+rr 151x151 9,15	7b198d44de3d28f1
+rr 151x151 0,5	f34408ed89d07f79
+rr 151x151 -6,6	6f2824d10ef98e4c
+rr 151x151 full	aa87bec84754034d
+rr 151x151 over	6f5f1c8758b1849c
+rr 300x300 1,1	08405c5a9eaf6312
+rr 300x300 2,2	e80020ce91cabecd
+rr 300x300 3,5	05dbe3a9b693b158
+rr 300x300 4,4	db8218a58c79ac83
+rr 300x300 10,10	d3ba3e13fda8b509
+rr 300x300 20,20	f006259878c2beef
+rr 300x300 9,15	ab768cf772456043
+rr 300x300 0,5	f49e5b82b42f346e
+rr 300x300 -6,6	ead85f78ce84ef5e
+rr 300x300 full	c442b4eaaee0efbe
+rr 300x300 over	c3f299ebd2141689
+rr 301x301 1,1	77bd80e358e12bc4
+rr 301x301 2,2	7888b72b5ada4b65
+rr 301x301 3,5	f5673a71d258b112
+rr 301x301 4,4	f1e004604c4e282b
+rr 301x301 10,10	d8a0acc9d5be8ace
+rr 301x301 20,20	6938d62389a24360
+rr 301x301 9,15	bf8c0866a60e4f5f
+rr 301x301 0,5	618e39d1b1cae1fa
+rr 301x301 -6,6	4e64beb345a38e1a
+rr 301x301 full	fcc8b2a615cca631
+rr 301x301 over	1d2b9ec6fa1c921f
+rr 3x2 1,1	a9d94f0ad30c0fa6
+rr 3x2 2,2	ce8faa8a0237436e
+rr 3x2 3,5	aa0956c14b0e32ca
+rr 3x2 4,4	10bb02e988f0d7db
+rr 3x2 10,10	2ed823660e517359
+rr 3x2 20,20	df54462e8968a3b1
+rr 3x2 9,15	d573a86f0481edc8
+rr 3x2 0,5	615eef1edae43167
+rr 3x2 -6,6	d248588b42406334
+rr 3x2 full	ae791ac609d5957e
+rr 3x2 over	019ca1a1b8694e82
+rr 2x5 1,1	e861d2bc8b4aad4f
+rr 2x5 2,2	b301b0484aeceddb
+rr 2x5 3,5	a40eec0b508ba918
+rr 2x5 4,4	cce741438a414e97
+rr 2x5 10,10	2503492b05995bb3
+rr 2x5 20,20	795c5c02a3092283
+rr 2x5 9,15	7242f31c2c5cd4c3
+rr 2x5 0,5	cb52c0fac15348bf
+rr 2x5 -6,6	89d84dc9af6b22d1
+rr 2x5 full	c91ada627fb05e1f
+rr 2x5 over	7042a694e3c2018d
+rr 10x20 1,1	423299f6e00d3ae5
+rr 10x20 2,2	2d464ef346e986ed
+rr 10x20 3,5	59ba57fbb937f43b
+rr 10x20 4,4	eaea886c050a9eed
+rr 10x20 10,10	a53b00e5531ece5f
+rr 10x20 20,20	8997e772d6c940c1
+rr 10x20 9,15	bc93b9ac0b7f40b5
+rr 10x20 0,5	1ff4ddbf32ee7ab3
+rr 10x20 -6,6	5d9671e925c9c08e
+rr 10x20 full	d3413bf827e28665
+rr 10x20 over	a6382ea4bdbc0857
+rr 21x10 1,1	0d581525f1de6a74
+rr 21x10 2,2	0b59dd93771f0c94
+rr 21x10 3,5	1ee8f6a081be69a6
+rr 21x10 4,4	2fbda45a45814e06
+rr 21x10 10,10	fdde189e1f3dad4c
+rr 21x10 20,20	4efe753823592beb
+rr 21x10 9,15	967311756f488a27
+rr 21x10 0,5	c4d0e9793c41dee0
+rr 21x10 -6,6	ff76df479e208e96
+rr 21x10 full	29fdfaf5344b266a
+rr 21x10 over	1135d643c0fbb403
+rr 40x15 1,1	0626861a06990eb6
+rr 40x15 2,2	304c3d7547c56681
+rr 40x15 3,5	e4eeb500b32bbd8e
+rr 40x15 4,4	89717e0e88cea406
+rr 40x15 10,10	48828928d6d5a94f
+rr 40x15 20,20	f4dc4184bea8695a
+rr 40x15 9,15	a577a4bddec87295
+rr 40x15 0,5	733c7ef499321951
+rr 40x15 -6,6	a55baa6275687355
+rr 40x15 full	1780cbc2cbd37fb5
+rr 40x15 over	21df18b2786a4ddc
+rr 15x41 1,1	8c6129284774004f
+rr 15x41 2,2	7d9a97b41c7a7ebf
+rr 15x41 3,5	ab09bba9303586f3
+rr 15x41 4,4	562f680f6bd22336
+rr 15x41 10,10	a0418fc5c59f496a
+rr 15x41 20,20	6acacd50d8787f35
+rr 15x41 9,15	5163158e00284cb4
+rr 15x41 0,5	b4c1ed004f191ae9
+rr 15x41 -6,6	a569d4c2d2a1d42e
+rr 15x41 full	8256c0314e523fde
+rr 15x41 over	4b899d3948fe18c5
+rr 7x30 1,1	5dc4bd158c8e17c5
+rr 7x30 2,2	b19b4cd282a532e0
+rr 7x30 3,5	13f67f630c0512cd
+rr 7x30 4,4	af2f3aa782fc49f2
+rr 7x30 10,10	49685c8aa1a4944e
+rr 7x30 20,20	eb43163c44153fff
+rr 7x30 9,15	fbe2bb996447aba0
+rr 7x30 0,5	f8271805f05305bb
+rr 7x30 -6,6	b2452417fc0a2da8
+rr 7x30 full	2892f7668d4fd5d8
+rr 7x30 over	a8bf27e005ddf594
+rr 300x100 1,1	cf1cc0a9180f0ec4
+rr 300x100 2,2	7db67ce1da77de88
+rr 300x100 3,5	b40f833ba5b9fa9a
+rr 300x100 4,4	339cd976fc784fdd
+rr 300x100 10,10	7376e34a62deeeaf
+rr 300x100 20,20	f7ace56ba128716a
+rr 300x100 9,15	608becdfbe46aaca
+rr 300x100 0,5	65c0871e5c7cb8a6
+rr 300x100 -6,6	d64938c5b457b4b2
+rr 300x100 full	c6e4c255b6a80d54
+rr 300x100 over	70b67b1f533d63dc
+rr 299x301 1,1	f5ba090610cacb0a
+rr 299x301 2,2	32bcc6855962152e
+rr 299x301 3,5	64fd0027eb8fff0b
+rr 299x301 4,4	983f15f402b2314b
+rr 299x301 10,10	dfdcbf492d2e8982
+rr 299x301 20,20	7aba44030af13dad
+rr 299x301 9,15	28ed8aef5c0bca9e
+rr 299x301 0,5	513f1d035a1e88d9
+rr 299x301 -6,6	c56c8c242dc5e152
+rr 299x301 full	5f8b2f2b66d8e034
+rr 299x301 over	3f00ab579ab0f6ca
+rr 100x33 1,1	53f9b27a73242d7c
+rr 100x33 2,2	8c344ef9b513b5b9
+rr 100x33 3,5	850b9582b1c482e4
+rr 100x33 4,4	579b798c53c4bc93
+rr 100x33 10,10	316722cbbbe9d207
+rr 100x33 20,20	17aa1172e4bdced2
+rr 100x33 9,15	066c1f4a2876f386
+rr 100x33 0,5	3ab4311d2875e52a
+rr 100x33 -6,6	bd4abbf923a0b23a
+rr 100x33 full	a7e105c09f0f9e92
+rr 100x33 over	0d7bd5f3e808907c
+poly triangle 1	53b015d68ae4da7c
+poly triangle 2	f35c7efd6d5852fa
+poly diamond 1	381297c230d0079a
+poly diamond 2	5b7bb433bd7d227a
+poly square 1	bc499ff4ba99ce76
+poly square 2	10a6c7020a47d6f1
+poly slant 1	5be1e570dbc56014
+poly slant 2	6eedab8e0d31afe3
+poly star 1	34df658cc2bbe5c0
+poly star 2	a887c8d05aa1909d
+poly thin 1	6743b583bd30a697
+poly thin 2	a9c9c9e3974f1323
+poly hook 1	0ee73d3e5b133cf4
+poly hook 2	aaa5d02433abd2d3
+poly line 1	2e97bb627629788c
+poly line 2	8b61fc4220baac77
+poly dot 1	c6eebf3844d17878
+poly dot 2	e8a810196e1f6b4a
+poly flat 1	7bd83526c2f3a88b
+poly flat 2	0d2ea962e729f784
+poly negative 1	2a77c3cf4b345e99
+poly negative 2	72b19f8d47f6b80d
+poly backward 1	59a5af8e715140b5
+poly backward 2	3baab103edf3bb08
+polypoly two 1	a21ffd217f5baa26
+polypoly nest 1	71ce6a16288860ca
+polypoly same 1	4e4ee2c10f0be26d
+polypoly two 2	f14b5a3cc1ffd344
+polypoly nest 2	0afa4a864d04000c
+polypoly same 2	a2293406d3b0b368
+Ellipse 1x1	b0a664bb0686d3ac
+Ellipse-nopen 1x1	09c7c1d80fc9978c
+RoundRect-nopen 1x1	44e08af0051940ae
+FillRgn-ell 1x1	02689134f75a367a
+Ellipse 2x2	6390c4cd5aec4b7d
+Ellipse-nopen 2x2	a348b30c57dda1ff
+RoundRect-nopen 2x2	b2aa67763efdc0c9
+FillRgn-ell 2x2	d906c83d6173b967
+Ellipse 3x3	6088df6c09f4ee0b
+Ellipse-nopen 3x3	7f44911691ce2afb
+RoundRect-nopen 3x3	01abbeb4384d0d47
+FillRgn-ell 3x3	43674ed5c079835e
+RoundRect 3x3	62ab85c96512e330
+RoundRect-full 3x3	5423ccfdc62f93f5
+Pie 3x3	dce227617614b4b8
+Pie2 3x3	10c7aaed0fe5a5ed
+Chord 3x3	12170994e1a5764e
+Chord2 3x3	b259c1ca22f16620
+Arc 3x3	eaf752639496cecf
+Ellipse 4x4	b720b4ff980898a0
+Ellipse-nopen 4x4	ffd9698ab4ed8f1f
+RoundRect-nopen 4x4	7700eea0c2b6ec3f
+FillRgn-ell 4x4	4499da17a84759e4
+RoundRect 4x4	dd7cc6c76b6b4d18
+RoundRect-full 4x4	a8d305168074dfdd
+Pie 4x4	3358c4f974d18c7a
+Pie2 4x4	d7e7ad926332eb1a
+Chord 4x4	bbeecc058c13f221
+Chord2 4x4	71aefc59fae1f040
+Arc 4x4	aaedd2124dbffd29
+Ellipse 5x5	5e0d9f90abfab734
+Ellipse-nopen 5x5	a88798108498e832
+RoundRect-nopen 5x5	e19d98121a50b9e6
+FillRgn-ell 5x5	64a85b81fceaa238
+RoundRect 5x5	ebbaf422d3f6f873
+RoundRect-full 5x5	4e852b4542d9323c
+Pie 5x5	bca3fbf144ca5e99
+Pie2 5x5	5648271825a05b2d
+Chord 5x5	defb5f17f27f62d8
+Chord2 5x5	beaeaea253a06c50
+Arc 5x5	e9a090e4563b058d
+Ellipse 6x6	c2d8f30bc371edbe
+Ellipse-nopen 6x6	0af32d462daed8dc
+RoundRect-nopen 6x6	1f5adf626c53ff99
+FillRgn-ell 6x6	22e40522e756e547
+RoundRect 6x6	14326401f331c56a
+RoundRect-full 6x6	0253c32034d871de
+Pie 6x6	63187024159c9dca
+Pie2 6x6	06462dfccb782e5a
+Chord 6x6	e569812d42f5c880
+Chord2 6x6	2898d0b61bde9577
+Arc 6x6	ce29ef2696e542ff
+Ellipse 7x7	ea95e2eff80ef81b
+Ellipse-nopen 7x7	91037295b73f4f90
+RoundRect-nopen 7x7	4554a9435f059159
+FillRgn-ell 7x7	0bc182346735612c
+RoundRect 7x7	57060fa73a13910b
+RoundRect-full 7x7	fc70854595753199
+Pie 7x7	0396dc040dd75aa4
+Pie2 7x7	96ad100c4eb96536
+Chord 7x7	018af6f312c6a746
+Chord2 7x7	1fb5d88d6eb06122
+Arc 7x7	fbb2f4eba2133caf
+Ellipse 8x8	ed2b18f21eb313bb
+Ellipse-nopen 8x8	1ad4f6c56d0a75aa
+RoundRect-nopen 8x8	66d51567e3194830
+FillRgn-ell 8x8	9916f0187b9313d2
+RoundRect 8x8	95bead759c5cef1a
+RoundRect-full 8x8	cfdc2cc9b66bdc03
+Pie 8x8	8fa3eadd862b9de9
+Pie2 8x8	b914e970d4d32351
+Chord 8x8	ae6fe0ddb3aa1c02
+Chord2 8x8	ad7ede312d7c4a2d
+Arc 8x8	0fbc31ee0f276997
+Ellipse 9x9	79153b3473c3df07
+Ellipse-nopen 9x9	24ba713ddb165d12
+RoundRect-nopen 9x9	a8c0b2aceb1f4bcc
+FillRgn-ell 9x9	26849c5e22267709
+RoundRect 9x9	79dbe1bdd4e1f2c9
+RoundRect-full 9x9	e31c170483b677e9
+Pie 9x9	c342a0847a402d14
+Pie2 9x9	3600fbc670055357
+Chord 9x9	8e7ba390b7703886
+Chord2 9x9	15c4660466544a89
+Arc 9x9	3877f22b14371b0a
+Ellipse 10x10	698b063e07c41be0
+Ellipse-nopen 10x10	14dce4e3aa1776c1
+RoundRect-nopen 10x10	458bfed86c70ab6b
+FillRgn-ell 10x10	132f839f84ad0075
+RoundRect 10x10	00bd7095ee28ae63
+RoundRect-full 10x10	cf6960bceab19eb7
+Pie 10x10	9e4d4d4b912665b6
+Pie2 10x10	8fe4c1529c98c062
+Chord 10x10	1dc460e685e427ee
+Chord2 10x10	9a6d32c4a297aa25
+Arc 10x10	16522939f6fc5e77
+Ellipse 11x11	dc63c74da584e491
+Ellipse-nopen 11x11	473dd34f3fdd7662
+RoundRect-nopen 11x11	2c6e7b08f0dcd8c9
+FillRgn-ell 11x11	4a46a84512aa21a9
+RoundRect 11x11	121e4682d965a9ce
+RoundRect-full 11x11	9d850e02718a3a01
+Pie 11x11	6b6c1268194c1d51
+Pie2 11x11	08c2bc5b40497d2c
+Chord 11x11	e0efe63691e25871
+Chord2 11x11	0d9ecd3606a1c648
+Arc 11x11	1660f2160d697846
+Ellipse 12x12	1e91cf2758deaa8e
+Ellipse-nopen 12x12	d56ce3a9439e8d71
+RoundRect-nopen 12x12	c977571ba7e6df00
+FillRgn-ell 12x12	06d237867e66f011
+RoundRect 12x12	040c4af21f25414e
+RoundRect-full 12x12	c466216ee803a61b
+Pie 12x12	1f79e81663882979
+Pie2 12x12	6cc7a2cdb0bd9152
+Chord 12x12	d004eab1ff2b040d
+Chord2 12x12	6337e272080d5ce1
+Arc 12x12	df8370d035a72740
+Ellipse 13x13	842391324e3363c5
+Ellipse-nopen 13x13	1e087bdb51553786
+RoundRect-nopen 13x13	7f3f1a9202941031
+FillRgn-ell 13x13	f58366f3380cd1fa
+RoundRect 13x13	d898d858250da93c
+RoundRect-full 13x13	d25d13e82a59c35d
+Pie 13x13	fd69775a6fed515a
+Pie2 13x13	575d9399ac42c859
+Chord 13x13	b61f6575d8c30f99
+Chord2 13x13	95d9307cc95ccd32
+Arc 13x13	ef7466b6fcdf8c73
+Ellipse 16x16	e3bfd88752442964
+Ellipse-nopen 16x16	f8794bc61649724a
+RoundRect-nopen 16x16	e03498d1c3bc524d
+FillRgn-ell 16x16	a9f65f2e02488377
+RoundRect 16x16	1cb17c371f1a3585
+RoundRect-full 16x16	3667949767d253c7
+Pie 16x16	4e20c3c933a1627e
+Pie2 16x16	c9f6c6a813016557
+Chord 16x16	aa68cb95906341b9
+Chord2 16x16	3a66cbfe05942288
+Arc 16x16	46f1f48018839952
+Ellipse 17x17	d2349e1f2ab6a73f
+Ellipse-nopen 17x17	dd6a9b52bedfec0c
+RoundRect-nopen 17x17	bcb9603c1d8fbc83
+FillRgn-ell 17x17	e90b4cf393cdf03d
+RoundRect 17x17	f0f2bb9fb7ae7631
+RoundRect-full 17x17	6c54bb8671d16773
+Pie 17x17	9dd8c8d711eef6b7
+Pie2 17x17	8dd68e3fb0e5b5a3
+Chord 17x17	67842ff167e5e1a7
+Chord2 17x17	7e92a7b6bb9545c7
+Arc 17x17	12429ffc550ab669
+Ellipse 20x20	a7881b3d70ff0bde
+Ellipse-nopen 20x20	bfda177fa58e716a
+RoundRect-nopen 20x20	d8adc42bf8d49e72
+FillRgn-ell 20x20	0e56738363f30714
+RoundRect 20x20	e991dcea4af05ab2
+RoundRect-full 20x20	21ffe6e41754c617
+Pie 20x20	de49bbfdade33de2
+Pie2 20x20	716ca42f2b01d65c
+Chord 20x20	fd42a91b8109d46d
+Chord2 20x20	9fc70d8727c4828b
+Arc 20x20	1d141e8abceaf8b4
+Ellipse 21x21	85a5737f1d24beb5
+Ellipse-nopen 21x21	b5df60b0c53e91b6
+RoundRect-nopen 21x21	7f1e004ce0508691
+FillRgn-ell 21x21	d0214bc05307a938
+RoundRect 21x21	48d166a2a6a6140f
+RoundRect-full 21x21	a83eca5d1e1c8ef3
+Pie 21x21	23a5b51ffa737184
+Pie2 21x21	3531a300be96fea5
+Chord 21x21	a2a3684d32935fae
+Chord2 21x21	e496707290b01b72
+Arc 21x21	b5ea6dc93b998804
+Ellipse 31x31	e20478010ee55d19
+Ellipse-nopen 31x31	cab13e5f96232235
+RoundRect-nopen 31x31	2c421cafa9d6e7e3
+FillRgn-ell 31x31	952ad4fb38b0c018
+RoundRect 31x31	0e7f765e1d0d380c
+RoundRect-full 31x31	53fe1cefa077b0f9
+Pie 31x31	21212772a7cc9185
+Pie2 31x31	07c7c346fb59d7fe
+Chord 31x31	6aedbb2f0631a8c0
+Chord2 31x31	ce5f4d4309ca3f83
+Arc 31x31	128e92befb89730a
+Ellipse 32x32	55bcb1af3ed1f070
+Ellipse-nopen 32x32	f48b6b7b17a6b4d7
+RoundRect-nopen 32x32	1e428a4b7865e16b
+FillRgn-ell 32x32	58ae5acb58cf943d
+RoundRect 32x32	401cbf1d9999f285
+RoundRect-full 32x32	2e4f687440df60d7
+Pie 32x32	d67cffd3d9eea19b
+Pie2 32x32	9ff15501683b8764
+Chord 32x32	033f1cd2ee856c2b
+Chord2 32x32	4a5605d71ef4ff6d
+Arc 32x32	717448742a255eb9
+Ellipse 33x33	cd8ae4cd6e8ab32f
+Ellipse-nopen 33x33	00b8de1c13f011e2
+RoundRect-nopen 33x33	ac548018bf207a8b
+FillRgn-ell 33x33	fcde6fbcb1f920b4
+RoundRect 33x33	4c1fbdf40e1a09d2
+RoundRect-full 33x33	90fd0de845f041a0
+Pie 33x33	2d8151508dfac631
+Pie2 33x33	1dfc25fc9b3c738f
+Chord 33x33	ec234356b7d19c8b
+Chord2 33x33	8a90079d9bac054d
+Arc 33x33	f814a5fc2e680861
+Ellipse 64x64	a603de2f4899fadc
+Ellipse-nopen 64x64	4342e281b2ece8de
+RoundRect-nopen 64x64	3956c2ed2aaebd96
+FillRgn-ell 64x64	7adc15e2a1da143d
+RoundRect 64x64	d854f3e6cf9205f4
+RoundRect-full 64x64	a6192054de6ad2d3
+Pie 64x64	fd3e3985adc7047b
+Pie2 64x64	7f779869b93c0184
+Chord 64x64	0e732d122b989d2e
+Chord2 64x64	cc987af79c31c743
+Arc 64x64	6aee1bb16b238ee7
+Ellipse 65x65	262c98674d2d275b
+Ellipse-nopen 65x65	635359800dd53dd2
+RoundRect-nopen 65x65	856c938a9352c83f
+FillRgn-ell 65x65	6a9cb2955082a6d0
+RoundRect 65x65	3094b0c9766cbd56
+RoundRect-full 65x65	e93f06682f292d16
+Pie 65x65	9fee44ec146dc72b
+Pie2 65x65	ca57781355d149d5
+Chord 65x65	4ae0a19226be7e71
+Chord2 65x65	272a26f92f96231c
+Arc 65x65	553b3ef54b4b81f5
+Ellipse 100x100	b90c92caf16c9fbd
+Ellipse-nopen 100x100	0e7eae9ad579a716
+RoundRect-nopen 100x100	79e349ab97961dba
+FillRgn-ell 100x100	0bea71922ecca4a6
+RoundRect 100x100	9d5ef15818211dee
+RoundRect-full 100x100	37b07308a2528da9
+Pie 100x100	0604ff0af6d9eb14
+Pie2 100x100	0d0cc4c28fecf07c
+Chord 100x100	7d346863f468b1b6
+Chord2 100x100	1d4bac60a07c76f4
+Arc 100x100	38e03c93700b4a85
+Ellipse 101x101	31ea59fdbfb7f609
+Ellipse-nopen 101x101	6f16c5282ff73971
+RoundRect-nopen 101x101	3b2dce7e1aaeb21b
+FillRgn-ell 101x101	e1e5aad5ff6b130e
+RoundRect 101x101	a1b1b1c45305540b
+RoundRect-full 101x101	ce23235651a98caf
+Pie 101x101	874fe13ce773e11f
+Pie2 101x101	0ceab18d05acf331
+Chord 101x101	c32e8c8315bfa437
+Chord2 101x101	7df00df65db6dda7
+Arc 101x101	e8394edf1662dbaf
+Ellipse 150x150	6bb0ba400b01ccb5
+Ellipse-nopen 150x150	b3e6973deb584aef
+RoundRect-nopen 150x150	f0e390ed44f77adc
+FillRgn-ell 150x150	248821b936ede924
+RoundRect 150x150	f7ce34f63faba3e7
+RoundRect-full 150x150	3dfd501ab556c961
+Pie 150x150	6e71be6e828398e5
+Pie2 150x150	2941bc5c4909d595
+Chord 150x150	98d6e254857996d6
+Chord2 150x150	eaaf89f28ba10f20
+Arc 150x150	adbf350dece386b3
+Ellipse 151x151	3c8cac50742a3119
+Ellipse-nopen 151x151	199986af21d9ae55
+RoundRect-nopen 151x151	b0d2e5b20483b7ad
+FillRgn-ell 151x151	178e6028838651f0
+RoundRect 151x151	93ba71f5eebebf62
+RoundRect-full 151x151	d26fbd29307a6835
+Pie 151x151	48acf893c10f46e4
+Pie2 151x151	a5a79580a6ae5702
+Chord 151x151	47360271fcfb5093
+Chord2 151x151	7e4898f145dee033
+Arc 151x151	40f38829c9ba30e2
+Ellipse 300x300	46c2dc98e9c36497
+Ellipse-nopen 300x300	5798d0050032b049
+RoundRect-nopen 300x300	d23bb3ba3bad724e
+FillRgn-ell 300x300	e948ab12d43e0971
+RoundRect 300x300	533dae403b746d18
+RoundRect-full 300x300	ddacabd53645a2bf
+Pie 300x300	77e02aaacb59cd23
+Pie2 300x300	9bdce9bdd68880f9
+Chord 300x300	c50116e62e594012
+Chord2 300x300	45d5c47cba5a4258
+Arc 300x300	a2c88a8c451d34c9
+Ellipse 2x1	f6622a2944620664
+Ellipse-nopen 2x1	e6014fad9bfa498d
+RoundRect-nopen 2x1	c51b63ca453c5813
+FillRgn-ell 2x1	176c9ac9c8d065bd
+Ellipse 1x2	6e7b4f8f678dcaa0
+Ellipse-nopen 1x2	ca47aab51cbbc0a9
+RoundRect-nopen 1x2	7fec005f367e0b9d
+FillRgn-ell 1x2	f5c9485342f9f73d
+Ellipse 3x2	c1edae540613de3c
+Ellipse-nopen 3x2	89ef46a8fe336010
+RoundRect-nopen 3x2	5785c5d290712d6d
+FillRgn-ell 3x2	644e6f498c0c1890
+Ellipse 2x5	d62bef60a52d1238
+Ellipse-nopen 2x5	50931b78c652c076
+RoundRect-nopen 2x5	affca8a95f4d74a7
+FillRgn-ell 2x5	233a85f598049f5e
+Ellipse 10x20	d4c32c4e20056fa3
+Ellipse-nopen 10x20	91c6bed5632c2aa5
+RoundRect-nopen 10x20	c9c82cccdaa504c8
+FillRgn-ell 10x20	8266e317196d827d
+RoundRect 10x20	2eefa925a5bb9d5d
+RoundRect-full 10x20	9e4c5ee3b35060ce
+Pie 10x20	482fbdad4b99ae99
+Pie2 10x20	229490a9c998e59d
+Chord 10x20	bac57aa370eb3ff8
+Chord2 10x20	fb52b349af73d393
+Arc 10x20	496f144442e3d175
+Ellipse 21x10	8bb8d119ecb8d9e9
+Ellipse-nopen 21x10	d89ccae734172e54
+RoundRect-nopen 21x10	65f1b03128482cb6
+FillRgn-ell 21x10	cd7d7243ac225e25
+RoundRect 21x10	de5f41169b72eb45
+RoundRect-full 21x10	d880504eb6611c58
+Pie 21x10	2a996b86bdb76323
+Pie2 21x10	86288cbfff1ea684
+Chord 21x10	87ba90db995c0b83
+Chord2 21x10	54bfab5e928fda1a
+Arc 21x10	ffd717b57fe2de92
+Ellipse 40x15	303d47e1e0245d64
+Ellipse-nopen 40x15	ace5b21b72a12c04
+RoundRect-nopen 40x15	e6f6fab5b4b46faa
+FillRgn-ell 40x15	01332d67d4a75349
+RoundRect 40x15	ad2b5c75a6b7b0ce
+RoundRect-full 40x15	0c0a82d4c0373946
+Pie 40x15	8032fe469a930418
+Pie2 40x15	ea4fd63051823d6e
+Chord 40x15	f4eb6dd1009f395b
+Chord2 40x15	616ee1746c4318f7
+Arc 40x15	f2d4f0b4c2123885
+Ellipse 15x41	eb9626a116bf0e97
+Ellipse-nopen 15x41	62903023681e62ab
+RoundRect-nopen 15x41	910fbd83af4394ce
+FillRgn-ell 15x41	0d8f57fde5195c59
+RoundRect 15x41	cb18d136c661768b
+RoundRect-full 15x41	ed56ef9306de5221
+Pie 15x41	96688279462702ed
+Pie2 15x41	2b2a691cc00749f6
+Chord 15x41	49128491fedcf75b
+Chord2 15x41	31b6ae14eaf69faf
+Arc 15x41	a10be32ef0471e36
+Ellipse 7x30	9e58f01c5eda7e71
+Ellipse-nopen 7x30	b3b4e668463c3a16
+RoundRect-nopen 7x30	3a15b4f403ecbd72
+FillRgn-ell 7x30	23f3521d70afe539
+RoundRect 7x30	c9ab518731951e6b
+RoundRect-full 7x30	e8058cdfbd4e68a9
+Pie 7x30	5c8c13d94f390750
+Pie2 7x30	2be911cddfb98f4e
+Chord 7x30	89ba395fd709613d
+Chord2 7x30	58cb38123376bb3f
+Arc 7x30	78f7a3f6271b599a
+Ellipse 300x100	2d5cfd6f03683e9f
+Ellipse-nopen 300x100	b9b39de50e735439
+RoundRect-nopen 300x100	5361b28ec89a618f
+FillRgn-ell 300x100	24f3e2b70c9c2e77
+RoundRect 300x100	8b8ca43ef14f05bf
+RoundRect-full 300x100	a3383e78c9ba7840
+Pie 300x100	82a08fdaea4a29a5
+Pie2 300x100	01fefff93e9e5a35
+Chord 300x100	91ed3adfb9c2cf94
+Chord2 300x100	ed47dd4866d1c704
+Arc 300x100	a12e77c8f3fc7ea7
+Ellipse 100x33	7fcec028e0f9adfe
+Ellipse-nopen 100x33	598545a0634d1c2a
+RoundRect-nopen 100x33	0123a09770465b74
+FillRgn-ell 100x33	47cd3b4233602e2c
+RoundRect 100x33	9a50ee035e56db3d
+RoundRect-full 100x33	ca1e4d8dbc16299e
+Pie 100x33	ce7766adcfb7910d
+Pie2 100x33	cb218d3067fef2e0
+Chord 100x33	c0d5a0f2a6ca4226
+Chord2 100x33	26e4f05ba71dcb95
+Arc 100x33	6393b680dcaccb55
+Ellipse-w2 20x20	d9a31a4d41e29c68
+RoundRect-w2 20x20	2459c149b29731e7
+Pie-w2 20x20	db2c5f1cd82a144f
+Ellipse-in2 20x20	9b078a9556783005
+Ellipse-w2 21x21	9bcbdb4d7207894d
+RoundRect-w2 21x21	6ba87fb4ddb3f5dc
+Pie-w2 21x21	dc1806ad5d0448f3
+Ellipse-in2 21x21	1da8bd67463edb15
+Ellipse-w2 40x25	f9537df3f4d52536
+RoundRect-w2 40x25	743ea9b22da2e7d4
+Pie-w2 40x25	7f9c677f86836ce5
+Ellipse-in2 40x25	ef54f7f229e8469d
+Ellipse-w2 101x101	d1260297a25d5bb4
+RoundRect-w2 101x101	8d93e6730a22ab4b
+Pie-w2 101x101	ff571c7fb4c76025
+Ellipse-in2 101x101	837d926a873e4a69
+Ellipse-w3 20x20	04d74b63f300cfe0
+RoundRect-w3 20x20	9dcac5b49356f5aa
+Pie-w3 20x20	a241bb6732996dc6
+Ellipse-in3 20x20	574a66eff3c69df9
+Ellipse-w3 21x21	e1a2b7640e5d681b
+RoundRect-w3 21x21	abd6a034e55da56f
+Pie-w3 21x21	6eaa61a7104481b1
+Ellipse-in3 21x21	a9e755cd6a3ff5f9
+Ellipse-w3 40x25	9cafcaf4c32c80e5
+RoundRect-w3 40x25	940510222f02abf4
+Pie-w3 40x25	d5e66e1f9022e625
+Ellipse-in3 40x25	f9a4fd055aa51dd2
+Ellipse-w3 101x101	6f1d89950169243a
+RoundRect-w3 101x101	d26838cc95f8faf7
+Pie-w3 101x101	cc2ab53a65fc4846
+Ellipse-in3 101x101	8fb0b22a48fa17be
+Ellipse-w7 20x20	8d999d74f515f68c
+RoundRect-w7 20x20	ec0619d2b0ab44fa
+Pie-w7 20x20	371be8d2b0352e20
+Ellipse-in7 20x20	10ff605c9d732855
+Ellipse-w7 21x21	1b9e415352e59eaf
+RoundRect-w7 21x21	d6d58bcc7b31158b
+Pie-w7 21x21	1f2b04520ae38f7d
+Ellipse-in7 21x21	7cd8f6e9ddef5058
+Ellipse-w7 40x25	de5c09f93abb2798
+RoundRect-w7 40x25	09df45750e9ce577
+Pie-w7 40x25	24afc83de7a40189
+Ellipse-in7 40x25	eed17c0e5ad7fe16
+Ellipse-w7 101x101	d55987c84ce89c56
+RoundRect-w7 101x101	a16a2389eed1c076
+Pie-w7 101x101	c8c3002df2e6323d
+Ellipse-in7 101x101	947a9c3ba69aeec8
+widen w1 round round f0	bfdd704ff00e1018
+widen w1 round round f1	efda54a2e2a8739d
+widen w1 round round f2	67eeeb8d8be806ed
+widen w1 round round f3	79548f31e180a6c4
+widen w1 round round f4	36bd4ce1ad6297b6
+widen w1 round round f5	e25ee52208a2a3ed
+widen w1 round round f6	f0554f478de5a849
+widen w1 round round f7	0410efbc8ccda233
+widen w1 round square f0	7a0ee0b87fce4881
+widen w1 round square f1	80804dd8d9b7c57b
+widen w1 round square f2	aafe8f7ce6306173
+widen w1 round square f3	7527a67437ef66fc
+widen w1 round square f4	dde95cc5f77d4b76
+widen w1 round square f5	6c606bcd8063e55b
+widen w1 round square f6	297da235aae4db26
+widen w1 round square f7	e639d62ac20be31d
+widen w1 round flat f0	d822db2d777c31c2
+widen w1 round flat f1	a92bac0180624349
+widen w1 round flat f2	d95abda0ba91c2f8
+widen w1 round flat f3	93a7c7916bced4a9
+widen w1 round flat f4	ac99e4108d4f785e
+widen w1 round flat f5	4e37020fabfdf7e7
+widen w1 round flat f6	56dfbed4210d877c
+widen w1 round flat f7	03cb53bfcd8c72cf
+widen w1 bevel round f0	ecd70c9acb870050
+widen w1 bevel round f1	6b05c70f75df3bf8
+widen w1 bevel round f2	a980c7f9eec78a19
+widen w1 bevel round f3	bfcd5558161a8c77
+widen w1 bevel round f4	6f6ed2b639d2b495
+widen w1 bevel round f5	e8d579b0177594a0
+widen w1 bevel round f6	edc9fbfccdd2e663
+widen w1 bevel round f7	c40c9b0944a4daed
+widen w1 bevel square f0	d4d5e35c847b474e
+widen w1 bevel square f1	bd36b56803112b3b
+widen w1 bevel square f2	964ae6f416e9c5e8
+widen w1 bevel square f3	ded66c76a4ea0ea4
+widen w1 bevel square f4	2c88e130232daceb
+widen w1 bevel square f5	d20d944af480b733
+widen w1 bevel square f6	69b73e5349fadff4
+widen w1 bevel square f7	5fee927c3b6cb01f
+widen w1 bevel flat f0	533d0afd8cbbb7ed
+widen w1 bevel flat f1	25b4d2d6debd698d
+widen w1 bevel flat f2	78a461d5675c855c
+widen w1 bevel flat f3	5da79f7c3074396b
+widen w1 bevel flat f4	8c0ad1b29c748d35
+widen w1 bevel flat f5	548c3b71d64102a1
+widen w1 bevel flat f6	16aad16033af8dd9
+widen w1 bevel flat f7	09e46d4846299175
+widen w1 miter round f0	2cfacbfffda7d998
+widen w1 miter round f1	86d821bf929fbd44
+widen w1 miter round f2	e621b92987ea6308
+widen w1 miter round f3	a01f6964b507d9aa
+widen w1 miter round f4	8ac57d2338851fe4
+widen w1 miter round f5	daa24f12e0a5df17
+widen w1 miter round f6	37a01673d3614581
+widen w1 miter round f7	9e2e6b61773a012f
+widen w1 miter square f0	9baa8bbd14c3eb15
+widen w1 miter square f1	f76fe9b65a975e03
+widen w1 miter square f2	f2861427b2f60ef2
+widen w1 miter square f3	55217292485486a3
+widen w1 miter square f4	952fb8147a0e1d61
+widen w1 miter square f5	115344a2f719dc2b
+widen w1 miter square f6	bb1c9a87c406caed
+widen w1 miter square f7	5e22181bf8cb9382
+widen w1 miter flat f0	8e9ee16a97b2f694
+widen w1 miter flat f1	6d986099eaedffbd
+widen w1 miter flat f2	7ed6b12868dd817d
+widen w1 miter flat f3	105deeeb2578c3f0
+widen w1 miter flat f4	bda1406d7adf2072
+widen w1 miter flat f5	6c88a7b4cce1231a
+widen w1 miter flat f6	9445f9c815d6c500
+widen w1 miter flat f7	d554cfa8662dc8c0
+widen w2 round round f0	93effa55026209f3
+widen w2 round round f1	b669d0f7d652fe9c
+widen w2 round round f2	587e00519d837277
+widen w2 round round f3	2182478ab311e4ab
+widen w2 round round f4	1c9e91ffea63df63
+widen w2 round round f5	e143926a1d92740b
+widen w2 round round f6	ba6ba86a2b344a21
+widen w2 round round f7	c6131d3018fe7845
+widen w2 round square f0	e9199127880195d7
+widen w2 round square f1	fb069763abe95362
+widen w2 round square f2	08d13e306458b694
+widen w2 round square f3	f78e9bf0c932a9f8
+widen w2 round square f4	575046a122e830d7
+widen w2 round square f5	a70bd8751a0520af
+widen w2 round square f6	962cadd876766905
+widen w2 round square f7	feaae7b2eddcadba
+widen w2 round flat f0	5219cc65f7b0adfc
+widen w2 round flat f1	fbac7aae74f408e0
+widen w2 round flat f2	e367bd627ccee4f2
+widen w2 round flat f3	549725c141ce82c7
+widen w2 round flat f4	4134d25b61dda395
+widen w2 round flat f5	f2840ca9c26df4d7
+widen w2 round flat f6	b7197647cb972ac3
+widen w2 round flat f7	f6e9a291cb97672a
+widen w2 bevel round f0	3f2e1be232fe48c5
+widen w2 bevel round f1	f7dd859a39ee146e
+widen w2 bevel round f2	2b214dc48c86ddd0
+widen w2 bevel round f3	31ec02e6b07b5c93
+widen w2 bevel round f4	d84bc61316e316fa
+widen w2 bevel round f5	7e99f77edfd91781
+widen w2 bevel round f6	8ebfb2876b6a37c6
+widen w2 bevel round f7	035ca847d5c24444
+widen w2 bevel square f0	0fc8ecc34d6eb73e
+widen w2 bevel square f1	4090b8b4a185a491
+widen w2 bevel square f2	c0701f4647e6709e
+widen w2 bevel square f3	d8c7fb40aa45bf75
+widen w2 bevel square f4	bff47311e743763a
+widen w2 bevel square f5	e108c954fa741273
+widen w2 bevel square f6	3eb53eaca8a057d6
+widen w2 bevel square f7	8aca285633d32503
+widen w2 bevel flat f0	c50b7b864db7d12c
+widen w2 bevel flat f1	1d9fa5445926b292
+widen w2 bevel flat f2	5286d855448a97f0
+widen w2 bevel flat f3	85d3ad0e82e80d08
+widen w2 bevel flat f4	2965fa759cd7765c
+widen w2 bevel flat f5	5ff2938c5d1b0baf
+widen w2 bevel flat f6	1df1e9384335843d
+widen w2 bevel flat f7	727682f4f49cdd1f
+widen w2 miter round f0	a5cc164280c3e23a
+widen w2 miter round f1	15d77dd6848be732
+widen w2 miter round f2	6fd38d1a1acfa943
+widen w2 miter round f3	efefd72cdc03fd75
+widen w2 miter round f4	5046713c189afb44
+widen w2 miter round f5	f8928648abc4e3a2
+widen w2 miter round f6	b54b4496057ed845
+widen w2 miter round f7	5edcba2979f5bc12
+widen w2 miter square f0	859b4b8cb644c513
+widen w2 miter square f1	f1d7935883f6b586
+widen w2 miter square f2	e870303b65b14f9c
+widen w2 miter square f3	a9065e2e4e15737b
+widen w2 miter square f4	f62146ef74b7b744
+widen w2 miter square f5	a8c2cbebb0e3d81c
+widen w2 miter square f6	40fce778151d32ba
+widen w2 miter square f7	1b73d1149584a7a6
+widen w2 miter flat f0	3e4382689a94342d
+widen w2 miter flat f1	f04ed5e5f4558b0f
+widen w2 miter flat f2	ddc8d4abd9cbc92e
+widen w2 miter flat f3	8b8785878d506547
+widen w2 miter flat f4	b97ca888a5801523
+widen w2 miter flat f5	30eb503cf7a35ca7
+widen w2 miter flat f6	9b1f1d34dce2d2c6
+widen w2 miter flat f7	820ebe067acbacc3
+widen w3 round round f0	3dc0b59334ad9998
+widen w3 round round f1	f83327b0cf234992
+widen w3 round round f2	39ab439169f4b79c
+widen w3 round round f3	7b6fd3897cb215b6
+widen w3 round round f4	2342d6a73a635230
+widen w3 round round f5	d094399646819f55
+widen w3 round round f6	d8d62808609daac3
+widen w3 round round f7	7ed10aabe78b1e60
+stroke w3 round round f0	0bb945f91ecfaa1c
+strokefill w3 round round f0	25813a5320afb0a7
+direct w3 round round f0	329f215573f9e519
+widenrgn w3 round round f0	07dc160293922cb7
+stroke w3 round round f1	839a4f5a5dac0f82
+strokefill w3 round round f1	2ec8b5f1eaa11180
+direct w3 round round f1	a521ff4e4171ff26
+widenrgn w3 round round f1	d76a2b1b2df2531a
+stroke w3 round round f2	eaf3e81fe2e86df2
+strokefill w3 round round f2	9c7c0c30eab5d1ab
+direct w3 round round f2	de59752f40b0afc1
+widenrgn w3 round round f2	06c45c083948adc9
+stroke w3 round round f3	a367dc7766b4d488
+strokefill w3 round round f3	ccaaae29c6ce266c
+direct w3 round round f3	ef497c6d4c405425
+widenrgn w3 round round f3	00746a231285ebff
+stroke w3 round round f4	d60892f17562cf50
+strokefill w3 round round f4	042b9a2a063bf810
+direct w3 round round f4	771babf360fabb29
+widenrgn w3 round round f4	1a71884bf84c6c07
+stroke w3 round round f5	d25190906d44bb49
+strokefill w3 round round f5	ecffbb743fa880e7
+direct w3 round round f5	681912915adafb3a
+widenrgn w3 round round f5	015cdebd77cf0fb9
+stroke w3 round round f6	6b9cd0e74a640dc4
+strokefill w3 round round f6	ef457d81085fe621
+direct w3 round round f6	75c0539a1872085d
+widenrgn w3 round round f6	9baa19d400dcacd7
+stroke w3 round round f7	bbfc563016f8b134
+strokefill w3 round round f7	cb0d9330ea1293f0
+direct w3 round round f7	50e967a315feebff
+widenrgn w3 round round f7	4de2b0edb7d163af
+widen w3 round square f0	7f7abc52ab6aafda
+widen w3 round square f1	62142304b92641d9
+widen w3 round square f2	ef7304f029d54b2a
+widen w3 round square f3	1b26d0779d4fc6c6
+widen w3 round square f4	4b2c4e104eb7cb8f
+widen w3 round square f5	21cf204e3628ff4f
+widen w3 round square f6	a47e60222229648e
+widen w3 round square f7	38845d00f67552b6
+stroke w3 round square f0	0840058bc8473b60
+strokefill w3 round square f0	6f2a2d451535ab2d
+direct w3 round square f0	3d666ae90296df0d
+widenrgn w3 round square f0	909c9af75d0e8650
+stroke w3 round square f1	1eb20ddf576275cd
+strokefill w3 round square f1	5d55cc82b0d8502c
+direct w3 round square f1	3f180c11187bd0bf
+widenrgn w3 round square f1	68e3e87a8543254e
+stroke w3 round square f2	c9acad8122334f76
+strokefill w3 round square f2	8cdc65f9d35dd895
+direct w3 round square f2	4933a5652f9b815a
+widenrgn w3 round square f2	fd1e67af03adaf62
+stroke w3 round square f3	f8b0006621375d30
+strokefill w3 round square f3	485547aefac1e806
+direct w3 round square f3	15d8845dc2b84507
+widenrgn w3 round square f3	d1bf9ba0f16c4759
+stroke w3 round square f4	81ea92b241862318
+strokefill w3 round square f4	9904229542fec97c
+direct w3 round square f4	b1d401b7106537d6
+widenrgn w3 round square f4	6728d49298bf6380
+stroke w3 round square f5	d7adf4837311c9b7
+strokefill w3 round square f5	76cca7698f748089
+direct w3 round square f5	9e4795bfc7977c9c
+widenrgn w3 round square f5	aeb794a90bab41d2
+stroke w3 round square f6	7c5ef1556f46f62b
+strokefill w3 round square f6	79b4e240a407edc8
+direct w3 round square f6	034b46fc176c936c
+widenrgn w3 round square f6	704d9b7183285324
+stroke w3 round square f7	8a8e8e17ae230881
+strokefill w3 round square f7	083779259d47cee0
+direct w3 round square f7	d07dbbf1739e95b3
+widenrgn w3 round square f7	7f575e09a63bb69f
+widen w3 round flat f0	ff5dff8d00a7419d
+widen w3 round flat f1	fdb4f9b3fd87a1c9
+widen w3 round flat f2	19b8559cd29207d9
+widen w3 round flat f3	0fbe0aca1a458edd
+widen w3 round flat f4	f0556c7ed3e64bbc
+widen w3 round flat f5	9d664272c91a9538
+widen w3 round flat f6	2698ea5fdf3bb104
+widen w3 round flat f7	5b6c07e21e5727de
+stroke w3 round flat f0	4530d17e5eb964d6
+strokefill w3 round flat f0	659cfd44b859c997
+direct w3 round flat f0	78de1c06af49447e
+widenrgn w3 round flat f0	96ecdcc6d1a4e9a0
+stroke w3 round flat f1	2754f20c76f44a11
+strokefill w3 round flat f1	ce6875fcbd66c858
+direct w3 round flat f1	328c7c0ec55eefc3
+widenrgn w3 round flat f1	a87c6a47bf0e780d
+stroke w3 round flat f2	083a233d308e26f7
+strokefill w3 round flat f2	7d3696fa92077d3d
+direct w3 round flat f2	c70b7e623b6a363d
+widenrgn w3 round flat f2	257898940c905ff2
+stroke w3 round flat f3	bd3207b85bed0640
+strokefill w3 round flat f3	f76098d3eca183da
+direct w3 round flat f3	a082a6760e7a3ec3
+widenrgn w3 round flat f3	22394858ee909b9d
+stroke w3 round flat f4	bb72112fb6376be5
+strokefill w3 round flat f4	a6b7094749a37015
+direct w3 round flat f4	f6f99bcbff8c1068
+widenrgn w3 round flat f4	8d985ea4d9285ca3
+stroke w3 round flat f5	460dee88f23d52cb
+strokefill w3 round flat f5	5e6acea989c18892
+direct w3 round flat f5	518cae6388c73647
+widenrgn w3 round flat f5	cbc8bd66587fa917
+stroke w3 round flat f6	8e2b2e33366f15de
+strokefill w3 round flat f6	1cd058f8bd565239
+direct w3 round flat f6	e0519bdde5746001
+widenrgn w3 round flat f6	8890609048ffb850
+stroke w3 round flat f7	224950809f1de96c
+strokefill w3 round flat f7	f5f4855ce1d18a70
+direct w3 round flat f7	90f23719b9f0c583
+widenrgn w3 round flat f7	928cbb2b3f9ef983
+widen w3 bevel round f0	86f907c6e839bbbb
+widen w3 bevel round f1	c73ccf77515490a5
+widen w3 bevel round f2	5a6c1f3f032df337
+widen w3 bevel round f3	4cac1b2ad9800386
+widen w3 bevel round f4	ddb02ae97aa810c2
+widen w3 bevel round f5	5449e935b192761d
+widen w3 bevel round f6	3ea8ebabe5c54758
+widen w3 bevel round f7	9de292b5ad2202c8
+stroke w3 bevel round f0	220e4b4e54d97d27
+strokefill w3 bevel round f0	1fb4e8b54fbe7dbc
+direct w3 bevel round f0	225a843e09156216
+widenrgn w3 bevel round f0	a7508a74c9bc60c4
+stroke w3 bevel round f1	3a2a1600fe0125ef
+strokefill w3 bevel round f1	bb26a2511c2b4428
+direct w3 bevel round f1	5054f1e024005cf8
+widenrgn w3 bevel round f1	923407256e6a60f7
+stroke w3 bevel round f2	d11244cac8fe4219
+strokefill w3 bevel round f2	f374db64b82ac9da
+direct w3 bevel round f2	fe56577279571466
+widenrgn w3 bevel round f2	8828c4fd1ce2c3f2
+stroke w3 bevel round f3	5dc8129d651cfbd1
+strokefill w3 bevel round f3	1da08dfc9a8bbc88
+direct w3 bevel round f3	17155cf55f93960b
+widenrgn w3 bevel round f3	2d98f59505099bb6
+stroke w3 bevel round f4	3e26e7885ada6a94
+strokefill w3 bevel round f4	c3d196a578d4ca73
+direct w3 bevel round f4	558468f899534620
+widenrgn w3 bevel round f4	5f586c43a127a422
+stroke w3 bevel round f5	9d39c6f1c66b5352
+strokefill w3 bevel round f5	3ab2ab971d24c0be
+direct w3 bevel round f5	c31198774c6ec2cd
+widenrgn w3 bevel round f5	a8c62cac247e9fce
+stroke w3 bevel round f6	b5b02b26365a4f74
+strokefill w3 bevel round f6	2a980343932d184e
+direct w3 bevel round f6	67d11ea19144cc18
+widenrgn w3 bevel round f6	41500f72171dbc88
+stroke w3 bevel round f7	84aa6237bc4757a4
+strokefill w3 bevel round f7	00309bbbc9b69bec
+direct w3 bevel round f7	cc7cefae017156cd
+widenrgn w3 bevel round f7	8ae50f5dee589e6b
+widen w3 bevel square f0	3c0179b42004e55c
+widen w3 bevel square f1	92c68fa6968cf66b
+widen w3 bevel square f2	727d00dc3f678df9
+widen w3 bevel square f3	cb1dbb4efe66b69b
+widen w3 bevel square f4	5f7370cdecb71941
+widen w3 bevel square f5	80dd060fc94c4364
+widen w3 bevel square f6	407852e6f93005fa
+widen w3 bevel square f7	39fab3a2eda8397f
+stroke w3 bevel square f0	ef3bb5b7cbd7e51a
+strokefill w3 bevel square f0	2c4372c9946cda09
+direct w3 bevel square f0	2740ad1c6d2e468e
+widenrgn w3 bevel square f0	aa9f7d48753ae98d
+stroke w3 bevel square f1	ad43282839981e83
+strokefill w3 bevel square f1	7e3be70377bdf817
+direct w3 bevel square f1	74bdee64b0b84697
+widenrgn w3 bevel square f1	fa9a12d260a6d962
+stroke w3 bevel square f2	c912bb5acf4e6e93
+strokefill w3 bevel square f2	6c24b0059e7cce4e
+direct w3 bevel square f2	3d4e450fb7b28409
+widenrgn w3 bevel square f2	bb919aaf4f2e18d4
+stroke w3 bevel square f3	589f1d3ef9f29599
+strokefill w3 bevel square f3	5d4994933f4e642b
+direct w3 bevel square f3	98cc93e3ede143d5
+widenrgn w3 bevel square f3	8dfac6758d783bf1
+stroke w3 bevel square f4	a47abdef36a50d8f
+strokefill w3 bevel square f4	fea24a3226ee7740
+direct w3 bevel square f4	5916543e3d5497f8
+widenrgn w3 bevel square f4	2095fa2f0447d644
+stroke w3 bevel square f5	e783b549521eebe7
+strokefill w3 bevel square f5	f36e61e53475232e
+direct w3 bevel square f5	69cb321fa09e2e50
+widenrgn w3 bevel square f5	5b0ec459e31d8b28
+stroke w3 bevel square f6	8f16cd7e4365d119
+strokefill w3 bevel square f6	2aa1f3a60f853e44
+direct w3 bevel square f6	fc7caf9e12348869
+widenrgn w3 bevel square f6	833bece90131e8ff
+stroke w3 bevel square f7	1c994a8bd569b3f7
+strokefill w3 bevel square f7	cdddbf0a240143e2
+direct w3 bevel square f7	44184095dc047656
+widenrgn w3 bevel square f7	2ca1bf92275fbe57
+widen w3 bevel flat f0	c660d6b6b3f9637c
+widen w3 bevel flat f1	105c3737227c19f4
+widen w3 bevel flat f2	84b3ebc8056a0b24
+widen w3 bevel flat f3	c266ca1bbe4dfd2a
+widen w3 bevel flat f4	667b0891384cc34a
+widen w3 bevel flat f5	ea97bee20077ba88
+widen w3 bevel flat f6	a92de26b5b203a6e
+widen w3 bevel flat f7	dd45757cd19558f0
+stroke w3 bevel flat f0	d67ea6d87a55c97b
+strokefill w3 bevel flat f0	a86f9e3c9d053fca
+direct w3 bevel flat f0	c54c5f967a2c6569
+widenrgn w3 bevel flat f0	be2fcc44bf81aacd
+stroke w3 bevel flat f1	d706d2e6f7b0dfe9
+strokefill w3 bevel flat f1	874c8f8cd78765ef
+direct w3 bevel flat f1	f072fd9e959abfe7
+widenrgn w3 bevel flat f1	ed882eb82a5e5101
+stroke w3 bevel flat f2	7f786aaa852b8edc
+strokefill w3 bevel flat f2	2240a9f61066d2fe
+direct w3 bevel flat f2	59ceab636255e111
+widenrgn w3 bevel flat f2	3d7fe28c73fdcac9
+stroke w3 bevel flat f3	c66adede019bcc86
+strokefill w3 bevel flat f3	3bfbb25e70bf0e94
+direct w3 bevel flat f3	4f7a61a2c1f87425
+widenrgn w3 bevel flat f3	770ebe35da03eaa6
+stroke w3 bevel flat f4	1ee3b2c8692046d3
+strokefill w3 bevel flat f4	da1ddc7aa6dcb85c
+direct w3 bevel flat f4	182c7cdfd786715c
+widenrgn w3 bevel flat f4	19fac87d6efd93db
+stroke w3 bevel flat f5	e15d43be9c55ee74
+strokefill w3 bevel flat f5	37d352d4eef879fb
+direct w3 bevel flat f5	336029d8162c187e
+widenrgn w3 bevel flat f5	07fbeee2273930ea
+stroke w3 bevel flat f6	a33712d0c458524e
+strokefill w3 bevel flat f6	7781475f3045afe8
+direct w3 bevel flat f6	33ddae35759d1a2c
+widenrgn w3 bevel flat f6	dab3d560ad2ddb7d
+stroke w3 bevel flat f7	881bd316a5298597
+strokefill w3 bevel flat f7	a110c1de624f54df
+direct w3 bevel flat f7	b2c0c0ec14d30cc6
+widenrgn w3 bevel flat f7	8a0ae220634ad13c
+widen w3 miter round f0	ad49fa22852ac5d5
+widen w3 miter round f1	581a479f5a962104
+widen w3 miter round f2	d12d8342988a4f08
+widen w3 miter round f3	0d3581cb761f2cbe
+widen w3 miter round f4	e3039ae42aa8a6b7
+widen w3 miter round f5	2c77f1595a70096e
+widen w3 miter round f6	7a46215ea565c5a8
+widen w3 miter round f7	bdbc38062363e4f7
+stroke w3 miter round f0	4fcd301b39b722fd
+strokefill w3 miter round f0	14d80bef3f6aa4ca
+direct w3 miter round f0	d20841ae11b655fe
+widenrgn w3 miter round f0	7710d626228dd06f
+stroke w3 miter round f1	d75dd60615e7d15e
+strokefill w3 miter round f1	145ba97d8edd4f17
+direct w3 miter round f1	626df0d0ea0c817a
+widenrgn w3 miter round f1	4dbc1c1012adfd83
+stroke w3 miter round f2	4e618c88a3ffd4ab
+strokefill w3 miter round f2	3d3e9dbc1598c49f
+direct w3 miter round f2	d4e6ababe608eb8e
+widenrgn w3 miter round f2	2e908fb5bdc23fa8
+stroke w3 miter round f3	828a73530846ba44
+strokefill w3 miter round f3	99271fc1739ddce4
+direct w3 miter round f3	e39a031a80aae364
+widenrgn w3 miter round f3	c2e9405c8994ac5b
+stroke w3 miter round f4	6391edcac11699ce
+strokefill w3 miter round f4	9599cc8d0249f583
+direct w3 miter round f4	967cfe61a188fb63
+widenrgn w3 miter round f4	89dcc0106cee97d6
+stroke w3 miter round f5	96725136958b1ac2
+strokefill w3 miter round f5	0f485e46ca086e84
+direct w3 miter round f5	c1363932a6575af4
+widenrgn w3 miter round f5	19360573aacd34b4
+stroke w3 miter round f6	df0e12fc8dd12190
+strokefill w3 miter round f6	bb7f6c46aab02dd1
+direct w3 miter round f6	4fc5e52d6ee17ece
+widenrgn w3 miter round f6	53acab75770858eb
+stroke w3 miter round f7	64e049019a6b292b
+strokefill w3 miter round f7	8e918d9a1fc90e3d
+direct w3 miter round f7	395954afbf89e2d7
+widenrgn w3 miter round f7	c5b94354a29abbdf
+widen w3 miter square f0	f65749fad6dd32d4
+widen w3 miter square f1	88727ca167cffed7
+widen w3 miter square f2	e897ae25139e7cfc
+widen w3 miter square f3	69eba2ec1fc15ab8
+widen w3 miter square f4	4e84b6df7677404b
+widen w3 miter square f5	2f59b9d6e6aeb058
+widen w3 miter square f6	f24584f42e7eed7d
+widen w3 miter square f7	a5f0c1df170b49c6
+stroke w3 miter square f0	75a8b1f4e584d0c4
+strokefill w3 miter square f0	e7bb60874db9be46
+direct w3 miter square f0	824d4b346e96e81e
+widenrgn w3 miter square f0	0da97920971a3d7c
+stroke w3 miter square f1	1b27c12317c32dda
+strokefill w3 miter square f1	737d6e3364577dc7
+direct w3 miter square f1	7a5c1736390e29b9
+widenrgn w3 miter square f1	64f37bd5a71fb1dc
+stroke w3 miter square f2	9cc25657b977128e
+strokefill w3 miter square f2	276f25eff586c386
+direct w3 miter square f2	c807e9652145c5c8
+widenrgn w3 miter square f2	01957d468068c481
+stroke w3 miter square f3	438e85bc18fa5aae
+strokefill w3 miter square f3	4e91b10e60b8dd6f
+direct w3 miter square f3	cb356e5b92c903d1
+widenrgn w3 miter square f3	dea1fdc0f305fd77
+stroke w3 miter square f4	29776c695c19f830
+strokefill w3 miter square f4	d201c31616c2ddc1
+direct w3 miter square f4	20c1cd6a87e8772a
+widenrgn w3 miter square f4	8659cfebf06e05b4
+stroke w3 miter square f5	7e02207e69a5f6d1
+strokefill w3 miter square f5	2c16f4f90df2bee6
+direct w3 miter square f5	987869e01d66aaf2
+widenrgn w3 miter square f5	171aacc688435556
+stroke w3 miter square f6	7c8438a0bd7efc82
+strokefill w3 miter square f6	1f2e47381cd23b6a
+direct w3 miter square f6	41eb32abfaae9c47
+widenrgn w3 miter square f6	64bd4e40828e2fc9
+stroke w3 miter square f7	e59c7be293d610ac
+strokefill w3 miter square f7	88d3e4b2b328c146
+direct w3 miter square f7	b629486e548864a1
+widenrgn w3 miter square f7	a797bd5c37116be8
+widen w3 miter flat f0	a362cb19ad80a7d3
+widen w3 miter flat f1	56747d174a6c716f
+widen w3 miter flat f2	77a373d48c8fc48a
+widen w3 miter flat f3	7d91cf4571cc830c
+widen w3 miter flat f4	bb438d47af83fe9a
+widen w3 miter flat f5	600fb4e3782dd397
+widen w3 miter flat f6	f2bdfcbcf66c97cc
+widen w3 miter flat f7	10ec9edb4c044a88
+stroke w3 miter flat f0	0ccd060bbb8055b0
+strokefill w3 miter flat f0	052d19c7dd23980c
+direct w3 miter flat f0	f579d50ec595bbe0
+widenrgn w3 miter flat f0	d6c91e325f259818
+stroke w3 miter flat f1	88f1e96ae7883589
+strokefill w3 miter flat f1	23946722a73724b5
+direct w3 miter flat f1	35571396158ebc7f
+widenrgn w3 miter flat f1	87a6a51fb88f6543
+stroke w3 miter flat f2	532db6714f035b79
+strokefill w3 miter flat f2	fb932afc567791d9
+direct w3 miter flat f2	0dae67bbafb0a669
+widenrgn w3 miter flat f2	0d89593beae33214
+stroke w3 miter flat f3	d69cc552f4c570e6
+strokefill w3 miter flat f3	cc429629cb2e542f
+direct w3 miter flat f3	17649600369e8a51
+widenrgn w3 miter flat f3	50cb6297c24193c9
+stroke w3 miter flat f4	f36ba0ab77230ac8
+strokefill w3 miter flat f4	ca07c80a6785ee5e
+direct w3 miter flat f4	5e557b6377412a8d
+widenrgn w3 miter flat f4	b21194e76aff406b
+stroke w3 miter flat f5	beb667861bc26928
+strokefill w3 miter flat f5	30b2b74edd7cea10
+direct w3 miter flat f5	bb1f98e9e10df0fa
+widenrgn w3 miter flat f5	7d3861b78401088e
+stroke w3 miter flat f6	ffd8253f397e3ec5
+strokefill w3 miter flat f6	8fc0a502250348a8
+direct w3 miter flat f6	03869587ed158d8e
+widenrgn w3 miter flat f6	3ef344fae54eb4c1
+stroke w3 miter flat f7	5661fac1cbba7384
+strokefill w3 miter flat f7	f74c1d5bffc6e977
+direct w3 miter flat f7	9f7939e24e4765da
+widenrgn w3 miter flat f7	ce3bc18fae873122
+widen w10 round round f0	08101a44274c4801
+widen w10 round round f1	ffcde59af09a52a0
+widen w10 round round f2	daa6705ee191fc8f
+widen w10 round round f3	86529fc7a3a33c1b
+widen w10 round round f4	3fd9eacfe77cada2
+widen w10 round round f5	17c9fb62ec65e414
+widen w10 round round f6	2efed193c2cc2c9e
+widen w10 round round f7	eef5079f18fea6fc
+stroke w10 round round f0	75d48c46dadd5fab
+strokefill w10 round round f0	2cfdbe3eecf4435c
+direct w10 round round f0	b1b93ab3ca0472ee
+widenrgn w10 round round f0	87109a3f0f3b9087
+stroke w10 round round f1	9a62641b2257684f
+strokefill w10 round round f1	38b5a362d2a15718
+direct w10 round round f1	4f02e33c09f1d867
+widenrgn w10 round round f1	6e3aa2d3242cdbce
+stroke w10 round round f2	e94c642b54922525
+strokefill w10 round round f2	f99cc635bac5b5ef
+direct w10 round round f2	a7a509fafce4edd3
+widenrgn w10 round round f2	db62534bc3cc8893
+stroke w10 round round f3	19f1f56b5b9b1a26
+strokefill w10 round round f3	ef36804b2895d675
+direct w10 round round f3	fefab2a5800127e5
+widenrgn w10 round round f3	cb1f19be3c073f2d
+stroke w10 round round f4	70e3c0b9886af79e
+strokefill w10 round round f4	89f1e69b27498294
+direct w10 round round f4	100693967c4d3ba7
+widenrgn w10 round round f4	4e45d768ba5bf4f1
+stroke w10 round round f5	ad647c73ba7a2338
+strokefill w10 round round f5	13bbd0fa5a2b7068
+direct w10 round round f5	35fa498f4df6641c
+widenrgn w10 round round f5	cac6f83ec6a0910c
+stroke w10 round round f6	65fbc8b28b859536
+strokefill w10 round round f6	4a92b29edbd7146d
+direct w10 round round f6	39110df8c0be828b
+widenrgn w10 round round f6	0e18852a5011f44f
+stroke w10 round round f7	a6ee18681b6cfcad
+strokefill w10 round round f7	b3f4478697fc8493
+direct w10 round round f7	c96835b3c59cff78
+widenrgn w10 round round f7	31b5ccaca2b34ee9
+widen w10 round square f0	8bbeb4b61abcec6b
+widen w10 round square f1	f1fcecdaaf6f85fe
+widen w10 round square f2	ad48338b994df8ca
+widen w10 round square f3	887feabac83c6572
+widen w10 round square f4	234de77ad99e5507
+widen w10 round square f5	1b9d2128a7f454ea
+widen w10 round square f6	8967edb925c0a508
+widen w10 round square f7	872a6d41a9cb1a28
+stroke w10 round square f0	3ee2519ffe6f4d04
+strokefill w10 round square f0	350c9018c0da42d2
+direct w10 round square f0	fd8e5241f57ca428
+widenrgn w10 round square f0	58ac4629a85fd14a
+stroke w10 round square f1	5e1d77c081769fee
+strokefill w10 round square f1	1feafda80b24846d
+direct w10 round square f1	2b719055250d6f47
+widenrgn w10 round square f1	881e423da131fdb0
+stroke w10 round square f2	ef8873da6d33a296
+strokefill w10 round square f2	13149c865a401841
+direct w10 round square f2	b7600f12c437c466
+widenrgn w10 round square f2	f0f749a96e777357
+stroke w10 round square f3	8f8645e245a32743
+strokefill w10 round square f3	aa40126caf928ab9
+direct w10 round square f3	d798babe2f3a2bba
+widenrgn w10 round square f3	60c8003a04a7b7f6
+stroke w10 round square f4	e5b664dfe8c96a0c
+strokefill w10 round square f4	826d9333a6b6dc64
+direct w10 round square f4	5354c4974d623b8e
+widenrgn w10 round square f4	3c65a1acfbad0041
+stroke w10 round square f5	9968811ff7d8f3f4
+strokefill w10 round square f5	46c859fbeb38b6b6
+direct w10 round square f5	29dacea54f212ff2
+widenrgn w10 round square f5	55cd1208e00765df
+stroke w10 round square f6	6fc39c21a4dae559
+strokefill w10 round square f6	035ceabd48c92276
+direct w10 round square f6	5f89e2966d79ced5
+widenrgn w10 round square f6	39589258e543d347
+stroke w10 round square f7	7d1418e2435dd07f
+strokefill w10 round square f7	192f95e60fb1f2ee
+direct w10 round square f7	f5f617b9399063f4
+widenrgn w10 round square f7	f8ba19d13d72c792
+widen w10 round flat f0	391c83c2c8a7c7e3
+widen w10 round flat f1	ceb9db079bb1e4a5
+widen w10 round flat f2	bef90881c8dec3ca
+widen w10 round flat f3	a37cfb397831258e
+widen w10 round flat f4	13c9629ca2e9d854
+widen w10 round flat f5	9cbf775d4cbc045d
+widen w10 round flat f6	206508c5c6ea2ac2
+widen w10 round flat f7	bb7d68ccfea788f4
+stroke w10 round flat f0	aeddac9ead38250a
+strokefill w10 round flat f0	77eb91695185f8b1
+direct w10 round flat f0	99240abdfffdcbcc
+widenrgn w10 round flat f0	a3579055920035cd
+stroke w10 round flat f1	5c60bdd98ed658f9
+strokefill w10 round flat f1	4537c7a54376173f
+direct w10 round flat f1	590a5fafaa38fe2d
+widenrgn w10 round flat f1	9e65b2816ef1bbb3
+stroke w10 round flat f2	4444d9d5479cf71a
+strokefill w10 round flat f2	53b138ef629b643f
+direct w10 round flat f2	d95df0c4cc99ca10
+widenrgn w10 round flat f2	1cf4eaf4bd4784bd
+stroke w10 round flat f3	556afbf206bb418a
+strokefill w10 round flat f3	33287a87c67a0a9d
+direct w10 round flat f3	05afa33247a67ae9
+widenrgn w10 round flat f3	64632b4253727a7b
+stroke w10 round flat f4	22575dd2fdfec4c3
+strokefill w10 round flat f4	5a1c11478d9f1d1c
+direct w10 round flat f4	d052779942bdfdd2
+widenrgn w10 round flat f4	5f7be941a6a786ab
+stroke w10 round flat f5	1d95b4610b9ebebe
+strokefill w10 round flat f5	e088f922517c6a72
+direct w10 round flat f5	598f57f74a5414dd
+widenrgn w10 round flat f5	2fe864df0a239748
+stroke w10 round flat f6	2bed6bd0d223309f
+strokefill w10 round flat f6	3df08b71b1c1dcb9
+direct w10 round flat f6	b021ba1bccb0105c
+widenrgn w10 round flat f6	26e00f6383284f88
+stroke w10 round flat f7	5eb1290b81615020
+strokefill w10 round flat f7	8df65388d894e1cf
+direct w10 round flat f7	636a941c065ead58
+widenrgn w10 round flat f7	7e83338dfe6e1a54
+widen w10 bevel round f0	63b7a2188139c55c
+widen w10 bevel round f1	4f0e9e5976886f1d
+widen w10 bevel round f2	d648eb319b9cdc79
+widen w10 bevel round f3	43eb0443c371405e
+widen w10 bevel round f4	0d6892bfe53e05ed
+widen w10 bevel round f5	deac86f329579766
+widen w10 bevel round f6	b13fe1842ba04a6d
+widen w10 bevel round f7	500090be46865a97
+stroke w10 bevel round f0	53dbc27649aeadf3
+strokefill w10 bevel round f0	1f937f101d62ef7f
+direct w10 bevel round f0	28012ef7c440fd65
+widenrgn w10 bevel round f0	ec4565848010604b
+stroke w10 bevel round f1	ebea05c988b21456
+strokefill w10 bevel round f1	aba3f9de9e33d4d5
+direct w10 bevel round f1	5c8a1eba631604c9
+widenrgn w10 bevel round f1	326da26466722a48
+stroke w10 bevel round f2	134045ceaca47de8
+strokefill w10 bevel round f2	7d1015d1c0eb0065
+direct w10 bevel round f2	82ab17eff028683e
+widenrgn w10 bevel round f2	81bb16f7fcfbb4f5
+stroke w10 bevel round f3	d66d51057bc4716d
+strokefill w10 bevel round f3	6ba5326985481706
+direct w10 bevel round f3	04e3a107f304b9e1
+widenrgn w10 bevel round f3	ce0f7ec58deefbbd
+stroke w10 bevel round f4	edeced1bef945249
+strokefill w10 bevel round f4	159c485bc258a1ad
+direct w10 bevel round f4	62dbaaec08df1d5a
+widenrgn w10 bevel round f4	f4d61a08962f29f7
+stroke w10 bevel round f5	eb6955a041d1872b
+strokefill w10 bevel round f5	02123b93dbea61de
+direct w10 bevel round f5	ba3b2e1437eefba6
+widenrgn w10 bevel round f5	a5ea586c3cfa1e55
+stroke w10 bevel round f6	4ea9d6d4303e02c8
+strokefill w10 bevel round f6	9194ec0093448c13
+direct w10 bevel round f6	553ce7421f7bac8a
+widenrgn w10 bevel round f6	1fc206dd4d2458a2
+stroke w10 bevel round f7	0d46b4e6b47a8abc
+strokefill w10 bevel round f7	4f9f80025b5461cc
+direct w10 bevel round f7	68b77510c40e3b73
+widenrgn w10 bevel round f7	e44cb0313e027540
+widen w10 bevel square f0	e84bb97fd71d4980
+widen w10 bevel square f1	10fa7c289d8d0856
+widen w10 bevel square f2	598afa78df0879fa
+widen w10 bevel square f3	546abd9dd4962aab
+widen w10 bevel square f4	2c9fcfa6acad9edf
+widen w10 bevel square f5	ff6b78a52c531170
+widen w10 bevel square f6	45eef01d8e71487a
+widen w10 bevel square f7	522e84eb98627659
+stroke w10 bevel square f0	fd33f16744dd38aa
+strokefill w10 bevel square f0	576d236666a5a4b1
+direct w10 bevel square f0	2eb1acf38f81b845
+widenrgn w10 bevel square f0	5446f4a163be07f0
+stroke w10 bevel square f1	7ddb8d33e911a025
+strokefill w10 bevel square f1	630d4f5d4ae9920a
+direct w10 bevel square f1	c8918fbd207b115e
+widenrgn w10 bevel square f1	2dfe514c73e3c354
+stroke w10 bevel square f2	bda2a66d09cc5461
+strokefill w10 bevel square f2	e949a238544ad40b
+direct w10 bevel square f2	fd70844d45fec9d5
+widenrgn w10 bevel square f2	17946545986ef671
+stroke w10 bevel square f3	8b48b67d8b4c6f0e
+strokefill w10 bevel square f3	d279b7b653ea62c9
+direct w10 bevel square f3	f19b5d4f7fe1cbc7
+widenrgn w10 bevel square f3	0548346e7125b094
+stroke w10 bevel square f4	6987e43db2ff7490
+strokefill w10 bevel square f4	83b9ccbe16353dca
+direct w10 bevel square f4	d3e007f041b5be7f
+widenrgn w10 bevel square f4	6661587fe45d4a18
+stroke w10 bevel square f5	a1a3388fc6002f2f
+strokefill w10 bevel square f5	f5060548d47dc2d3
+direct w10 bevel square f5	866ae4725e949b98
+widenrgn w10 bevel square f5	4cba9416cd255bf6
+stroke w10 bevel square f6	2d27e0f340784219
+strokefill w10 bevel square f6	dd8fefa0b853e37b
+direct w10 bevel square f6	f0fbae9fd8ffb356
+widenrgn w10 bevel square f6	082800ef691db5f2
+stroke w10 bevel square f7	a893ec6a3f0f5224
+strokefill w10 bevel square f7	005a7f88047a4e52
+direct w10 bevel square f7	2f496758f34b8053
+widenrgn w10 bevel square f7	c6ce3d01b8e39f8b
+widen w10 bevel flat f0	b35e54746a27919b
+widen w10 bevel flat f1	df450acdb46a1268
+widen w10 bevel flat f2	4891bed15aa8af20
+widen w10 bevel flat f3	62e8f992a6db6d75
+widen w10 bevel flat f4	729c4427efa37ac3
+widen w10 bevel flat f5	9d1a39e42931d44f
+widen w10 bevel flat f6	38e463f812e8f3a3
+widen w10 bevel flat f7	04a3453a77da54a1
+stroke w10 bevel flat f0	193ce1569950e3db
+strokefill w10 bevel flat f0	2f62a4d0b7b8178f
+direct w10 bevel flat f0	6b12026da03a3fff
+widenrgn w10 bevel flat f0	62e44355d1da34d7
+stroke w10 bevel flat f1	8be19187ece2aa79
+strokefill w10 bevel flat f1	47e0da17a3d49d43
+direct w10 bevel flat f1	632f42d75b9cf27a
+widenrgn w10 bevel flat f1	6363244c131dc912
+stroke w10 bevel flat f2	68c5760f05a62b1d
+strokefill w10 bevel flat f2	ba10aef20f157e90
+direct w10 bevel flat f2	a19907af973f07db
+widenrgn w10 bevel flat f2	db2489bd8232b9fa
+stroke w10 bevel flat f3	97369ea58c73e8d1
+strokefill w10 bevel flat f3	f3542238448daeab
+direct w10 bevel flat f3	1d48362d8fdea975
+widenrgn w10 bevel flat f3	47c8f6262370eafe
+stroke w10 bevel flat f4	cdc450aa684ada16
+strokefill w10 bevel flat f4	024eb088cd039849
+direct w10 bevel flat f4	76ac02681592b455
+widenrgn w10 bevel flat f4	cbcec5eea8c2450a
+stroke w10 bevel flat f5	94209785ada677a8
+strokefill w10 bevel flat f5	dc769f4ae3fd4bc9
+direct w10 bevel flat f5	b7414abbc9c2da39
+widenrgn w10 bevel flat f5	aec5e099c46df28b
+stroke w10 bevel flat f6	d8395c24b99b007b
+strokefill w10 bevel flat f6	29db378e8f5b8468
+direct w10 bevel flat f6	f296ca4231cd13aa
+widenrgn w10 bevel flat f6	778dfc5d6b82a41d
+stroke w10 bevel flat f7	31d284ef0ba517bc
+strokefill w10 bevel flat f7	bce504c6e7040b4b
+direct w10 bevel flat f7	c0eaae5a5ef54933
+widenrgn w10 bevel flat f7	908e322b896278e5
+widen w10 miter round f0	c77d29b047013fe3
+widen w10 miter round f1	3d827b4460904877
+widen w10 miter round f2	82325ac2bcdf3362
+widen w10 miter round f3	b3cae3cb1ce3a469
+widen w10 miter round f4	1433dc5be73ef362
+widen w10 miter round f5	e61ec020373735a1
+widen w10 miter round f6	0d6a0b24bfbe3d16
+widen w10 miter round f7	3c71315ebc3955c3
+stroke w10 miter round f0	713f715bf05c197a
+strokefill w10 miter round f0	b4469aa9e98b8a7d
+direct w10 miter round f0	e4a7f43d5885279a
+widenrgn w10 miter round f0	acd63ffae48a8325
+stroke w10 miter round f1	a700ec28bbd4d923
+strokefill w10 miter round f1	a22b9c71be123cc0
+direct w10 miter round f1	8bf21d2ba3ed609b
+widenrgn w10 miter round f1	567301678b9a3584
+stroke w10 miter round f2	f3651826efbfedfb
+strokefill w10 miter round f2	bf3e8ab4ef479d41
+direct w10 miter round f2	d980f519d70c43b0
+widenrgn w10 miter round f2	8c7456e2694d92c5
+stroke w10 miter round f3	6df036c0b4435748
+strokefill w10 miter round f3	2bc60cdb8dbdad9f
+direct w10 miter round f3	1c7d8e85e9a1364d
+widenrgn w10 miter round f3	b7185396ccd0bf36
+stroke w10 miter round f4	4e93f10d2af6559b
+strokefill w10 miter round f4	94f290c69b60c050
+direct w10 miter round f4	8a7952bfd1dffe8f
+widenrgn w10 miter round f4	a04468f33a5427fa
+stroke w10 miter round f5	f0c46ed1c0a1d465
+strokefill w10 miter round f5	dae0c177e6cc6fd2
+direct w10 miter round f5	a41e2d4cd236116a
+widenrgn w10 miter round f5	29250c7e589f7cdc
+stroke w10 miter round f6	dafc379795c75e09
+strokefill w10 miter round f6	6425606db0cd56de
+direct w10 miter round f6	a35f0a0b9f22ed43
+widenrgn w10 miter round f6	c59833efa20437e2
+stroke w10 miter round f7	753b4c943c94efae
+strokefill w10 miter round f7	9cac9defd41b5360
+direct w10 miter round f7	59f34266c6d44139
+widenrgn w10 miter round f7	9172f78ae499db9e
+widen w10 miter square f0	23b1431388589b9c
+widen w10 miter square f1	67910724c4d6454b
+widen w10 miter square f2	bff48e85a26e1dc9
+widen w10 miter square f3	b9eb9bee278a6045
+widen w10 miter square f4	a5461f8d4fbab561
+widen w10 miter square f5	3754d08f434c2114
+widen w10 miter square f6	564289a847b44087
+widen w10 miter square f7	e529cf40342b6bf0
+stroke w10 miter square f0	5ba4841d5f52a2c4
+strokefill w10 miter square f0	cff88f4d7807ed40
+direct w10 miter square f0	315fe2fced9a50ec
+widenrgn w10 miter square f0	3c5f0948d8efa0fd
+stroke w10 miter square f1	48e7956d06fb40b2
+strokefill w10 miter square f1	1854fdb6f41ec94d
+direct w10 miter square f1	cbcad46f800fba25
+widenrgn w10 miter square f1	fc1dc84b97a73a37
+stroke w10 miter square f2	19106c685b25eec2
+strokefill w10 miter square f2	b25daabc12582627
+direct w10 miter square f2	ae41d4f8480bbf40
+widenrgn w10 miter square f2	339802fb21ab2b13
+stroke w10 miter square f3	95184d399f50de20
+strokefill w10 miter square f3	79968b6f9080d090
+direct w10 miter square f3	831cdebca8003e8c
+widenrgn w10 miter square f3	5369d3042d15a6ee
+stroke w10 miter square f4	a63218da873d986f
+strokefill w10 miter square f4	758031e90b68b02d
+direct w10 miter square f4	335c102807dda111
+widenrgn w10 miter square f4	4c2bcaf4cec22ec2
+stroke w10 miter square f5	5a575b341412e31b
+strokefill w10 miter square f5	0fd6269caa887854
+direct w10 miter square f5	6fdf818f734ffb56
+widenrgn w10 miter square f5	f37b26b08c1b036c
+stroke w10 miter square f6	7453e79f6aa43555
+strokefill w10 miter square f6	da0834bfbefa05f8
+direct w10 miter square f6	b3ee874f835fb9da
+widenrgn w10 miter square f6	97b8c61c701e0c6d
+stroke w10 miter square f7	a5006c39585872ad
+strokefill w10 miter square f7	6f92c6ff9dc592b3
+direct w10 miter square f7	85a516c391473749
+widenrgn w10 miter square f7	38a308d33d7b9cfa
+widen w10 miter flat f0	eadaf0d53e8c6af5
+widen w10 miter flat f1	c73509760f54f765
+widen w10 miter flat f2	3669243b36595ba4
+widen w10 miter flat f3	7d370897be2030ad
+widen w10 miter flat f4	7f1ab1870dd8d8dd
+widen w10 miter flat f5	70e9d5e17dc20566
+widen w10 miter flat f6	913f3a1fd8d61588
+widen w10 miter flat f7	a53b5fc00b44ddd8
+stroke w10 miter flat f0	ced8045a1efb1812
+strokefill w10 miter flat f0	8f1e785aa1f999b4
+direct w10 miter flat f0	6c36e447597a5251
+widenrgn w10 miter flat f0	55e437523ee831ba
+stroke w10 miter flat f1	a46838392b141e09
+strokefill w10 miter flat f1	f4282e308ad6b9a6
+direct w10 miter flat f1	c38f9a960a7ab8e9
+widenrgn w10 miter flat f1	85732aed3c7289ef
+stroke w10 miter flat f2	ae2d4f8d049ae35d
+strokefill w10 miter flat f2	6d30c0725eebbb6c
+direct w10 miter flat f2	15e4a8976e811389
+widenrgn w10 miter flat f2	2db970c7ebe9233f
+stroke w10 miter flat f3	0103676ef9a795a1
+strokefill w10 miter flat f3	e141f57799bf63b9
+direct w10 miter flat f3	6ed200f7ce59ec17
+widenrgn w10 miter flat f3	4c2c5266c11f10bb
+stroke w10 miter flat f4	12ceeebeef7b12a2
+strokefill w10 miter flat f4	f0484a165f7df8ca
+direct w10 miter flat f4	97c1f8c88661b022
+widenrgn w10 miter flat f4	e0ec0cfac8ff207f
+stroke w10 miter flat f5	afb25a6ce58ea01a
+strokefill w10 miter flat f5	f81cbc5064b08671
+direct w10 miter flat f5	84c426f1a11e96c2
+widenrgn w10 miter flat f5	b0be138e27c31855
+stroke w10 miter flat f6	b69ecb86aceacc35
+strokefill w10 miter flat f6	bf8e008fed84aae2
+direct w10 miter flat f6	f171fefe7a058669
+widenrgn w10 miter flat f6	53d1c8e37a6aac16
+stroke w10 miter flat f7	a2b3a3444afb6a6e
+strokefill w10 miter flat f7	d9cabc177bd8c2a4
+direct w10 miter flat f7	6dab57860f2aa782
+widenrgn w10 miter flat f7	1c811f3ca5721039
+widen w15 round round f0	e8ab3658309fb8a3
+widen w15 round round f1	b009fa31fe3a4b27
+widen w15 round round f2	abeedb90ab8ed666
+widen w15 round round f3	78a70f6c765a1fd4
+widen w15 round round f4	b2733177d103ef35
+widen w15 round round f5	a284ea7750ee0696
+widen w15 round round f6	f1065e7498e6fd79
+widen w15 round round f7	d4fc28c2f823bb4e
+widen w15 round square f0	47ff1ccf1de42b7d
+widen w15 round square f1	6f5bda54e1016649
+widen w15 round square f2	515c06f4d53ec432
+widen w15 round square f3	9a2db22086175c58
+widen w15 round square f4	39be612931b004bf
+widen w15 round square f5	1e1743d66b11d994
+widen w15 round square f6	eb0764144c9e9a48
+widen w15 round square f7	e846175c00284bff
+widen w15 round flat f0	2178ceee8548603d
+widen w15 round flat f1	01061b73c601ef67
+widen w15 round flat f2	600c9ca333f3700f
+widen w15 round flat f3	57331f3fc68d3036
+widen w15 round flat f4	5890e7659ba4cbf9
+widen w15 round flat f5	c6dea998d039a9ae
+widen w15 round flat f6	61851b3f71825a2a
+widen w15 round flat f7	fb845ba34552bfda
+widen w15 bevel round f0	6a9cc698d53b10ef
+widen w15 bevel round f1	33aca516f4f6b9d2
+widen w15 bevel round f2	e24a2323bd400a96
+widen w15 bevel round f3	8088fcfe5618713b
+widen w15 bevel round f4	6632388c81749524
+widen w15 bevel round f5	1f53d0870ef01143
+widen w15 bevel round f6	e37d955289d684c2
+widen w15 bevel round f7	7cd6318b14191a9c
+widen w15 bevel square f0	294f16a69c9e843f
+widen w15 bevel square f1	4dae070b329ee5d2
+widen w15 bevel square f2	c5c55d7e51338efe
+widen w15 bevel square f3	794e7e5f3712b6b5
+widen w15 bevel square f4	0569b166ece4d0e0
+widen w15 bevel square f5	5cf9dbb037bb40fa
+widen w15 bevel square f6	8d74500b45f92fc5
+widen w15 bevel square f7	fc4064235d3fad60
+widen w15 bevel flat f0	03ef5623646d43cd
+widen w15 bevel flat f1	02f053b1deb7826f
+widen w15 bevel flat f2	e39dcca25282122d
+widen w15 bevel flat f3	44f28069839bd2d2
+widen w15 bevel flat f4	0c89f9f63cae1159
+widen w15 bevel flat f5	9adaa806f0543886
+widen w15 bevel flat f6	fa55e7435bbd52be
+widen w15 bevel flat f7	1783637737b9d049
+widen w15 miter round f0	4160e53384d6da87
+widen w15 miter round f1	45e41c4c34cef2b9
+widen w15 miter round f2	31210d632ffbf264
+widen w15 miter round f3	f5532db22398f2cc
+widen w15 miter round f4	0f98c2c48b9ad25a
+widen w15 miter round f5	01a68e994a852d4d
+widen w15 miter round f6	f8fa4a48a722787c
+widen w15 miter round f7	cd80352e7b8b8319
+widen w15 miter square f0	43aa53bc65aaea0b
+widen w15 miter square f1	ec04b042832d0437
+widen w15 miter square f2	92f854ae287ed94e
+widen w15 miter square f3	4bba1a666dfc047d
+widen w15 miter square f4	d9ab97ef5cf0a158
+widen w15 miter square f5	35973b3b8f11bf9a
+widen w15 miter square f6	a3e2a791b2aaf35a
+widen w15 miter square f7	395b262a66a3c983
+widen w15 miter flat f0	a76d4a6bf01ad279
+widen w15 miter flat f1	3449e6300ab629d3
+widen w15 miter flat f2	1a249138100fcf08
+widen w15 miter flat f3	78ee93990b7ef7bb
+widen w15 miter flat f4	97e8c86a4f85f957
+widen w15 miter flat f5	18136d5e19f178f4
+widen w15 miter flat f6	7b08a62c9b78d154
+widen w15 miter flat f7	99a7382deef6b48b
+miter1 f0	e606d02560a8f0bf
+miter1 f1	ac4d0fa296c59d5a
+miter1 f2	9def39b0acf4364f
+miter2 f0	6fa34a67b5404605
+miter2 f1	f1dddce6f6018d8f
+miter2 f2	249b47514ed53867
+miter4 f0	6abcbda7683c2514
+miter4 f1	5e738977d8465e5d
+miter4 f2	12363373fccd1627
+widen-pen0 w0 f0	36bf1c69c61417a1
+stroke-pen0 w0 f0	653870e37ee4da72
+direct-pen0 w0 f0	9843531b9550f57e
+widen-pen0 w0 f1	e8890d67edfb8fae
+stroke-pen0 w0 f1	a564f6d736326878
+direct-pen0 w0 f1	c81b70efa7ddc1c5
+widen-pen0 w0 f2	3b64070095d57165
+stroke-pen0 w0 f2	b628499560a0f77a
+direct-pen0 w0 f2	31e1be7295728b54
+widen-pen0 w0 f3	1499e7fa425706b7
+stroke-pen0 w0 f3	5bd36e4cd2b4748b
+direct-pen0 w0 f3	83a1c0d2f6107c22
+widen-pen0 w0 f4	46880261bf82f95b
+stroke-pen0 w0 f4	30a536de348289f4
+direct-pen0 w0 f4	f365ff2cc1ab64f8
+widen-pen0 w0 f5	fbf0ba219741564d
+stroke-pen0 w0 f5	709afb731ca52f32
+direct-pen0 w0 f5	f9b4b622b2c34b38
+widen-pen0 w0 f6	59de82425d676cad
+stroke-pen0 w0 f6	8293bb47e48e8cb9
+direct-pen0 w0 f6	55e12e03a8ff262e
+widen-pen0 w0 f7	64e98034c99d3af1
+stroke-pen0 w0 f7	72edafdf6f78bf22
+direct-pen0 w0 f7	3105fa1f4b0f0030
+widen-pen0 w3 f0	68fe3d0cde42d684
+stroke-pen0 w3 f0	673a55ce79a05627
+direct-pen0 w3 f0	ed690ff7089479e9
+widen-pen0 w3 f1	e6826dd1a891404c
+stroke-pen0 w3 f1	76f5d80f2d478aa7
+direct-pen0 w3 f1	ab1010b9d4eaddf9
+widen-pen0 w3 f2	b7ba8b7c2813fd2e
+stroke-pen0 w3 f2	de52e10718f8679f
+direct-pen0 w3 f2	cfaa8a41c10c44f3
+widen-pen0 w3 f3	427448ee13a8a000
+stroke-pen0 w3 f3	1d500cde502f8f02
+direct-pen0 w3 f3	7d5d5369c6c1b98b
+widen-pen0 w3 f4	01db6b48755f938b
+stroke-pen0 w3 f4	7b736e9eae5b55a7
+direct-pen0 w3 f4	7860c85bc45359c5
+widen-pen0 w3 f5	79a44bde49bd09a2
+stroke-pen0 w3 f5	57e24db2db819f67
+direct-pen0 w3 f5	9bbf3f70c3b50e69
+widen-pen0 w3 f6	e13a87d75842ec0e
+stroke-pen0 w3 f6	72c0f2bf546c0d2c
+direct-pen0 w3 f6	94365d9fcc1206c1
+widen-pen0 w3 f7	6cf14e1ed32177cc
+stroke-pen0 w3 f7	56f1f7ba3bccb664
+direct-pen0 w3 f7	f2fee1544515cac9
+widen-pen0 w6 f0	819f8da2b0ced882
+stroke-pen0 w6 f0	8b70292a1b1e897c
+direct-pen0 w6 f0	dd8cd0e420fb9858
+widen-pen0 w6 f1	901f672e0a3398a0
+stroke-pen0 w6 f1	4afd3924d4a08baf
+direct-pen0 w6 f1	f2def58a061bfdc8
+widen-pen0 w6 f2	3d7cf8c78e21fe49
+stroke-pen0 w6 f2	b9bbf155b81e17e3
+direct-pen0 w6 f2	3a0732b486424532
+widen-pen0 w6 f3	c57ce7b14dba07c2
+stroke-pen0 w6 f3	b79e1af148fda139
+direct-pen0 w6 f3	b83e7c75a873edc1
+widen-pen0 w6 f4	330645c4177bb3d4
+stroke-pen0 w6 f4	1b44d94a587871e2
+direct-pen0 w6 f4	f3f3732ae357f3ea
+widen-pen0 w6 f5	c4b60f61be794b1c
+stroke-pen0 w6 f5	16717e60f1b3b53b
+direct-pen0 w6 f5	b9a894dd3bb241ce
+widen-pen0 w6 f6	52f3ca42c3a9b30c
+stroke-pen0 w6 f6	bf7090923e729258
+direct-pen0 w6 f6	dec43781e1dba8fa
+widen-pen0 w6 f7	bf627af88c6f8bdc
+stroke-pen0 w6 f7	52dcb8d6a814c852
+direct-pen0 w6 f7	f7c313ffa10e6355
+widen-pen1 w0 f0	7a67aad7e0ee2f9e
+stroke-pen1 w0 f0	76ffa5b276ae824e
+direct-pen1 w0 f0	cfb05f3dc9805373
+widen-pen1 w0 f1	769fb4532f662599
+stroke-pen1 w0 f1	39a5bdc07db8a5bc
+direct-pen1 w0 f1	f4d71a66d90775b3
+widen-pen1 w0 f2	ad2dc758f8a5886b
+stroke-pen1 w0 f2	6efdec7f9decea84
+direct-pen1 w0 f2	1db9bd0ea09dde7a
+widen-pen1 w0 f3	8111ca021d6a409a
+stroke-pen1 w0 f3	957cf6b132409046
+direct-pen1 w0 f3	d1b0511207f92795
+widen-pen1 w0 f4	59edc176453377de
+stroke-pen1 w0 f4	40357000f79aecc2
+direct-pen1 w0 f4	a27be326b114eea8
+widen-pen1 w0 f5	3090c0b4feb7c040
+stroke-pen1 w0 f5	998927b3dc4267d7
+direct-pen1 w0 f5	02d3aa2fb079838f
+widen-pen1 w0 f6	f6dda38abb8252cb
+stroke-pen1 w0 f6	487a87b05154e792
+direct-pen1 w0 f6	9d05a6139232e153
+widen-pen1 w0 f7	e87c3e38248e1687
+stroke-pen1 w0 f7	d35263083dfa71e4
+direct-pen1 w0 f7	388fd729a7471fe8
+widen-pen1 w3 f0	1f84c5ceb04acbfd
+stroke-pen1 w3 f0	5a2f84891123be19
+direct-pen1 w3 f0	e2186958f177f4d2
+widen-pen1 w3 f1	3e60ca3e514d3649
+stroke-pen1 w3 f1	d9da9ef4da5902e7
+direct-pen1 w3 f1	a7e1301276a82715
+widen-pen1 w3 f2	c1a17c428115b712
+stroke-pen1 w3 f2	a3d8f57a31a4c461
+direct-pen1 w3 f2	72de720f7a2b5514
+widen-pen1 w3 f3	0084357eda97b953
+stroke-pen1 w3 f3	d2d4c7adade6e38c
+direct-pen1 w3 f3	4497206aab7d22b0
+widen-pen1 w3 f4	d0dfb65d1937c69e
+stroke-pen1 w3 f4	b2534d531be9683c
+direct-pen1 w3 f4	ebd8867884338f80
+widen-pen1 w3 f5	ed58eb66533e6958
+stroke-pen1 w3 f5	2e5a86b03b248b9b
+direct-pen1 w3 f5	bdc8326934d97901
+widen-pen1 w3 f6	30bf5915b7a35767
+stroke-pen1 w3 f6	5c3e0690558c0f74
+direct-pen1 w3 f6	503e5702ea3a34dc
+widen-pen1 w3 f7	a86aaa2187b6f304
+stroke-pen1 w3 f7	55ea66f3e9ec6e14
+direct-pen1 w3 f7	0f6f4350c441a530
+widen-pen1 w6 f0	060801acd1c034f1
+stroke-pen1 w6 f0	1dbbbb146bba9782
+direct-pen1 w6 f0	1bf66312af914867
+widen-pen1 w6 f1	34215a76873d9b42
+stroke-pen1 w6 f1	529ad11db3e28a0f
+direct-pen1 w6 f1	73f9435db3b31c9d
+widen-pen1 w6 f2	8fdc8a8a79417d76
+stroke-pen1 w6 f2	9b572b521fb3e4c1
+direct-pen1 w6 f2	3f2198d08aa67bba
+widen-pen1 w6 f3	fa97103637d7c598
+stroke-pen1 w6 f3	0854c84b71ec07af
+direct-pen1 w6 f3	0bc1c046072de52c
+widen-pen1 w6 f4	440e84a8c4bf45ba
+stroke-pen1 w6 f4	81cb2f0731f0d3ee
+direct-pen1 w6 f4	3a9f361857e15f46
+widen-pen1 w6 f5	eea3817ce8981f71
+stroke-pen1 w6 f5	c65d298707df6e0f
+direct-pen1 w6 f5	5927e5893557c1b2
+widen-pen1 w6 f6	2d27a2fc08610175
+stroke-pen1 w6 f6	d7e9f538de10da16
+direct-pen1 w6 f6	c8eb83e754c24a92
+widen-pen1 w6 f7	c182c8b5c19d5887
+stroke-pen1 w6 f7	49ab2ba621f340d2
+direct-pen1 w6 f7	23f5b7dd8e3030ca
+widen-pen6 w0 f0	7fac5de7991b56c5
+stroke-pen6 w0 f0	b0d310f523dc2746
+direct-pen6 w0 f0	1bbfa34e2e1a1b08
+widen-pen6 w0 f1	4a92afb21b58179c
+stroke-pen6 w0 f1	879a345fcf2ecb1b
+direct-pen6 w0 f1	903842f4bcee2793
+widen-pen6 w0 f2	a954cf62d6be2191
+stroke-pen6 w0 f2	319d4b2c4d44bb92
+direct-pen6 w0 f2	5470c926ca056fd9
+widen-pen6 w0 f3	39b3f060f0e2f348
+stroke-pen6 w0 f3	e677ab95f89af8a7
+direct-pen6 w0 f3	33adcb7656008973
+widen-pen6 w0 f4	4fdf54e8e35a5891
+stroke-pen6 w0 f4	fc2c473bce0fc81c
+direct-pen6 w0 f4	3881f00ab86f7887
+widen-pen6 w0 f5	583ef4a5239e4c6d
+stroke-pen6 w0 f5	a249e5a46943eaeb
+direct-pen6 w0 f5	7a0415e0c7630419
+widen-pen6 w0 f6	14970b606de08d5a
+stroke-pen6 w0 f6	be39159b3b7c8ed2
+direct-pen6 w0 f6	a73eb2c2de47d228
+widen-pen6 w0 f7	7e234ce5dbdd43bf
+stroke-pen6 w0 f7	24b71853e38d18e6
+direct-pen6 w0 f7	13c07d9a27bbf1d1
+widen-pen6 w3 f0	b519e04cbef65a6f
+stroke-pen6 w3 f0	3b7d174c2c143ce5
+direct-pen6 w3 f0	aefd1ec1b99b7787
+widen-pen6 w3 f1	917bfd4d7c987f7a
+stroke-pen6 w3 f1	753b10b389163d6d
+direct-pen6 w3 f1	1cdca40e3db56ea6
+widen-pen6 w3 f2	5cc0a07f4106633d
+stroke-pen6 w3 f2	a9ea193f53c43a70
+direct-pen6 w3 f2	d3d61fc4c5a1c3a2
+widen-pen6 w3 f3	504a4f7844429437
+stroke-pen6 w3 f3	a5becd67344c1acc
+direct-pen6 w3 f3	f9e75dfe41982e53
+widen-pen6 w3 f4	58b5e778563405d3
+stroke-pen6 w3 f4	6dd759bb6d22af0c
+direct-pen6 w3 f4	cd086be5b2c1ed49
+widen-pen6 w3 f5	e153cf8cf8980794
+stroke-pen6 w3 f5	ba07e83730b0730f
+direct-pen6 w3 f5	424b25dbc8e305ec
+widen-pen6 w3 f6	79519f63c666a121
+stroke-pen6 w3 f6	01d61b5a50a4ee80
+direct-pen6 w3 f6	159ea0641af9c544
+widen-pen6 w3 f7	b2fc466ad7691816
+stroke-pen6 w3 f7	5e61986b25636e8c
+direct-pen6 w3 f7	6b92c36db72e85e3
+widen-pen6 w6 f0	6ec7932a2dd45a26
+stroke-pen6 w6 f0	89d80902199b1ed4
+direct-pen6 w6 f0	8998853fa3c05ba1
+widen-pen6 w6 f1	0c33fbb5969705c4
+stroke-pen6 w6 f1	4b3ad76ad41cd264
+direct-pen6 w6 f1	8e0c6cc0b7b6f06b
+widen-pen6 w6 f2	93a7760e98a7ec00
+stroke-pen6 w6 f2	f830e690ab1f4c1e
+direct-pen6 w6 f2	e5daa021fb321227
+widen-pen6 w6 f3	39b8ccb4ab85f0a3
+stroke-pen6 w6 f3	d7719ae52014c712
+direct-pen6 w6 f3	5cc642efc1049ceb
+widen-pen6 w6 f4	551dfa07a788923f
+stroke-pen6 w6 f4	65ece491f58ad05a
+direct-pen6 w6 f4	aa6c37fdd359e740
+widen-pen6 w6 f5	085498cc69e0ab9c
+stroke-pen6 w6 f5	53ee0476bd5b9323
+direct-pen6 w6 f5	bd7a93bd806f9a08
+widen-pen6 w6 f6	f05667f9fd4a1304
+stroke-pen6 w6 f6	8856564600431a97
+direct-pen6 w6 f6	6225673a5566b2f5
+widen-pen6 w6 f7	266f25276f69980c
+stroke-pen6 w6 f7	d56dea156e9d8b13
+direct-pen6 w6 f7	8fac383326a67568
+pathrgn1 f0	76f8f79c68450df4
+pathrgn1 f1	fe1ce53f6de79195
+pathrgn1 f2	9399b9fecc5ddf7e
+pathrgn1 f3	dbe4432392cf4baa
+pathrgn1 f4	fe52178cd04c1ab5
+pathrgn1 f5	7f5cdb69730fc36b
+pathrgn1 f6	90cad40435fffe53
+pathrgn1 f7	cc6e89ac1e3f7522
+pathrgn2 f0	9cd6df7ca90b121f
+pathrgn2 f1	7c0ddc4f67d98b60
+pathrgn2 f2	64b79f63f4e8fd11
+pathrgn2 f3	26a19820c59ef781
+pathrgn2 f4	dbd28b2b7aecb521
+pathrgn2 f5	cddbe362a8e916cb
+pathrgn2 f6	f229dafe11b89147
+pathrgn2 f7	a855631f49803a1e
+M1 pen	6c8b8eb5697e1495
+M2 pen-dash-null-stock	24fd460031ca1393
+M3 pen-ext	6248fd1f973695a1
+M4 brush	5c84a43868f176d9
+M5 brush-pattern	aed330e1647c1f3d
+M6 brush-dib	f73671ceb676fd31
+M7 font	216ed5cca471304f
+M8 font-variants	693aa592da4fa519
+M9 fillrgn	e5e83e7c46243364
+M10 framergn	699f02cd09f9c394
+M11 invertrgn	562bbbcb4abc7c47
+M12 paintrgn	a8f6cdd5e4dfa7d8
+M13 selectcliprgn	4bb08b796e02dba7
+M14 selectobject-rgn	ae10eb82c40ac1be
+M15 selectpalette	97b6d14f69017791
+M16 realizepalette	436daeb2f7c19550
+M17 animatepalette	d04166599f06d1b2
+M18 setpaletteentries	10dd01693fd73f22
+M19 resizepalette	80bf3b7b31ea7454
+M20 lineto	81827c827e5e6d75
+M21 polyline	acf6a735364730b0
+M22 polygon	0d4f605c22013946
+M23 polypolygon	8a7cedb714d00c52
+M24 polypolyline	9b16d60f095ad46e
+M25 polybezier	3c07db3feb41f387
+M26 polylineto	dc7d430b5ef04658
+M27 rectangle	6258aaea2eb17f9f
+M28 roundrect	b5eb8eff9822a79f
+M29 ellipse	96664f3231ecf930
+M30 arc	a9c0fca96b11ebdb
+M31 pie	0e25e0de718d0496
+M32 chord	2a792c68c37d5030
+M33 setpixel	bf35563387d21594
+M34 floodfill	79d51ef4f2208e09
+M35 extfloodfill	087e55f30b5f7c82
+M36 patblt	cfe3f547f1d6a2e2
+M37 textout	11a1958e739d68c5
+M38 exttextout	e11d2b4c6bfcb00c
+M39 exttextout-plain	8afb2e869ef6157a
+M40 exttextout-opaque	3a0722a3f031f19b
+M41 state	14103b6c95d16afc
+M42 text-spacing	5d945187a5d5d178
+M43 mapping	df892753f1c27bdb
+M44 cliprects	5420f6b1d1c7831c
+M45 savedc	70608b6a96a35e7b
+M46 escape	f2984691dffc7f55
+M47 newframe	439d764be160eab2
+M48 bitblt	13654f01d29a7c80
+M49 stretchblt	f39749e8e2d3988c
+M50 bitblt-nosource	5c76ea932afcb8f7
+M51 stretchdibits	374518740c8ac7d0
+M52 setdibitstodevice	ae3c9a425c88125d
+M53 delete-selected	0d10f7c3ad29eb5c
+M54	d836ad42684634da
+M55 fillrect	8c784555bd894863
+EnumFontsA (null)	9960a71585de247d
+EnumFontFamiliesA (null)	57e5ff860bafb123
+EnumFontsA Arial	7a21e772a15fa357
+EnumFontFamiliesA Arial	c711ff46427c3d76
+EnumFontsA Symbol	bbc42b00331a4a7b
+EnumFontFamiliesA Symbol	d39bd9de4e453504
+EnumFontsA System	74d2dce02e7fb84c
+EnumFontFamiliesA System	12431fac9d7627d8
+EnumFontsA MS Sans Serif	112e58c7ea34f838
+EnumFontFamiliesA MS Sans Serif	e9ae0e1dd33f6767
+EnumFontsA Marlett	8d819272b10ad97e
+EnumFontFamiliesA Marlett	c2e2300d89db775a
+EnumFontsA Courier	c14c25fdb2249b6a
+EnumFontFamiliesA Courier	2cb57bca058fe6ad
+EnumFontsA Times New Roman	ca8becfa964b4491
+EnumFontFamiliesA Times New Roman	9af619b0fa9ebe04
+EnumFontsA Wingdings	53fa27b6580bd6a5
+EnumFontFamiliesA Wingdings	5146b7d742bc4aff
+EnumFontsA Small Fonts	72d969e867ef2aee
+EnumFontFamiliesA Small Fonts	833d893a544a53d5
+EnumFontsA Nothing	d38a885caeda6143
+EnumFontFamiliesA Nothing	de15b34fbd88849b
+EnumFontFamiliesExA default	9035349e38e36459
+GrayString0	a8e970ec85fc7558
+GrayString0-pixels	bb119a30b882b92c
+GrayString1	f49f4fd8e27a6409
+GrayString1-pixels	cc23b339094ee992
+GrayString2	62b4488de094a1b8
+GrayString2-pixels	7270b4defa9e74bb
+GrayString3	7f5f88afbf8a77f1
+GrayString3-pixels	3d7ea1b8328993ff
+GrayString4	14f164589af488f3
+GrayString4-pixels	55fd540972310974
+GrayString5	d73fc22d16c11c09
+GrayString5-pixels	46d436a40502953b
+GrayString6	3711acc0ddc54caa
+GrayString6-pixels	4b5425291dcb4a7a
+GrayString-text	87bc341ae92e2cd3
+GrayString-text-pixels	392d2d3854013c8e
+DrawState0	9a83c51a61d854eb
+DrawState0-pixels	cb0d840dd92aad5a
+DrawState1	fadc18552d7c22ff
+DrawState1-pixels	a231f39b2568d972
+DrawState2	e0ac1f9b324f115c
+DrawState2-pixels	1386f33308f6e07f
+DrawState3	4c81846725116b23
+DrawState3-pixels	bd4280d9ee642272
+DrawState4	1ac377451d27002f
+DrawState4-pixels	810a4da47dbce3dc
+DrawState5	8cba27d34b8603c2
+DrawState5-pixels	f5e46fc7af0cd475
+DrawState6	8a95871cf1f8c295
+DrawState6-pixels	4515a896fd0521df
+DrawState7	0c8db34ea9abf848
+DrawState7-pixels	43ab43f38123c52d
+DrawState8	b2fb423a6a8b0e24
+DrawState8-pixels	f7ffb559c012451b
+DrawState9	30227bcf845d190c
+DrawState9-pixels	27b08b0ab6a1cfa9
+DrawState10	f30b5e288738ce33
+DrawState10-pixels	cab2af06b151d059
+DrawState-noproc	a514b865439227fa
+DrawState-noproc-pixels	9d875c8e73b18180
+display bits=8 planes=1 raster=ffffefb9 sizepal=256 reserved=20	e2a27a3110c1fdce
+magic screen	38a4c714b46e7b78
+magic bad-dc	0b2be41ac6eb7a86
+magic dib	d5565dbfd34e96e5
+display bits=8 raster=ffffefb9 sizepal=256 reserved=20	d317c8ed12f8a24e
+system before	7aa65cefea661a68
+magic 1e140a	83a7621a73b36a02
+magic 3c3228	8260d5ee817f45cc
+magic 5a5046	40e0e1288d8ec298
+magic 786e64	5e3e59e77db53871
+magic 030201	b5f98d7c84f95d06
+magic 060504	fcf2220b266117e7
+magic 090807	c65189f1dd747d89
+magic 0d0c0b	62fcdc60d3e38c12
+magic 1020304	d77bc2b73ecfab32
