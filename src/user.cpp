@@ -641,9 +641,16 @@ static bool SubclassedControl(const Window &w)
     const bool framed = (w.style & 0x00c00000u) || (w.extended & 0x20201u);
     return framed && (w.button || w.label || w.common == 4 || w.common == 10);
 }
+// The window of a popup menu (#32768). Its frame, the non-client area of
+// three pixels Windows gives it (WS_BORDER and WS_EX_DLGMODALFRAME), is part
+// of the menu's own picture (PaintPopupMenus), which slides in with the menu:
+// neither WM_NCPAINT nor the composition paints it. Painted through
+// WM_NCPAINT at the first show, the whole frame stood on the screen before
+// the slide began (tools/test_animation_host.py).
+static bool MenuWindow(const Window &w) { return Equal(w.class_name, "#32768"); }
 static bool ThreadFrame(HWND h, const Window &w)
 {
-    return h != 0xff && w.thread && (Custom(w) || SubclassedControl(w)) && !(w.style & 0x20000000u);
+    return h != 0xff && w.thread && (Custom(w) || SubclassedControl(w)) && !(w.style & 0x20000000u) && !MenuWindow(w);
 }
 // Whether the caption shows active. A frame its thread paints follows the
 // frame-on bit, which DefWindowProc of WM_NCACTIVATE sets before it paints,
@@ -2119,7 +2126,7 @@ void PaintWindow(HWND h, Window &w)
                         OweFrame(w, true);
                     }
                 }
-                else PaintFrame(h, w, p);
+                else if (!MenuWindow(w)) PaintFrame(h, w, p);
                 Gdi::RestoreDC(screen, frame_save);
             }
             PaintNativeClient(h, w, p, client, area);
