@@ -26,6 +26,11 @@ control selects the button it selected while Owner was active, not
 First's); Neo98 told the shell nothing for an owned window, and First's
 button stayed pressed.
 
+On Windows 95 the fixture first closes the Welcome box, which is topmost
+there (as in the real Windows 95, measured under QEMU: it stays in front of a
+window activated after it) and would cover Phone Dialer's box; the runs under
+QEMU closed it with Esc.
+
     build/analysis-venv/bin/python tools/test_taskbar_button_host.py [--no-build]
 """
 from __future__ import annotations
