@@ -462,6 +462,10 @@ void Application::ReleaseThread(unsigned i)
     ReleaseCrtThreadData(i);
     EndThreadStaticTls(i);
     Win16HostedThreadEnded(t.id);
+    // The next thread in this slot must not inherit the timers of this one.
+    for (auto &timer : timers)
+        if (!timer.caret && timer.thread == i)
+            timer = Timer{};
     FreeThreadFiber(t.fiber);
     if (t.context)
         cpu->FreeContext(t.context);

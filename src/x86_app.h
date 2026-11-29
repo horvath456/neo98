@@ -3153,6 +3153,9 @@ private:
         unsigned long long deadline = 0;
         User::Message message = {};
     } timers[64];
+    // A slot SetTimer may take: unused, or left by a destroyed window or an
+    // ended thread (src/x86_timers.cpp).
+    bool TimerSlotFree(const Timer &) const;
     unsigned next_timer = 0x1000;
     // A timer of this port's own (the DOS window's service timer while its
     // property sheet runs) keeps the period it asks for; the next SetTimer
