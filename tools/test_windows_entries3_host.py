@@ -423,7 +423,8 @@ KNOWN = {
          'the same pen record of GDI32'),
     'shgfi.usefile=1,icon=0,index=0,attr=0,name=,type=XYZ File':
         ('shgfi.usefile=1,icon=0,index=0,attr=0,name=,type=',
-         "SHELL32's SHGetFileInfoA leaves the type of an unregistered extension empty here"),
+         "no shell runs here: SHELL32 loads the texts of an unregistered type when a view first runs, as the "
+         "desktop does under Explorer (tools/test_shell_type_name_host.py)"),
     'shgfi32.usefile=1,type=XYZ File': ('shgfi32.usefile=1,type=', 'the same in SHELL32'),
     'ioctl 2,86f=1:10100380000000000008000000000000':
         ('ioctl 2,86f=1:10100380000000000000000000000000', 'a folder of the host has no partition to start at'),
