@@ -1219,7 +1219,10 @@ unsigned DeviceCaps(HDC handle,unsigned index)
             unsigned Word(unsigned index){return index+1<c.device_info_bytes?c.device_info[index]|unsigned(c.device_info[index+1])<<8:0;}
             unsigned BitmapCaps(unsigned){return 0;}
             int Escape(unsigned number,unsigned (&pair)[2]){return c.device_escape?c.device_escape(c.device_context,number,pair):0;}
-            unsigned Direct(unsigned index){return Win98DcInformation::Caps32(*this,c.signature,0,index);}
+            // GDI32 of Windows 98 answers a printer DC through GDI.EXE's
+            // GetDeviceCaps (segment 1, 4932h), which adds RC_GDI20_STATE
+            // to RASTERCAPS: 2A39h for PSCRIPT's 2A19h, measured.
+            unsigned Direct(unsigned index){return Win98DcInformation::Caps16(*this,c.signature,index);}
         } device{*c};
         return Win98DcInformation::Query(device,index);
     }
@@ -1727,6 +1730,12 @@ int SaveDC(HDC handle)
     return ++c->saves;
 }
 
+// The states SaveDC holds for a DC.
+int SavedStates(HDC handle)
+{
+    auto *c = DC(handle);
+    return c ? int(c->saves) : 0;
+}
 bool RestoreDC(HDC handle, int saved)
 {
     auto *c = DC(handle);
@@ -2325,11 +2334,14 @@ bool PatBlt(HDC dc, int x, int y, int w, int h, unsigned rop)
 {
     // The operation index is the only meaningful byte for a pattern blit.
     // Negative extents cover the rectangle on the other side of the origin.
+    // A device driver (a printer) gets the whole raster operation, as GDI
+    // hands it to the driver's BitBlt; PSCRIPT does not know 00F00000h.
+    const unsigned whole = rop;
     rop &= 0x00ff0000;
     if (w < -32767 || h < -32767) return false;
     if (w < 0) { x = int(unsigned(x) + unsigned(w)); w = -w; }
     if (h < 0) { y = int(unsigned(y) + unsigned(h)); h = -h; }
-    if (auto *c = DC(dc); c && c->device_draw) return c->device_draw->pat_blt(c->device_context, dc, x, y, w, h, rop);
+    if (auto *c = DC(dc); c && c->device_draw) return c->device_draw->pat_blt(c->device_context, dc, x, y, w, h, whole);
     return !DibEng::UsesSource(rop) && BitBlt(dc, x, y, w, h, 0, 0, 0, rop);
 }
 bool FillRect(HDC handle, const RECT *rect, HBRUSH brush)

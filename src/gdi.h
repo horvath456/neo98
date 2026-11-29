@@ -194,6 +194,7 @@ unsigned RegionApi(ApiName name, const unsigned *arguments, BitmapIO &);
 bool IsPathApi(ApiName name);
 unsigned PathApi(ApiName name, const unsigned *arguments, BitmapIO &);
 bool PathRecording(HDC);
+bool PathClosed(HDC);
 // True when the call went into the open path of its device context; `result`
 // then carries what the export answers.
 bool PathRecord(ApiName name, const unsigned *arguments, BitmapIO &, unsigned &result);
@@ -261,6 +262,7 @@ HGDIOBJ SelectObject(HDC, HGDIOBJ);
 bool DeleteObject(HGDIOBJ);
 int SaveDC(HDC);
 bool RestoreDC(HDC, int saved);
+int SavedStates(HDC);
 bool SetViewportOrgEx(HDC, int x, int y, POINT *previous = nullptr);
 bool SetBrushOrgEx(HDC, int x, int y, POINT *previous = nullptr);
 bool GetBrushOrgEx(HDC, POINT *);
