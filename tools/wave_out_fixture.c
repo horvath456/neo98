@@ -10,6 +10,7 @@ typedef unsigned U;
 #define API __declspec(dllimport)
 
 API void __stdcall ExitProcess(U);
+API U __stdcall GetFileAttributesA(const char *);
 API void __stdcall Sleep(U);
 API U __stdcall GetTickCount(void);
 API U __stdcall GetCurrentThread(void);
@@ -268,7 +269,11 @@ int mainCRTStartup(void)
 
     /* PlaySound over a file of the tree, synchronously, so the runner finds
      * the samples in its capture buffer when this returns. */
-    check(PlaySoundA("C:\\WINDOWS\\MEDIA\\DING.WAV", 0, 0x20000) == 1, 44120);
+    /* Windows 95 installs no DING.WAV with its default sounds: its start
+     * sound there. */
+    check(PlaySoundA(GetFileAttributesA("C:\\WINDOWS\\MEDIA\\DING.WAV") != 0xffffffffu
+                     ? "C:\\WINDOWS\\MEDIA\\DING.WAV" : "C:\\WINDOWS\\MEDIA\\The Microsoft Sound.wav", 0, 0x20000) == 1,
+          44120);
     /* SND_LOOP without SND_ASYNC is refused. */
     check(PlaySoundA("C:\\WINDOWS\\MEDIA\\DING.WAV", 0, 0x20008) == 0, 44121);
     /* A name that is neither alias nor file, with SND_NODEFAULT, is FALSE. */
