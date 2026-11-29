@@ -78,11 +78,13 @@ def main():
         shot.unlink(missing_ok=True)
     steps = ['0:wait=Shell_TrayWnd', '1:guestopen=C:\\WINDOWS\\SYSTEM',
              # The link Show Files of the folder's Web view: "Files" begins
-             # its last line, whether "Show" stands before it or above it.
-             '2:wait=CabinetWClass', '3:click=100,443', '4:idle=3000',
-             '5:click=400,300', '6:idle=1000', f'7:shot={shots["before"]}',
+             # its last line, whether "Show" stands before it or above it;
+             # points of the window, which opens where USER places a window
+             # by default.
+             '2:wait=CabinetWClass', '3:click=36,388@CabinetWClass', '4:idle=3000',
+             '5:click=336,245@CabinetWClass', '6:idle=1000', f'7:shot={shots["before"]}',
              '8:wheel=-3', '9:idle=1000', f'10:shot={shots["after"]}',
-             '11:wheel=3', '12:idle=1000', f'13:shot={shots["restored"]}', '13.5:move=400,300']
+             '11:wheel=3', '12:idle=1000', f'13:shot={shots["restored"]}', '13.5:move=336,245@CabinetWClass']
     # The same way with a trackpad: nine steps of a line, which COMCTL32 adds up to three notches.
     steps += [f'{14 + i * 0.1:.1f}:scroll=-13.4,0' + (',begin' if not i else '') for i in range(9)]
     steps += ['15.5:idle=1000', f'16.5:shot={shots["trackpad"]}', '17:wheel=3']
@@ -103,7 +105,7 @@ def main():
         for i, key in enumerate(keys.split(',')):
             steps += [f'{time + 0.6 + 0.4 * i:.1f}:key={key}', f'{time + 0.6 + 0.4 * i:.1f}:idle=300']
         # The tree of folders is on the left; the pointer goes over it.
-        steps += [f'{time + 3.0:.1f}:move={"150,330" if name == "folders" else "400,300"}',
+        steps += [f'{time + 3.0:.1f}:move={"86,275" if name == "folders" else "336,245"}@CabinetWClass',
                   f'{time + 3.5:.1f}:idle=500', f'{time + 3.5:.1f}:shot={views[name][0]}',
                   f'{time + 4.0:.1f}:wheel=-3', f'{time + 5.5:.1f}:idle=500', f'{time + 5.5:.1f}:shot={views[name][1]}',
                   f'{time + 6.0:.1f}:wheel=3', f'{time + 7.5:.1f}:idle=500', f'{time + 7.5:.1f}:shot={views[name][2]}']
