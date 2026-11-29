@@ -302,6 +302,9 @@ unsigned Application::MouseActivate(unsigned hwnd, unsigned hit, unsigned messag
         return 0;
     const unsigned word = Send(hwnd, 0x21, root, (hit & 0xffff) | (message << 16)) & 0xffff;
     const int answer = int(word) - (word & 0x8000 ? 0x10000 : 0);
+    if (ActivationTrace())
+        fprintf(stderr, "ACTIVATE mouse process=%u thread=%u hwnd=%u root=%u hit=%u message=%x answer=%d\n", ProcessId(),
+                ThreadId(), hwnd, root, hit & 0xffff, message, answer);
     if (state == Failed || state == Exited || !User::IsWindow(hwnd))
         return 1;
     if (answer == 4)
@@ -395,15 +398,29 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
     if (!User::IsWindow(hwnd) || (User::Style(hwnd) & 0xc0000000) == 0x40000000)
         return 0;
     const unsigned target = User::WindowThread(hwnd), old = User::ForegroundQueue();
+    // Flag 8 is SetFocus's: the window it activates in its queue gets no
+    // focus of its own (the focus goes to the window SetFocus names). USER
+    // hands the activation 0 for it, or 2 without it, never the 8 that
+    // keeps the activation from bringing the window to the front: a click
+    // on the file list of an Explorer window behind another one (DefView
+    // answers MA_NOACTIVATE, the list takes the focus) brings the window
+    // to the front in Windows 98, and stayed behind here.
+    const unsigned activation = flags & 8 ? flags & ~10u : flags;
     // A new request overtakes every request still waiting in another queue;
     // one for another queue waits there as the foreground's (the API's
     // GetForegroundWindow answers that queue's active window meanwhile).
     const unsigned request = carried ? 0 : User::BeginForegroundRequest(target && target != ThreadId() ? target : 0);
     if (ActivationTrace())
+    {
         fprintf(stderr, "FOREGROUND begin process=%u thread=%u hwnd=%u from=%u to=%u flags=%u\n",
                 ProcessId(), ThreadId(), hwnd, old, target, flags);
+        for (unsigned back = 0; back < 6; ++back)
+            if (auto *c = api_ring.Recent(back))
+                fprintf(stderr, "FOREGROUND_CALL %u %s!%s %08x,%08x,%08x,%08x\n", c->sequence, c->dll, c->name,
+                        c->args[0], c->args[1], c->args[2], c->args[3]);
+    }
     if (!target)
-        return ActivateInQueue(ThreadId(), hwnd, flags);
+        return ActivateInQueue(ThreadId(), hwnd, activation);
     // USER hands a foreign queue the activation work. Its own thread
     // must run CBT hooks (including vetoes) before changing the active window.
     // Running here with only an `acting` queue override called the sender's
@@ -417,7 +434,7 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
         return queued;
     }
     if (target == old)
-        return ActivateInQueue(target, hwnd, flags);
+        return ActivateInQueue(target, hwnd, activation);
     const auto parked = User::ThreadActivation(target);
     const auto before = User::ActivationQueue();
     if (flags & ForegroundQueueOnly)
@@ -450,7 +467,7 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
     // deactivate the previous window. Its owner still reads its own active
     // window and focus during WM_NCACTIVATE / WM_ACTIVATE callbacks.
     if (old) User::WriteThreadActivation(old, before);
-    const unsigned result = ActivateInQueue(target, hwnd, flags);
+    const unsigned result = ActivateInQueue(target, hwnd, activation);
     if (ActivationTrace())
         fprintf(stderr, "FOREGROUND switch process=%u hwnd=%u from=%u to=%u result=%u active=%u\n", ProcessId(), hwnd, old,
                 target, result, User::ActivationQueue().active);

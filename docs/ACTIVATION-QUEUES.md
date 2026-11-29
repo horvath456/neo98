@@ -68,6 +68,31 @@ stayed behind Home. It keeps the queue of the latest request
 (`User::BeginForegroundRequest`) and drops a request a later one
 overtook. Test: `tools/test_foreground_send_host.py`.
 
+## SetFocus and the order of the windows
+
+A window of a queue that is not the foreground takes the foreground through
+`SetFocus` when its queue may (a press routed to it gives it that), and
+USER's foreground switch activates the top-level window of the new focus.
+`SetFocus` hands the switch flag 8: the window activated in the caller's
+own queue gets no focus of its own, since `SetFocus` gives it to the window
+it names. For a window of the caller's queue the switch hands the activation
+0 for flag 8 and 2 without it, never the 8 with which the activation leaves
+the window in its place in the order. Neo98 handed the 8 on
+(`Application::SwitchForeground`). A click on the file list of an Explorer
+window behind another one, where DefView answers `WM_MOUSEACTIVATE` with
+`MA_NOACTIVATE` and the list view takes the focus in its `WM_LBUTTONDOWN`,
+made the window active, with its caption and its taskbar button, but left
+it behind the other one.
+
+Measured in Windows 98 SE and 95 OSR2 with `tools/explorer_raise_fixture.c`:
+an Exploring window and a folder window, each on its own thread of
+Explorer, the folder window in front. A click on the Exploring window's
+caption, on the empty part of its file list, on an item and on its folder
+tree each brings it to the front; DefView answers `MA_NOACTIVATE` for the
+list. Neo98 does the same now. A caption click also stayed behind, because
+of the owner pass of the order ([WINDOW-ORDER.md](WINDOW-ORDER.md)). Test:
+`tools/test_explorer_raise_host.py`.
+
 ## A program started from the Run box
 
 A program that Explorer starts from Start > Run comes to the front, whether
