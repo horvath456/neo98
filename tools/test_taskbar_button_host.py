@@ -69,8 +69,7 @@ def main():
     def owner_pressed():
         # The tab control of the task buttons selects the pressed one: after
         # the box's activation the one it selected while Owner was active,
-        # not First's. (Not the checkered pixels: Neo98 leaves the pattern
-        # on a button that is raised again.)
+        # not First's.
         values = {name: lines.get(name, '').split(',') for name in ('own.first', 'own.owner', 'own.box')}
         if any(len(v) < 6 for v in values.values()):
             return False
@@ -78,6 +77,20 @@ def main():
             return False
         selected = {name: v[5] for name, v in values.items()}
         return selected['own.box'] == selected['own.owner'] != selected['own.first']
+    def one_checkered():
+        # And on the screen: one button checkered at each step, Owner's
+        # (right of First's) while Owner and its box are active, First's
+        # while First is. A 16-bit part of TAPI deleted the system brush of
+        # COLOR_BTNFACE that Phone Dialer's box had drawn with; USER's
+        # DrawCaptionTemp then filled a raised button with nothing, and it
+        # kept the checkered face and the bold label of its pressed state
+        # behind the new label.
+        values = {name: lines.get(name, '').split(',') for name in ('own.first', 'own.owner', 'own.box')}
+        if any(len(v) < 7 or not all(x.lstrip('-').isdigit() for x in v) for v in values.values()):
+            return False
+        left = {name: int(v[3]) for name, v in values.items()}
+        return (all(int(v[6]) == 1 for v in values.values()) and
+                left['own.first'] < left['own.owner'] == left['own.box'])
     checks = {
         f'the box is owned by Phone Dialer\'s window: {lines.get("box")}': lines.get('box', '').startswith('1,DialerClass,'),
         f'Phone Dialer\'s window is owned by its hidden window: {lines.get("dialer")}':
@@ -88,6 +101,8 @@ def main():
         f'the box of Owner is in front: {lines.get("own.front")}': lines.get('own.front') == '1,1',
         f'Owner\'s button is pressed after the box\'s activation: {lines.get("own.box")} '
         f'(First {lines.get("own.first")}, Owner {lines.get("own.owner")})': owner_pressed(),
+        f'one button checkered, Owner\'s, First\'s, Owner\'s: {lines.get("own.owner")} {lines.get("own.first")} '
+        f'{lines.get("own.box")}': one_checkered(),
         'no fault box': 'FAULT BOX' not in log,
     }
     for name, passed in checks.items():

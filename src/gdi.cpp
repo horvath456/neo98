@@ -1361,6 +1361,14 @@ void ProtectStockBrush(HBRUSH handle,bool on)
 {
     if(auto *brush=Find(handle,BrushObject))brush->protected_stock_brush=on;
 }
+// Whether two handles name the same object: the whole handle, or its low
+// word as a 16-bit caller holds it (Names).
+bool SameObject(HGDIOBJ a, HGDIOBJ b)
+{
+    if (a == b) return a != 0;
+    const Object *first = FindAny(a);
+    return first && first == FindAny(b);
+}
 bool ProtectedStockBrush(HBRUSH handle)
 {
     const auto *brush=Find(handle,BrushObject);

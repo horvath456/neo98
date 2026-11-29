@@ -19,7 +19,8 @@
  *   dialer=found,owner class,extended style
  *   closed=box gone,front is Phone Dialer
  *   button=buttons added,buttons,one is pressed,its left,its right,the
- *          tab control's selection (the pressed button)
+ *          tab control's selection (the pressed button),how many stretches
+ *          of 20 checkered pixels the row has (one per pressed button)
  *   later=the same six seconds later
  *
  * Then a box whose owner is a visible window: the program makes a window
@@ -163,14 +164,17 @@ static void pressed(const char *name, HWND tabs, int before)
                            distance((int)GetBValue(a) - GetBValue(b)) <= 12)
         RECT r;
         HDC screen = GetDC(0);
-        int x, y, run = 0, best = 0, best_end = 0;
+        int x, y, run = 0, best = 0, best_end = 0, stretches = 0;
         GetWindowRect(tabs, &r);
         y = (r.top + r.bottom) / 2;
         for (x = r.left; x + 1 < r.right; ++x)
         {
             const COLORREF a = GetPixel(screen, x, y), b = GetPixel(screen, x + 1, y);
             if ((NEAR_COLOUR(a, light) && NEAR_COLOUR(b, face)) || (NEAR_COLOUR(a, face) && NEAR_COLOUR(b, light)))
-                ++run;
+            {
+                if (++run == 20)
+                    ++stretches;
+            }
             else
                 run = 0;
             if (run > best)
@@ -180,10 +184,58 @@ static void pressed(const char *name, HWND tabs, int before)
             }
         }
         ReleaseDC(0, screen);
-        wsprintfA(text, "%s=%d,%d,%d,%d,%d,%d", name, count - before, count, best >= 20, best >= 20 ? best_end - best : 0,
-                  best >= 20 ? best_end : 0, tabs ? (int)SendMessageA(tabs, TCM_GETCURSEL, 0, 0) : -9);
+        wsprintfA(text, "%s=%d,%d,%d,%d,%d,%d,%d", name, count - before, count, best >= 20, best >= 20 ? best_end - best : 0,
+                  best >= 20 ? best_end : 0, tabs ? (int)SendMessageA(tabs, TCM_GETCURSEL, 0, 0) : -9, stretches);
         line(text);
     }
+}
+
+/* The task buttons as they are on the screen, into C:\TASKBTN\name.BMP
+   (24 bits, bottom-up), after each step of the owned box: OWN_OWNER,
+   OWN_FIRST, OWN_BOX. */
+static void capture(HWND tabs, const char *name)
+{
+    RECT r;
+    HDC screen, memory;
+    HBITMAP bitmap;
+    BITMAPINFOHEADER info;
+    BITMAPFILEHEADER file;
+    char path[64];
+    DWORD n;
+    HANDLE f;
+    int width, height, stride;
+    void *bits;
+    if (!tabs || !GetWindowRect(tabs, &r))
+        return;
+    width = r.right - r.left, height = r.bottom - r.top, stride = (width * 3 + 3) & ~3;
+    ZeroMemory(&info, sizeof info);
+    info.biSize = sizeof info, info.biWidth = width, info.biHeight = height, info.biPlanes = 1, info.biBitCount = 24;
+    screen = GetDC(0);
+    memory = CreateCompatibleDC(screen);
+    bitmap = CreateDIBSection(screen, (BITMAPINFO *)&info, DIB_RGB_COLORS, &bits, 0, 0);
+    if (bitmap && bits)
+    {
+        HGDIOBJ old = SelectObject(memory, bitmap);
+        BitBlt(memory, 0, 0, width, height, screen, r.left, r.top, SRCCOPY);
+        SelectObject(memory, old);
+        GdiFlush();
+        wsprintfA(path, "C:\\TASKBTN\\%s.BMP", name);
+        f = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+        if (f != INVALID_HANDLE_VALUE)
+        {
+            ZeroMemory(&file, sizeof file);
+            file.bfType = 0x4d42, file.bfOffBits = sizeof file + sizeof info;
+            file.bfSize = file.bfOffBits + stride * height;
+            WriteFile(f, &file, sizeof file, &n, 0);
+            WriteFile(f, &info, sizeof info, &n, 0);
+            WriteFile(f, bits, stride * height, &n, 0);
+            CloseHandle(f);
+        }
+    }
+    if (bitmap)
+        DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(0, screen);
 }
 
 static void pump(DWORD milliseconds)
@@ -228,9 +280,11 @@ static void owned_box(HWND tabs)
     SetForegroundWindow(owner);
     pump(2000);
     pressed("own.owner", tabs, before);
+    capture(tabs, "OWN_OWNER");
     SetForegroundWindow(first);
     pump(2000);
     pressed("own.first", tabs, before);
+    capture(tabs, "OWN_FIRST");
     box = CreateWindowExA(0, c.lpszClassName, "Box", WS_POPUP | WS_CAPTION | WS_SYSMENU, 330, 60, 220, 120, owner, 0,
                           c.hInstance, 0);
     ShowWindow(box, SW_SHOWNOACTIVATE);
@@ -240,6 +294,7 @@ static void owned_box(HWND tabs)
     wsprintfA(text, "own.front=%d,%d", GetForegroundWindow() == box, GetWindow(box, GW_OWNER) == owner);
     line(text);
     pressed("own.box", tabs, before);
+    capture(tabs, "OWN_BOX");
     DestroyWindow(box);
     DestroyWindow(owner);
     DestroyWindow(first);

@@ -9431,11 +9431,19 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     }
     API(DeleteObject)
     {
+        // A handle names its object by the whole value or, for a 16-bit
+        // caller, by its low word (Gdi::SameObject): GetSysColorBrush of
+        // USER.EXE hands that word out. A 16-bit part of TAPI deletes the
+        // face brush it got there after drawing with it; compared by value
+        // alone the brush died, and every program that filled with
+        // COLOR_BTNFACE's brush afterwards filled nothing: the taskbar left
+        // a raised button checkered, with the pressed label still showing
+        // behind the new one.
         for (auto brush : system_brushes)
-            if (brush && brush == a[0])
+            if (brush && Gdi::SameObject(brush, a[0]))
                 return 0;
         for (auto value : stock)
-            if (value && value == a[0])
+            if (value && Gdi::SameObject(value, a[0]))
                 return 1; // Stock objects survive DeleteObject.
         bool result = Gdi::DeleteObject(a[0]);
         if (result && !Gdi::ObjectExists(a[0]))

@@ -217,6 +217,7 @@ bool SetSolidBrushColour(HBRUSH, COLORREF);
 HBRUSH CreateNullBrush();
 void ProtectStockBrush(HBRUSH, bool);
 bool ProtectedStockBrush(HBRUSH);
+bool SameObject(HGDIOBJ, HGDIOBJ);
 bool SolidBrushInfo(HBRUSH, unsigned (&logbrush)[3]);
 COLORREF GetPixel(HDC, int x, int y);
 HBRUSH CreatePatternBrush(HBITMAP); // Original DDB snapshots; native realization supports 1/32 bpp.
