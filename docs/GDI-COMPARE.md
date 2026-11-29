@@ -132,7 +132,7 @@ set it covers in Windows; Neo98 once (KNOWN-GAPS.md).
 The 16-bit `GrayString` (USER.185) and `DrawState` with `DST_COMPLEX` or
 another type and a procedure (USER.449) call the program's procedure now,
 Pascal, with its own lData (`Win16DrawStateToken`, `src/x86_app.cpp`); they
-stopped before. Measured on the 32-bit side, which USER32 hands to the same
+stopped before (`tools/test_win16_draw_state_host.py`). Measured on the 32-bit side, which USER32 hands to the same
 USER code:
 
 - `DST_COMPLEX` straight onto the target calls the procedure with the
