@@ -42,8 +42,16 @@ unsigned Application::TimerApi(ApiName name, const unsigned *a)
     }
     if (!timer)
     {
+        // Win98's USER frees the timers of a window when it is destroyed and
+        // those of a thread when its queue goes. Here they stay in the table
+        // until a slot is wanted: a window that no longer exists or a thread
+        // that ended leaves its slots free. The table kept them until the
+        // owning thread read its messages again, which a finished thread
+        // never does: every closed folder window of Explorer took its timers
+        // with it out of the 64, until the tray clock's SetTimer failed and
+        // the clock stopped.
         for (auto &t : timers)
-            if (!t.used && !t.pending)
+            if (TimerSlotFree(t))
             {
                 timer = &t;
                 t = Timer{};
@@ -74,6 +82,15 @@ unsigned Application::TimerApi(ApiName name, const unsigned *a)
     timer->interval = a[2] < floor ? floor : a[2] > 0x7fffffff ? 0x7fffffff : a[2];
     timer->deadline = Now() + (unsigned long long)timer->interval * 1000;
     return timer->id ? timer->id : 1;
+}
+bool Application::TimerSlotFree(const Timer &t) const
+{
+    if (!t.used && !t.pending)
+        return true;
+    // The caret's timer goes with the caret (src/x86_caret.cpp).
+    if (t.caret)
+        return false;
+    return (t.hwnd && !User::IsWindow(t.hwnd)) || !threads[t.thread].fiber || threads[t.thread].done;
 }
 bool Application::TimerReady(unsigned thread) const
 {
@@ -153,3 +170,4 @@ bool Application::ModalMessage(User::Message &message, bool remove)
     return true;
 }
 } // namespace X86
+

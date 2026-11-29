@@ -33,10 +33,14 @@ Windows (`ThreadFrame`):
   (`ExposeFrame`), and the window is owed `WM_NCPAINT`.
 - A change of what the frame shows that `DefWindowProc` did not paint
   itself (its size, style and parts, the menu bar, the scroll bars, the
-  caption buttons pressed, the system colours and fonts: `FrameSignature`)
-  owes `WM_NCPAINT` for the whole frame, as `SWP_FRAMECHANGED` and
-  `DrawMenuBar` do on Windows. `RDW_FRAME` and `RedrawWindow` owe it for
-  the region they name.
+  caption buttons pressed, the system colours and fonts, the text of a
+  caption: `FrameSignature`) owes `WM_NCPAINT` for the whole frame, as
+  `SWP_FRAMECHANGED` and `DrawMenuBar` do on Windows. `RDW_FRAME` and
+  `RedrawWindow` owe it for the region they name. The text of a window
+  without a caption is not part of its frame, and a window without a frame
+  is owed none: a `WM_PAINT` that carried only such a frame clipped
+  everything, and Explorer's tray clock stopped on it
+  ([USER-TIMERS.md](USER-TIMERS.md)).
 - `WM_NCPAINT` comes from `BeginPaint`, `UpdateWindow`, `RedrawWindow` with
   `RDW_UPDATENOW`, `GetUpdateRect` and `GetUpdateRgn` with erasing, and
   `SetWindowPos`, as before. Its `wParam` is the window's update region,

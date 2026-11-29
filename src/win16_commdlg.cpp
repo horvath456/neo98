@@ -552,4 +552,79 @@ unsigned Application::ResumeWin16ControllerPhase()
     Fail("A saved Win16 controller has no matching continuation");
     return 0;
 }
+// GDI's question for the name of a print job to the port FILE: (GDI.EXE,
+// the routine OpenJob calls for that port). It loads COMMDLG.DLL and calls
+// its GetSaveFileName (ordinal 2) with an OPENFILENAME of its own: the
+// title of its string 108 ("Print To File"), the filter of 109 and 114
+// ("Printer Files", "*.prn"), 260 bytes for the name, the flags 20880h
+// | 0Eh (OFN_OVERWRITEPROMPT, OFN_HIDEREADONLY, OFN_NOCHANGEDIR,
+// OFN_PATHMUSTEXIST, OFN_NOREADONLYRETURN, OFN_LONGNAMES), the active
+// window as owner, no hook, no template. The texts are those of GDI.EXE of
+// the tree; the structure lies in a 16-bit block, as GDI's lies on its
+// stack, and the native GetSaveFileName of COMMDLG answers it.
+bool Application::Win16PrintToFileName(char *name, unsigned capacity)
+{
+    if (!capacity)
+        return false;
+    name[0] = 0;
+    // GDI.EXE's strings 108, 109 (block 7) and 114 (block 8): each a length
+    // byte and its characters, sixteen to a block.
+    char texts[3][96] = {};
+    {
+        char full[260];
+        unsigned char *image = nullptr;
+        unsigned length = 0;
+        if (files.FullPath("C:\\WINDOWS\\SYSTEM\\GDI.EXE", full) || Win16ReadFile(full, image, length))
+            return false;
+        static const unsigned ids[3] = {108, 109, 114};
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            unsigned size = 0;
+            const unsigned char *block = NeResource(image, length, 6, ids[i] / 16 + 1, size);
+            unsigned at = 0;
+            for (unsigned k = 0; block && k < ids[i] % 16 && at < size; ++k)
+                at += 1u + block[at];
+            if (block && at < size && at + 1u + block[at] <= size && block[at] < sizeof texts[i])
+                memcpy(texts[i], block + at + 1, block[at]);
+        }
+        delete[] image;
+        if (!texts[0][0] || !texts[1][0] || !texts[2][0])
+            return false;
+    }
+    constexpr unsigned Structure = 0, Title = 0x48, Filter = 0x98, File = 0x140, Arguments = 0x250, Size = 0x260;
+    const unsigned handle = Win16GlobalAlloc(0x40, Size); // GMEM_ZEROINIT, fixed
+    auto *block = handle ? Win16GlobalBlock(handle) : nullptr;
+    if (!block || !block->memory)
+        return false;
+    const unsigned base = block->memory, selector = block->selector;
+    auto far = [&](unsigned field, unsigned offset) {
+        Win16Word(base + Structure + field, offset);
+        Win16Word(base + Structure + field + 2, selector);
+    };
+    PutString(base + Title, texts[0]);
+    // The filter: the name, its pattern, and the empty string that ends the
+    // list (the block comes zeroed).
+    PutString(base + Filter, texts[1]);
+    PutString(base + Filter + unsigned(strlen(texts[1])) + 1, texts[2]);
+    Write32(base + Structure, OpenFileName16);
+    const unsigned none[1] = {0};
+    Win16Word(base + Structure + OfnOwner, Api("GetActiveWindow", none) & 0xffff);
+    far(OfnFilter, Filter);
+    far(OfnFile, File);
+    Write32(base + Structure + OfnMaxFile, 0x104);
+    far(OfnTitle, Title);
+    Write32(base + Structure + OfnFlags, 0x0020880eu);
+    // The far pointer to the structure, where a 16-bit caller leaves it.
+    Win16Word(base + Arguments + 4, Structure);
+    Win16Word(base + Arguments + 6, selector);
+    Win16Frame frame{*this};
+    frame.stack = base + Arguments;
+    unsigned result = 0;
+    Win16FileDialog(frame, true, result);
+    if (result && state != Failed && state != Exited)
+        snprintf(name, capacity, "%s", ReadString(base + File));
+    Win16GlobalFree(handle);
+    return result && name[0];
+}
 } // namespace X86
+
