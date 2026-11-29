@@ -2350,7 +2350,9 @@ void Application::DosVmRestoreCursor()
 }
 
 // The end of the machine, from the program's end or from the window.
-// The window goes: WINOLDAP keeps its place in the program's own PIF, the
+// The window goes, because its program ended and it closes or because it
+// is closed (not when the host ends the session, to load a state or to
+// quit): WINOLDAP keeps its place in the program's own PIF, the
 // WIN group's cells, the text area, the window's size and its placement
 // (measured in Windows 98 SE with tools/dos_window_fixture.c: a window moved
 // to 40,30 and sized 412 x 259 whose program ended with "Close on exit"
@@ -2671,7 +2673,12 @@ bool Application::DosVmService(bool modal)
             d.session = nullptr;
             return true;
         }
-        if (d.launch.close_on_exit || crashed || d.closing || !d.screen_written) { DosVmExit(code); return false; }
+        if (d.launch.close_on_exit || crashed || d.closing || !d.screen_written)
+        {
+            DosVmKeepPlace();
+            DosVmExit(code);
+            return false;
+        }
         // Win98 keeps the window with the last screen and "Finished -";
         // a program that ended in the full screen gives the display back to
         // the desktop, where its window waits.
@@ -3975,6 +3982,7 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             const unsigned answer = MessageBox(hwnd, question, title, 0x34); // MB_YESNO | MB_ICONEXCLAMATION
             if (answer != 6) return 0;
         }
+        if (d && d->window == hwnd) DosVmKeepPlace();
         CbtDestroyWindow(hwnd, false);
         return 0;
     case 0x0111: // WM_COMMAND: CBN_CLOSEUP of the size box. WINOLDAP takes
@@ -4026,7 +4034,6 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x0002: // WM_DESTROY
         if (d && d->captured) DosVmReleaseMouse();
-        if (d && d->window == hwnd) DosVmKeepPlace();
         if (d && d->window == hwnd) { d->closed = true; d->window = 0; }
         return DefaultWindowMessage(hwnd, message, wp, lp);
     default:
