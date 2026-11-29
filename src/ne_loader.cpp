@@ -23,6 +23,7 @@
 #include "win98_ne_task.h"
 #include "win16_machine.h"
 #include "win98_win16_user.h"
+#include "win16_string_code.h"
 #include "x86_app.h"
 #include "system_vm.h"
 #include <stdio.h>
@@ -40,6 +41,11 @@ constexpr unsigned GdtBase = Application::SystemPageBase;
 // page of the scratch region the level change already uses, because the thunks
 // are code and the flat arena is not executable.
 constexpr unsigned ProcedureThunkBase = 0x0fe01000, ProcedureThunkBytes = 4096;
+// The page of the 16-bit string functions of KERNEL and USER that run as code
+// of Neo98's own (Application::Win16StringPointer), the next page of that
+// region.
+constexpr unsigned StringCodeBase = 0x0fe02000;
+static_assert(Win16StringCode::Size <= 4096, "the string functions fit their page");
 const char *Leaf(const char *name)
 {
     const char *result = name;
@@ -401,6 +407,10 @@ unsigned Application::Win16GatePointer(unsigned gate)
     const unsigned offset = gate - GateBase, window = offset >> 16;
     if (window >= 16)
         return 0;
+    // The string functions of KERNEL and USER run as 16-bit code; an import
+    // of them and GetProcAddress get that code instead of the gate.
+    if (const unsigned code = Win16StringPointer(imports[offset / 16].dll, imports[offset / 16].id))
+        return code;
     if (!machine.gate_selector[window])
     {
         machine.gate_selector[window] = Win16Segment(GateBase + (window << 16), 65535, true, false);
@@ -408,6 +418,94 @@ unsigned Application::Win16GatePointer(unsigned gate)
             return 0;
     }
     return machine.gate_selector[window] << 16 | (offset & 65535);
+}
+
+// The string functions of the 16-bit KERNEL (lstrcpy, lstrcat, lstrlen,
+// lstrcpyn) and USER (lstrcmp, lstrcmpi, AnsiUpper, AnsiLower, AnsiNext,
+// AnsiPrev) as 16-bit code of Neo98's own, tools/win16_string_code.asm
+// (docs/WIN16-STRINGS.md). SETUPX calls them some 100,000 times for one
+// section of an INF file; through a gate each call was a trip into the host
+// and back. The far pointer of the entry for module.ordinal, or 0 where the
+// gate answers: USER's tables are those of the system locale 409h, and with
+// another one USER compares and folds through CompareStringA and
+// LCMapStringA, which the gates do as well.
+unsigned Application::Win16StringPointer(const char *module, unsigned ordinal)
+{
+    if (!win16.state)
+        return 0;
+    auto &machine = *win16.state;
+    const unsigned kind = Same(module, "KERNEL") ? 1 : Same(module, "USER") ? 2 : 0;
+    if (!kind)
+        return 0;
+    const unsigned char *code = Win16StringCode::Bytes;
+    const auto word = [code](unsigned at) { return unsigned(code[at] | code[at + 1] << 8); };
+    unsigned entry = 0;
+    for (unsigned i = 0, list = word(4), count = word(list); i < count && !entry; ++i)
+        if (word(list + 2 + 6 * i) == kind && word(list + 4 + 6 * i) == ordinal)
+            entry = word(list + 6 + 6 * i);
+    if (!entry)
+        return 0;
+    if (kind == 2 && !Win16StringTables())
+        return 0;
+    if (!machine.string_selector)
+    {
+        if (!Store(StringCodeBase, code, Win16StringCode::Size) || !Protect(StringCodeBase, 4096, 5))
+            return 0;
+        machine.string_selector = Win16Segment(StringCodeBase, Win16StringCode::Size - 1, true, false);
+        if (!machine.string_selector)
+            return 0;
+    }
+    return machine.string_selector << 16 | entry;
+}
+// Whether USER compares and folds with its own tables: with the system
+// locale 409h, the locale of USER's word for it. With another one USER goes
+// through CompareStringA and LCMapStringA (measured on drives of 409h only).
+bool Application::Win16StringTables()
+{
+    if (!win16.state)
+        return false;
+    auto &machine = *win16.state;
+    if (!machine.string_locale)
+        machine.string_locale = (Api("GetSystemDefaultLangID", nullptr) & 0xffff) == 0x409 ? 1 : 2;
+    return machine.string_locale == 1;
+}
+// A general protection fault inside one of those functions. A null
+// pointer is no fault in Windows 98 SE: the null selector in DS or ES reads
+// and writes the first megabyte from linear 0, the interrupt table of real
+// mode (measured: lstrlen(NULL) 3, the length of the first vector there;
+// lstrcpy(buffer, NULL) copies those bytes, lstrcpy(NULL, string) writes
+// over them and answers 0:0, lstrcmp(NULL, "a") -1). Otherwise KERNEL keeps
+// its string functions from faulting: lstrlen of a pointer it cannot read
+// answers 0, lstrcpy into one 0:0 (the bytes it copied before stay), and
+// USER's lstrcmp, lstrcmpi and the pointer checks of AnsiUpper, AnsiLower,
+// AnsiNext and AnsiPrev answer 0 the same way. The code lists where each
+// one may fault and where it goes on then (`recover`).
+bool Application::Win16StringFault()
+{
+    if (!win16.state || !win16.state->string_selector ||
+        (Register(Reg::Cs) & 0xffff) != win16.state->string_selector)
+        return false;
+    static const int segments[] = {Reg::Ds, Reg::Es};
+    for (const int segment : segments)
+        if (!(Register(segment) & 0xfffc))
+            if (const unsigned zero = Win16RealModeSelector(0))
+            {
+                Register(segment, zero);
+                return true;
+            }
+    const unsigned char *code = Win16StringCode::Bytes;
+    const auto word = [code](unsigned at) { return unsigned(code[at] | code[at + 1] << 8); };
+    const unsigned ip = Register(Reg::Eip) & 0xffff, table = word(6);
+    for (unsigned i = 0, count = word(table); i < count; ++i)
+    {
+        const unsigned at = table + 2 + 6 * i;
+        if (ip >= word(at) && ip < word(at + 2))
+        {
+            Register(Reg::Eip, word(at + 4));
+            return true;
+        }
+    }
+    return false;
 }
 
 // ------------------------------------------------------------- module loading
@@ -5727,6 +5825,7 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
 {
     auto &app = *static_cast<Application *>(context);
     if (number == 0x10 && app.VgaInterrupt()) return;
+    if (number == 0x0d && app.Win16StringFault()) return;
     if (number == 0x21)
     {
         unsigned result = 0;

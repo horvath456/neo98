@@ -19,6 +19,7 @@
 #include "gdi_font_catalog.h"
 #include "dialog_template.h"
 #include "win16_machine.h"
+#include "win16_strings.h"
 #include "win98_ne_image.h"
 #include "win98_ne_task.h"
 #include "win98_font_create.h"
@@ -2641,6 +2642,10 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     case 437: // AnsiUpperBuff(text, length)
     case 438: // AnsiLowerBuff(text, length). A length of zero means 65536.
     {
+        // USER folds with its tables of the system locale 409h, which the
+        // 16-bit string functions carry (src/win16_strings.h), and with
+        // another one through CharUpperBuffA and CharLowerBuffA. The answer
+        // is the length.
         const unsigned at = pointer(0);
         unsigned length = frame.Word(0);
         if (!length)
@@ -2648,14 +2653,18 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         result = length;
         if (!at)
             return true;
+        if (!Win16StringTables())
+        {
+            const unsigned a[] = {at, length};
+            Api(ordinal == 437 ? "CharUpperBuffA" : "CharLowerBuffA", a);
+            return true;
+        }
         for (unsigned i = 0; i < length; ++i)
         {
             unsigned char byte = 0;
             if (!Read(at + i, &byte, 1))
                 break;
-            unsigned char folded = byte;
-            if (ordinal == 437 && byte >= 'a' && byte <= 'z') folded -= 32;
-            if (ordinal == 438 && byte >= 'A' && byte <= 'Z') folded += 32;
+            const unsigned char folded = ordinal == 437 ? Win16Strings::Upper(byte) : Win16Strings::Lower(byte);
             if (folded != byte)
                 Store(at + i, &folded, 1);
         }
@@ -2664,26 +2673,78 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     case 431: // AnsiUpper / AnsiLower. A far pointer whose high word is zero
     case 432: // is a single character, as the 16-bit entry defines it.
     {
-        const unsigned selector = frame.Word(1);
-        if (!selector)
+        // These ordinals are 16-bit code of Neo98's own with the system
+        // locale 409h (Application::Win16StringPointer, docs/WIN16-STRINGS.md);
+        // this gate answers them otherwise, as USER does: with USER's tables
+        // for 409h, through LCMapStringA of the system locale for another.
+        const bool upper = ordinal == 431;
+        const unsigned selector = frame.Word(1), at = pointer(0);
+        if (Win16StringTables())
         {
-            unsigned ch = frame.Word(0) & 255;
-            if (ordinal == 431 && ch >= 'a' && ch <= 'z') ch -= 32;
-            if (ordinal == 432 && ch >= 'A' && ch <= 'Z') ch += 32;
-            result = ch;
+            // The character form keeps the high byte of the word; a string
+            // is folded in place, terminator included. A first byte that
+            // cannot be read answers 0:0.
+            if (!selector)
+            {
+                const unsigned char c = frame.Word(0) & 255;
+                result = (frame.Word(0) & 0xff00) | (upper ? Win16Strings::Upper(c) : Win16Strings::Lower(c));
+                return true;
+            }
+            unsigned char byte = 0;
+            if (!at || !Read(at, &byte, 1))
+                return true;
+            for (unsigned i = 0; i < 65536; ++i)
+            {
+                if (!Read(at + i, &byte, 1))
+                    break;
+                byte = upper ? Win16Strings::Upper(byte) : Win16Strings::Lower(byte);
+                Store(at + i, &byte, 1);
+                if (!byte)
+                    break;
+            }
+            result = frame.Long(0);
             return true;
         }
-        const unsigned at = pointer(0);
-        for (unsigned i = 0; at && i < 32768; ++i)
+        // LCMapStringA(LOCALE_SYSTEM_DEFAULT, LCMAP_UPPERCASE or
+        // LCMAP_LOWERCASE): a character comes back with a zero high byte,
+        // a string through a copy, 0:0 when nothing was mapped.
+        const unsigned scratch = Win16Scratch();
+        if (!scratch)
+            return false;
+        const unsigned flags = upper ? 0x200 : 0x100;
+        if (!selector)
         {
-            unsigned char byte = 0;
-            Read(at + i, &byte, 1);
-            if (!byte) break;
-            if (ordinal == 431 && byte >= 'a' && byte <= 'z') byte -= 32;
-            if (ordinal == 432 && byte >= 'A' && byte <= 'Z') byte += 32;
-            Store(at + i, &byte, 1);
+            const unsigned char c = frame.Word(0) & 255;
+            Store(scratch, &c, 1);
+            const unsigned a[] = {0x800, flags, scratch, 1, scratch + 1, 1};
+            unsigned char mapped = 0;
+            result = Api("LCMapStringA", a) && Read(scratch + 1, &mapped, 1) ? mapped : 0;
+            return true;
         }
+        if (!at)
+            return true;
+        const unsigned length = Api("lstrlenA", &at);
         result = frame.Long(0);
+        if (!length)
+            return true;
+        const unsigned copy = Allocate(length + 1);
+        if (!copy)
+        {
+            result = 0;
+            return true;
+        }
+        const unsigned a[] = {0x800, flags, at, length, copy, length};
+        const unsigned mapped = Api("LCMapStringA", a);
+        if (mapped)
+        {
+            const unsigned zero = 0;
+            Store(copy + length, &zero, 1);
+            const unsigned b[] = {at, copy};
+            Api("lstrcpyA", b);
+        }
+        Free(copy);
+        if (!mapped)
+            result = 0;
         return true;
     }
     case 445: // DefFrameProc(frame, client, message, wparam, lparam)
@@ -2800,23 +2861,29 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     case 430: // lstrcmp
     case 471: // lstrcmpi
     {
-        const char *a = pointer(0) ? ReadString(pointer(0)) : "";
-        char first[512];
-        snprintf(first, sizeof first, "%s", a);
-        const char *b = pointer(2) ? ReadString(pointer(2)) : "";
-        int order = 0;
-        for (unsigned i = 0; !order; ++i)
+        // 16-bit code of Neo98's own with the system locale 409h
+        // (Application::Win16StringPointer); this gate answers otherwise, as
+        // USER does: with USER's tables for 409h (1, -1 or 0, and 0 for a
+        // string it cannot read), through CompareStringA of the system
+        // locale for another, whose answer less 2 it gives.
+        const unsigned first = pointer(0), second = pointer(2);
+        if (Win16StringTables())
         {
-            unsigned x = (unsigned char)first[i], y = (unsigned char)b[i];
-            if (ordinal == 471)
-            {
-                if (x >= 'a' && x <= 'z') x -= 32;
-                if (y >= 'a' && y <= 'z') y -= 32;
-            }
-            order = (int)x - (int)y;
-            if (!x || !y) break;
+            unsigned char x = 0;
+            if (!first || !second || !Read(first, &x, 1) || !Read(second, &x, 1))
+                return true;
+            auto byte = [this](unsigned base) {
+                return [this, base](unsigned i) {
+                    unsigned char c = 0;
+                    return Read(base + i, &c, 1) ? c : (unsigned char)0;
+                };
+            };
+            result = (unsigned)Win16Strings::Compare(byte(first), byte(second), ordinal == 430) & 0xffff;
+            return true;
         }
-        result = (unsigned)order;
+        const unsigned a[] = {Api("GetSystemDefaultLangID", nullptr) & 0xffff, ordinal == 471 ? 1u : 0u, first,
+                              0xffffffffu, second, 0xffffffffu};
+        result = (Api("CompareStringA", a) - 2) & 0xffff;
         return true;
     }
     // ------------------------------------------------- the breadth of part four

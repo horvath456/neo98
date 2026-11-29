@@ -2096,6 +2096,9 @@ private:
     void Win16Word(unsigned linear, unsigned value);
     unsigned Win16Gate(const char *module, const char *name, unsigned ordinal);
     unsigned Win16GatePointer(unsigned gate);
+    unsigned Win16StringPointer(const char *module, unsigned ordinal);
+    bool Win16StringTables();
+    bool Win16StringFault();
     Win16Module *Win16Find(const char *name);
     unsigned Win16ReadFile(const char *path, unsigned char *&bytes, unsigned &length);
     bool Win16KernelConstant(unsigned ordinal, unsigned &value);
