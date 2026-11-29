@@ -364,6 +364,9 @@ inline const Ordinal *UserOrdinals(U &count)
 {
     static const Ordinal table[] = {
         {1, 6, "MessageBox"},          {5, 1, "InitApp"},           {827, 2, "MessageBoxIndirect"},
+        {295, 3, "MonitorFromPoint"},  {296, 3, "MonitorFromRect"}, {297, 2, "MonitorFromWindow"},
+        {298, 3, "GetMonitorInfo"},    {372, 4, "GetInternalIconHeader"},
+        {828, 6, "SystemParametersInfo32"}, {831, 6, "TranslateCharsetInfo"},
         {6, 1, "PostQuitMessage"},     {13, 0, "GetTickCount"},
         {22, 1, "SetFocus"},           {23, 0, "GetFocus"},
         {117, 1, "WindowFromDC"},

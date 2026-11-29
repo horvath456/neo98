@@ -3274,6 +3274,11 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         const bool answered = Win16UserMore(ordinal, frame, words, result, handled);
         if (handled)
             return answered && state != Failed;
+        // The entries Windows 98's own 16-bit programs reach
+        // (src/win16_windows_entries.inc).
+        unsigned entry_words = words;
+        if (Win16WindowsEntry("USER", ordinal, frame, result, entry_words))
+            return state != Failed;
         break;
     }
     }
