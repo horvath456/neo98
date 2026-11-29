@@ -275,6 +275,7 @@ unsigned Application::Win16SystemOrdinal(const char *module, const char *name)
         {"COMMCTRL", "CreateStatusWindow", 6},    {"SHELL", "DragAcceptFiles", 9},
         {"SHELL", "ShellExecute", 20},          {"SHELL", "ExtractIcon", 34},  {"SHELL", "ExtractIconExA", 40},
         {"SHELL", "RegisterShellHook", 102},    {"SHELL", "DriveType", 262},
+        {"SHELL", "RestartDialog", 157},
         {"VER", "GetFileResourceSize", 2},    {"VER", "GetFileResource", 3},
         {"VER", "GetFileVersionInfoSize", 6}, {"VER", "GetFileVersionInfo", 7},
         {"VER", "VerFindFile", 8},              {"VER", "VerInstallFile", 9},
