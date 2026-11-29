@@ -327,7 +327,15 @@ void Application::FailBox(State before)
     const unsigned address = Win16Process() ? d[46] & 0xffff : d[46];
     const State failed = state;
     state = before;
+    // The stopped call may have been serviced inside the engine, which marks
+    // the loop that ran it to end (direct_break). That loop is outside the
+    // box: the first callback the box makes (a CBT hook of the program, as
+    // MFC keeps one while it creates windows) would take the mark for its own
+    // and end at once, its first API call unserviced.
+    const bool outer_break = direct_break;
+    direct_break = false;
     FaultBox(0xc0000002u, address, d, nullptr);
+    direct_break = outer_break;
     fault_notified = false;
     if (state != Exited) state = failed;
 }
