@@ -243,6 +243,12 @@ int main() {
   }
   // an EDIT in front of a group box keeps its frame. The old
   // per-control surface copy erased that frame behind a transparent group.
+  // The EDIT keeps WS_BORDER here (the x86 layer's EditTakeBorder is not
+  // part of this runner) and gets WS_EX_CLIENTEDGE: Windows 98 SE and 95
+  // OSR2 draw that frame as one pixel of COLOR_3DFACE outside the sunken
+  // edge of COLOR_3DSHADOW and COLOR_3DDKSHADOW
+  // (tools/test_border_colour_host.py). The check looked for COLOR_3DSHADOW
+  // in the outer row, the fixed grey Neo98 drew there before.
   {
     const auto box = User::CreateWindow("RegionProvider", "", 0x90000000u, 300,
                                         350, 200, 120, 0, 0, 0);
@@ -265,7 +271,8 @@ int main() {
     const auto *colors = Win98Frame::SystemColors();
     unsigned frame = 0;
     for (int x = r.left + 2; x < r.right - 2; ++x)
-      frame += (screen[r.top * 800 + x] & 0xffffff) == colors[16] &&
+      frame += (screen[r.top * 800 + x] & 0xffffff) == colors[15] &&
+               (screen[(r.top + 1) * 800 + x] & 0xffffff) == colors[16] &&
                (screen[(r.top + 2) * 800 + x] & 0xffffff) == colors[21];
     printf("edit frame pixels=%u\n", frame);
     check(frame + 8 >= unsigned(r.right - r.left),
