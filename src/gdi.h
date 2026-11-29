@@ -133,6 +133,13 @@ struct BitmapIO {
 unsigned BitmapApi(ApiName name, const unsigned *arguments, BitmapIO &);
 bool FontInfo(HFONT, unsigned char (&logical)[60]);
 unsigned PatternBrushDib(HBRUSH, unsigned char *data, unsigned capacity);
+// The packed DIB and usage of a DIB pattern brush (CreateDIBPatternBrush),
+// its size in bytes; 0 for another brush.
+unsigned DibPatternBrushData(HBRUSH, unsigned char *data, unsigned capacity, unsigned &usage);
+// The last word of GDI's twelve-byte pen record: the end cap (round 2, square
+// 4, flat 1) and the join (round 20h, bevel 8, miter 10h); 22h for a pen of
+// CreatePen. A metafile's META_CREATEPENINDIRECT carries it.
+unsigned PenRecordWord(HGDIOBJ);
 unsigned ColorMode(HDC, unsigned mode);
 unsigned CreateColorSpace(const unsigned char *logical);
 bool DeleteColorSpace(unsigned);

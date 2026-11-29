@@ -1872,6 +1872,11 @@ private:
     bool MetafileIcon(unsigned, int, int, const WinImage::Image &, unsigned, unsigned &);
     bool MetafileWrite(MetafileSlot &, unsigned, const unsigned short *, unsigned);
     unsigned MetafileSelect(MetafileSlot &, unsigned, unsigned);
+    bool MetafileRecordMore(MetafileSlot &, ApiName, const unsigned *, unsigned &);
+    int MetafileObjectSlot(MetafileSlot &, unsigned object, unsigned type);
+    bool MetafileRegionRecord(MetafileSlot &, unsigned region);
+    unsigned MetafilePackedDib(unsigned info, unsigned bits, unsigned rows, unsigned usage, unsigned char *&out);
+    unsigned MetafileSourceDib(unsigned source, unsigned char *&out);
     bool MetafileCreateRecord(MetafileSlot &, unsigned, unsigned);
     unsigned MetafilePoly(MetafileSlot &, ApiName, const unsigned *);
     unsigned MetafilePolyPolygon(MetafileSlot &, const unsigned *);

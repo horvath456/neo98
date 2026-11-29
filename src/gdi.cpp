@@ -1428,6 +1428,19 @@ unsigned PatternBrushDib(HBRUSH handle, unsigned char *data, unsigned capacity)
     }
     bitmap_store.GlobalUnlock(storage);return bytes;
 }
+unsigned DibPatternBrushData(HBRUSH handle, unsigned char *data, unsigned capacity, unsigned &usage)
+{
+    const auto *o=Find(handle,BrushObject);
+    if(!o || !o->dib_brush || !o->allocation)return 0;
+    usage=o->dib_usage;
+    if(data && capacity>=o->dib_bytes)memcpy(data,o->allocation,o->dib_bytes);
+    return o->dib_bytes;
+}
+unsigned PenRecordWord(HGDIOBJ handle)
+{
+    const auto *o=Find(handle,PenObject);
+    return o?o->pen.flags&0xffff:0x22;
+}
 #include "gdi_palette.inc"
 #include "gdi_pixel.inc"
 // Update visible pixels in the DC by mapping each old palette slot to its new
