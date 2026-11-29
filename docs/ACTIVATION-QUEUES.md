@@ -232,6 +232,14 @@ belongs to the queue in front; a top owner in another thread or another
 process, or one given with `SetWindowLong(GWL_HWNDPARENT)`, passes that test
 in Windows 95 and 98 alike, so the port leaves it out.
 
+Two dialogs of Windows' own programs have a button of their own for this
+rule: Calculator's Statistics Box and Disk Defragmenter's Scheduled Settings
+(`DEFRAG.EXE /SAGESET:1`, which the Maintenance Wizard opens) are dialogs of
+programs for 4.0 without an owner. Measured in Windows 98 SE with
+`tools/taskbar_dialog_fixture.c`, which counts the items of the taskbar's tab
+control before and after each: one more each, as in Neo98. Test:
+`tools/test_taskbar_dialog_host.py`.
+
 Measured in Windows 98 SE and 95 OSR2 with `tools/top_owner_fixture.c`
 under Explorer, with the windows of a library for 3.10
 (`tools/dialog_edge_old_dll.c`): a captioned window of the program under a

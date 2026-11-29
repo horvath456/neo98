@@ -127,7 +127,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | A `SetForegroundWindow` the lock refuses flashes nothing | ACTIVATION-QUEUES.md | flashes the taskbar button of the window's top owner (or the window and its button) `ForegroundFlashCount` times, until it comes to the front | 3 |
 | A program started from Start > Run has no active window in its thread (`GetActiveWindow` 0) while it gets keys; its Print To File dialog then has no owner | ACTIVATION-QUEUES.md | the started program's window is active | 1 |
 | Captions shown in the wrong state: the Maintenance Wizard half active after Reschedule, Paint's caption active under its Print dialog, message boxes of Registry Checker and Find People inactive under an active owner | FRAME-PAINT.md | one active caption | 2 |
-| Taskbar buttons of their own for Disk Defragmenter's "Scheduled Settings" and Calculator's "Statistics Box" (not measured) | ACTIVATION-QUEUES.md | to measure | 3 |
 | The list view has no search by typing (the 16-bit `SysListView` of the Add Printer wizard: G does not go to "Generic") | `src/x86_list.cpp` | goes to the first item that begins so | 2 |
 | Windows Help: the Contents tree draws a grey background with white boxes behind its items; after Index, the Search page keeps two rows of the Index list | `src/x86_tree.cpp` | draws the tree in the window colour; repaints the page | 2 |
 | An embedded Paint picture in WordPad shows an empty box when it is not active | OLE | shows its picture | 2 |
