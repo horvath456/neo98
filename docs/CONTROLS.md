@@ -318,3 +318,36 @@ buffer with Windows 98 SE (Windows 95 OSR2 answers the same). The edit's
 formatting rectangle differs and is not compared: Windows' is two points
 wider, and its `EM_SETRECT` insets the rectangle, cuts it to whole lines and
 answers 1.
+
+## The list view's search by typing
+
+A list view answers `WM_CHAR` with a search (`ListView_OnChar` of COMCTL32
+4.72; the 16-bit COMMCTRL has the same in its own code). Measured in Windows
+98 SE under QEMU with `tools/list_typing_fixture.c`, 40 characters each
+after a pause of its own, and read out of both DLLs:
+
+- A character continues the search when the time of its message
+  (`GetMessageTime`) is at most 1000 ms after the last one's; otherwise the
+  letters typed so far are dropped and a new search begins with it.
+- A new search looks at the items after the focused one, a longer one from
+  the focused item on (it matched the shorter beginning), to the end and on
+  from the top (`LVFI_STRING`, `LVFI_SUBSTRING`, `LVFI_WRAP`): the first item
+  whose label begins with the letters, without regard to case.
+- One letter typed again and again goes from item to item that begins with
+  it: COMCTL32 searches the letter alone after the focused item; the 16-bit
+  COMMCTRL first tries the letters together and takes whichever of the two
+  comes first after the focused item, and when nothing begins with them
+  starts a new search with the letter.
+- The item found gets the focus and the selection alone and is scrolled
+  into view; when nothing is found the list view beeps (`MessageBeep(0)`),
+  once until the search begins anew.
+- A space alone selects the focused item; a control character, or any
+  character typed with CONTROL held, ends the search.
+- COMCTL32 keeps the search per list view; COMMCTRL keeps one for all of its
+  list views, in its data segment.
+
+Neo98's own list view (`src/x86_list.cpp`), which serves the class
+`SysListView` of the 16-bit COMMCTRL (the lists of the Add Printer wizard:
+G goes to "Generic") and `SysListView32` where no COMCTL32 is loaded,
+answered no character. `tools/test_list_typing_host.py` runs the fixture
+with that list view and with COMCTL32's; both give Windows' 40 answers.
