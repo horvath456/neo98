@@ -365,6 +365,9 @@ void ForgetThreadQueue(unsigned thread);
 bool TakeQueuePass(unsigned thread);
 void GrantQueuePass(unsigned thread);
 bool QueuePass(unsigned thread);
+void RegisterSystemQueue(unsigned thread, unsigned flags);
+bool SystemQueue(unsigned thread);
+bool SystemQueueActivates(unsigned thread);
 void KeepQueueFocus(unsigned thread, unsigned hwnd);
 unsigned KeptQueueFocus(unsigned thread);
 // An activation posted into a queue by a foreground change from outside it.
@@ -385,6 +388,7 @@ bool TakeQueueMouseActivation(unsigned thread, unsigned &hwnd, bool &focus);
 // for every process on a key or button press.
 bool TakeStartPermission(unsigned pid);
 bool StartPermission(unsigned pid);
+void InitThreadInput(unsigned thread, unsigned pid);
 // may process pid move the foreground on its own?
 bool ForegroundUnlocked(unsigned pid);
 void NotifyActivation(HWND);

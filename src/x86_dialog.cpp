@@ -527,6 +527,18 @@ unsigned Application::FinishDialogInit(unsigned hwnd, unsigned first, bool visib
         if (first)
             DialogSetFocus(first);
     }
+    // DS_SETFOREGROUND: USER's dialog manager calls SetForegroundWindow on
+    // the dialog of a 32-bit thread here, after the focus and before the
+    // dialog shows, with the permission of the caller's queue. A thread that
+    // registered with RegisterSystemThread is not held by the lock: MPREXE's
+    // Change Windows Password comes to the front over the Passwords sheet.
+    if (User::IsWindow(hwnd) && (User::Style(hwnd) & 0x200u) && !Win16Process() && FindDialog(hwnd) &&
+        !FindDialog(hwnd)->ended)
+    {
+        SetForegroundApi(hwnd);
+        if (state == Failed || state == Exited || !User::IsWindow(hwnd))
+            return User::IsWindow(hwnd) ? hwnd : 0;
+    }
     // EndDialog out of WM_INITDIALOG is the documented way to refuse a dialog.
     if (visible && User::IsWindow(hwnd) && FindDialog(hwnd) && !FindDialog(hwnd)->ended)
     {

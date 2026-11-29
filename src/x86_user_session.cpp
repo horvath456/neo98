@@ -6,6 +6,7 @@
 #include "win98_broadcast.h"
 #include "win98_display_reposition.h"
 #include "user_settings.h"
+#include <stdlib.h>
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
 #else
@@ -1307,13 +1308,22 @@ unsigned Application::UserSessionApi(ApiName name, const unsigned *a)
         return FinishEndTask(result, task);
     }
     // USER. The export has no return value: the USER32 wrapper widens
-    // nothing, and the 16-bit body only sets bits in the calling task's queue
-    // block. skips the whole body when the reserved argument is not
-    // zero. None of those bits has a native counterpart, so NEO98 remembers
-    // the flags and nothing else.
+    // nothing, and the 16-bit body only sets bits in the calling thread's
+    // queue, and nothing when the reserved argument is not zero. Every call
+    // makes the queue a system queue, which SetForegroundWindow does not
+    // hold to the foreground lock, and flag 4 lets its own activations take
+    // the foreground (User::RegisterSystemQueue). The other flags' bits have
+    // no native counterpart; NEO98 remembers them and nothing else.
     API_CASE("RegisterSystemThread")
     {
-        if (!a[1]) system_thread_flags |= a[0] & 255;
+        if (!a[1])
+        {
+            system_thread_flags |= a[0] & 255;
+            User::RegisterSystemQueue(ThreadId(), a[0]);
+        }
+        if (getenv("NEO98_TRACE_ACTIVATE"))
+            fprintf(stderr, "ACTIVATE system thread process=%u thread=%u flags=%x reserved=%x\n", ProcessId(), ThreadId(),
+                    a[0], a[1]);
         return 0;
     }
     // USER merges the caller's bits into USER's capability word and

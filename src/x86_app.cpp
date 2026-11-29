@@ -6394,6 +6394,7 @@ unsigned Application::ContinueCreateWindow(bool resumed)
 
 unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
 {
+    User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
     // CreateWindowEx(WS_EX_MDICHILD) synthesizes an MDICREATESTRUCT, including
     // the caller's unmodified geometry and lParam. Keep it with CREATESTRUCT
     // until all creation callbacks, including suspended callbacks, finish.
@@ -9179,6 +9180,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(GetInputState) return QueueStatusApi(name,a);
     API(GetMessageA) API(PeekMessageA)
     {
+        User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
         const bool fresh = TakeFresh();
         input_idle = true; // WaitForInputIdle: the process has reached its message loop
         unsigned settings = 0;

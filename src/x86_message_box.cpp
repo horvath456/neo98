@@ -201,6 +201,10 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
  unsigned*disabled=frame.disabled;unsigned&disabled_count=frame.disabled_count;
  if((p.style&0x2000)&&!p.owner){unsigned windows[User::WindowCapacity],count=0;if(User::WindowSnapshot(0,windows,User::WindowCapacity,count))for(unsigned i=0;i<count;++i)if(windows[i]!=frame.hwnd&&User::WindowThread(windows[i])==ThreadId()&&User::IsEnabled(windows[i])){User::EnableWindow(windows[i],false);disabled[disabled_count++]=windows[i];}}
  if(first)SetFocus(first);User::InvalidateRect(frame.hwnd,nullptr,true);
+ // DS_SETFOREGROUND (MB_SETFOREGROUND): the dialog manager asks for the
+ // foreground before the box shows, as for any dialog of a 32-bit thread
+ // (FinishDialogInit).
+ if((style&0x200)&&!Win16Process()){SetForegroundApi(frame.hwnd);if(state==Failed||state==Exited)return 0;}
  // The rest is FinishMessageBox, which a saved state enters as well; the
  // frame stays until then, so the holder lets go of it here.
  const bool kept=gate&&PushHostFrame(HostMessageBox,frame.hwnd);

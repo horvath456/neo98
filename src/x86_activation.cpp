@@ -357,18 +357,20 @@ unsigned Application::ActivateWindow(unsigned hwnd, bool mouse)
 }
 // USER for the calling queue. Windows 98 uses up the queue's flag 10h
 // and the process's start permission (bit 4) in one go; the answer counts
-// only for a queue that is not the foreground. The two further grants of
-// (queue byte 15h bit 10h) and (GetAppCompatFlags bit 1000h)
-// have no source in NEO98.
+// only for a queue that is not the foreground. A queue that registered
+// itself with RegisterSystemThread flag 4 keeps the permission
+// (User::SystemQueueActivates). The grant of an application compatibility
+// flag has no source in NEO98.
 bool Application::ForegroundPermission()
 {
     const unsigned current = ThreadId();
     const bool pass = User::TakeQueuePass(current);
     const bool start = User::TakeStartPermission(process_id);
+    const bool system = User::SystemQueueActivates(current);
     if (ActivationTrace())
-        fprintf(stderr, "FOREGROUND permission process=%u thread=%u pass=%u start=%u foreground=%u\n", ProcessId(), current,
-                pass ? 1u : 0u, start ? 1u : 0u, User::ForegroundQueue());
-    return !User::ForegroundQueue() || ((pass || start) && current != User::ForegroundQueue());
+        fprintf(stderr, "FOREGROUND permission process=%u thread=%u pass=%u start=%u system=%u foreground=%u\n", ProcessId(),
+                current, pass ? 1u : 0u, start ? 1u : 0u, system ? 1u : 0u, User::ForegroundQueue());
+    return !User::ForegroundQueue() || ((pass || start || system) && current != User::ForegroundQueue());
 }
 // USER in the given queue. The queue is the caller's own, or the
 // queue of the window that just made the foreground.
@@ -617,8 +619,8 @@ void Application::LeaveForeground(bool any_queue, bool keep_focus)
         Send(focus, 8, 0, 0);
 }
 // USER, SetForegroundWindow. Inside the foreground queue it is an
-// activation; into another queue it needs queue flag 10h or an unlocked
-// foreground. A locked caller only activates the window in its
+// activation; into another queue it needs queue flag 10h, a system queue or
+// an unlocked foreground. A locked caller only activates the window in its
 // own queue; the flash request to the shell is not built.
 unsigned Application::SetForegroundApi(unsigned hwnd)
 {
@@ -662,14 +664,18 @@ unsigned Application::SetForegroundApi(unsigned hwnd)
             return 1;
         return SwitchForeground(hwnd, 2) ? 1 : 0;
     }
-    if (User::QueuePass(current) || User::ForegroundUnlocked(process_id))
+    // A system queue (RegisterSystemThread) is not held by the lock.
+    if (User::QueuePass(current) || User::SystemQueue(current) || User::ForegroundUnlocked(process_id))
     {
         User::TakeQueuePass(current);
         User::TakeStartPermission(process_id);
         return SwitchForeground(hwnd, 2) ? 1 : 0;
     }
+    // Locked: a window of the caller's queue is activated there, and the
+    // answer is FALSE all the same (Windows 98 measured,
+    // tools/foreground_system_fixture.c).
     if (!target || target == current)
-        return ActivateInQueue(current, hwnd, 2) ? 1 : 0;
+        ActivateInQueue(current, hwnd, 2);
     return 0;
 }
 unsigned Application::ActivationApi(ApiName name, const unsigned *a)

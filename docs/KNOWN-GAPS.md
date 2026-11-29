@@ -124,7 +124,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | --- | --- | --- | --- |
 | Printing on Generic / Text Only stops at `StartDoc` (a driver that bands or spools EMF) | `src/x86_print_spool.cpp` | prints | 1 |
 | `StretchDIBits` and 22 other drawing calls on a printer DC (BitBlt, StretchBlt, SetDIBitsToDevice, round rectangles, arcs, regions, paths); printing from Paint stops, and its fault box does not show | `src/x86_print_draw.cpp` | draws them on the page | 1 |
-| The change-password dialog of Passwords (MPREXE.EXE, owned by the sheet in RUNDLL32) is refused the foreground: it opens inactive and takes no keys | `src/x86_activation.cpp` | becomes the foreground window | 1 |
+| A `SetForegroundWindow` the lock refuses flashes nothing | ACTIVATION-QUEUES.md | flashes the taskbar button of the window's top owner (or the window and its button) `ForegroundFlashCount` times, until it comes to the front | 3 |
 | A program started from Start > Run has no active window in its thread (`GetActiveWindow` 0) while it gets keys; its Print To File dialog then has no owner | ACTIVATION-QUEUES.md | the started program's window is active | 1 |
 | Captions shown in the wrong state: the Maintenance Wizard half active after Reschedule, Paint's caption active under its Print dialog, message boxes of Registry Checker and Find People inactive under an active owner | FRAME-PAINT.md | one active caption | 2 |
 | Taskbar buttons of their own for Disk Defragmenter's "Scheduled Settings" and Calculator's "Statistics Box" (not measured) | ACTIVATION-QUEUES.md | to measure | 3 |

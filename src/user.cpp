@@ -324,7 +324,7 @@ unsigned requested_foreground=0,foreground_requests=0;
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
 Win98Activation::Globals activation_globals;
-struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;} thread_queues[256];
+struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;unsigned system=0;bool input=false;} thread_queues[256];
 unsigned active_process=0,active_thread=0;
 ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid==pid&&pid)return p;return nullptr;}
 
@@ -4014,6 +4014,21 @@ bool TakeQueuePass(unsigned thread)
     return true;
 }
 void GrantQueuePass(unsigned thread) { if (auto *slot = QueueSlot(thread, true)) slot->pass = true; }
+// RegisterSystemThread marks the calling thread's queue: every call (with
+// the reserved argument zero) makes it a system queue, which
+// SetForegroundWindow lets into the foreground without the lock; flag 4
+// also lets the queue take the foreground with an activation of its own,
+// as the queue's pass does, but without using it up (measured in Windows 98
+// SE, tools/foreground_system_fixture.c). MPREXE registers its main thread
+// with flags 6 and the thread that serves a client with flags 2; Change
+// Windows Password, a dialog with DS_SETFOREGROUND on that thread, owned by
+// the Passwords sheet of RUNDLL32, comes to the front.
+void RegisterSystemQueue(unsigned thread, unsigned flags)
+{
+    if (auto *slot = QueueSlot(thread, true)) slot->system |= 1u | (flags & 4u ? 2u : 0u);
+}
+bool SystemQueue(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && (slot->system & 1u); }
+bool SystemQueueActivates(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && (slot->system & 2u); }
 bool QueuePass(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && slot->pass; }
 // The focus window a queue had when it lost the foreground. The queue itself
 // keeps no focus then (its window got WM_KILLFOCUS); the window gets it back
@@ -4059,6 +4074,22 @@ bool TakeQueueMouseActivation(unsigned thread, unsigned &hwnd, bool &focus)
     return true;
 }
 bool StartPermission(unsigned pid) { auto *p = Process(pid); return p && (p->flags & 4); }
+// USER sets up the input of a thread when the thread first needs its queue
+// (InitThreadInput): the record of its process gets the one-time start
+// permission (bit 4) again, also when the process has other threads that
+// used theirs: a process behind the one in front that starts a thread for
+// a window brings that window to the front. A thread that never uses USER
+// renews nothing
+// (measured in Windows 98 SE, tools/foreground_system_fixture.c). A key or
+// button press takes the permission from every process again
+// (NoteInputPress).
+void InitThreadInput(unsigned thread, unsigned pid)
+{
+    auto *slot = QueueSlot(thread, true);
+    if (!slot || slot->input) return;
+    slot->input = true;
+    if (auto *p = Process(pid)) p->flags |= 4;
+}
 bool TakeStartPermission(unsigned pid)
 {
     auto *p = Process(pid);

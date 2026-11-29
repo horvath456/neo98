@@ -68,6 +68,50 @@ stayed behind Home. It keeps the queue of the latest request
 (`User::BeginForegroundRequest`) and drops a request a later one
 overtook. Test: `tools/test_foreground_send_host.py`.
 
+## Threads of the system, dialogs that ask for the foreground, new threads
+
+Three more ways into the foreground, read in USER.EXE of Windows 98 SE and
+measured with `tools/foreground_system_fixture.c`: process A has its window
+in front and takes a key (`keybd_event`) before each case, so that the last
+input is A's and no process holds its start permission; then a thread of B,
+a copy of A, shows a window.
+
+- `RegisterSystemThread` marks the calling thread's queue. Every call (the
+  reserved argument zero) makes it a system queue, which
+  `SetForegroundWindow` lets past the lock; flag 4 also lets the queue's own
+  activations (`ShowWindow`, `SetActiveWindow`) take the foreground, as the
+  queue's pass does, but without using it up. MPREXE registers its main
+  thread with flags 6 and the thread that serves a client with flags 2.
+- The dialog manager calls `SetForegroundWindow` on a dialog of a 32-bit
+  thread whose template has `DS_SETFOREGROUND` (and on a message box with
+  `MB_SETFOREGROUND`), after `WM_INITDIALOG` and the focus, before the dialog
+  shows.
+- USER sets up the input of a thread when the thread first needs its queue
+  (a window, a message read or a wait for messages), and gives its process
+  the one-time start permission again then, also when the process has other
+  threads. A thread that never uses USER gives nothing.
+- A `SetForegroundWindow` the lock refuses activates the window in the
+  caller's own queue and answers `FALSE` all the same.
+
+| Case | Windows 98 SE, Neo98 now | Neo98 before |
+| --- | --- | --- |
+| B's main thread: `SetForegroundWindow` on its window | A in front, `FALSE` | A in front, `TRUE` |
+| B's main thread: a dialog with `DS_SETFOREGROUND`; `ShowWindow` | A in front | A in front |
+| A thread after `RegisterSystemThread(2, 0)`: a dialog with `DS_SETFOREGROUND` | the dialog in front | A in front |
+| the same thread: `ShowWindow`; `SetForegroundWindow` on a window | A in front; the window in front, `TRUE` | A in front; A in front, `TRUE` |
+| A thread after `RegisterSystemThread(4, 0)`: `ShowWindow`, twice | the window in front, both times | A in front |
+| A thread B starts after the key: `ShowWindow` | the window in front | A in front |
+| A thread B starts after the key ends without USER; then `ShowWindow` on B's main thread | A in front | A in front |
+
+Neo98 remembered the flags of `RegisterSystemThread` and nothing else, and
+had no `DS_SETFOREGROUND`: Change Windows Password of Passwords, a dialog of
+MPREXE with `DS_SETFOREGROUND` on the thread that serves RUNDLL32, owned by
+the Passwords sheet, opened behind the sheet and took no keys
+(`User::RegisterSystemQueue`, `User::InitThreadInput`,
+`Application::FinishDialogInit`). Test:
+`tools/test_foreground_system_host.py`, the fixture and Passwords under
+Explorer.
+
 ## SetFocus and the order of the windows
 
 A window of a queue that is not the foreground takes the foreground through
