@@ -1634,18 +1634,13 @@ bool Application::Win16CommonControlCall(unsigned ordinal, const Win16Frame &fra
             // COLOR_BTNSHADOW, the light grey to COLOR_BTNFACE, white to
             // COLOR_BTNHIGHLIGHT, blue to COLOR_HIGHLIGHT, magenta to
             // COLOR_WINDOW). PIFMGR's LibEntry makes the pictures of its
-            // sheets this way. CMB_MASKED (2), a bitmap twice as wide with a
-            // mask beside it, is not ported.
+            // sheets this way. CMB_MASKED (2): a bitmap twice as wide, the
+            // mask of the magenta pixels beside the picture.
     {
         words = 6;
         const unsigned instance = frame.Word(5), id = frame.Word(4), flags = frame.Word(3);
         const unsigned colours = frame.Pointer(1);
         unsigned count = frame.Word(0);
-        if (flags & 2)
-        {
-            Fail("Win16 COMMCTRL CreateMappedBitmap with CMB_MASKED is not ported yet");
-            return false;
-        }
         unsigned map[32];
         if (colours)
         {
@@ -1671,7 +1666,7 @@ bool Application::Win16CommonControlCall(unsigned ordinal, const Win16Frame &fra
                 map[i * 2 + 1] = Api("GetSysColor", index);
             }
         }
-        result = Win16LoadBitmap(instance, 0x8000 | (id & 0x7fff), "", 0, map, count);
+        result = Win16LoadBitmap(instance, 0x8000 | (id & 0x7fff), "", 0, map, count, (flags & 2) != 0);
         return true;
     }
     case 20: // CreateToolbarEx, fifteen words

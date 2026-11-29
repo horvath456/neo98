@@ -68,6 +68,50 @@ stayed behind Home. It keeps the queue of the latest request
 (`User::BeginForegroundRequest`) and drops a request a later one
 overtook. Test: `tools/test_foreground_send_host.py`.
 
+## Threads of the system, dialogs that ask for the foreground, new threads
+
+Three more ways into the foreground, read in USER.EXE of Windows 98 SE and
+measured with `tools/foreground_system_fixture.c`: process A has its window
+in front and takes a key (`keybd_event`) before each case, so that the last
+input is A's and no process holds its start permission; then a thread of B,
+a copy of A, shows a window.
+
+- `RegisterSystemThread` marks the calling thread's queue. Every call (the
+  reserved argument zero) makes it a system queue, which
+  `SetForegroundWindow` lets past the lock; flag 4 also lets the queue's own
+  activations (`ShowWindow`, `SetActiveWindow`) take the foreground, as the
+  queue's pass does, but without using it up. MPREXE registers its main
+  thread with flags 6 and the thread that serves a client with flags 2.
+- The dialog manager calls `SetForegroundWindow` on a dialog of a 32-bit
+  thread whose template has `DS_SETFOREGROUND` (and on a message box with
+  `MB_SETFOREGROUND`), after `WM_INITDIALOG` and the focus, before the dialog
+  shows.
+- USER sets up the input of a thread when the thread first needs its queue
+  (a window, a message read or a wait for messages), and gives its process
+  the one-time start permission again then, also when the process has other
+  threads. A thread that never uses USER gives nothing.
+- A `SetForegroundWindow` the lock refuses activates the window in the
+  caller's own queue and answers `FALSE` all the same.
+
+| Case | Windows 98 SE, Neo98 now | Neo98 before |
+| --- | --- | --- |
+| B's main thread: `SetForegroundWindow` on its window | A in front, `FALSE` | A in front, `TRUE` |
+| B's main thread: a dialog with `DS_SETFOREGROUND`; `ShowWindow` | A in front | A in front |
+| A thread after `RegisterSystemThread(2, 0)`: a dialog with `DS_SETFOREGROUND` | the dialog in front | A in front |
+| the same thread: `ShowWindow`; `SetForegroundWindow` on a window | A in front; the window in front, `TRUE` | A in front; A in front, `TRUE` |
+| A thread after `RegisterSystemThread(4, 0)`: `ShowWindow`, twice | the window in front, both times | A in front |
+| A thread B starts after the key: `ShowWindow` | the window in front | A in front |
+| A thread B starts after the key ends without USER; then `ShowWindow` on B's main thread | A in front | A in front |
+
+Neo98 remembered the flags of `RegisterSystemThread` and nothing else, and
+had no `DS_SETFOREGROUND`: Change Windows Password of Passwords, a dialog of
+MPREXE with `DS_SETFOREGROUND` on the thread that serves RUNDLL32, owned by
+the Passwords sheet, opened behind the sheet and took no keys
+(`User::RegisterSystemQueue`, `User::InitThreadInput`,
+`Application::FinishDialogInit`). Test:
+`tools/test_foreground_system_host.py`, the fixture and Passwords under
+Explorer.
+
 ## SetFocus and the order of the windows
 
 A window of a queue that is not the foreground takes the foreground through
@@ -188,6 +232,14 @@ belongs to the queue in front; a top owner in another thread or another
 process, or one given with `SetWindowLong(GWL_HWNDPARENT)`, passes that test
 in Windows 95 and 98 alike, so the port leaves it out.
 
+Two dialogs of Windows' own programs have a button of their own for this
+rule: Calculator's Statistics Box and Disk Defragmenter's Scheduled Settings
+(`DEFRAG.EXE /SAGESET:1`, which the Maintenance Wizard opens) are dialogs of
+programs for 4.0 without an owner. Measured in Windows 98 SE with
+`tools/taskbar_dialog_fixture.c`, which counts the items of the taskbar's tab
+control before and after each: one more each, as in Neo98. Test:
+`tools/test_taskbar_dialog_host.py`.
+
 Measured in Windows 98 SE and 95 OSR2 with `tools/top_owner_fixture.c`
 under Explorer, with the windows of a library for 3.10
 (`tools/dialog_edge_old_dll.c`): a captioned window of the program under a
@@ -226,26 +278,74 @@ Windows 95 and 98 take each of these steps the same way (measured with
 `tools/foreground_return_fixture.c`, test
 `tools/test_foreground_return_host.py`).
 
-What keeps Windows' order is neither a rule of the foreground nor one of the
-scheduler: it is how long the new program takes. The same fixture starts a
-program that shows its window at its very start, sends a message to a
-second thread right after `CreateProcess` and sets the focus again, as the
-Run thread does. Windows runs the new process at once (in Windows 98 its
-window existed while the second thread answered, in Windows 95 even before
-`CreateProcess` returned), but it shows it and takes the foreground only
-after those steps: it comes in front, and the starter hears no
-`WM_ACTIVATEAPP`. Neo98 runs a child in its parent's place whenever the
-parent's round ends, which a busy machine brings about at any point;
+What keeps Windows' order is mostly how long the new program takes. The
+same fixture starts a program that shows its window at its very start,
+sends a message to a second thread right after `CreateProcess` and sets the
+focus again, as the Run thread does. Windows runs the new process at once
+(in Windows 98 its window existed while the second thread answered, in
+Windows 95 even before `CreateProcess` returned), but it shows it and takes
+the foreground only after those steps: it comes in front, and the starter
+hears no `WM_ACTIVATEAPP`. Neo98 runs a child in its parent's place whenever
+the parent's round ends, which a busy machine brings about at any point;
 `NEO98_TEST_SEND_YIELDS=1`, a hook for tests, ends the round of a process
 where one of its threads starts to wait for another thread of its own, and
 showed the race without the other hook: the new program came in front while
 the starter waited for its second thread, and lost the foreground to the
-starter's window. A process another one has just
-started now waits while the thread that started it goes on, until that
-thread waits for something other than the answer of a thread of its own
-process, half a second at most (`Application::HeldByStarter`); the program
-then comes in front under the hook too. `NEO98_TEST_HOLD_STARTER` holds the
-starter instead and still brings the old order about, as it is meant to.
+starter's window. A process another one has just started waits while the
+thread that started it goes on, until that thread waits for something other
+than the answer of a thread of its own process, half a second at most
+(`Application::HeldByStarter`); the program then comes in front under the
+hook too. `NEO98_TEST_HOLD_STARTER` holds the starter instead and still
+brings the old order about, as it is meant to.
+
+That the time is what decides, and no rule of the foreground, was measured
+in Windows 98 SE with `tools/foreground_handoff_fixture.c`: a window in front
+that hands the foreground to a window of another thread itself, as the Run
+box hands it to the desktop before it starts the program, is deactivated
+during its `SetForegroundWindow` (its thread's `GetActiveWindow` is 0
+afterwards), and its `SetFocus` activates it again with
+`WM_ACTIVATEAPP(TRUE)`. Only a queue that another thread takes the
+foreground from keeps its window until it reads its messages (below). So in
+Windows too a program that showed its window before the Run thread's
+`SetFocus` would lose the foreground to the desktop; the wait of the new
+process stands for the time its start takes there. Test:
+`tools/test_foreground_handoff_host.py`.
+
+## A queue that loses the foreground to another thread
+
+When a thread takes the foreground from another queue, USER's switch makes
+its own queue the foreground at once and posts the old foreground queue an
+event; the old queue's own thread deactivates its active window when it
+next reads its messages in `GetMessage` or `PeekMessage`
+(`WM_NCACTIVATE(FALSE)`, `WM_ACTIVATE(WA_INACTIVE)`, `WM_ACTIVATEAPP(FALSE)`
+to the windows of its task, `WM_KILLFOCUS` with wParam 0 to its focus
+window). Until then that queue keeps its active window and its focus, and
+the wait for the answer of a `SendMessage` does not read the event. A
+`SetFocus` of that thread on a window under its active window activates
+nothing, so its window hears no `WM_ACTIVATEAPP(TRUE)` and asks for nothing.
+A window that its queue had activated already without the foreground (the
+activation in the caller's own queue) gets `WM_NCACTIVATE(TRUE)` and comes
+to the top when its queue takes the foreground, and its task hears
+`WM_ACTIVATEAPP`.
+
+Measured in Windows 98 SE with `tools/foreground_deferred_fixture.c`: A in
+front, with the last input, sends a message to its second thread, which
+lets B (started by A) show its window and answers only after B's
+`ShowWindow` returned. B is in front; after the send A's `GetActiveWindow`
+is still A's window, which heard nothing during the send; A's `SetFocus`
+brings no `WM_ACTIVATEAPP`; A's next message read deactivates its window,
+and B stays in front.
+
+Neo98 deactivated the old foreground's window from the thread that took the
+foreground, with messages its thread received also while it waited for the
+answer of a `SendMessage`, and left that queue without an active window at
+once: A's `SetFocus` activated its window again in its own queue, A heard
+`WM_ACTIVATEAPP(TRUE)`, and a window like Explorer's that asks for the
+foreground then took it back. Now the switch posts the event
+(`User::PostQueueDeactivation`, `Application::DeactivateQueue`). A switch
+that runs for the old foreground's own request (`SetForegroundWindow` on a
+window of another thread) deactivates that queue's window from the switch,
+as before. Test: `tools/test_foreground_deferred_host.py`.
 
 ## Hot keys and a program that does not read its messages
 

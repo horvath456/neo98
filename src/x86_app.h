@@ -2460,7 +2460,7 @@ private:
     void Win16RegisterSegment(unsigned selector, unsigned memory, unsigned size);
     unsigned Win16LoadMenu(unsigned instance, unsigned id, const char *label);
     unsigned Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags = 0,
-                             const unsigned *map = nullptr, unsigned pairs = 0);
+                             const unsigned *map = nullptr, unsigned pairs = 0, bool masked = false);
     bool Win16SetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16GetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16BeginPaint(const Win16Frame &, unsigned &result, unsigned &words);
@@ -2896,7 +2896,8 @@ private:
     unsigned ActivationApi(ApiName, const unsigned *);
     unsigned ActivateWindow(unsigned, bool mouse = false);
     bool ForegroundPermission();
-    unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags);
+    unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags, unsigned other = 0);
+    void DeactivateQueue(unsigned by, unsigned window);
     // carried: the number of a request another queue posted to this one,
     // which this call carries out; 0 for a new request.
     unsigned SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried = 0);
@@ -3199,10 +3200,25 @@ private:
         unsigned hwnd = 0, id = 0, thread = 0, procedure = 0, interval = 0;
         unsigned long long deadline = 0;
         User::Message message = {};
-    } timers[64];
+    };
+    // The timers of the process: Windows 98 SE gives a process 2509, on a
+    // window or without one (docs/USER-TIMERS.md). A loop over the table
+    // walks the places taken so far, up to `top`.
+    struct TimerTable
+    {
+        static constexpr unsigned Capacity = 2509;
+        Timer slots[Capacity];
+        unsigned top = 0;
+        Timer *begin() { return slots; }
+        Timer *end() { return slots + top; }
+        const Timer *begin() const { return slots; }
+        const Timer *end() const { return slots + top; }
+    } timers;
     // A slot SetTimer may take: unused, or left by a destroyed window or an
     // ended thread (src/x86_timers.cpp).
     bool TimerSlotFree(const Timer &) const;
+    // Such a slot, or a new one while the table has room; null when full.
+    Timer *TakeTimerSlot();
     unsigned next_timer = 0x1000;
     // A timer of this port's own (the DOS window's service timer while its
     // property sheet runs) keeps the period it asks for; the next SetTimer

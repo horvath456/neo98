@@ -27,8 +27,18 @@ thread without its timers (`Application::TimerSlotFree`, `ReleaseThread` in
 `src/x86_threads.cpp`).
 
 `tools/test_timer_slots_host.py` runs the fixture in Neo98 and expects the
-answers of Windows 98 SE, but for the number: Neo98's table has 64 places
-for a process, Windows 98 gives a thousand and more. That is left.
+answers of Windows 98 SE.
+
+## How many
+
+Measured in Windows 98 SE with `tools/timer_count_fixture.c`: a program gets
+2509 timers on one window, and 2509 without a window after it killed those;
+the next `SetTimer` answers 0 and sets no error of its own (`GetLastError`
+stays 0). Whether the 2509 belong to the process or are shared with the other
+programs of the machine was not measured; Neo98 gives each process 2509.
+Neo98's table had 64 places a process and set error 8 for the 65th timer
+(`Application::TimerTable`, `TakeTimerSlot`); its loops walk only the places
+taken so far. Test: `tools/test_timer_count_host.py`.
 
 ## The tray clock
 

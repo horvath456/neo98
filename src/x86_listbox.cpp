@@ -1341,9 +1341,33 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         // notch, a list of columns by its columns; a third of a notch is a
         // line (User::RouteWheel).
         const int lines = WheelLines(hwnd, (int)(short)(wp >> 16));
-        const unsigned scroll = (User::Style(hwnd) & 0x200) ? 0x114 : 0x115;
-        for (int i = 0, n = lines < 0 ? -lines : lines; i < n && i < 60 && User::IsWindow(hwnd); ++i)
-            Send(hwnd, scroll, lines > 0 ? 0 : 1, 0);
+        if (User::Style(hwnd) & 0x200)
+        {
+            for (int i = 0, n = lines < 0 ? -lines : lines; i < n && i < 60 && User::IsWindow(hwnd); ++i)
+                Send(hwnd, 0x114, lines > 0 ? 0 : 1, 0);
+            return 0;
+        }
+        // A list of one column jumps to its new top at once, as USER's list
+        // box does: the lines of a notch, but no more than the rows it shows
+        // less one, from the top it has, then SB_THUMBPOSITION and
+        // SB_ENDSCROLL of its own scrolling, without a message and without
+        // the smooth scrolling of a line. Scrolling line by line, each line
+        // drawn on its own and smoothly in 200 ms, File Manager's tree took
+        // seconds for a few notches and went on scrolling after the wheel.
+        if (!lines || !b.count)
+            return 0;
+        const int shown = int(b.FullItems()), per = shown - 1 < 1 ? 1 : shown - 1 < 3 ? shown - 1 : 3;
+        const int amount = lines * per / 3;
+        int top = int(b.first) - amount;
+        if (top > int(b.count) - 1)
+            top = int(b.count) - 1;
+        if (top < 0)
+            top = 0;
+        if (unsigned(top) == b.first)
+            return 0;
+        ListBoxMessage(hwnd, 0x115, 4u | unsigned(top) << 16, 0);
+        if (User::IsWindow(hwnd))
+            ListBoxMessage(hwnd, 0x115, 8, 0);
         return 0;
     }
     default:

@@ -127,7 +127,11 @@ def main():
     # after a pause, so the first picture also waits for the teal of its
     # label.
     steps = ['0:wait=Shell_TrayWnd', f'0:wait={last[0]},{last[1]},008080', '0:idle=500', f'0:shot={desktop}',
-             '0.5:dblclick=30,20', '0.5:wait=CabinetWClass', '0.5:idle=500', f'0.5:shot={folder}', '1:quit=1']
+             '0.5:dblclick=30,20', '0.5:wait=CabinetWClass', '0.5:idle=500',
+             # The pointer leaves the caption of My Computer, which USER may
+             # place under it (22,22 as the second default window); the
+             # picture shows the pointer, which hid the caption's start.
+             '0.5:move=900,650', '0.5:idle=300', f'0.5:shot={folder}', '1:quit=1']
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
                NEO98_HOST_INPUT=';'.join(steps))
     for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'NEO98_KMS_CARD'):

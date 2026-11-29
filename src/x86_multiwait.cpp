@@ -183,6 +183,8 @@ struct Application::MultiwaitEnvironment {
 };
 unsigned Application::MultiwaitApi(ApiName name,const unsigned*a){
  MultiwaitEnvironment e(*this);
+ // A wait for messages needs the thread's queue (User::InitThreadInput).
+ if(!strncmp(name,"Msg",3)||API_IS(name,"WaitMessage"))User::InitThreadInput(ThreadId(),process_id);
  if(API_IS(name,"WaitMessage")){
   unsigned result=Win98Multiwait::MessageOnly(e);return state==Failed||state==Exited?0:result;
  }

@@ -121,19 +121,15 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | --- | --- | --- | --- |
 | Printing on Generic / Text Only stops at `StartDoc` (a driver that bands or spools EMF) | `src/x86_print_spool.cpp` | prints | 1 |
 | `StretchDIBits` and 22 other drawing calls on a printer DC (BitBlt, StretchBlt, SetDIBitsToDevice, round rectangles, arcs, regions, paths); printing from Paint stops, and its fault box does not show | `src/x86_print_draw.cpp` | draws them on the page | 1 |
-| The change-password dialog of Passwords (MPREXE.EXE, owned by the sheet in RUNDLL32) is refused the foreground: it opens inactive and takes no keys | `src/x86_activation.cpp` | becomes the foreground window | 1 |
-| A program started from Start > Run has no active window in its thread (`GetActiveWindow` 0) while it gets keys; its Print To File dialog then has no owner | ACTIVATION-QUEUES.md | the started program's window is active | 1 |
-| Captions shown in the wrong state: the Maintenance Wizard half active after Reschedule, Paint's caption active under its Print dialog, message boxes of Registry Checker and Find People inactive under an active owner | FRAME-PAINT.md | one active caption | 2 |
-| Taskbar buttons of their own for Disk Defragmenter's "Scheduled Settings" and Calculator's "Statistics Box" (not measured) | ACTIVATION-QUEUES.md | to measure | 3 |
+| A `SetForegroundWindow` the lock refuses flashes nothing | ACTIVATION-QUEUES.md | flashes the taskbar button of the window's top owner (or the window and its button) `ForegroundFlashCount` times, until it comes to the front | 3 |
+| A program started from Start > Run that shows its window before the Run box has ended loses the foreground to the desktop and has no active window in its thread (`GetActiveWindow` 0); its Print To File dialog then has no owner. Seen on a busy host; the new process waits for the Run thread half a second at most, and Windows' order rests on time as well (measured) | ACTIVATION-QUEUES.md | the started program's window is active | 2 |
+| Captions shown in the wrong state, seen in a walk under Explorer: the Maintenance Wizard half active after Reschedule, Paint's caption active under its Print dialog, message boxes of Registry Checker and Find People inactive under an active owner. Not reproduced with the programs started alone (Paint's Print dialog by Ctrl+P, the menu and the mouse, Registry Checker's box: one active caption); the deactivation of the old foreground during a wait for a `SendMessage`, one cause of mixed captions, is gone | FRAME-PAINT.md | one active caption | 2 |
 | The list view has no search by typing (the 16-bit `SysListView` of the Add Printer wizard: G does not go to "Generic") | `src/x86_list.cpp` | goes to the first item that begins so | 2 |
 | Windows Help: the Contents tree draws a grey background with white boxes behind its items; after Index, the Search page keeps two rows of the Index list | `src/x86_tree.cpp` | draws the tree in the window colour; repaints the page | 2 |
 | An embedded Paint picture in WordPad shows an empty box when it is not active | OLE | shows its picture | 2 |
 | WordPad: the lines of Print Preview at Zoom In overlap; Page Setup's sample stays upright in Landscape (not measured) | — | to measure | 3 |
-| After Enter pressed a page's button, a property sheet still reports OK as its default | PROPERTY-SHEET-KEYS.md | reports the page's button | 3 |
-| A process has 64 USER timers | USER-TIMERS.md | 1000 and more | 2 |
-| `STARTUPINFO` flags 8, 10h, 20h, 1000h and 80000000h are refused (error 50) | `src/x86_process_children.inc` | accepts them all, passes them to `GetStartupInfo`, applies none; the console is 80 by 24, the largest window 102 by 37 | 2 |
-| `SetWindowLong(GWL_STYLE)` leaves `WS_EX_WINDOWEDGE` as it was | WINDOW-CREATION.md | recomputes it from the new style before `WM_STYLECHANGED` | 3 |
-| COMMCTRL's `CreateMappedBitmap` without `CMB_MASKED` | FIRST-START.md | a bitmap twice as wide, the right half the mask | 3 |
+| `GetLargestConsoleWindowSize` answers 80 by 25 | `src/x86_console.inc` | the columns and rows of the console's font that fit the screen: 102 by 37 at 640 by 480 | 3 |
+| A console program's console has no window a program can find by its title (`SetConsoleTitle`, `FindWindow`) | `src/x86_console.inc` | a window of class tty with the title | 3 |
 | A bordered scroll bar control that `SetScrollPos` or `SetScrollRange` redraws is drawn in place | FRAME-PAINT.md | draws the track and thumb through the window DC at client coordinates, one border up and left, until the next paint | 3 |
 | Brushes on a display of 16 bits per pixel are one flat colour | CONTROL-PANEL.md | dithers colours the display cannot show between neighbouring levels | 2 |
 | Font smoothing at 8 pixels has about half Windows' grey pixels (from 18 pixels they match) | CONTROL-PANEL.md | as measured | 3 |

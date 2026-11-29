@@ -31,7 +31,14 @@ LibEntry needs two things of the port:
   white, blue and magenta to COLOR_BTNTEXT, COLOR_BTNSHADOW, COLOR_BTNFACE,
   COLOR_BTNHIGHLIGHT, COLOR_HIGHLIGHT and COLOR_WINDOW), writes the first
   match's "to" colour over the entry and makes a bitmap of the display from
-  it. `CMB_MASKED` is not ported.
+  it. With `CMB_MASKED` it makes the bitmap twice as wide: the mapped
+  picture in its left half, and in its right half the same bits with a
+  table of its own, white for the colours of the first 16 that were magenta
+  (FF00FFh) before the mapping and black for the others (StretchDIBits into
+  each half). Neo98 stopped the program there; it does the same now
+  (`tools/test_win16_default_window_host.py`: PIFMGR's bitmap 100 gives
+  40 by 24, 72 black, 62 grey, 173 white and 173 navy on the left, 173
+  white and 307 black on the right).
 - The protected-mode entry of the SHELL VxD, which `int 2Fh` AX=1684h BX=17h
   hands out and PIFMGR calls without a test for 0:0. The port answered 0:0
   for every VxD but CONFIGMG, and the far call went to 0:0. Function 104h

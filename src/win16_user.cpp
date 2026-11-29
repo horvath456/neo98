@@ -4840,7 +4840,7 @@ unsigned Application::Win16MenuFromTemplate(const unsigned char *source, unsigne
 // BITMAPCOREHEADER of twelve bytes in an old module and the Windows header of
 // forty in a newer one; the first dword says which, so nothing is guessed.
 unsigned Application::Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags,
-                                      const unsigned *map, unsigned pairs)
+                                      const unsigned *map, unsigned pairs, bool masked)
 {
     Win16Module &module = *Win16ModuleOf(instance);
     unsigned bytes = 0;
@@ -4950,6 +4950,60 @@ unsigned Application::Win16LoadBitmap(unsigned instance, unsigned id, const char
                     break;
                 }
         }
+    }
+    // CMB_MASKED: COMMCTRL.DLL makes a bitmap of the display twice as wide,
+    // draws the mapped picture into its left half (StretchDIBits, SRCCOPY)
+    // and into its right half the same bits with a table of its own made
+    // from the resource's first 16 colours before the mapping: white where
+    // the colour is magenta (FF00FFh), black for every other one.
+    if (masked && depth <= 8 && colours)
+    {
+        const unsigned char *original = data + header;
+        unsigned char mask[16 * 4] = {};
+        for (unsigned i = 0; i < colours && i < 16; ++i)
+        {
+            const unsigned char *e = original + i * entry;
+            const bool magenta = e[0] == 0xff && e[1] == 0 && e[2] == 0xff && (entry == 3 || e[3] == 0);
+            for (unsigned k = 0; k < 3; ++k)
+                mask[i * entry + k] = magenta ? 0xff : 0;
+        }
+        const int width = header == 12 ? int(short(data[4] | data[5] << 8))
+                                       : int(data[4] | data[5] << 8 | data[6] << 16 | unsigned(data[7]) << 24);
+        int height = header == 12 ? int(short(data[6] | data[7] << 8))
+                                  : int(data[8] | data[9] << 8 | data[10] << 16 | unsigned(data[11]) << 24);
+        if (height < 0)
+            height = -height;
+        const unsigned screen_args[] = {0};
+        const unsigned screen = Api("GetDC", screen_args);
+        const unsigned compatible[] = {screen};
+        const unsigned memory = Api("CreateCompatibleDC", compatible);
+        const unsigned size[] = {screen, unsigned(width * 2), unsigned(height)};
+        const unsigned bitmap = memory ? Api("CreateCompatibleBitmap", size) : 0;
+        if (bitmap)
+        {
+            const unsigned select[] = {memory, bitmap};
+            const unsigned previous = Api("SelectObject", select);
+            const unsigned left[] = {memory, 0, 0, unsigned(width), unsigned(height), 0, 0, unsigned(width),
+                                     unsigned(height), block + table, block, 0, 0xcc0020};
+            Api("StretchDIBits", left);
+            Store(block + header, mask, (colours < 16 ? colours : 16) * entry);
+            const unsigned right[] = {memory, unsigned(width), 0, unsigned(width), unsigned(height), 0, 0,
+                                      unsigned(width), unsigned(height), block + table, block, 0, 0xcc0020};
+            Api("StretchDIBits", right);
+            const unsigned back[] = {memory, previous};
+            Api("SelectObject", back);
+        }
+        if (memory)
+        {
+            const unsigned del[] = {memory};
+            Api("DeleteDC", del);
+        }
+        const unsigned release[] = {0, screen};
+        Api("ReleaseDC", release);
+        Free(block);
+        if (!bitmap)
+            last_error = 8;
+        return bitmap;
     }
     // A screen context, because a resource bitmap is a device bitmap of the
     // display; CreateDIBitmap with CBM_INIT is the call GDI.EXE makes.

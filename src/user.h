@@ -354,6 +354,7 @@ unsigned ForegroundQueue();
 // it; RequestedForeground is the queue of the latest while it waits.
 unsigned BeginForegroundRequest(unsigned queue);
 bool ForegroundRequestCurrent(unsigned request);
+unsigned ForegroundRequester(unsigned request);
 void EndForegroundRequest(unsigned request);
 unsigned RequestedForeground();
 Win98Activation::Globals &ActivationGlobals(); // USER's activation globals, one set per session
@@ -365,12 +366,17 @@ void ForgetThreadQueue(unsigned thread);
 bool TakeQueuePass(unsigned thread);
 void GrantQueuePass(unsigned thread);
 bool QueuePass(unsigned thread);
+void RegisterSystemQueue(unsigned thread, unsigned flags);
+bool SystemQueue(unsigned thread);
+bool SystemQueueActivates(unsigned thread);
 void KeepQueueFocus(unsigned thread, unsigned hwnd);
 unsigned KeptQueueFocus(unsigned thread);
 // An activation posted into a queue by a foreground change from outside it.
 void PostQueueActivation(unsigned thread, unsigned hwnd);
 unsigned TakeQueueActivation(unsigned thread);
 bool HasQueueActivation(unsigned thread);
+void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window);
+bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window);
 // The foreground goes to a window that is no window of the guest
 // (Application::HostActivation); the queue that had it deactivates its window
 // when its thread next reads the queue.
@@ -385,6 +391,7 @@ bool TakeQueueMouseActivation(unsigned thread, unsigned &hwnd, bool &focus);
 // for every process on a key or button press.
 bool TakeStartPermission(unsigned pid);
 bool StartPermission(unsigned pid);
+void InitThreadInput(unsigned thread, unsigned pid);
 // may process pid move the foreground on its own?
 bool ForegroundUnlocked(unsigned pid);
 void NotifyActivation(HWND);

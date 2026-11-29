@@ -259,6 +259,25 @@ nothing), and ended the program on a pointer it could not read ("Guest read
 violates page protection"). The items and the table of list boxes now grow
 as the list does (`src/x86_listbox.cpp`).
 
+## A list box under the wheel
+
+USER's list box takes `WM_MOUSEWHEEL` itself. It adds the delta to what is
+left of the last one and scrolls only whole notches: a list of one column
+by the lines of a notch (`SPI_GETWHEELSCROLLLINES`), but by no more than the
+rows it shows less one, each notch from the top it has; it then sets that
+top in one step, as `SB_THUMBPOSITION` does, and ends with `SB_ENDSCROLL`,
+without a message and without the smooth scrolling of a line (USER.EXE of
+Windows 98 SE). Neo98 keeps its own thirds of a notch, one line each, for
+the steps of a trackpad (`User::RouteWheel`).
+
+Neo98 scrolled a list of one column line by line, each line drawn on its
+own and, with "Animate windows, menus and lists", smoothly in 200 ms: File
+Manager's tree, which File Manager draws itself, took seconds for a few
+notches and went on scrolling after the wheel had stopped, and
+`tools/test_wheel_host.py` read it there (13, 5, 2, 6, 1 where the steps had
+asked for 0, 1, 3, 6, 0). The list now jumps to its new top
+(`Application::ListBoxMessage`).
+
 ## BM_CLICK
 
 A button that gets `BM_CLICK` sends itself `WM_LBUTTONDOWN` and

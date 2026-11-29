@@ -174,3 +174,18 @@ drive. `tools/test_winfile_run_host.py` opens File Manager's Run and checks
 the selection of its field and that a typed character replaces the text.
 The fixtures write their lines to COM1 as well, so the same programs run in
 the real Windows under QEMU.
+
+## The flags of STARTUPINFO
+
+`CreateProcess` of Windows 98 accepts every flag of `STARTUPINFO`, also
+`STARTF_USECOUNTCHARS` (8), `STARTF_USEFILLATTRIBUTE` (10h),
+`STARTF_RUNFULLSCREEN` (20h) and flags it does not define (1000h,
+80000000h), passes them and the fields with them to the new process's
+`GetStartupInfo`, and applies none of them: a console program's console has
+80 columns and 24 rows, its window all of them (`GetConsoleScreenBufferInfo`:
+window 0,0,79,23, largest window 80 by 24) and the attribute 7, a program
+with windows gets its first window where it would without them. Measured in
+Windows 98 SE with `tools/startup_flags_fixture.c` and
+`tools/startup_console_fixture.c`; Neo98 refused the five flags with error 50
+and gave the console 25 rows (`src/x86_process_children.inc`,
+`src/x86_console.inc`). Test: `tools/test_startup_flags_host.py`.

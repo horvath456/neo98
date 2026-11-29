@@ -395,7 +395,12 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     // not have; the creation service never reads it. MSI passes
     // "WinSta0\Default" for the EXE of a custom action. The child's
     // copy gets no pointer into the creator's memory.
-    if(s->startup[1]||(startup_flags&~0xfc7u)){if(log){char text[200];snprintf(text,sizeof text,"CreateProcess rejected: STARTUPINFO reserved=%08x desktop=%08x flags=%08x show=%08x cbReserved2=%08x std=%08x,%08x,%08x",s->startup[1],s->startup[2],s->startup[11],s->startup[12],s->startup[13],s->startup[14],s->startup[15],s->startup[16]);log(text);}last_error=50;return 0;}
+    // STARTF_USECOUNTCHARS (8), STARTF_USEFILLATTRIBUTE (10h),
+    // STARTF_RUNFULLSCREEN (20h) and flags Windows does not define (1000h,
+    // 80000000h) are accepted: Windows 98 passes them and the fields with
+    // them to the new process's GetStartupInfo and applies none of them, to
+    // a console program as to one with windows (measured in Windows 98 SE).
+    if(s->startup[1]){if(log){char text[200];snprintf(text,sizeof text,"CreateProcess rejected: STARTUPINFO reserved=%08x desktop=%08x flags=%08x show=%08x cbReserved2=%08x std=%08x,%08x,%08x",s->startup[1],s->startup[2],s->startup[11],s->startup[12],s->startup[13],s->startup[14],s->startup[15],s->startup[16]);log(text);}last_error=50;return 0;}
     s->reserved_size=s->startup[12]>>16;
     if(s->reserved_size&&!e.Span(s->startup[13],s->reserved,s->reserved_size)){last_error=998;return 0;}
     if(use_std_handles){

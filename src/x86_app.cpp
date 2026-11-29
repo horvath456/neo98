@@ -6394,6 +6394,7 @@ unsigned Application::ContinueCreateWindow(bool resumed)
 
 unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
 {
+    User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
     // CreateWindowEx(WS_EX_MDICHILD) synthesizes an MDICREATESTRUCT, including
     // the caller's unmodified geometry and lParam. Keep it with CREATESTRUCT
     // until all creation callbacks, including suspended callbacks, finish.
@@ -8724,11 +8725,21 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             // overlapped window answers WS_EX_WINDOWEDGE at once in Windows 95
             // and 98, and Phone Dialer's WS_EX_APPWINDOW, which it adds to
             // what GetWindowLong gave, brings no edge (tools/dialog_edge_fixture.c).
+            // GWL_STYLE sets the edge of the extended style again by the
+            // same rule with the new style, before WM_STYLECHANGED: a pop-up
+            // that becomes a captioned or a sizable one gets
+            // WS_EX_WINDOWEDGE, an overlapped window that becomes a bare
+            // pop-up loses it (measured in Windows 98 SE).
             const bool extended = (int)a[1] == -20;
             const unsigned old = extended ? User::ExtendedStyle(a[0]) : User::Style(a[0]);
+            const auto edge = [&] {
+                if (!extended && User::IsWindow(a[0]))
+                    User::SetStyleWords(a[0], User::WithWindowEdge(a[0], User::ExtendedStyle(a[0])), true);
+            };
             if (!User::ModernWindow(a[0]))
             {
                 User::SetStyleWords(a[0], extended ? User::WithWindowEdge(a[0], a[2]) : a[2], extended);
+                edge();
                 return old;
             }
             unsigned structure[2] = {old, a[2]};
@@ -8738,6 +8749,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             Send(a[0], 0x7c, a[1], block);
             Read(block, structure, 8);
             User::SetStyleWords(a[0], extended ? User::WithWindowEdge(a[0], structure[1]) : structure[1], extended);
+            edge();
             structure[1] = extended ? User::ExtendedStyle(a[0]) : User::Style(a[0]);
             Store(block, structure, 8);
             Send(a[0], 0x7d, a[1], block);
@@ -9179,6 +9191,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(GetInputState) return QueueStatusApi(name,a);
     API(GetMessageA) API(PeekMessageA)
     {
+        User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
         const bool fresh = TakeFresh();
         input_idle = true; // WaitForInputIdle: the process has reached its message loop
         unsigned settings = 0;
@@ -9201,6 +9214,13 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         ProcessSentMessages();
         ProcessWinEvents(); // out-of-context WinEvents wait in the queue too (src/x86_win_event.cpp)
+        {
+            // The queue lost the foreground to another thread (SwitchForeground).
+            unsigned by = 0, window = 0;
+            if (User::TakeQueueDeactivation(ThreadId(), by, window))
+                DeactivateQueue(by, window);
+            if (state == Failed || state == Exited) return 0;
+        }
         if (const unsigned posted = User::TakeQueueActivation(ThreadId()))
             if (User::IsWindow(posted) && User::ForegroundQueue() == ThreadId())
                 ActivateInQueue(ThreadId(), posted, 2);
