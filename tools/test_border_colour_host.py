@@ -22,7 +22,9 @@ windows with these styles.
 
 Neo98 drew every such border in a fixed grey, the static edge not at all;
 the body of a frame stayed a fixed grey whatever the scheme, without the
-border colours, and a static painted from its WM_PAINT got no frame.
+border colours, and a static painted from its WM_PAINT got no frame. The
+scroll bar control laid its bar over its whole window, under its frame,
+where Windows lays it into its client area.
 
     build/analysis-venv/bin/python tools/test_border_colour_host.py [--no-build]
 """
@@ -79,9 +81,9 @@ frame dialog inactive border=1: left=3DLIGHT,3DHILIGHT,3DFACE,APPWORKSPACE,APPWO
 frame dialog active border=1: left=3DLIGHT,3DHILIGHT,3DFACE,APPWORKSPACE,APPWORKSPACE,APPWORKSPACE,APPWORKSPACE,APPWORKSPACE bottom=3DDKSHADOW,3DSHADOW,3DFACE,APPWORKSPACE,APPWORKSPACE,APPWORKSPACE,APPWORKSPACE,APPWORKSPACE
 '''
 
-# Not yet as in Windows: inside its frame the scroll bar control draws its
-# track and its lower arrow otherwise (the fourth pixel of each side).
-KNOWN = {'border control SCROLLBAR border clientedge'}
+# None left: the scroll bar control drew its bar over its whole window,
+# under its frame, where Windows draws it in its client area.
+KNOWN = set()
 
 
 def main():
