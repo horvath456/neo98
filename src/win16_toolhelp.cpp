@@ -399,6 +399,8 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
             bytes[offset + 1] = (value >> 8) & 0xff;
         };
         word(4, task.task);
+        // The parent: the task of the process for a later task of it.
+        word(6, task.own && task.task != machine.task ? machine.task : 0);
         word(8, task.instance);
         word(10, task.module);
         word(12, database ? Win16Word(database + Win98NeTask::TaskStackSegment) : 0);
