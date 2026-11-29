@@ -132,6 +132,9 @@ struct Provider
     void (*PasteText)(void *owner, Session *, const char *text) = nullptr;
     // Whether text of a paste is still to be typed ("Paste - " in the title).
     bool (*Pasting)(void *owner, Session *) = nullptr;
+    // "Fast pasting" changed while the program runs: the next paste goes the
+    // new way.
+    void (*PasteMode)(void *owner, Session *, bool fast) = nullptr;
     // A paste the program never ended: it read the last key and did not ask
     // for another. WINOLDAP ends a paste at that question, and the
     // window of a program that stopped before it stays as it is.

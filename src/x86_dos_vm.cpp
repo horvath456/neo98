@@ -411,7 +411,7 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         d.toolbar = (Win98PifMgr::Detail::Word(win) & 2) != 0; // WIN_TOOLBAR
         d.pif_flags = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit);
         d.hotkey = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgHotKey);
-        DosVmLiveSettings(*record);
+        DosVmLiveSettings(*record, true);
         snprintf(d.title, sizeof d.title, "%s", reinterpret_cast<const char *>(prg + Win98PifMgr::PrgTitle));
         snprintf(d.icon_file, sizeof d.icon_file, "%s", reinterpret_cast<const char *>(prg + Win98PifMgr::PrgIconFile));
         d.icon_index = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgIconIndex);
@@ -1485,12 +1485,16 @@ void Application::DosVmScale()
 
 // The Misc page as the window applies it, at the start and after every
 // Apply: always suspend (TSK_BACKGROUND 0x2 clear), the question on close
-// (TSK_NOWARNTERMINATE 0x10), Alt+Enter and Alt+Space left to the program
-// (KBD_NOALTENTER 0x100, KBD_NOALTSPACE 0x80), QuickEdit (MSE_WINDOWENABLE
-// 0x1 clear) and the exclusive mouse (MSE_EXCLUSIVE 0x2). The other
-// shortcut keys of the page, Alt+Tab, Ctrl+Esc and the rest, are the
-// desktop's to take; the window never sees them either way.
-void Application::DosVmLiveSettings(Win98PifMgr::Record &record)
+// (TSK_NOWARNTERMINATE 0x10), QuickEdit (MSE_WINDOWENABLE 0x1 clear), the
+// exclusive mouse (MSE_EXCLUSIVE 0x2) and fast pasting (KBD 0x1); Alt+Enter
+// and Alt+Space left to the program (KBD_NOALTENTER 0x100, KBD_NOALTSPACE
+// 0x80) only at the start: Windows 95 and 98 keep the shortcut keys a
+// program started with (tools/dos_settings_effect_fixture.c, Alt+Enter left
+// to the program in the sheet of the running window still switched it to
+// the full screen). The other shortcut keys of the page, Alt+Tab, Ctrl+Esc
+// and the rest, are the desktop's to take; the window never sees them
+// either way.
+void Application::DosVmLiveSettings(Win98PifMgr::Record &record, bool starting)
 {
     auto &d = *dos_vm;
     unsigned char tsk[14] = {}, kbd[18] = {}, mse[4] = {};
@@ -1501,8 +1505,11 @@ void Application::DosVmLiveSettings(Win98PifMgr::Record &record)
                    mouse = Win98PifMgr::Detail::Word(mse);
     d.background = (task & 0x2) != 0;
     d.warn_close = !(task & 0x10);
-    d.alt_enter = !(keys & 0x100);
-    d.alt_space = !(keys & 0x80);
+    if (starting)
+    {
+        d.alt_enter = !(keys & 0x100);
+        d.alt_space = !(keys & 0x80);
+    }
     d.quickedit = !(mouse & 0x1);
     d.exclusive = (mouse & 0x2) != 0;
     d.launch.fast_paste = (keys & 0x1) != 0;
@@ -1631,10 +1638,11 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     l.options[n] = 0;
 }
 
-// After a page of the property sheet applied its groups: the toolbar (WIN)
-// and "always suspend" (TSK) take effect in the running window, as they do
-// under WINOLDAP; memory, the machine and the sound options wait for the
-// next start of the program.
+// After a page of the property sheet applied its groups: the toolbar (WIN),
+// the font (FNT), "Close on exit" (PRG), Full-screen or Window (VID) and
+// the Misc page take effect in the running window, as they do under
+// WINOLDAP; memory, the machine and the sound options wait for the next
+// start of the program.
 void Application::DosVmReloadSettings()
 {
     auto &d = *dos_vm;
@@ -1646,7 +1654,13 @@ void Application::DosVmReloadSettings()
         Win98PifMgr::Get(*record, Win98PifMgr::GroupWin, win, sizeof win, 0);
         const bool toolbar = (Win98PifMgr::Detail::Word(win) & 2) != 0;
         const unsigned font_before = d.fnt_flags | d.fnt_width << 16 | d.fnt_height << 24;
-        DosVmLiveSettings(*record);
+        const bool fast_before = d.launch.fast_paste;
+        DosVmLiveSettings(*record, false);
+        // "Fast pasting" takes effect at the next paste (Windows 98: a paste
+        // after it was switched off came through the keyboard interrupt).
+        if (d.launch.fast_paste != fast_before && d.session)
+            if (const auto *provider = DosVm::Current())
+                if (provider->PasteMode) provider->PasteMode(provider->owner, d.session, d.launch.fast_paste);
         // The Font page chose another size: the window draws with it now,
         // and the size box shows it.
         if ((d.fnt_flags | d.fnt_width << 16 | d.fnt_height << 24) != font_before)
@@ -1661,6 +1675,24 @@ void Application::DosVmReloadSettings()
             const unsigned hotkey = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgHotKey);
             if (hotkey != d.hotkey && d.window) Send(d.window, 0x32, hotkey, 0);
             d.hotkey = hotkey;
+            // "Close on exit" of the Program page decides at the end of the
+            // program, also when the sheet of the running window changed it
+            // (Windows 95 and 98: the window goes with the program then).
+            d.launch.close_on_exit = (Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlags) & Win98PifMgr::PrgCloseOnExit) != 0;
+            if (DosVm::EndsWithProgram() && !(record->flags & Win98PifMgr::RecordFileNamed)) d.launch.close_on_exit = true;
+        }
+        // Full-screen or Window of the Screen page: the window changes at
+        // once, as WINOLDAP's does. Only a change of the setting does it;
+        // Alt+Enter in between leaves it as it is.
+        unsigned char vid[12] = {};
+        if (Win98PifMgr::Get(*record, Win98PifMgr::GroupVid, vid, sizeof vid, 0))
+        {
+            const bool fullscreen = (Win98PifMgr::Detail::Word(vid) & 0x0100) != 0;
+            if (fullscreen != d.launch.fullscreen)
+            {
+                d.launch.fullscreen = fullscreen;
+                if (d.window && !d.finished) DosVmFullscreen(fullscreen);
+            }
         }
         if (toolbar != d.toolbar)
         {

@@ -767,6 +767,8 @@ class Machine
     // A fast paste whose last key the program read without asking INT 16h
     // for another (tools/dosbox_pure_paste.inc).
     bool PasteUnended() { return core.state()->paste_unended; }
+    // "Fast pasting" of the running window; the core reads it every frame.
+    void PasteMode(bool fast) { __atomic_store_n(&core.state()->paste_fast, fast, __ATOMIC_RELAXED); }
     // WINOLDAP's clipboard (INT 2Fh AX=1701h to 170Ah,
     // tools/dosbox_pure_clipboard.inc): the program's call waits in the
     // state until the Windows side answers it; the DOS thread does not touch
@@ -2329,6 +2331,7 @@ void ProviderWindowsProgramDone(void *, DosVm::Session *session, unsigned exit_c
 void ProviderPasteText(void *, DosVm::Session *session, const char *text) { reinterpret_cast<Machine *>(session)->PasteText(text); }
 bool ProviderPasting(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->Pasting(); }
 bool ProviderPasteUnended(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->PasteUnended(); }
+void ProviderPasteMode(void *, DosVm::Session *session, bool fast) { reinterpret_cast<Machine *>(session)->PasteMode(fast); }
 bool ProviderTakeClipboardCall(void *, DosVm::Session *session, DosVm::ClipboardCall &call)
 {
     return reinterpret_cast<Machine *>(session)->TakeClipboardCall(call);
@@ -2422,6 +2425,7 @@ void Install(Logger log, const Drive *drives, unsigned count)
     provider.PasteText = ProviderPasteText;
     provider.Pasting = ProviderPasting;
     provider.PasteUnended = ProviderPasteUnended;
+    provider.PasteMode = ProviderPasteMode;
     provider.TakeClipboardCall = ProviderTakeClipboardCall;
     provider.AnswerClipboardCall = ProviderAnswerClipboardCall;
     provider.CloseAware = ProviderCloseAware;

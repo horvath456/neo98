@@ -62,4 +62,27 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   when it asked for Close itself (INT 2Fh AX=168Fh, as EDIT), otherwise
   WINOLDAP's question (`docs/DOS-WINDOW-MENU.md`).
 
-`tools/test_dos_title_host.py` compares Neo98 with these answers.
+- **Settings changed while the program runs.** Measured with
+  `tools/dos_settings_effect_fixture.c` in the window's own property sheet:
+  "Close on exit", a font size, "Display toolbar", Full-screen or Window,
+  and "Fast pasting" take effect at once (the program's end closes the
+  window, the window changes, the next paste comes through the keyboard
+  interrupt); the memory sizes wait for the next start, with PIFMGR's box
+  "The changes made to Memory setting(s) will not take effect until you
+  restart the program."; Alt+Enter left to the program does not change the
+  running window (the key still switched it to the full screen). Neo98
+  applies the sheet the same way (`DosVmReloadSettings`, `DosVmLiveSettings`);
+  before, "Close on exit", Full-screen and "Fast pasting" waited for the
+  next start and the shortcut keys changed at once.
+- **The memory a program gets.** With 256 KB of conventional memory in the
+  PIF the program found a free block of 11771 (Windows 98) or 11773
+  (Windows 95) paragraphs, Neo98 gives 11812. Not the same: INT 12h says
+  300 and 320 KB in Windows, 640 in Neo98; XMS of 2048 KB is 2048 KB free in
+  Windows, 2624 in Neo98, whose machine has at least 4 MB; Windows gives
+  every DOS box a DPMI host (INT 2Fh AX=1687h), Neo98's machine none; the
+  measuring machine had no EMS.
+
+`tools/test_dos_title_host.py` compares Neo98 with these answers;
+`tools/test_dos_pif_search_host.py`, `tools/test_dos_auto_font_host.py` and
+`tools/test_dos_settings_effect_host.py` the search, the font and the
+settings.

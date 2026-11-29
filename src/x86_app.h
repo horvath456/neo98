@@ -2002,7 +2002,7 @@ private:
     void DosVmReleaseMouse();
     // The PIF groups the window applies itself (Misc page) and the ones the
     // machine gets at its start; src/x86_dos_vm.cpp.
-    void DosVmLiveSettings(Win98PifMgr::Record &record);
+    void DosVmLiveSettings(Win98PifMgr::Record &record, bool starting);
     void DosVmMachineSettings(Win98PifMgr::Record &record, const unsigned char *prg, const unsigned char *mem,
                               const unsigned char *vid);
     bool DosVmClipboardSet(unsigned hwnd, const char *text);

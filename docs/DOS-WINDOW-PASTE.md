@@ -74,6 +74,8 @@ paste unended, the window keeps its title and stays (`PasteUnended`,
 `DosVmService`); before, it closed or said "Finished -" as after any end.
 Windows 98 kept the window also after a paste without fast pasting
 (`tools/dos_settings_effect_fixture.c`, case "fast").
+"Fast pasting" changed in the sheet of the running window takes effect at
+the next paste, as in Windows 98 (`PasteMode`).
 
 Before, the window gave the text in a buffer of 4096 bytes (a longer text was
 cut), dropped a lone CR, typed every character as key presses with the shift
