@@ -472,9 +472,15 @@ class Machine
         state->drive_count = drive_count;
         state->xms = launch.xms;
         state->ems = launch.ems;
+        state->conventional_top = launch.conventional_top;
+        state->conventional_start = launch.conventional_start;
+        state->xms_kb = launch.xms_kb;
+        state->dpmi = launch.dpmi;
+        state->dpmi_kb = launch.dpmi_kb;
         snprintf(state->working_directory, sizeof state->working_directory, "%s", launch.directory);
         snprintf(state->command, sizeof state->command, "%s", launch.command);
         snprintf(state->prelude, sizeof state->prelude, "%s", launch.prelude);
+        snprintf(state->environment, sizeof state->environment, "%s", launch.environment);
         state->lines = launch.lines;
         close_acknowledged_seen = close_cancelled_seen = 0;
         state->paste_fast = launch.fast_paste;
@@ -564,6 +570,7 @@ class Machine
             at = end + 1;
         }
         if (state->prelude[0]) Logf("DOSVM prelude %s", state->prelude);
+        if (state->environment[0]) Logf("DOSVM environment %s", state->environment);
         // The machine of the session before: its end, its last picture,
         // its keys and its sound must not reach this one.
         {

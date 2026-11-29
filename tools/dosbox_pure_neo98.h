@@ -86,6 +86,11 @@ struct Neo98DbpState
     // the batch file of the PIF (Program page), the AUTOEXEC.BAT section of a
     // program set to MS-DOS mode.
     char prelude[2048] = {};
+    // The environment the shell starts with, each string ending in a
+    // newline, written as it is into the shell's block (as much as fits
+    // there, 1088 bytes): the session of the Windows side, as Windows gives
+    // it to a DOS box. Empty keeps the variables of tools/build_dosbox_pure.py.
+    char environment[1100] = {};
     // The text rows the PIF's Screen page asks for: 0 or 25 keep the mode
     // of the machine, 43 and 50 load the 8x8 font through the video BIOS
     // before the program starts (Z:NEO98LIN.COM).
@@ -100,6 +105,20 @@ struct Neo98DbpState
     // (EMS). Both go to the [dos] section before the machine is built; the
     // size of the extended memory is the core option dosbox_pure_memory_size.
     bool xms = true, ems = true;
+    // As Windows 95 and 98 grant it in a DOS box (docs/DOS-WINDOW-MEMORY.md):
+    // the top of conventional memory, a paragraph (0 for 640 KB), which
+    // INT 12h and the last free block of DOS end at; the free extended
+    // memory the XMS driver reports and gives, in KB (~0 for all there is,
+    // 0 for none, the driver still there); the DPMI host of
+    // tools/dosbox_pure_dpmi.inc and the memory its blocks may take, in KB
+    // (0 for all there is).
+    unsigned conventional_top = 0;
+    // With such a top, the paragraph of the first free block: Windows'
+    // MS-DOS and the COMMAND.COM it may run a program by lie below it.
+    unsigned conventional_start = 0;
+    unsigned xms_kb = ~0u;
+    bool dpmi = true;
+    unsigned dpmi_kb = 0;
     // Written by the core whenever DOS starts or ends a program: the name of
     // the running program as DOS knows it, eight characters, "DOSBOX" while
     // the shell itself runs. The host reads it for the window title.
