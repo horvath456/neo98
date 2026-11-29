@@ -90,10 +90,12 @@ struct Neo98DbpState
     // of the machine, 43 and 50 load the 8x8 font through the video BIOS
     // before the program starts (Z:NEO98LIN.COM).
     unsigned lines = 0;
-    // Characters Paste sends as keyboard events per frame: the PIF's
-    // "Fast pasting" gives 8, without it one, for programs that read the
-    // keyboard through their own interrupt handler.
-    unsigned paste_rate = 8;
+    // Paste (tools/dosbox_pure_paste.inc): with the PIF's "Allow fast
+    // pasting" the characters go into the BIOS keyboard buffer whenever the
+    // program asks INT 16h for a key; without it they are typed as keyboard
+    // events, `paste_rate` characters a frame.
+    bool paste_fast = true;
+    unsigned paste_rate = 1;
     // The memory the PIF grants: extended memory (XMS) and expanded memory
     // (EMS). Both go to the [dos] section before the machine is built; the
     // size of the extended memory is the core option dosbox_pure_memory_size.
@@ -128,10 +130,21 @@ struct Neo98DbpState
     bool windows_wait = false;
     volatile bool windows_done = false;
     volatile unsigned windows_exit_code = 0;
-    // Paste: the host queues OEM text; the core sends keyboard make/break
-    // events through IRQ1, including to programs with their own handler.
+    // Paste: OEM text with carriage returns for the line ends. The host
+    // writes the characters and then `paste_tail`, the core reads them and
+    // then `paste_head`, both with release and acquire; a longer text waits
+    // in the host until there is room.
     char paste_text[4096] = {};
     volatile unsigned paste_head = 0, paste_tail = 0;
+    // The Close of the window (INT 2Fh AX=168Fh): the core sets
+    // `close_aware` when the program enables it and counts its answers; the
+    // host sets `close_requested` when the window is closed.
+    volatile bool close_aware = false, close_requested = false;
+    volatile unsigned close_acknowledged = 0, close_cancelled = 0;
+    // Written by the core: pasted keys wait in the BIOS buffer or the
+    // keyboard controller for the program to read them. The paste lasts
+    // until it has ("Paste - " in the title, as in WINOLDAP).
+    volatile bool paste_waiting = false;
     // The text screen after each frame, when the machine is in a text mode:
     // columns, rows and the character/attribute words of page 0, for Mark
     // and Copy of the toolbar. Zero columns in a graphics mode.

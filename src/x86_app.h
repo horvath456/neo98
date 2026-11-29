@@ -39,6 +39,7 @@ namespace PcVga { struct Device; }
 namespace Gpu { class Backend; struct Surface; }
 namespace MachineState { struct Machine; }
 namespace Win98Nls { struct Table; }
+namespace Win98KeyboardXlat { struct Tables; }
 namespace OpenGL { class Context; struct Picture; }
 namespace Win98MessageBox {struct Parameters;struct Buttons;}
 namespace Sound {struct Format;}
@@ -1994,7 +1995,11 @@ private:
     void DosVmMachineSettings(Win98PifMgr::Record &record, const unsigned char *prg, const unsigned char *mem,
                               const unsigned char *vid);
     bool DosVmClipboardSet(unsigned hwnd, const char *text);
-    bool DosVmClipboardGet(unsigned hwnd, char *out, unsigned capacity);
+    char *DosVmClipboardGet(unsigned hwnd);
+    void DosVmPasteState();
+    void DosVmReleaseKeys();
+    void DosVmCloseQuestion(char *out, unsigned capacity);
+    void DosVmPaste();
     bool DosVmWindowsPath(const char *dos, char (&out)[260]);
     void DosVmRunWindowsProgram(const char *program, const char *arguments, const char *directory, bool wait);
     void DosVmTitle();
@@ -2132,6 +2137,12 @@ private:
     unsigned win16_gate_depth = 0;
     // The SHELL, KEYBOARD and WIN87EM gates, src/win16_shell.cpp.
     bool Win16KeyboardCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // The ANSI and OEM tables of the tree's KEYBOARD.DRV (src/win98_keyboard_xlat.h),
+    // read once; null when the driver has none or SYSTEM.INI loads others.
+    const Win98KeyboardXlat::Tables *KeyboardDriverTables();
+    void DeleteKeyboardDriverTables();
+    Win98KeyboardXlat::Tables *keyboard_xlat = nullptr;
+    bool keyboard_xlat_tried = false;
     bool Win16ShellCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
     unsigned Win16Shell32(const char *name, unsigned ordinal, const unsigned *a, unsigned count, bool &found);
     bool Win16SoundCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);

@@ -17,13 +17,15 @@ machine. Not compared:
 
 - the states of USER's own items, which Windows sets when the menu opens and
   Neo98 keeps up to date all the time;
-- the window's title: Windows calls the window of COMMAND.COM started by
-  WinExec "MS-DOS Prompt", Neo98 "COMMAND"; the titles of Mark and Scroll
-  are compared with the window's own;
-- the text Copy puts on the clipboard: WINOLDAP marks with the mouse of the
-  system and ignores the posted clicks, so in Windows the clipboard stays
-  empty; here the block holds the prompt;
-- what follows the "exit" pasted: Windows keeps the window as "Finished -",
+- the title after the block is dragged, and the text Copy puts on the
+  clipboard: WINOLDAP marks with the mouse of the system and ignores the
+  posted clicks, so in Windows the title stays "Mark - " and the clipboard
+  empty; Neo98 takes the posted clicks, the title is "Select - " as for a
+  block of the real mouse (tools/test_dos_mark_host.py) and the block holds
+  the prompt of C:\\, the folder of the fixture, where COMMAND.COM started by
+  WinExec starts as in Windows;
+- what follows the "exit" pasted: Windows keeps the window as it is, since
+  COMMAND.COM ends at the last key of the paste (docs/DOS-WINDOW-PASTE.md),
   Neo98 closes it; either shows that the paste reached the program;
 - Alt+Space, which opens the system menu unless the Misc page leaves the key
   to the program: the fixture posts it, which is no measure of Windows, and
@@ -86,6 +88,9 @@ EXPECTED = {
 }
 
 
+NOT_COMPARED = {'selected'}
+
+
 def compared(key, value):
     """A line without the parts that are not compared: the state of USER's
     own items."""
@@ -124,6 +129,8 @@ def main():
     title = got.get('title', '""').strip('"')
     checks = {}
     for key, value in EXPECTED.items():
+        if key in NOT_COMPARED:
+            continue
         value = value.replace('{title}', title)
         mine = got.get(key)
         same = mine is not None and compared(key, mine) == value
@@ -134,7 +141,9 @@ def main():
     # Windows does with the key of the keyboard, so this is Neo98's own check.
     checks[f'Alt+Space opens the system menu ({got.get("altspace.menu")})'] = got.get('altspace.menu') == '1'
     clipboard = got.get('clipboard', '')
-    checks[f'Mark and Enter copy the block with the prompt: {clipboard}'] = clipboard.startswith('"C:\\WINDOWS>')
+    checks[f'Mark and Enter copy the block with the prompt: {clipboard}'] = clipboard.startswith('"C:\\>|/')
+    checks[f'the posted drag marks a block: {got.get("selected")}'] = got.get('selected') == f'"Select - {title}"'
+    checks[f'the window is "MS-DOS Prompt", as in Windows: {got.get("title")}'] = title == 'MS-DOS Prompt'
     pasted = got.get('pasted.closed') == '1' or got.get('pasted', '').startswith('"Finished - ')
     checks[f'Paste typed "exit": the window closed or is finished ({got.get("pasted.closed")}, '
            f'{got.get("pasted")})'] = pasted

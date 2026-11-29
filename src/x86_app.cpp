@@ -2216,6 +2216,7 @@ Application::~Application()
 {
     RemoveSessionHooks();
     delete[] host_desktop_mask;
+    DeleteKeyboardDriverTables();
     OpenGLRelease();
     GlideRelease();
     delete[] stub_arguments;

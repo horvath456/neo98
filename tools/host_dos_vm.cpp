@@ -409,6 +409,9 @@ struct KeyEvent
     unsigned key;
     bool down;
 };
+// Key events given to the machine in one frame (Machine::Loop): with the
+// extended prefix two bytes each, they fit the keyboard controller's buffer.
+constexpr size_t KeyEventsPerFrame = 8;
 struct BootKey
 {
     unsigned long long frame;
@@ -473,7 +476,14 @@ class Machine
         snprintf(state->command, sizeof state->command, "%s", launch.command);
         snprintf(state->prelude, sizeof state->prelude, "%s", launch.prelude);
         state->lines = launch.lines;
-        state->paste_rate = launch.fast_paste ? 8 : 1;
+        close_acknowledged_seen = close_cancelled_seen = 0;
+        state->paste_fast = launch.fast_paste;
+        state->paste_rate = 1;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            paste_pending.clear();
+            paste_offset = 0;
+        }
         options = launch.options;
         // The 3dfx Voodoo drawn by the host: the core hands over what the
         // card draws and reads the linear frame buffer from these buffers.
@@ -711,15 +721,55 @@ class Machine
         windows.erase(windows.begin());
         return true;
     }
+    // Paste: the text waits here and goes into the ring of the core before
+    // every frame (FeedPaste), as much as fits; the core types it. CR LF is
+    // one carriage return, as WINOLDAP pastes it; a lone CR and a lone LF
+    // stay (Enter and Ctrl+Enter, docs/DOS-WINDOW-PASTE.md).
+    std::string paste_pending;
+    size_t paste_offset = 0;
+    bool paste_after_cr = false;
+    static constexpr size_t PasteLimit = 1u << 20;
     void PasteText(const char *text)
     {
-        auto *state = core.state();
-        for (const char *p = text; *p; ++p)
+        std::lock_guard<std::mutex> guard(lock);
+        if (paste_offset >= paste_pending.size()) { paste_pending.clear(); paste_offset = 0; paste_after_cr = false; }
+        for (const char *p = text; *p && paste_pending.size() - paste_offset < PasteLimit; ++p)
         {
-            if (state->paste_tail - state->paste_head >= sizeof state->paste_text) break;
-            state->paste_text[state->paste_tail % sizeof state->paste_text] = *p;
-            state->paste_tail++;
+            const bool lf_after_cr = *p == '\n' && paste_after_cr;
+            paste_after_cr = *p == '\r';
+            if (lf_after_cr) continue;
+            paste_pending.push_back(*p);
         }
+    }
+    void FeedPaste()
+    {
+        auto *state = core.state();
+        std::lock_guard<std::mutex> guard(lock);
+        unsigned tail = state->paste_tail;
+        const unsigned head = __atomic_load_n(&state->paste_head, __ATOMIC_ACQUIRE);
+        while (paste_offset < paste_pending.size() && tail - head < sizeof state->paste_text)
+            state->paste_text[tail++ % sizeof state->paste_text] = paste_pending[paste_offset++];
+        __atomic_store_n(&state->paste_tail, tail, __ATOMIC_RELEASE);
+        if (paste_offset >= paste_pending.size() && paste_offset) { paste_pending.clear(); paste_offset = 0; }
+    }
+    // Text of a paste not yet typed: queued here or in the ring of the core.
+    bool Pasting()
+    {
+        auto *state = core.state();
+        std::lock_guard<std::mutex> guard(lock);
+        return !state->finished && (paste_offset < paste_pending.size() || state->paste_waiting ||
+                                    __atomic_load_n(&state->paste_head, __ATOMIC_ACQUIRE) != state->paste_tail);
+    }
+    // The Close of the window (INT 2Fh AX=168Fh, tools/build_dosbox_pure.py).
+    unsigned close_acknowledged_seen = 0, close_cancelled_seen = 0;
+    bool CloseAware() { return core.state()->close_aware; }
+    void RequestClose(bool on) { core.state()->close_requested = on; }
+    unsigned CloseAnswer()
+    {
+        auto *state = core.state();
+        if (state->close_cancelled != close_cancelled_seen) { close_cancelled_seen = state->close_cancelled; return 3; }
+        if (state->close_acknowledged != close_acknowledged_seen) { close_acknowledged_seen = state->close_acknowledged; return 2; }
+        return 0;
     }
     bool ScreenText(unsigned &columns, unsigned &rows, unsigned short *cells, unsigned capacity)
     {
@@ -1637,10 +1687,18 @@ class Machine
                 continue;
             }
             parked = false;
+            // A few key events a frame: the core gives every event of a frame
+            // to the keyboard controller at once, whose buffer of 32 bytes
+            // drops what does not fit. Keys that came faster than that (the
+            // keyboard of a touch screen, a macro, a paste of the host) were
+            // lost; the rest waits for the next frame now, as Windows'
+            // keyboard driver keeps the keys of a VM until it takes them.
             std::vector<KeyEvent> pending;
             {
                 std::lock_guard<std::mutex> guard(lock);
-                pending.swap(keys);
+                const size_t take = keys.size() < KeyEventsPerFrame ? keys.size() : KeyEventsPerFrame;
+                pending.assign(keys.begin(), keys.begin() + (long)take);
+                keys.erase(keys.begin(), keys.begin() + (long)take);
             }
             if (state_loading && boot_decoded && boot_cursor < boot_keys.size() &&
                 (boot_cursor < boot_prefix || boot_rebuild) && frames_run >= boot_next_frame &&
@@ -1675,6 +1733,7 @@ class Machine
                 if (event.key < RETROK_LAST) held[event.key] = event.down;
                 if (keyboard) keyboard(event.down, event.key, 0, 0);
             }
+            FeedPaste();
             core.run();
             auto *state = core.state();
             ++input_clock;
@@ -2232,6 +2291,10 @@ void ProviderWindowsProgramDone(void *, DosVm::Session *session, unsigned exit_c
     reinterpret_cast<Machine *>(session)->WindowsProgramDone(exit_code);
 }
 void ProviderPasteText(void *, DosVm::Session *session, const char *text) { reinterpret_cast<Machine *>(session)->PasteText(text); }
+bool ProviderPasting(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->Pasting(); }
+bool ProviderCloseAware(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->CloseAware(); }
+void ProviderRequestClose(void *, DosVm::Session *session, bool on) { reinterpret_cast<Machine *>(session)->RequestClose(on); }
+unsigned ProviderCloseAnswer(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->CloseAnswer(); }
 bool ProviderScreenText(void *, DosVm::Session *session, unsigned &columns, unsigned &rows, unsigned short *cells, unsigned capacity)
 {
     return reinterpret_cast<Machine *>(session)->ScreenText(columns, rows, cells, capacity);
@@ -2312,6 +2375,10 @@ void Install(Logger log, const Drive *drives, unsigned count)
     provider.WindowsProgram = ProviderWindowsProgram;
     provider.WindowsProgramDone = ProviderWindowsProgramDone;
     provider.PasteText = ProviderPasteText;
+    provider.Pasting = ProviderPasting;
+    provider.CloseAware = ProviderCloseAware;
+    provider.RequestClose = ProviderRequestClose;
+    provider.CloseAnswer = ProviderCloseAnswer;
     provider.ScreenText = ProviderScreenText;
     provider.Pause = ProviderPause;
     provider.TextCursor = ProviderTextCursor;

@@ -13,6 +13,7 @@
 #include "win16_machine.h"
 #include "win98_win16_user.h"
 #include "win98_win87em.h"
+#include "win98_keyboard_xlat.h"
 #include "x86_app.h"
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +22,45 @@ namespace X86
 namespace Win16U = Win98Win16User;
 
 // ------------------------------------------------------------------ KEYBOARD
+// The translation tables of the keyboard driver SYSTEM.INI [boot] names
+// (KEYBOARD.DRV of the tree). With [keyboard] oemansi.bin the driver loads
+// the tables of another code page from that file; the port does not read
+// those files and answers through the code page tables then.
+const Win98KeyboardXlat::Tables *Application::KeyboardDriverTables()
+{
+    if (keyboard_xlat_tried) return keyboard_xlat;
+    keyboard_xlat_tried = true;
+    char name[96] = {}, oemansi[96] = {};
+    MciProfile("keyboard", "oemansi.bin", oemansi, sizeof oemansi, true);
+    if (oemansi[0]) return nullptr;
+    MciProfile("boot", "keyboard.drv", name, sizeof name, true);
+    if (!name[0]) snprintf(name, sizeof name, "%s", "KEYBOARD.DRV");
+    char path[160];
+    if (strchr(name, '\\') || strchr(name, ':')) snprintf(path, sizeof path, "%s", name);
+    else snprintf(path, sizeof path, "C:\\WINDOWS\\SYSTEM\\%s", name);
+    unsigned handle = 0, status = 0, size = 0, done = 0;
+    if (files.Open(path, 1, 3, 3, 0x80, handle, status)) return nullptr;
+    unsigned char *image = nullptr;
+    if (!files.Size(handle, size) && size >= 0x40 && size <= (1u << 20))
+    {
+        image = new unsigned char[size];
+        if (image && (files.Read(handle, image, size, done) || done != size)) { delete[] image; image = nullptr; }
+    }
+    files.Close(handle);
+    if (!image) return nullptr;
+    auto *tables = new Win98KeyboardXlat::Tables;
+    if (tables && Win98KeyboardXlat::Read(image, size, *tables)) keyboard_xlat = tables;
+    else delete tables;
+    delete[] image;
+    return keyboard_xlat;
+}
+void Application::DeleteKeyboardDriverTables()
+{
+    delete keyboard_xlat;
+    keyboard_xlat = nullptr;
+    keyboard_xlat_tried = false;
+}
+
 // KEYBOARD.DRV of the tree exports these under the names the resident name
 // table carries: 5 ANSITOOEM, 6 OEMTOANSI, 129 VKKEYSCAN, 131 MAPVIRTUALKEY,
 // 133 GETKEYNAMETEXT.
@@ -34,6 +74,21 @@ bool Application::Win16KeyboardCall(unsigned ordinal, const Win16Frame &frame, u
     {
         words = 4;
         const unsigned source = frame.Pointer(2), target = frame.Pointer(0);
+        // The driver's tables, from 80h up (src/win98_keyboard_xlat.h).
+        if (const auto *tables = source && target ? KeyboardDriverTables() : nullptr)
+        {
+            const unsigned char *table = ordinal == 5 ? tables->to_oem : tables->to_ansi;
+            for (unsigned i = 0;; ++i)
+            {
+                unsigned char c = 0;
+                if (!Read(source + i, &c, 1)) break;
+                if (c >= 0x80) c = table[c - 0x80];
+                Store(target + i, &c, 1);
+                if (!c) break;
+            }
+            result = 1;
+            return true;
+        }
         const unsigned a[] = {source, target};
         result = source && target ? Api(ordinal == 5 ? "CharToOemA" : "OemToCharA", a) : 0;
         return true;
@@ -47,6 +102,19 @@ bool Application::Win16KeyboardCall(unsigned ordinal, const Win16Frame &frame, u
         words = 5;
         const unsigned source = frame.Pointer(3), target = frame.Pointer(1),
                        length = frame.Word(0);
+        if (const auto *tables = source && target ? KeyboardDriverTables() : nullptr)
+        {
+            const unsigned char *table = ordinal == 134 ? tables->to_oem : tables->to_ansi;
+            for (unsigned i = 0; i < length; ++i)
+            {
+                unsigned char c = 0;
+                if (!Read(source + i, &c, 1)) break;
+                if (c >= 0x80) c = table[c - 0x80];
+                Store(target + i, &c, 1);
+            }
+            result = 1;
+            return true;
+        }
         const unsigned a[] = {source, target, length};
         result = source && target ? Api(ordinal == 134 ? "CharToOemBuffA" : "OemToCharBuffA", a) : 0;
         return true;
