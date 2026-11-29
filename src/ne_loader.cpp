@@ -2665,7 +2665,7 @@ unsigned Application::Win16SystemModule(const char *name)
     for (unsigned i = 0; i < machine.system_module_count; ++i)
         if (Same(machine.system_modules[i], name))
             return Win16SystemHandle + i;
-    if (machine.system_module_count >= 8)
+    if (machine.system_module_count >= Win16Machine::SystemModuleCapacity)
         return 0;
     const unsigned index = machine.system_module_count++;
     CopyText(machine.system_modules[index], name, sizeof machine.system_modules[index]);
@@ -2691,12 +2691,14 @@ bool Application::Win16SystemModulePath(unsigned handle, char *path, unsigned ca
     // driver it loaded. Display_SetMode of SETUPX compares the two names and
     // asks for a restart when they differ, which the old DISPLAY.DRV, a file
     // no Windows has, always did.
+    // The module SOUND is the file MMSOUND.DRV in Windows 98.
     const char *file = Same(bare, "KERNEL") ? "KRNL386.EXE"
                        : Same(bare, "USER") ? "USER.EXE"
                        : Same(bare, "GDI")  ? "GDI.EXE"
+                       : Same(bare, "SOUND") ? "MMSOUND.DRV"
                                             : nullptr;
     const bool driver = Same(bare, "KEYBOARD") || Same(bare, "SOUND") || Same(bare, "SYSTEM") ||
-                        Same(bare, "MOUSE") || Same(bare, "DISPLAY");
+                        Same(bare, "MOUSE") || Same(bare, "DISPLAY") || Same(bare, "COMM");
     if (file)
         snprintf(path, capacity, "C:\\WINDOWS\\SYSTEM\\%s", file);
     else if (Same(bare, "DISPLAY"))

@@ -25,19 +25,55 @@ database) and the next task. A dwSize of another value is refused with
 FALSE, as by TOOLHELP; TaskNext takes the task to go on with from hNext.
 
 Windows walks KERNEL's chain of task databases, which holds every task of
-the session (MSGSRV32, the shell, every 16-bit program and every Win32
-process). A 16-bit program is a process here, and the list a program sees is
-the one of its process: its own task. What a program reads about itself is
-what Windows gives it: measured with `tools/task_list_win16_fixture.asm` on
+the session (measured in Windows 98 SE: "Systray Taskmon Welcome Gaps32
+Explorer Spool32 Mstask Mprexe MSGSRV32 KERNEL32 GAPS16"): a Win32 process
+under the name of its file with only the first letter a capital, KERNEL32,
+the 16-bit programs under their module names. Here every program is a
+process: the list holds the Win32 processes of the session, the newest
+first, then KERNEL32, the 16-bit programs of other processes and the task of
+this process. Only that task has a task database and a stack to show; the
+others carry a word of their own as hTask, which TaskNext and
+TaskFindHandle know. Measured with `tools/task_list_win16_fixture.asm` on
 Windows 95 OSR2 and Windows 98 SE, the walk finds the program's task with
 its instance, its module handle and its module name, TaskFindHandle with
 GetCurrentTask gives the same entry, and a TASKENTRY of 39 bytes is refused
-(`tools/test_task_list_host.py`). Before, such a program stopped with "Win16
-TOOLHELP ordinal 63 is not ported yet".
+(`tools/test_task_list_host.py`).
 
-## The walks that stay empty
+## The module list
 
-GlobalFirst, GlobalNext and GlobalEntryHandle, ModuleFirst and ModuleNext
-answer FALSE: the global heap here is not KRNL386's chain of arenas, and a
-32-bit process has no list of 16-bit modules to show. MSINFO32's "16-bit
-Modules Loaded" is empty for that reason.
+ModuleFirst, ModuleNext, ModuleFindName and ModuleFindHandle (59 to 62)
+fill a MODULEENTRY of 114h bytes: the name at 4, hModule at 0Eh, the use
+count at 10h, the file at 12h and the place of the next at 112h. Windows
+walks KERNEL's chain of module databases: the modules it loaded when it
+started first (KERNEL, SYSTEM, KEYBOARD, MOUSE, DISPLAY, DIBENG, SOUND,
+COMM, GDI, the fonts, USER, ...), then those the programs loaded, 35 in the
+measured session, the program and TOOLHELP the last. Here the modules of
+Windows are those of our side the port stands in for, with the files they
+stand for (KERNEL is KRNL386.EXE, SOUND MMSOUND.DRV, DISPLAY the driver of
+the display adapter), then the modules this process loaded, then the
+modules of our side they import (TOOLHELP after the program).
+ModuleFindName and ModuleFindHandle walk the list in the entry, which holds
+the last module when none is found.
+
+MSINFO32's "16-bit Modules Loaded" (MSISYS.OCX, through KERNEL32's ordinals
+35 to 37) walks the global heap for the module databases, then ModuleFirst
+and ModuleNext with `GetCodeInfo` of segment 1 of each module; all of them
+answer now, and the section still stays empty: MSISYS reads more of each
+module than this, not found yet (`docs/KNOWN-GAPS.md`).
+
+## The global heap
+
+GlobalFirst, GlobalNext, GlobalEntryHandle and GlobalEntryModule (51, 52,
+54, 55) fill a GLOBALENTRY of 24h bytes. Windows walks KRNL386's arenas,
+every block of the session (573 in the measured one, from its sentinel).
+The heap here is the blocks of the task and its modules: the flat address,
+the size, the handle, the lock counts, the owner (the module, or the task's
+PDB) and the type (GT_DGROUP for a module's automatic data segment,
+GT_CODE or GT_DATA with the segment number for its other segments,
+GT_UNKNOWN for a block of GlobalAlloc). GLOBAL_LRU asks for the
+discardable blocks, GLOBAL_FREE for free ones, of which this heap keeps
+none. GlobalHandleToSel (50), GlobalInfo (53, the number of blocks),
+SystemHeapInfo (71, the free shares of USER's and GDI's heaps as
+`GetFreeSystemResources` answers them) and MemManInfo (72, from
+`GlobalMemoryStatus`, pages of 4 KB) answer as TOOLHELP does
+(`tools/test_windows_entries3_host.py`).
