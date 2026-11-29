@@ -140,6 +140,8 @@ unsigned DibPatternBrushData(HBRUSH, unsigned char *data, unsigned capacity, uns
 // 4, flat 1) and the join (round 20h, bevel 8, miter 10h); 22h for a pen of
 // CreatePen. A metafile's META_CREATEPENINDIRECT carries it.
 unsigned PenRecordWord(HGDIOBJ);
+// SetMagicColors on a palette display: the answer of Windows 98.
+unsigned SetMagicColor(unsigned color, unsigned index);
 unsigned ColorMode(HDC, unsigned mode);
 unsigned CreateColorSpace(const unsigned char *logical);
 bool DeleteColorSpace(unsigned);

@@ -73,7 +73,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | WIN87EM 2 to 5 | `src/win16_shell.cpp` | the emulator's entries other than `__FPMATH` | no caller on the drive | 3 |
 | KERNEL, the Windows 95 additions without a name in KRNL386's tables: 362, 365, 408 to 410, 423, 434 to 451, 456 to 485, 487 to 495, 501, 531 to 543, 560 to 568, 600 to 626, 630, 652, 653, 701 to 705, 750, 802 to 864 | `src/ne_loader.cpp` | thunk and thread support for the 32-bit side | SYSTHUNK.DLL, WIN32S16.DLL, PSCRIPT.DRV, AVICAP.DLL; WINOLDAP | 2 |
 | KERNEL 2, 53, 75, 108 to 110, 116, 208 to 237, 316, 327, 329, 339, 340 (`ExitKernel`, `CallProcInstance`, `OpenPathname`, `SwitchStackTo`, `SwitchStackBack`, `PatchCodeHandle`, `InitLib`, KERNEL's own entries for USER and GDI, the debug output) | `src/ne_loader.cpp` | carries them out | programs of Windows 3.0 and 3.1 | 3 |
-| `GrayString` with an output procedure, `DrawState` with `DST_COMPLEX` | `src/win16_user_more.inc` | calls the procedure to draw | 16-bit programs | 2 |
 | `FormatMessage` (USER.606) with `FORMAT_MESSAGE_FROM_SYSTEM` | `src/win16_user.cpp` | the system's message table | 16-bit programs | 3 |
 | `LocalShrink` of another segment than DS | `src/ne_loader.cpp` | shrinks that heap | 16-bit programs | 3 |
 | An unmasked floating-point exception at `FWAIT` | `src/ne_loader.cpp` | delivers it to the program's handler | 16-bit programs | 3 |
@@ -81,7 +80,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Image lists, tree views and list views of the 16-bit COMMCTRL | `src/win16_common_controls.cpp` | the Windows 95 controls for 16-bit callers | 16-bit programs of 1995 and later | 2 |
 | A `WM_DROPFILES` of a 16-bit program to a 32-bit window of another process keeps the 16-bit handle (the other way is carried, WIN16-ENTRIES.md) | `src/win16_windows_entries.inc` (`CarryDrop`) | gives the 32-bit window a block of its own (not measured) | File Manager dragging to Explorer or a 32-bit program | 1 |
 | SHELL.400 shows the Format dialog of a drive it can format | `src/win16_shell.cpp` | dialog 401 of SHELL.DLL with DSKMAINT's options | no drive here can be formatted (a floppy could) | 3 |
-| `META_CREATEPENINDIRECT` of a metafile is 8 words | `src/x86_gdi_metafile.cpp` | 9, the last 0022h (16-bit and 32-bit, measured) | programs that read the records | 3 |
 
 ## 32-bit programs
 
@@ -89,11 +87,13 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | --- | --- | --- | --- | --- |
 | No lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT` (the actions 2000h to 2005h are answered) | `src/x86_user.cpp` | `SetForegroundWindow` of a background process waits for the time without input | programs that bring themselves to the front | 2 |
 | `AlignRects` with more than one rectangle | `src/x86_user32_imports.cpp` | arranges the rectangles (measured: two to four monitors side by side snap together, the first at 0,0; with flag 0 to a grid of eighths) | none found | 3 |
-| `EnumFontsA` and `EnumFontFamiliesA` without a face | `src/x86_font_query.cpp` | measured: the TrueType Symbol beside the raster one (21 faces on the drive, Neo98 20), the TrueType faces in the order of their registration (Marlett first), each at the size of an em of 32 units (Arial 36 pixels high, Neo98 18), the full name and the style empty for `EnumFontsA` | font lists of programs | 2 |
+| `WidenPath`, and the wide pens of `StrokePath`, `StrokeAndFillPath`, `Polyline`, `LineTo`, `RoundRect`, `Pie`, `Chord`, `Arc` and of a `PS_INSIDEFRAME` `Ellipse`: Neo98's outline is near GDI's, not the same (0 of 360 widened paths of the comparison have Windows' points; wide curves within a pixel) | GDI-COMPARE.md | widens in 28.4 fixed point with pen polygons of its own | programs that draw with wide pens; printing (a printer gets the widened path) | 2 |
+| `EnumFontFamiliesExA` with `DEFAULT_CHARSET` and no face lists each TrueType face once | `src/x86_font_query.cpp` | once per character set the face covers (Tahoma nine times, measured) | the Font dialog's script list | 2 |
+| GrayString and DrawState with DSS_DISABLED, DSS_UNION or DSS_MONO hand the output procedure a colour bitmap of the item's size | `src/x86_user_draw_state.cpp` | USER's monochrome bitmap of 320 by 18 pixels, and the result in the box differs (GDI-COMPARE.md) | programs that gray their own drawing | 3 |
+| CreateRoundRectRgn with a negative corner width and a corner higher than the rectangle | `src/gdi_region_brush.inc` | makes the corner lower (measured with -6, 6 at heights 2 to 5) | none found | 3 |
 | `SHGetFileInfoA` with `SHGFI_USEFILEATTRIBUTES` and `SHGFI_TYPENAME` of an extension without a type answers an empty type (SHELL32's own code) | not found yet | "XYZ File" (measured) | SYSDM through SHELL.300; Explorer's Type column (not checked) | 1 |
 | A journal record hook also hears the move USER makes at the pointer when a window of the top level appears elsewhere | `src/x86_app.cpp` (`PointerMoveInPlace`) | records the move after a window goes, not this one (HOOK-TYPES.md) | NetMeeting's whiteboard | 3 |
 | Overlapping sibling windows without `WS_CLIPSIBLINGS`: an up-down aligned with its buddy, where Windows paints the up-down over the edit, is sometimes covered by the edit | `src/user.cpp` | paints the lower sibling last (measured with three alignments, CONTROLS.md) | dialogs with up-downs (DINDI, Date/Time) | 2 |
-| `SetMagicColors` on a device with a palette | `src/x86_gdi32_gates.cpp` | rewrites the system palette | none found | 3 |
 | An NT system call through INT 2Eh, other interrupts from 32-bit code | `src/x86_interrupts.cpp` | the fault or the VxD's answer | none found | 3 |
 
 ## Behaviour the pages name
@@ -119,8 +119,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | A program started from Start > Run that shows its window before the Run box has ended loses the foreground to the desktop and has no active window in its thread (`GetActiveWindow` 0); its Print To File dialog then has no owner. Seen on a busy host; the new process waits for the Run thread half a second at most, and Windows' order rests on time as well (measured) | ACTIVATION-QUEUES.md | the started program's window is active | 2 |
 | Captions shown in the wrong state, seen in a walk under Explorer: the Maintenance Wizard half active after Reschedule, Paint's caption active under its Print dialog, message boxes of Registry Checker and Find People inactive under an active owner. Not reproduced with the programs started alone (Paint's Print dialog by Ctrl+P, the menu and the mouse, Registry Checker's box: one active caption); the deactivation of the old foreground during a wait for a `SendMessage`, one cause of mixed captions, is gone | FRAME-PAINT.md | one active caption | 2 |
 | A printer whose spool data type is EMF (Generic / Text Only and the other UNIDRV printers) on LPT1: or COM1: bands in the program; SPOOL32 does not get the pages as metafiles | PRINTER-DRAWING.md | spools EMF, SPOOL32 plays it | 2 |
-| CreateEllipticRgn and CreateRoundRectRgn of an even size are a pixel larger on the right and at the bottom: (150, 1350, 450, 1650) gives the box (150, 1350, 450, 1650), on Windows 98 (150, 1350, 449, 1649); a printed FillRgn shows it | PRINTER-DRAWING.md | the region of Windows 98 | 2 |
-| WidenPath's outline differs at the corners (a stroked path of a wide pen on a printer) | PRINTER-DRAWING.md | the outline of Windows 98 | 3 |
 | RUNDLL_PrintTestPage with the printer's name prints at once; Windows 98 first shows "Printer Test Page" with the list of printers | PRINTER-DRAWING.md | asks which printer | 3 |
 | TrueType text downloaded to a PostScript printer: Neo98 gives PSCRIPT character codes, Windows 98 glyph indices (C1_GLYPH_INDEX), and the font is named otherwise (`MSTT31c437` against `MSTT31c18c00`); the glyphs are the same | PRINTER-DRAWING.md | glyph indices | 3 |
 | Paint prints its picture 200 device units high on Apple LaserWriter II NT, Windows 98 201 (Paint's own computation from what it reads of the DC) | PRINTER-DRAWING.md | 201 | 3 |
