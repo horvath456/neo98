@@ -424,6 +424,7 @@ bool Application::Runnable(unsigned i)
     // MsgWaitForMultipleObjects; the list of its address bar kept waiting
     // for its frame there.
     if (t.block == 7) return HasSentMessages(i) || MultiwaitReady(i) || User::HasQueueActivation(t.id) ||
+                             (t.multiwait.message && JournalReady(i)) ||
                              (t.multiwait.message && User::PendingControlPaint());
     if (t.block == 6) return true; // Thread-control safe point after a suspend/preemption.
     if (t.block == 4)
@@ -447,7 +448,7 @@ bool Application::Runnable(unsigned i)
                // Pending native-control paints make the owning thread
                // runnable, as QS_PAINT ends a Windows 98 message wait.
                User::PendingControlPaint() ||
-               TimerReady(i) || User::FrameTrackDue() ||
+               TimerReady(i) || User::FrameTrackDue() || JournalReady(i) ||
                (i == 0 && User::Dirty() && !User::Rendering() && ComposeDue());
     }
     if (t.block == 2 && Signaled(t.wait_handle, t.id))

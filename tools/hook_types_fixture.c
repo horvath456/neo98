@@ -24,6 +24,11 @@
  * playback   WH_JOURNALPLAYBACK for all threads: the order of HC_GETNEXT
  *            and HC_SKIP, and the keys and characters an edit control gets
  *            for an "A" and a "b" played back.
+ * record2    the events of a click and of the extended Right key; which
+ *            thread runs a record hook while the thread that set it waits
+ *            for an event and another thread reads the input
+ *            (record.thread), the same for playback (playback.thread), and
+ *            a click played back on a button (playback.mouse).
  * spi        SystemParametersInfoA 2000h to 2005h.
  * format     FormatMessageA with a line width and with flags it does not
  *            know.
@@ -599,6 +604,291 @@ static void journal_playback(void)
     DestroyWindow(frame);
 }
 
+/* ---------------------------------------------------------- journal more */
+
+/* record2: what a record hook gets for a click and an extended key, the
+   point relative to the place the pointer was put. record.thread: which
+   thread runs the record hook while the thread that set it waits outside
+   a message wait and a second thread reads the input. playback.thread and
+   playback.mouse: the same for playback, and a click played back on a
+   button. */
+static HWND more_frame, more_edit, more_button;
+static POINT more_at;
+static DWORD main_thread, second_thread;
+static volatile LONG more_calls, more_clicked, second_ready, second_done, hook_set;
+static HHOOK more_hook;
+static char threads[200], second_text[64];
+static void thread_letter(void)
+{
+    const DWORD id = GetCurrentThreadId();
+    const int n = lstrlenA(threads);
+    if (n < (int)sizeof threads - 2)
+    {
+        threads[n] = id == main_thread ? 'm' : id == second_thread ? 's' : 'o';
+        threads[n + 1] = 0;
+    }
+}
+static LRESULT CALLBACK record_more(int code, WPARAM wp, LPARAM lp)
+{
+    if (code == HC_ACTION && more_calls < 16)
+    {
+        const EVENTMSG *e = (const EVENTMSG *)lp;
+        ++more_calls;
+        thread_letter();
+        if (e->message >= WM_MOUSEFIRST && e->message <= WM_MOUSELAST)
+            note(" %x:%d,%d:%s", e->message, (int)e->paramL - more_at.x, (int)e->paramH - more_at.y,
+                 e->hwnd == more_frame ? "frame" : e->hwnd == more_button ? "button" : e->hwnd ? "other" : "0");
+        else
+            note(" %x:%x:%x:%s", e->message, e->paramL, e->paramH, e->hwnd ? "w" : "0");
+    }
+    else if (code != HC_ACTION)
+        note(" code%d", code);
+    return CallNextHookEx(more_hook, code, wp, lp);
+}
+static LRESULT CALLBACK more_procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message == WM_COMMAND && (HWND)lp == more_button && HIWORD(wp) == BN_CLICKED)
+        ++more_clicked;
+    return DefWindowProcA(hwnd, message, wp, lp);
+}
+static void more_windows(int x, int y)
+{
+    WNDCLASSA c;
+    memset(&c, 0, sizeof c);
+    c.lpfnWndProc = more_procedure;
+    c.hInstance = instance;
+    c.hCursor = LoadCursorA(0, (LPCSTR)IDC_ARROW);
+    c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    c.lpszClassName = "JournalMore";
+    RegisterClassA(&c);
+    more_frame = CreateWindowExA(0, "JournalMore", "More", WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, y, 320, 160, 0, 0,
+                                 instance, 0);
+    more_edit = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER, 10, 10, 200, 24, more_frame, 0,
+                                instance, 0);
+    more_button = CreateWindowExA(0, "BUTTON", "Press", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 10, 50, 100, 30,
+                                  more_frame, (HMENU)5, instance, 0);
+    SetForegroundWindow(more_frame);
+    SetFocus(more_edit);
+}
+static DWORD WINAPI second_reader(LPVOID parameter)
+{
+    MSG m;
+    const DWORD end = GetTickCount() + 6000;
+    (void)parameter;
+    more_windows(80, 260);
+    pump(300);
+    second_ready = 1;
+    if (parameter == (LPVOID)1)
+    {
+        keybd_event(VK_F13, 0x64, 0, 0);
+        keybd_event(VK_F13, 0x64, KEYEVENTF_KEYUP, 0);
+    }
+    while (!second_done && (int)(end - GetTickCount()) > 0)
+    {
+        while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&m);
+            DispatchMessageA(&m);
+        }
+        MsgWaitForMultipleObjects(0, 0, FALSE, 10, QS_ALLINPUT);
+        if (parameter == (LPVOID)1 && (int)(end - GetTickCount()) < 5300)
+            break;
+        if (parameter == (LPVOID)2 && hook_set && !more_hook)
+            break;
+    }
+    pump(200);
+    GetWindowTextA(more_edit, second_text, sizeof second_text);
+    DestroyWindow(more_frame);
+    return 0;
+}
+static EVENTMSG play[6];
+static unsigned play_count, play_at;
+static LRESULT CALLBACK playback_more(int code, WPARAM wp, LPARAM lp)
+{
+    (void)wp;
+    if (more_calls < 40)
+    {
+        ++more_calls;
+        thread_letter();
+        note(" %c%u", code == HC_GETNEXT ? 'g' : code == HC_SKIP ? 's' : '0' + code, play_at);
+    }
+    if (code == HC_GETNEXT)
+    {
+        EVENTMSG *e = (EVENTMSG *)lp;
+        if (play_at < play_count)
+        {
+            *e = play[play_at];
+            e->time = GetTickCount();
+        }
+        return 0;
+    }
+    if (code == HC_SKIP)
+    {
+        if (++play_at >= play_count)
+        {
+            UnhookWindowsHookEx(more_hook);
+            more_hook = 0;
+        }
+        return 0;
+    }
+    return CallNextHookEx(more_hook, code, wp, lp);
+}
+static void journal_more(void)
+{
+    HANDLE thread;
+    RECT r;
+    POINT p;
+    DWORD id;
+    main_thread = GetCurrentThreadId();
+    /* record2: a click on the button and the extended Right key */
+    more_windows(60, 60);
+    pump(300);
+    GetWindowRect(more_button, &r);
+    more_at.x = (r.left + r.right) / 2;
+    more_at.y = (r.top + r.bottom) / 2;
+    SetCursorPos(more_at.x, more_at.y);
+    pump(200);
+    trace[0] = 0;
+    more_calls = 0;
+    more_clicked = 0;
+    SetLastError(0);
+    more_hook = SetWindowsHookExA(WH_JOURNALRECORD, record_more, instance, 0);
+    addf("record2.hook=%s/%u", more_hook ? "made" : "0", (unsigned)GetLastError());
+    flush();
+    if (more_hook)
+    {
+        pump(300);
+        note(" |set");
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+        pump(300);
+        note(" |click");
+        keybd_event(VK_RIGHT, 0x4d, KEYEVENTF_EXTENDEDKEY, 0);
+        keybd_event(VK_RIGHT, 0x4d, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
+        pump(300);
+        note(" |right");
+        UnhookWindowsHookEx(more_hook);
+        more_hook = 0;
+    }
+    addf("record2.events=%s,clicked=%d", trace, (int)more_clicked);
+    flush();
+    DestroyWindow(more_frame);
+    pump(200);
+
+    /* record.thread: the second thread reads, the first waits for an event */
+    trace[0] = threads[0] = 0;
+    more_calls = 0;
+    second_ready = second_done = 0;
+    more_hook = SetWindowsHookExA(WH_JOURNALRECORD, record_more, instance, 0);
+    if (more_hook)
+    {
+        LONG waited;
+        thread = CreateThread(0, 0, second_reader, (LPVOID)1, 0, &id);
+        second_thread = id;
+        WaitForSingleObject(thread, 3000);
+        waited = more_calls;
+        pump(500);
+        UnhookWindowsHookEx(more_hook);
+        more_hook = 0;
+        CloseHandle(thread);
+        addf("record.thread=waiting:%d,after:%d,threads=%s,events=%s", (int)waited, (int)more_calls, threads, trace);
+    }
+    else
+        addf("record.thread=0");
+    flush();
+
+    /* playback.thread: "C" played back while the first thread waits */
+    trace[0] = threads[0] = second_text[0] = 0;
+    more_calls = 0;
+    second_ready = second_done = 0;
+    play_count = 2;
+    play_at = 0;
+    memset(play, 0, sizeof play);
+    play[0].message = WM_KEYDOWN;
+    play[0].paramL = 0x2e43;
+    play[0].paramH = 1;
+    play[1].message = WM_KEYUP;
+    play[1].paramL = 0x2e43;
+    play[1].paramH = 1;
+    hook_set = 0;
+    thread = CreateThread(0, 0, second_reader, (LPVOID)2, 0, &id);
+    second_thread = id;
+    while (!second_ready)
+        Sleep(20);
+    more_hook = SetWindowsHookExA(WH_JOURNALPLAYBACK, playback_more, instance, 0);
+    hook_set = 1;
+    if (more_hook)
+    {
+        LONG waited;
+        DWORD result = WaitForSingleObject(thread, 2500);
+        waited = more_calls;
+        if (result == WAIT_TIMEOUT)
+        {
+            pump(1500);
+            second_done = 1;
+            WaitForSingleObject(thread, 3000);
+        }
+        if (more_hook)
+        {
+            UnhookWindowsHookEx(more_hook);
+            more_hook = 0;
+        }
+        addf("playback.thread=waiting:%d,after:%d,played=%u,threads=%s,text=\"%s\",calls=%s", (int)waited,
+             (int)more_calls, play_at, threads, second_text, trace);
+    }
+    else
+    {
+        second_done = 1;
+        WaitForSingleObject(thread, 3000);
+        addf("playback.thread=0");
+    }
+    CloseHandle(thread);
+    flush();
+
+    /* playback.mouse: a move to the button and a click there */
+    more_windows(60, 60);
+    pump(300);
+    GetWindowRect(more_button, &r);
+    more_at.x = (r.left + r.right) / 2;
+    more_at.y = (r.top + r.bottom) / 2;
+    SetCursorPos(5, 5);
+    pump(200);
+    threads[0] = 0;
+    trace[0] = 0;
+    more_calls = 0;
+    more_clicked = 0;
+    play_count = 3;
+    play_at = 0;
+    memset(play, 0, sizeof play);
+    play[0].message = WM_MOUSEMOVE;
+    play[1].message = WM_LBUTTONDOWN;
+    play[2].message = WM_LBUTTONUP;
+    for (id = 0; id < 3; ++id)
+    {
+        play[id].paramL = more_at.x;
+        play[id].paramH = more_at.y;
+    }
+    more_hook = SetWindowsHookExA(WH_JOURNALPLAYBACK, playback_more, instance, 0);
+    if (more_hook)
+    {
+        const DWORD end = GetTickCount() + 3000;
+        while (more_hook && (int)(end - GetTickCount()) > 0)
+            pump(50);
+        if (more_hook)
+        {
+            UnhookWindowsHookEx(more_hook);
+            more_hook = 0;
+        }
+        pump(200);
+    }
+    GetCursorPos(&p);
+    addf("playback.mouse=played:%u,clicked:%d,cursor:%d,%d,calls=%d:%s", play_at, (int)more_clicked,
+         (int)(p.x - more_at.x), (int)(p.y - more_at.y), (int)more_calls, trace);
+    flush();
+    DestroyWindow(more_frame);
+    pump(200);
+}
+
 /* ------------------------------------------------------------------ spi */
 
 static void spi(void)
@@ -846,6 +1136,7 @@ void WINAPI mainCRTStartup(void)
     shell_events();
     journal_record();
     journal_playback();
+    journal_more();
     spi();
     format();
     nodata();

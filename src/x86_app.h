@@ -495,6 +495,17 @@ private:
     bool dispatching_posted = false;
     bool FilterMessage(User::Message &, int code);
     void RemoveThreadHooks(unsigned thread);
+    // Journal hooks (WH_JOURNALRECORD, WH_JOURNALPLAYBACK) of the session:
+    // each runs in the thread that set it, when that thread reads its
+    // messages (src/x86_hooks.cpp, docs/HOOK-TYPES.md).
+    static bool JournalPlaybackOn();
+    static bool JournalAny();
+    void JournalRecord(const User::InputPacket &);
+    void ServeJournal();
+    bool JournalReady(unsigned thread_index);
+    bool JournalHostKey(unsigned key, bool down);
+    void JournalPlay(const unsigned (&event)[5]);
+    void ForgetJournal(unsigned handle, unsigned thread);
     unsigned process_id=0;
     static unsigned AllocateThreadIdentity();
     // The memory of a process object and what of it the host has to back

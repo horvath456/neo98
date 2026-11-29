@@ -30,12 +30,24 @@ started it there, the lines came over COM1).
   LBS_NODATA or not, and LB_RESETCONTENT answers TRUE (Neo98 stopped the run
   at the creation of an LBS_NODATA list and answered 0).
 
+The journal lines record2, record.thread and the call order of
+playback.mouse come from a second run in Windows 98 SE; playback.thread is
+the first run's, with the order of its five calls as playback.calls measured
+it (g0 g0 s0 g1 s1): in the second run the reading thread had ended before
+the hook was set, a race of the fixture that it now waits out.
+
 The item data of the "y" inserted into the list of a count only is the
 address of that text in the program, which the fixture now writes as "y";
 the measured program wrote the number (4212382).
 
-Not the same in Neo98 (docs/HOOK-TYPES.md): the journal hooks, which Neo98
-refuses; GAPS holds what Neo98 answers there, so that a change shows.
+- The journal hooks: a record hook hears every input event in the thread
+  that set it, when that thread reads its messages (also while another
+  thread reads the input); a playback hook plays instead of the devices,
+  asked in its own thread, one HC_GETNEXT more for the first event and
+  before a mouse move; a click and an extended key, recorded and played.
+
+Not the same in Neo98 (docs/HOOK-TYPES.md): GAPS holds what Neo98 answers
+there, so that a change shows.
 
     build/analysis-venv/bin/python tools/test_hook_types_host.py [--no-build]
 """
@@ -88,6 +100,11 @@ playback.hook=made/0
 playback.calls= g0 g0 s0 g1 s1 g2 s2 g3 s3
 playback.keys= 100:41:10001 102:61:10001 101:41:c0010001 100:42:10001 102:62:10001 101:42:c0010001
 playback.text="ab",played=4
+record2.hook=made/0
+record2.events= 200:0,0:0 |set 201:0,0:button 202:0,0:button 200:0,0:0 |click 100:4d27:8001:0 101:4d27:8001:0 |right,clicked=1
+record.thread=waiting:0,after:4,threads=mmmm,events= 200:0,0:0 100:647c:1:0 101:647c:1:0 200:0,0:0
+playback.thread=waiting:0,after:5,played=2,threads=mmmmm,text="c",calls= g0 g0 s0 g1 s1
+playback.mouse=played:3,clicked:1,cursor:0,0,calls=8: g0 g0 g0 s0 g1 s1 g2 s2
 spi 2000=1/15000/0 2001=1/43981/0 2002=1/0/0 2003=1/43981/0 2004=1/3/0 2005=1/43981/0
 spi.set=1/0,2500,back=15000
 format.0.10=83:"The quick brown\r\nfox jumps over\r\nthe lazy dog\r\nand runs away\r\ninto the deep\r\nforest"
@@ -140,13 +157,11 @@ nodata.multiple=made/0,style=50002810,setcount=0,count=5,add=5,count=6,data=0,me
 
 # What Neo98 answers where it is not Windows 98 SE yet.
 GAPS = {
-    'global': 'global 0=0/0 1=0/0 100=0/0 record-thread=0/0 12=made/0',
-    'record.hook': 'record.hook=0/0',
-    'record.events': None,
-    'playback.hook': 'playback.hook=0/0',
-    'playback.calls': 'playback.calls=',
-    'playback.keys': 'playback.keys=',
-    'playback.text': 'playback.text="",played=0',
+    # Neo98 also records the move USER makes at the pointer when the second
+    # thread's window appears elsewhere on the screen (User::
+    # TakePointerMoveRequest); Windows 98 records only the one after.
+    'record.thread': 'record.thread=waiting:0,after:5,threads=mmmmm,events= 200:0,0:0 200:0,0:0 '
+                     '100:647c:1:0 101:647c:1:0 200:0,0:0',
 }
 
 

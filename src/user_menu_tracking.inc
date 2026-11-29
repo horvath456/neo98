@@ -704,7 +704,7 @@ bool PendingPopupPaint(){
 constexpr unsigned PopupSlideTime=175;
 void StartPopupSlide(PopupView&v){
  v.slide=0;
- if(!(settings.preferences&2)||!(v.popup.animation&0x3c00))return;
+ if(!(settings.preferences&2)||!(v.popup.animation&0x3c00)||JournalPlaybackQuiet())return;
  const auto&r=v.geometry.outer;if(r.right-r.left>300)return;
  const auto*m=FindMenu(v.popup.menu);if(!m)return;
  for(unsigned n=0;n<m->count;++n)if(m->items[n].type&0x100)return;

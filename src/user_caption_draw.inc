@@ -238,7 +238,7 @@ void PaintCaption(HWND h, const Window &w, Gdi::POINT p)
     // only the part it writes text into. With gradient captions that part
     // ends in COLOR_GRADIENT(IN)ACTIVECAPTION, and Win98 shows the buttons on
     // that colour, not on the gradient's dark start.
-    const bool gradient = settings.gradient_captions && state.depth > 8;
+    const bool gradient = settings.gradient_captions && state.depth > 8 && !JournalPlaybackQuiet();
     Fill(title, colors[gradient ? (active ? 27 : 28) : (active ? 2 : 3)]);
     Win98Caption::Args args;
     args.window = h;
