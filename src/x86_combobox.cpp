@@ -316,7 +316,10 @@ unsigned Application::ComboBoxMessage(unsigned hwnd,unsigned message,unsigned wp
  case 0xd:return b->edit?b->Edit(message,wp,lp):b->SelectedText(wp,lp,false);
  case 0xe:return b->edit?b->Edit(message,wp,lp):b->SelectedText(0,0,true);
  case 0x87:{unsigned message=0;if(lp&&!Read(lp+4,&message,sizeof message))return 0;return Win98ComboBox::DialogCode(s.flags,wp,lp!=0,message);}
- case 0xf:User::ValidateRect(hwnd,nullptr);return 0;
+ // The client area valid and a WM_NCPAINT the box is owed left owed, as
+ // BeginPaint sends it on Windows; a subclass that RDW_FRAME reached gets it
+ // (User::ValidateClient, tools/test_control_frame_host.py).
+ case 0xf:User::ValidateClient(hwnd);return 0;
  case 0x14:return 1;
  case 0x133:case 0x134:case 0x138:
   return SendFromNative(b->Parent(),message,wp,lp);

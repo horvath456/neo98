@@ -621,21 +621,25 @@ bool GuestProcedure(const Window &w) { return w.procedure && (w.procedure & 0xff
 // DefWindowProc paints the border, and what the program draws over it
 // through its window DC stays until the frame has to be painted again. Such
 // an edit gets no WM_PAINT from the queue here; the WM_NCPAINT it is owed
-// comes when its thread looks for messages (ServeControlPaints). An edit
-// with scroll bars keeps its frame from the composition: its thumb moves
-// while the thread may be in a tracking loop that serves no paint.
-static bool SubclassedEdit(const Window &w) { return w.edit && GuestProcedure(w) && !(w.style & 0x00300000u); }
-// The same for a list box, a button and a static with a frame of their own
-// (WS_BORDER, a dialog frame, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE or
-// WS_EX_DLGMODALFRAME) and no scroll bar: Windows 95 and 98 send them
-// WM_NCPAINT for their first paint, a part that comes into view and
-// RDW_FRAME, none for new content or the focus, and what the program drew
-// over the frame stays (tools/control_frame_fixture.c).
+// comes when its thread looks for messages (ServeControlPaints). Its scroll
+// bars are drawn at once where they change, in the thread that changes them
+// (PaintScrollBars), as USER draws them.
+static bool SubclassedEdit(const Window &w) { return w.edit && GuestProcedure(w); }
+// The same for a list box, a button, a static and a scroll bar with a frame
+// of their own (WS_BORDER, a dialog frame, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE
+// or WS_EX_DLGMODALFRAME), with or without scroll bars, and for a combo box,
+// which takes its client edge out of the style and draws it in its client
+// area: Windows 95 and 98 send them WM_NCPAINT for their first paint, a part
+// that comes into view and RDW_FRAME, none for new content or the focus, and
+// what the program drew over the frame stays, unless the control's own paint
+// covers it, as the combo box's does (tools/control_frame_fixture.c).
 static bool SubclassedControl(const Window &w)
 {
     if (SubclassedEdit(w)) return true;
+    if (!GuestProcedure(w)) return false;
+    if (w.common == 6) return true;
     const bool framed = (w.style & 0x00c00000u) || (w.extended & 0x20201u);
-    return framed && GuestProcedure(w) && !(w.style & 0x00300000u) && (w.button || w.label || w.common == 4);
+    return framed && (w.button || w.label || w.common == 4 || w.common == 10);
 }
 static bool ThreadFrame(HWND h, const Window &w)
 {
@@ -681,6 +685,18 @@ static void ExposeFrame(Window &w, const Gdi::RECT *exposed, unsigned count, con
             any = true;
         }
     }
+    // A window without a frame (its client area is the whole window, as a
+    // combo box's) gets WM_NCPAINT for what comes into view as well, with
+    // that region (measured in Windows 98 SE and 95 OSR2 with a subclassed
+    // combo box, tools/control_frame_fixture.c).
+    if (!any && count && !w.client.left && !w.client.top && w.client.right == w.width && w.client.bottom == w.height)
+        for (unsigned i = 0; i < count; ++i)
+        {
+            const auto &r = exposed[i];
+            if (r.right <= r.left || r.bottom <= r.top) continue;
+            w.frame_update.Add({r.left - client.left, r.top - client.top, r.right - client.left, r.bottom - client.top});
+            any = true;
+        }
     if (any) OweFrame(w, false);
 }
 Gdi::POINT Origin(const Window &w,unsigned depth=0);
@@ -1956,29 +1972,6 @@ static void PaintCaptionButton(HWND h, Window &w, unsigned hit)
     for (unsigned i = 0; i < w.button_slots && i < 4; ++i)
         if (w.button_slot[i].hit == hit) PaintFramePart(h, w, w.button_slot[i].cell);
 }
-// Overlapping siblings share pixels if either lacks WS_CLIPSIBLINGS; the last
-// paint wins. A group box is excluded because it leaves its interior
-// unpainted.
-static bool GroupBox(const Window &w) { return w.button && (w.style & 15) == 7; }
-static bool SharesPixels(HWND h, const Window &w)
-{
-    if (!w.parent || GroupBox(w)) return false;
-    const auto *container = Find(w.parent);
-    if (!container) return false;
-    const auto r = WindowScreenRect(w);
-    unsigned guard = 0;
-    for (HWND s = container->first; s && guard < MaxWindows; ++guard)
-    {
-        const auto *o = Find(s);
-        if (!o) break;
-        if (s != h && Shows(*o) && !GroupBox(*o) && !(w.style & o->style & 0x04000000u))
-        {
-            const auto q = WindowScreenRect(*o);
-            if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom) return true;
-        }
-        s = o->next;
-    }
-    return false;
 // USER draws the scroll bars of a window at once, in the calling thread, with
 // the window's DC: when SetScrollInfo, SetScrollPos or SetScrollRange redraw a
 // bar, EnableScrollBar changes its arrows, and while the tracker pushes an
@@ -2019,6 +2012,29 @@ static void PaintScrollBars(HWND h, unsigned bars)
         if (!w) return;
     }
 }
+// Overlapping siblings share pixels if either lacks WS_CLIPSIBLINGS; the last
+// paint wins. A group box is excluded because it leaves its interior
+// unpainted.
+static bool GroupBox(const Window &w) { return w.button && (w.style & 15) == 7; }
+static bool SharesPixels(HWND h, const Window &w)
+{
+    if (!w.parent || GroupBox(w)) return false;
+    const auto *container = Find(w.parent);
+    if (!container) return false;
+    const auto r = WindowScreenRect(w);
+    unsigned guard = 0;
+    for (HWND s = container->first; s && guard < MaxWindows; ++guard)
+    {
+        const auto *o = Find(s);
+        if (!o) break;
+        if (s != h && Shows(*o) && !GroupBox(*o) && !(w.style & o->style & 0x04000000u))
+        {
+            const auto q = WindowScreenRect(*o);
+            if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom) return true;
+        }
+        s = o->next;
+    }
+    return false;
 }
 void PaintWindow(HWND h, Window &w)
 {
@@ -4586,7 +4602,7 @@ void ClipAncestorUpdates(HWND h)
 void ValidateClient(HWND h)
 {
     auto *w=Find(h);if(!w)return;
-    w->update.Clear();w->erase_pending=false;
+    w->update.Clear();w->erase_pending=false;dirty=true;
 }
 bool ValidateRect(HWND h,const Gdi::RECT *rect)
 {

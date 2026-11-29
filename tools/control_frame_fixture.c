@@ -195,7 +195,7 @@ void mainCRTStartup(void)
         si.cb = sizeof si;
         if (CreateProcessA("C:\\FRMDIR.EXE", 0, 0, 0, FALSE, 0, 0, 0, &si, &pi))
         {
-            static char lines[4096];
+            static char lines[32768];
             HANDLE in;
             WaitForSingleObject(pi.hProcess, 180000);
             in = CreateFileA("C:\\FRMDIR.TXT", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);

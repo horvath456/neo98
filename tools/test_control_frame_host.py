@@ -15,9 +15,18 @@ subclassed edit without scroll bars was the only one painted through
 WM_NCPAINT. Now a subclassed list box, button and static with a frame are as
 well (SubclassedControl, src/user.cpp).
 
-Compared: the lines Neo98 gives as Windows. Left as they are, and listed as
-known differences: the combo box, the scroll bar and the edit with a scroll
-bar (their frame is still the composition's). The list box gets its
+Compared: every line. The combo box, the scroll bar and the edit with a
+scroll bar paint their frame in their thread now as well: the scroll bars
+are drawn at once where they change, without WM_NCPAINT, and the combo box
+and the scroll bar control validate their client area alone on WM_PAINT. The
+combo box takes its client edge into its client area, as Windows does, so
+its own paint covers the red border; it still gets WM_NCPAINT, also for a
+part that comes into view with no frame to show. Left as known: the scroll
+bar's border after SetScrollPos. USER of Windows 98 and 95 draws the track
+and thumb it redraws there in the control's window DC at the coordinates of
+its client area, one border width up and left, over the top row of the
+border (tools/frame_direct_fixture.c, sbctl.set); Neo98 draws them in
+place, and the red row stays. The list box gets its
 WM_NCPAINT for RDW_FRAME now: its WM_PAINT validated the frame as well, so
 the message never went out. The button and the statics keep the border at a
 change of their text now: DefWindowProc of WM_SETTEXT redraws a caption,
@@ -85,8 +94,8 @@ EXPECTED = {
     'scrollbar.focus': '1,0,0',
     'memo.focus': '1,1,0',
 }
-# Not yet as in Windows (see above).
-KNOWN = {key for key in EXPECTED if key.split('.')[0] in ('combo', 'scrollbar', 'memo')}
+# Not as in Windows (see above).
+KNOWN = {'scrollbar.content', 'scrollbar.focus'}
 
 
 def main():
