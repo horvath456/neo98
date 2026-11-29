@@ -247,7 +247,13 @@ unsigned Application::DrawStateApi(ApiName name, const unsigned *a)
 
 // USER is the kernel of TabbedTextOutA and GetTabbedTextExtentA. It
 // splits the string at every tab, advances to the next stop and either draws
-// the piece or only measures it.
+// the piece or only measures it. USER.EXE (segment 13, 704h) draws every
+// piece, an empty one too, with ExtTextOut and a rectangle from where the
+// previous piece ended (the first starts at x) to where this one ends, as tall
+// as the text and growing upward when the y axes of window and viewport
+// differ in sign; it is opaque (ETO_OPAQUE) when the background mode is, so
+// the gap a tab leaves takes the background colour, and a printer driver
+// clips the piece to it.
 unsigned Application::TabbedTextApi(ApiName name, const unsigned *a)
 {
     const bool draw = API_IS(name, "TabbedTextOutA");
@@ -288,6 +294,21 @@ unsigned Application::TabbedTextApi(ApiName name, const unsigned *a)
     int pen = start, height = metrics.tmHeight;
     int piece = 0;
     bool ok = true, first = true;
+    unsigned options = 0;
+    Gdi::RECT box = {start, y, start, y + metrics.tmHeight};
+    if (draw)
+    {
+        options = Gdi::GetBkMode(hdc) == Gdi::OPAQUE ? Gdi::ETO_OPAQUE : 0;
+        if (const unsigned extents = Allocate(16))
+        {
+            const unsigned viewport[] = {hdc, extents}, window[] = {hdc, extents + 8};
+            GdiApi("GetViewportExtEx", viewport);
+            GdiApi("GetWindowExtEx", window);
+            if ((int(Read32(extents + 4)) < 0) != (int(Read32(extents + 12)) < 0))
+                box.bottom = y - metrics.tmHeight;
+            Free(extents);
+        }
+    }
     for (int i = 0; i <= count && ok; ++i)
     {
         if (i < count && text[i] != '\t') { ++piece; continue; }
@@ -314,7 +335,12 @@ unsigned Application::TabbedTextApi(ApiName name, const unsigned *a)
                 pen = word(tab_origin + (word(size.cx - tab_origin + pen) / fixed - 1) * fixed - size.cx);
         }
         first = false;
-        if (draw && piece && !Gdi::TextOutA(hdc, pen, y, text + i - piece, piece)) { ok = false; break; }
+        if (draw)
+        {
+            box.right = word(pen + size.cx);
+            if (!Gdi::ExtTextOutA(hdc, pen, y, options, &box, text + i - piece, unsigned(piece))) { ok = false; break; }
+            box.left = box.right;
+        }
         pen = word(pen + size.cx);
         height = size.cy;
         piece = 0;

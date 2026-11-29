@@ -294,6 +294,11 @@ bool PathRecording(HDC handle) {
   auto *dc = DC(handle);
   return dc && (dc->path_flags & Win98GdiPath::Open);
 }
+// A closed path object, empty or not (EndPath ran after BeginPath).
+bool PathClosed(HDC handle) {
+  auto *dc = DC(handle);
+  return dc && dc->path && !(dc->path_flags & Win98GdiPath::Open);
+}
 bool PathRecord(ApiName name, const unsigned *a, BitmapIO &io, unsigned &result) {
   auto *c = DC(a[0]);
   if (!c || !(c->path_flags & Win98GdiPath::Open))

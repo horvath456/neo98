@@ -545,7 +545,10 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
         return 1;
     }
     API(SaveDC) return Gdi::SaveDC(a[0]);
-    API(RestoreDC) return Gdi::RestoreDC(a[0], int(a[1]));
+    // GDI.EXE answers the DC's save level left, DC+B2h, one more than the
+    // states still saved: 2 on a printer DC, which GDI saved once at
+    // CreateDC, measured.
+    API(RestoreDC) return Gdi::RestoreDC(a[0], int(a[1])) ? unsigned(Gdi::SavedStates(a[0]) + 1) : 0;
     API(IntersectClipRect) return Gdi::IntersectClipRect(a[0], int(a[1]), int(a[2]), int(a[3]), int(a[4]));
     API(ExcludeClipRect) return Gdi::ExcludeClipRect(a[0], int(a[1]), int(a[2]), int(a[3]), int(a[4]));
     API(GetBkMode) return Gdi::GetBkMode(a[0]);

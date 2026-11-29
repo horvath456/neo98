@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,10 +43,13 @@ def logo_pixels(pdf, scratch):
     """Dark pixels of the rendered page at 20 dpi where the logo stands: one inch from the
     top left corner of the printable area, one inch wide. The header text "Windows 98" begins
     right of it (twice LOGPIXELSX), so a page with text only has none."""
-    image = Path(scratch) / 'page.pgm'
-    subprocess.run([print_pdf.ghostscript(), '-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-sDEVICE=pgmraw', '-r20',
-                    '-sOutputFile=' + str(image), str(pdf)], check=True, capture_output=True)
-    data = image.read_bytes()
+    # The page goes to a temporary folder: an AppArmor profile of Ghostscript
+    # (Ubuntu) refuses a .pgm in the home folder, and the image was missing.
+    with tempfile.TemporaryDirectory() as folder:
+        image = Path(folder) / 'page.pgm'
+        subprocess.run([print_pdf.ghostscript(), '-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-sDEVICE=pgmraw', '-r20',
+                        '-sOutputFile=' + str(image), str(Path(pdf).resolve())], check=True, capture_output=True)
+        data = image.read_bytes()
     header = re.match(rb'P5\s+(?:#[^\n]*\n\s*)*(\d+)\s+(\d+)\s+\d+\s', data)
     width, height = int(header[1]), int(header[2])
     body = data[header.end():]
