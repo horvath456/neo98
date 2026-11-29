@@ -22,10 +22,13 @@ and `WS_CLIPSIBLINGS` and the extended styles `WS_EX_DLGMODALFRAME`,
 `WS_EX_TOPMOST`, `WS_EX_TOOLWINDOW` and `WS_EX_WINDOWEDGE`; `GetClientRect`
 gives the window less three pixels on each side, `ClientToScreen` and the
 origin of `GetDC` its corner plus (3,3), and `WM_NCHITTEST` on the frame
-answers `HTBORDER`. Neo98 made the window `WS_POPUP` alone, its client area
-the whole window and every point `HTCLIENT`; it gives it Windows' styles
-now. `GetMenuItemRect` without a window fails for a popup in Windows as in
-Neo98.
+answers `HTBORDER`. Neo98 makes the window `WS_POPUP` alone, its client area
+the whole window and every point `HTCLIENT`. Given Windows' styles, so that
+its layout made the frame the non-client area, the popup no longer slid in:
+the whole menu stood there in the first picture, also with the composition
+leaving the window alone and its update region dropped; the cause was not
+found, and the frame waits. `GetMenuItemRect` without a window fails for a
+popup in Windows as in Neo98.
 
 The label of an item stands where it stands on the bar (below): one row
 below the item's top for MS Sans Serif 8 in an item of 17 rows, where Neo98
@@ -135,5 +138,5 @@ inactive window as the active one.
 | Test | What it holds |
 | --- | --- |
 | `tools/test_menu_bar_look_host.py` | a bar item plain, hilited, open from the keyboard and by a click, hot under the pointer in an active and an inactive window, a greyed item under the pointer, after the pointer left, in the mode of Alt alone; `DrawMenuBarTemp` with the menu font and with Arial of 24 pixels: every border, the place and the colours of every label, the strip and the answer as Windows 98 SE gave them (`tools/menu_bar_look_fixture.c`) |
-| `tools/test_popup_client_host.py` | the window of a popup and of a menu opened from a bar: its styles, client area, `ClientToScreen`, the origin of its DC, the hit codes of frame and middle, the rows and the first column of the labels (`tools/popup_client_fixture.c`) |
+| `tools/test_popup_client_host.py` | the window of a popup and of a menu opened from a bar: the rows and the first column of the labels; its styles, client area, `ClientToScreen`, the origin of its DC and the hit codes of frame and middle are printed as known (`tools/popup_client_fixture.c`) |
 | `tools/test_menu_owner_arrow_host.py` | the frame and its colours, the arrow of an owner-drawn submenu item unselected, selected and greyed, the arrow of a text item, the colours of the owner's DC, `WM_CANCELMODE` to the owner and the screen after it |
