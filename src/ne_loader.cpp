@@ -1858,6 +1858,35 @@ unsigned Application::Win16StartError(const char *command)
     return 2;
 }
 
+// The file of a 32-bit program as its 16-bit module keeps it: the short path
+// in capitals.
+bool Application::Win32ModulePath(const Application &other, char *path, unsigned capacity)
+{
+    if (!other.modules[0].path[0])
+        return false;
+    snprintf(path, capacity, "%s", other.modules[0].path);
+    if (const unsigned scratch = Allocate(520))
+    {
+        Store(scratch, path, unsigned(strlen(path)) + 1);
+        const unsigned a[] = {scratch, scratch + 260, 260};
+        const unsigned n = Api("GetShortPathNameA", a);
+        if (n && n < 260 && n < capacity)
+            snprintf(path, capacity, "%s", ReadString(scratch + 260));
+        Free(scratch);
+    }
+    for (char *c = path; *c; ++c)
+        if (*c >= 'a' && *c <= 'z')
+            *c = char(*c - 32);
+    return true;
+}
+// The version a 32-bit program's module expects: its subsystem's, 4.0 when
+// the file says none.
+unsigned Application::Win32ExpectedVersion(const Application &other)
+{
+    const auto *pe = other.modules[0].pe;
+    const unsigned version = pe ? pe->SubsystemVersion() : 0; // major << 16 | minor
+    return version ? ((version >> 16) & 0xff) << 8 | (version & 0xff) : 0x400;
+}
 Application *Application::Win32StandInProcess(unsigned word)
 {
     if ((word & 0xe007u) != 0xe007u || word > 0xffffu)
@@ -3646,23 +3675,8 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         char foreign[260];
         if (!path)
             if (const Application *other = Win32StandInProcess(handle))
-                if (other->modules[0].path[0])
-                {
-                    snprintf(foreign, sizeof foreign, "%s", other->modules[0].path);
-                    if (const unsigned scratch = Allocate(520))
-                    {
-                        Store(scratch, foreign, unsigned(strlen(foreign)) + 1);
-                        const unsigned a[] = {scratch, scratch + 260, 260};
-                        const unsigned n = Api("GetShortPathNameA", a);
-                        if (n && n < 260)
-                            snprintf(foreign, sizeof foreign, "%s", ReadString(scratch + 260));
-                        Free(scratch);
-                    }
-                    for (char *c = foreign; *c; ++c)
-                        if (*c >= 'a' && *c <= 'z')
-                            *c = char(*c - 32);
+                if (Win32ModulePath(*other, foreign, sizeof foreign))
                     path = foreign;
-                }
         // Unknown module handles leave the output buffer unchanged.
         result = path && buffer ? PutString(buffer, path, size) : 0;
         return true;
@@ -4403,6 +4417,24 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         words = 1;
         const unsigned handle = frame.Word(0);
         result = 0;
+        if (const char *system = Win16SystemModuleName(handle))
+        {
+            // A module of our side: the version its file of Windows says;
+            // KERNEL's module database says 4.03 once it runs (measured),
+            // its file 4.0.
+            if (const auto *image = Win16SystemImage(handle))
+                result = image->ExpectedVersion();
+            if (Same(system, "KERNEL"))
+                result = 0x403;
+            return true;
+        }
+        if (const Application *other = Win32StandInProcess(handle))
+        {
+            // The module of a 32-bit program: the subsystem's version of its
+            // file (measured: 4.0 for Notepad).
+            result = Win32ExpectedVersion(*other);
+            return true;
+        }
         for (unsigned i = 0; i < machine.module_count; ++i)
         {
             Win16Module &candidate = machine.modules[i];
@@ -4790,6 +4822,11 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
                 match = candidate.selector[k] == handle;
             if (match) result = candidate.handle;
         }
+        // A module of our side, and the module of a 32-bit program a word of
+        // its process stands for (measured: GetExePtr of what WinExec
+        // answered for Notepad is that word itself).
+        if (!result && (Win16SystemModuleName(handle) || Win32StandInProcess(handle)))
+            result = handle;
         return true;
     }
     case 105: // GetExeVersion: the Windows version the module of the current

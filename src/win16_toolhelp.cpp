@@ -434,7 +434,14 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
             const bool is16 = app->win16.state && app->win16.state->task && app->win16.state->module_count;
             if (is16 != sixteen) return;
             auto &t = tasks[count];
-            t.task = 0x0e06 + count * 0x10;
+            t = {};
+            // The word GetWindowTask answers for the process's windows; a
+            // 32-bit program's task names the module its instance word
+            // stands for (measured: TaskFindHandle of Notepad's task has the
+            // module WinExec answered, and another instance).
+            t.task = Win16ForeignTask(app->process_id);
+            if (!is16)
+                t.module = Win32InstanceStandIn(app->process_id);
             if (is16)
                 snprintf(t.name, sizeof t.name, "%s", app->win16.state->modules[0].name);
             else
@@ -454,7 +461,7 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
         for (unsigned i = processes; i-- > 0;)
             add_other(static_cast<Application *>(User::ProcessContextAt(i)), false);
         if (count < 64)
-            snprintf(tasks[count++].name, sizeof tasks[0].name, "KERNEL32"), tasks[count - 1].task = 0x0e06 + (count - 1) * 0x10;
+            snprintf(tasks[count++].name, sizeof tasks[0].name, "KERNEL32"), tasks[count - 1].task = 0x0e06;
         for (unsigned i = processes; i-- > 0;)
             add_other(static_cast<Application *>(User::ProcessContextAt(i)), true);
         if (machine.task && machine.module_count && count < 64)
@@ -566,6 +573,28 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
                     if (!c) break;
                     wanted[k] = char(c >= 'a' && c <= 'z' ? c - 32 : c);
                 }
+        // The module of a 32-bit program, which the walk does not list
+        // (measured: ModuleFindHandle of what WinExec answered for Notepad
+        // is NOTEPAD with a use count of 1 and its file).
+        if (ordinal == 62)
+            if (const Application *other = Win32StandInProcess(frame.Word(0)))
+            {
+                auto &r = rows[count < 96 ? count : 95];
+                r = {};
+                r.handle = frame.Word(0);
+                r.usage = 1;
+                Win32ModulePath(*other, r.path, sizeof r.path);
+                const char *leaf = r.path;
+                for (const char *p = r.path; *p; ++p)
+                    if (*p == '\\') leaf = p + 1;
+                for (unsigned n = 0; n < 8 && leaf[n] && leaf[n] != '.'; ++n)
+                    r.name[n] = leaf[n];
+                const unsigned at = count < 96 ? count : 95;
+                fill(at);
+                Win16Word(entry + 0x112, 0);
+                result = r.handle;
+                return true;
+            }
         for (unsigned i = 0; i < count; ++i)
         {
             fill(i);

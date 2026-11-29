@@ -3323,11 +3323,29 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         result = Win16LoadBitmap(arg(0), id, label);
         return true;
     }
-    case 224: // GetWindowTask: a task is a process here, and the thread of the
-              // window is what a 16-bit program compares against its own task.
+    case 224: // GetWindowTask: the task of the window's thread. A window of
+              // this process answers the task GetCurrentTask does (the task of
+              // a thread of mmThreadCreate for its windows), a window of
+              // another process the word its task has in TOOLHELP's list
+              // (Win16ForeignTask), which TaskFindHandle knows.
     {
         const unsigned a[] = {arg(0), 0};
-        result = Api("GetWindowThreadProcessId", a);
+        const unsigned thread = Api("GetWindowThreadProcessId", a);
+        const unsigned process = User::WindowProcess(arg(0));
+        result = 0;
+        if (!thread)
+            return true;
+        if (process && process != process_id)
+        {
+            result = Win16ForeignTask(process);
+            return true;
+        }
+        result = machine.task;
+        for (const auto &record : machine.hosted_threads)
+            if (record.thread == thread && record.task)
+                result = record.task;
+        if (machine.hosted && result == machine.task && thread != machine.task_thread)
+            result = thread & 0xffff;
         return true;
     }
     case 228:
