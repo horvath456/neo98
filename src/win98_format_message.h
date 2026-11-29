@@ -4,8 +4,7 @@
 // system lookup when the module lacks a message. Honor IGNORE_INSERTS and
 // ARGUMENT_ARRAY. ALLOCATE_BUFFER uses LocalAlloc and clears the caller's
 // pointer first; otherwise enforce capacity. Return the length excluding NUL.
-// Resource bytes are imported separately; this path supports widths zero and
-// 0xff.
+// Resource bytes are imported separately.
 #pragma once
 
 namespace Win98FormatMessage
@@ -42,6 +41,27 @@ inline unsigned Width(unsigned flags)
 {
     const unsigned width = flags & WidthMask;
     return width == WidthMask ? 0xffffffffu : width;
+}
+
+// A width from 1 to 254 wraps the output. Measured in Windows 98 SE: a
+// space written at or past the width (counted from the start of the line,
+// a tab as one column) becomes CR LF and starts the next line, so a line
+// ends after the word that reaches the width ("The quick brown" at width
+// 10), a word longer than the width stays whole, and of a run of spaces the
+// one at the width goes and the others stay. A line feed starts a line.
+// `piece` receives what is written for `c`; the answer is its length.
+inline unsigned Wrap(unsigned width, unsigned &column, char c, char (&piece)[2])
+{
+    if (c == ' ' && width && width != 0xffffffffu && column >= width)
+    {
+        piece[0] = '\r';
+        piece[1] = '\n';
+        column = 0;
+        return 2;
+    }
+    piece[0] = c;
+    column = c == '\n' || c == '\r' ? 0 : column + 1;
+    return 1;
 }
 
 // a Win32 error wrapped as an HRESULT is unwrapped, but only when
