@@ -44,6 +44,13 @@ win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 
 def main():
+    # The fixture reads the cursor the pointer shows with GetCursorInfo, a
+    # function of Windows 98's USER32; Windows 95's has none and no other
+    # call that tells it, and a program that imports it does not start there.
+    import test_support
+    user = win98_c.path('C:\\WINDOWS\\SYSTEM\\USER32.DLL', win98_c.FOLDER)
+    if 'GetCursorInfo' not in test_support.pe_exports(user):
+        test_support.skip(f'the USER32.DLL of this Windows has no GetCursorInfo ({user})')
     out = neo98.output_directory('queue-cursor-host')
     for name in ('drive-c', 'settings', 'reports'):
         shutil.rmtree(out / name, ignore_errors=True)
