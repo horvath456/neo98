@@ -26,7 +26,7 @@ API U InvalidateRect(U, const void *, U);
 API U BeginPaint(U, void *);
 API U EndPaint(U, const void *);
 API U EnumDisplaySettingsA(const char *, U, void *);
-API U ChangeDisplaySettingsExA(const char *, void *, U, U, U);
+API U ChangeDisplaySettingsA(void *, U);
 API U GetTickCount(void);
 
 static void check(int ok, U code) { if (!ok) ExitProcess(code); }
@@ -63,13 +63,15 @@ void mainCRTStartup(void)
     check(EnumDisplaySettingsA(0, 0xffffffff, mode) != 0, 14);
     *(U *)(mode + 108) = 640; *(U *)(mode + 112) = 480; *(U *)(mode + 104) = 8;
     /* The paint of the second thread is still open here. */
+    /* ChangeDisplaySettingsA, which the USER32 of Windows 95 has as well:
+       ChangeDisplaySettingsExA is Windows 98's. */
     /* WM_DISPLAYCHANGE goes to the painter's window by SendMessage, so the
        answer may wait for its thread; it must not fail. */
-    check(ChangeDisplaySettingsExA(0, mode, 0, 0, 0) == 0, 15);
+    check(ChangeDisplaySettingsA(mode, 0) == 0, 15);
     U start;
     check(EnumDisplaySettingsA(0, 0xffffffff, mode) != 0 &&
           *(U *)(mode + 108) == 640 && *(U *)(mode + 104) == 8, 16);
-    check(ChangeDisplaySettingsExA(0, 0, 0, 0, 0) == 0, 17);
+    check(ChangeDisplaySettingsA(0, 0) == 0, 17);
     check(EnumDisplaySettingsA(0, 0xffffffff, mode) != 0 &&
           *(U *)(mode + 108) == 800 && *(U *)(mode + 104) == 32, 18);
     check(WaitForSingleObject(thread, 5000) == 0, 19);
@@ -82,8 +84,8 @@ void mainCRTStartup(void)
         InvalidateRect(window, 0, 1);
         check(BeginPaint(window, paint) != 0, 21);
         start = GetTickCount();
-        check(ChangeDisplaySettingsExA(0, mode, 0, 0, 0) == 0, 22);
-        check(ChangeDisplaySettingsExA(0, 0, 0, 0, 0) == 0, 23);
+        check(ChangeDisplaySettingsA(mode, 0) == 0, 22);
+        check(ChangeDisplaySettingsA(0, 0) == 0, 23);
         check(GetTickCount() - start < 1000, 24);
         EndPaint(window, paint);
         DestroyWindow(window);
