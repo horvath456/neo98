@@ -40,13 +40,15 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/network-remove'
-# The Network sheet at its first place on 1024x768: the fifth line of its
-# list (TCP/IP -> Dial-Up Adapter), Remove, OK, and a point of the face of
-# the box that asks to restart, and its No.
-FIFTH, REMOVE, OK = (200, 217), (247, 276), (303, 492)
+# In the Network sheet, relative to it: the fifth line of its list (TCP/IP
+# -> Dial-Up Adapter), Remove and OK; the sheet opens where USER places the
+# window of RUNDLL32, which asks for the default place. On the screen of
+# 1024x768, a point of the face of the box that asks to restart, and its No.
+FIFTH, REMOVE, OK = (136, 162, '@#32770|Network'), (183, 221, '@#32770|Network'), (239, 437, '@#32770|Network')
 RESTART_BOX, NO = (560, 430), (551, 420)
 LINES = 7
 
@@ -66,12 +68,19 @@ def run(kms, drive, steps, limit):
 
 def lines(picture):
     """The dark pixels of each line of the list of components, without the
-    icons and the focus rectangle: a signature of the names it shows."""
+    icons and the focus rectangle: a signature of the names it shows. The
+    list is found relative to the sheet, the active window of the picture."""
     if not picture:
         return []
-    width, _, data = picture
+    width, height, data = picture
+    origin = active_window_origin(lambda x, y: tuple(data[(y * width + x) * 3:(y * width + x) * 3 + 3]),
+                                  width, height, frame=3)
+    if not origin:
+        return []
+    left, top = origin
     return [sum(data[(y * width + x) * 3:(y * width + x) * 3 + 3] == b'\0\0\0'
-                for y in range(144 + 17 * i, 156 + 17 * i) for x in range(112, 380)) for i in range(LINES)]
+                for y in range(top + 89 + 17 * i, top + 101 + 17 * i) for x in range(left + 48, left + 316))
+            for i in range(LINES)]
 
 
 def main():
@@ -90,15 +99,18 @@ def main():
     subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
-    click = lambda at, point: f'{at}:click={point[0]},{point[1]}'
+    click = lambda at, point: f'{at}:click={point[0]},{point[1]}' + (point[2] if len(point) > 2 else '')
     try:
         # Each click and picture once the machine is quiet, not at a time.
-        log = run(args.kms, drive, ['0:wait=#32770', '0:idle=500', '0:shot={out}/start.png', click(0.5, FIFTH),
+        # The pointer leaves the corner of the screen, where the sheet opens.
+        log = run(args.kms, drive, ['0:wait=#32770', '0:move=1000,700', '0:idle=500', '0:shot={out}/start.png',
+                                    click(0.5, FIFTH),
                                     '0.5:idle=300', click(1, REMOVE), '1:idle=500', '1:shot={out}/removed.png',
                                     click(1.5, OK), f'1.5:wait={RESTART_BOX[0]},{RESTART_BOX[1]},c0c0c0',
                                     '1.5:idle=300', '1.5:shot={out}/restart.png', click(2, NO), '2:idle=500',
                                     '2.5:quit=1'], 180)
-        log += run(args.kms, drive, ['0:wait=#32770', '0:idle=500', '0:shot={out}/restarted.png', '0.5:quit=1'], 120)
+        log += run(args.kms, drive, ['0:wait=#32770', '0:move=1000,700', '0:idle=500', '0:shot={out}/restarted.png',
+                                     '0.5:quit=1'], 120)
     finally:
         shutil.rmtree(drive, ignore_errors=True)
         win98_c.journal(drive).unlink(missing_ok=True)
