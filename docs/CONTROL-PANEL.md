@@ -373,16 +373,39 @@ What Windows 98 does and Neo98 does the same way
   USER posts `WM_SYSCOMMAND` with `SC_SCREENSAVE` to the active window (the
   desktop window when there is none); `DefWindowProc` starts the saver
   with `/s`. A program that answers the message itself keeps the saver
-  away. The saver says it runs with `SPI_SETSCREENSAVERRUNNING`, and
-  `SPI_GETSCREENSAVERRUNNING` answers it.
+  away. The saver says it runs with `SPI_SETSCREENSAVERRUNNING`. (Neo98's
+  `SPI_GETSCREENSAVERRUNNING` answers 1 then; Windows 98 SE answered 0
+  while Flying Windows ran, started with `/s`,
+  `tools/saver_password_fixture.c`.)
 - The preview of the page starts the saver with `/p` and the handle of the
   little screen; the saver draws into it as a child window. "Settings"
   starts it with `/c` and the page's handle, "Preview" with `/s`.
 - The power timeouts put the display to low power and off; in Neo98 the
   host shows a black picture then, until the next key or movement.
 
-A saver with "Password protected" asks for the password on its way out
-through `VerifyScreenSavePwd` of `PASSWORD.CPL`; that was not driven here.
+The password, measured in Windows 98 SE under QEMU with Flying Windows and
+`tools/saver_password_fixture.c` (`tools/test_saver_password_host.py`):
+
+- "Change" on the page starts the saver with `/a` and the handle of the
+  sheet; the saver opens MPR's dialog "Change Password" (new password and
+  its confirmation), owned by that window, and after OK the box "The
+  password has been successfully changed." The password is stored as
+  `ScreenSave_Data` under `HKCU\Control Panel\Desktop`, binary data
+  holding text: the hex of the password in capitals in the saver's cipher
+  and a zero ("ABC" gives `09AC35`).
+- With `ScreenSaveUsePassword` 1, the saver asks on its way out with the
+  dialog "Windows Screen Saver" of `PASSWORD.CPL`
+  (`VerifyScreenSavePwd`), owned by the saver's window. Its field has
+  `ES_PASSWORD` and `ES_UPPERCASE`; a wrong password brings the box
+  "Passwords": "The password that you typed is not correct. Try typing it
+  again." and the dialog stays; the right one is taken.
+- An edit with `ES_UPPERCASE` turns every text it takes in to capitals:
+  typed, pasted, set with `WM_SETTEXT` or `EM_REPLACESEL`, and the text it
+  is created with (USER's insertion of text does it; `ES_LOWERCASE` takes
+  the same path to small letters, not measured). Neo98's edit ignored
+  the style, so the password typed in small letters was refused and the
+  saver never let the user back; it folds the text now with the guest's
+  `CharUpperBuff` (`EditCaseFold`, `src/user.cpp`).
 
 
 ## The context menu of an edit control
@@ -467,6 +490,7 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_edit_menu_host.py` | the context menu of a plain, a read-only and a password edit control, and from the keyboard |
 | `tools/test_process_count_host.py` | 64 processes at once, the error beyond |
 | `tools/test_screen_saver_host.py` | the saver started after the wait with `/s`, its window over the screen, the display off, the picture back after a movement |
+| `tools/test_saver_password_host.py` | the password of Flying Windows set with `/a` and stored, asked for on the way out, a wrong one refused and the right one taken, as Windows 98 SE did |
 | `tools/test_smooth_glyph_host.py` | smoothed text at 8, 9 and 18 pixels, row by row, and the glyphs of `GetGlyphOutline`, as Windows 98 SE drew them |
 | `tools/test_appearance_scheme_host.py` | a scheme applied on the Appearance page, its fonts stored as Windows stores them |
 | `tools/test_appearance_preview_host.py` | the preview of every scheme at 96 and 120 dots per inch, cut at the preview control's rectangle, against Windows 98 SE |

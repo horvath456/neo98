@@ -3608,6 +3608,16 @@ void Application::BindUserProviders()
     User::SetEditWordBreak(this,[](void*p,unsigned procedure,const char*text,unsigned current,unsigned length,unsigned code){
         return static_cast<Application*>(p)->EditWordBreak(procedure,text,current,length,code);
     });
+    User::SetEditCase(this,[](void*p,char*text,unsigned count,bool lower){
+        auto&app=*static_cast<Application*>(p);
+        if(app.state==Failed||app.state==Exited||!count)return;
+        const unsigned block=app.Allocate(count);
+        if(!block)return;
+        app.Store(block,text,count);
+        const unsigned arguments[]={block,count};
+        if(app.Api(lower?"CharLowerBuffA":"CharUpperBuffA",arguments)==count)app.Read(block,text,count);
+        app.Free(block);
+    });
     User::SetCaptureNotify(this,[](void*p,unsigned old,unsigned next){
         auto&app=*static_cast<Application*>(p);if(app.state==Failed||app.state==Exited||!User::IsWindow(old))return;
         auto*fiber=app.threads[app.current_thread].fiber;

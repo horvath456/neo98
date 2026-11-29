@@ -319,6 +319,12 @@ formatting rectangle differs and is not compared: Windows' is two points
 wider, and its `EM_SETRECT` insets the rectangle, cuts it to whole lines and
 answers 1.
 
+An edit with `ES_UPPERCASE` turns every text it takes in to capitals, typed,
+pasted, set with `WM_SETTEXT` or `EM_REPLACESEL`, or given at its creation;
+Neo98 does so with the guest's `CharUpperBuff` (`ES_LOWERCASE` with
+`CharLowerBuff`). The password box of a screen saver has the style
+([CONTROL-PANEL.md](CONTROL-PANEL.md), Display, Screen Saver).
+
 ## The list view's search by typing
 
 A list view answers `WM_CHAR` with a search (`ListView_OnChar` of COMCTL32
