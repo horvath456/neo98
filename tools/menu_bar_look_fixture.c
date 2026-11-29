@@ -31,11 +31,15 @@
    over magenta: "temp N answer=A filled=R shadow=X0,X1 light=Y:X0,X1
    ink=L,T,R,B": the answer, the rows the menu colour covers at the right
    end, the run of button shadow on the first row, the longest unbroken run
-   of button highlight below it, and the ink box of the first item. */
+   of button highlight below it, and the ink box of the first item. Then
+   into strips too narrow for the items in one row (wrap lines, below).
+
+   Lines go to C:\BARLOOK.TXT and to COM1, the last "MEASURE_DONE", for the
+   same program in Windows under QEMU. */
 #include <windows.h>
 #include <stdarg.h>
 
-static HANDLE out = INVALID_HANDLE_VALUE;
+static HANDLE out = INVALID_HANDLE_VALUE, com = INVALID_HANDLE_VALUE;
 static HWND owner;
 static HMENU bar;
 static const char *picture_name;
@@ -50,6 +54,8 @@ static void say(const char *format, ...)
     va_end(list);
     lstrcatA(text, "\r\n");
     WriteFile(out, text, lstrlenA(text), &n, 0);
+    if (com != INVALID_HANDLE_VALUE)
+        WriteFile(com, text, lstrlenA(text), &n, 0);
 }
 static void rest(DWORD ms)
 {
@@ -279,6 +285,29 @@ static void temp(int large)
     DeleteObject(magenta);
     if (font) DeleteObject(font);
 }
+/* DrawMenuBarTemp into a strip too narrow for the items in one row: "wrap
+   WIDTH HEIGHT FONT answer=A filled=R", the rows the menu colour covers down
+   the first column. */
+static void wrap(int width, int height, int large)
+{
+    typedef int(WINAPI * TempProc)(HWND, HDC, RECT *, HMENU, HFONT);
+    TempProc draw = (TempProc)GetProcAddress(GetModuleHandleA("USER32.DLL"), "DrawMenuBarTemp");
+    RECT strip = {0, 0, width, height}, all = {0, 0, 300, 200};
+    HFONT font = large ? CreateFontA(-24, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, 0, 0, 0, 0, "Arial") : 0;
+    HBRUSH magenta = CreateSolidBrush(RGB(255, 0, 255));
+    COLORREF menu = GetSysColor(COLOR_MENU);
+    int answer, filled = 0;
+    Cap c;
+    if (!draw || !cap_init(&c, 300, 200)) { say("wrap missing"); return; }
+    FillRect(c.dc, &all, magenta);
+    answer = draw(owner, c.dc, &strip, bar, font);
+    GdiFlush();
+    while (filled < 200 && pixel(&c, 0, filled) == menu) ++filled;
+    say("wrap %d %d %d answer=%d filled=%d", width, height, large, answer, filled);
+    cap_free(&c);
+    DeleteObject(magenta);
+    if (font) DeleteObject(font);
+}
 static LRESULT CALLBACK procedure(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     return DefWindowProcA(w, m, wp, lp);
@@ -290,6 +319,7 @@ void mainCRTStartup(void)
     HMENU file = CreatePopupMenu(), edit = CreatePopupMenu();
     RECT item;
     out = CreateFileA("C:\\BARLOOK.TXT", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+    com = CreateFileA("COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
     k.lpfnWndProc = procedure;
     k.hInstance = GetModuleHandleA(0);
     k.hCursor = LoadCursorA(0, IDC_ARROW);
@@ -361,7 +391,13 @@ void mainCRTStartup(void)
     describe("after");
     temp(0);
     temp(1);
+    wrap(100, 20, 0);
+    wrap(60, 20, 0);
+    wrap(150, 40, 1);
+    wrap(100, 40, 1);
     say("done");
+    if (com != INVALID_HANDLE_VALUE)
+        say("MEASURE_DONE");
     DestroyWindow(owner);
     CloseHandle(out);
     ExitProcess(0);

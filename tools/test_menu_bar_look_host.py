@@ -100,6 +100,10 @@ item after 1 rect=32,23,62,41 edge=MMMM inside=M ink=6,4,23,14 colours=T
 item after 2 rect=62,23,115,41 edge=MMMM inside=M ink=7,4,47,13 colours=GH
 temp 0 answer=20 filled=19 shadow=28,56 light=18:28,57 ink=6,4,21,14
 temp 1 answer=40 filled=39 shadow=67,135 light=38:67,136 ink=14,10,51,28
+wrap 100 20 0 answer=20 filled=38
+wrap 60 20 0 answer=20 filled=57
+wrap 150 40 1 answer=40 filled=117
+wrap 100 40 1 answer=40 filled=117
 '''
 
 
@@ -113,6 +117,9 @@ def parse(lines):
         m = re.match(r'temp (\d) (.*)', line)
         if m:
             temps[int(m.group(1))] = m.group(2)
+        m = re.match(r'(wrap \d+ \d+ \d) (.*)', line)
+        if m:
+            temps[m.group(1)] = m.group(2)
     return items, temps
 
 
@@ -186,6 +193,11 @@ def main():
         f'and with Arial of 24 pixels, its label one row lower for the external leading: {got_temps.get(1)} '
         f'(Windows 98: {want_temps[1]})': got_temps.get(1) == want_temps[1],
     }
+    # A strip too narrow for the items in one row: every row filled and
+    # drawn, below the strip too, the answer still the strip's height.
+    for key in [k for k in want_temps if isinstance(k, str)]:
+        checks[f'DrawMenuBarTemp into a {key[5:]} strip: {got_temps.get(key)} (Windows 98: {want_temps[key]})'] = \
+            got_temps.get(key) == want_temps[key]
     failed = [name for name, passed in checks.items() if not passed]
     for name, passed in checks.items():
         print(('ok  ' if passed else 'FAIL'), name, flush=True)

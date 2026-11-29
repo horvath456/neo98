@@ -262,10 +262,28 @@ stood two pixels too far right and the selected item was blue
 grey ring framed the whole preview where Windows has the dialog's face.
 Now 42 of the 51 pictures at 96 and 50 at 120 dots per inch are the same to
 the pixel ([POPUP-MENUS.md](POPUP-MENUS.md), The menu bar;
-[FRAME-PAINT.md](FRAME-PAINT.md), The colour of a thin border). What is
-left are the High Contrast schemes in their large sizes, and High Contrast
-White: a second line of a sunken edge under the bar, a few hundred pixels
-each.
+[FRAME-PAINT.md](FRAME-PAINT.md), The colour of a thin border).
+
+`tools/test_appearance_preview_host.py` repeats the comparison for every
+scheme with a program of its own (`tools/appearance_preview_fixture.c`),
+which cuts the picture at the preview control's own rectangle, read from
+the dialog, at 800 by 600 pixels and 16 bits per pixel, the mode Windows 98
+under QEMU offers, at 96 and 120 dots per inch: 36 of the 66 previews are
+the same to the pixel in the 5, 6 and 5 bits of that mode, and 25 more
+differ only where Windows dithers a colour that mode cannot show (averaged
+over 3 by 3 pixels, every channel within 16); Neo98 draws the nearest
+colour, and at 32 bits there is nothing to dither. The large High Contrast
+schemes showed a second sunken line under the bar: the preview draws the
+client edge of its window first and the bar over it, and where the scheme's
+menu font does not let the items fit in one row, USER wraps them into rows
+below, fills and draws every row and answers the strip's height
+(`DrawMenuBarTemp`, measured with `tools/menu_bar_look_fixture.c`); Neo98
+drew the first row alone. Left, and listed by the test: the three extra
+large High Contrast schemes and High Contrast White extra large at 96 dots
+per inch, where the client edge still shows a few rows above where the
+wrapped bar covers it in Windows, and High Contrast White at both sizes,
+whose items Disabled and Selected stand two pixels further right in
+Windows.
 
 
 ## Display, Effects
@@ -408,8 +426,8 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
   without an error, as for an action USER does not have, and has no lock
   of the foreground behind them.
 - The password of a screen saver was not tried.
-- The preview of the High Contrast schemes in large sizes differs (Display,
-  Appearance).
+- The preview of the extra large High Contrast schemes and of High
+  Contrast White differs in a few hundred pixels (Display, Appearance).
 
 
 ## Tests
@@ -426,6 +444,7 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_process_count_host.py` | 64 processes at once, the error beyond |
 | `tools/test_screen_saver_host.py` | the saver started after the wait with `/s`, its window over the screen, the display off, the picture back after a movement |
 | `tools/test_appearance_scheme_host.py` | a scheme applied on the Appearance page, its fonts stored as Windows stores them |
+| `tools/test_appearance_preview_host.py` | the preview of every scheme at 96 and 120 dots per inch, cut at the preview control's rectangle, against Windows 98 SE |
 | `tools/test_menu_bar_look_host.py`, `tools/test_border_colour_host.py` | the menu bar and `DrawMenuBarTemp` as the preview draws them, and the ring of a thin border, as Windows 98 SE drew them |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
 | `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest, also in a mode of 16 bits per pixel; the Motion page switching the trail off and on |
