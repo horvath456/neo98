@@ -23,6 +23,12 @@ CW_USEDEFAULT), nor the keys of Size beyond the first edge: Windows' frame
 tracking keeps the rectangle WM_SIZING gave back for the next step, and the
 font Auto then follows a narrower window.
 
+The same fixture compares the size list of the Font page and of the
+toolbar's box (PIFMGR's table: the OEM font's 8 x 12 first, then the
+WOAFont's sizes, the TrueType ones after them, item data and text as
+PIFMGR gives them) and the caption of programs started in different ways
+(Windows 98 only).
+
     build/analysis-venv/bin/python tools/test_dos_resize_host.py [--no-build]
 """
 from __future__ import annotations
@@ -117,6 +123,88 @@ EXPECTED95 = {
 }
 
 
+# The size list of the Font page of the running window's sheet and the box
+# of its toolbar, every item: its data, the length and the text of its string
+# (a tab shows as "|"; Auto begins with a byte 01h).
+FONT98 = [
+    'fffe,5,"\x01Auto"',
+    '40040,8,"| 2|x| 4"',
+    '50048,8,"| 3|x| 5"',
+    '8,8,"| 4|x| 6"',
+    '70058,8,"| 4|x| 7"',
+    '80060,8,"| 5|x| 8"',
+    '90068,8,"| 5|x| 9"',
+    '10,8,"| 5|x|12"',
+    '18,8,"| 6|x| 8"',
+    'a0070,8,"| 6|x|10"',
+    'b0078,8,"| 7|x|11"',
+    '20,8,"| 7|x|12"',
+    '38,8,"| 8|x| 8"',
+    '0,8,"| 8|x|12"',
+    'd0088,8,"| 8|x|13"',
+    'e0090,8,"| 8|x|14"',
+    'f0098,8,"| 9|x|15"',
+    '1000a0,8,"|10|x|16"',
+    '28,8,"|10|x|18"',
+    '1200a8,8,"|11|x|18"',
+    '30,8,"|12|x|16"',
+    '1400b0,8,"|12|x|20"',
+    '1600b8,8,"|13|x|22"',
+]
+FONT95 = [
+    'fffe,5,"\x01Auto"',
+    '8,8,"| 4|x| 6"',
+    '10,8,"| 5|x|12"',
+    '18,8,"| 6|x| 8"',
+    'd0048,8,"| 6|x|12"',
+    '20,8,"| 7|x|12"',
+    'e0050,8,"| 7|x|14"',
+    'f0058,8,"| 7|x|15"',
+    '38,8,"| 8|x| 8"',
+    '0,8,"| 8|x|12"',
+    '100060,8,"| 8|x|16"',
+    '28,8,"|10|x|18"',
+    '140070,8,"|10|x|20"',
+    '30,8,"|12|x|16"',
+    '160078,8,"|12|x|22"',
+]
+# The caption of a program as it runs: started by WinExec with and without
+# parameters, with a PIF of its own (its title the program's name, a title
+# of its own, parameters, memory settings, the environment's size, "Close
+# on exit"), without one, its PIF started, ShellExecute, CreateProcess, the
+# name alone in the current folder. "" where no window came.
+TITLE98 = {
+    'setpif.args': '"SETPIF"',
+    'setpif.none': '"SETPIF"',
+    'setpif.two': '"SETPIF"',
+    'ownt.args': '"Own Title"',
+    'ownt.none': '"Own Title"',
+    'parms.none': '"PARMS"',
+    'parms.args': '"PARMS"',
+    'long.args': '"LONGNAME"',
+    'nopif.args': '"NOPIF"',
+    'nopif.none': '"NOPIF"',
+    'pif.none': '""',
+    'pif.args': '""',
+    'shell.args': '"SETPIF"',
+    'shellpif.args': '""',
+    'process.args': '"SETPIF"',
+    'process.none': '"SETPIF"',
+    'bare.args': '"SETPIF"',
+    'bare.none': '""',
+    'conv.args': '"TCONV"',
+    'conv.none': '"TCONV"',
+    'xms.args': '"TXMS"',
+    'xms.none': '"TXMS"',
+    'env.args': '"TENV - TENV"',
+    'env.none': '"TENV - TENV"',
+    'close.args': '"TCLOSE"',
+    'close.none': '"TCLOSE"',
+    'all.args': '"TALL - TALL"',
+    'all.none': '"TALL - TALL"',
+}
+
+
 def state(line):
     """The compared form of a line of the fixture."""
     m = re.match(r'(-?\d+),(-?\d+),(-?\d+),(-?\d+) client (\d+)x(\d+) grab (-?\d+),(-?\d+),(-?\d+),(-?\d+) '
@@ -172,15 +260,28 @@ def main():
     name = 'Windows 95' if windows95 else 'Windows 98'
     checks = {}
     logs = []
+    def check(label, mine, value):
+        checks[label if mine == value else f'{label}\n      got      {mine}\n      expected {value}'] = mine == value
+
     for part in ('size', 'key'):
         got, log = run(out, binary, part)
         logs.append(log)
         for key, value in (EXPECTED95 if windows95 else EXPECTED98).items():
-            if not key.startswith(part + '.'):
-                continue
-            mine = state(got.get(key))
-            label = f'{key}: as in {name}'
-            checks[label if mine == value else f'{label}\n      got      {mine}\n      expected {value}'] = mine == value
+            if key.startswith(part + '.'):
+                check(f'{key}: as in {name}', state(got.get(key)), value)
+    got, log = run(out, binary, 'font')
+    logs.append(log)
+    font = FONT95 if windows95 else FONT98
+    for where in ('list', 'box'):
+        count = got.get(f'font.{where}.count', '').split(',')[0]
+        check(f'font.{where}: {len(font)} sizes with Auto, as in {name}', count, str(len(font)))
+        items = [got.get(f'font.{where}.item{i}') for i in range(len(font))]
+        check(f'font.{where}: the data, the length and the text of every item as in {name}', items, font)
+    if not windows95:
+        got, log = run(out, binary, 'title')
+        logs.append(log)
+        for key, value in TITLE98.items():
+            check(f'title.{key}: as in {name}', got.get(f'title.{key}.title'), value)
     for label, passed in checks.items():
         print('ok  ' if passed else 'FAIL', label, flush=True)
     if not all(checks.values()):

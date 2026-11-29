@@ -771,7 +771,7 @@ void Application::DosVmTitle()
     if (d.finished) snprintf(text, sizeof text, "Finished - %s", d.title);
     else if (d.closing) snprintf(text, sizeof text, "Closing - %s", d.title);
     else if (d.running[0] && strcmp(d.running, "DOSBOX") && strcmp(d.running, "NEO98END") &&
-             (!d.launch.command[0] || !SamePrefix(d.running, Leaf(d.launch.command), strlen(d.running))))
+             (d.via_shell || !d.launch.command[0] || !SamePrefix(d.running, Leaf(d.launch.command), strlen(d.running))))
         snprintf(text, sizeof text, "%s - %s", d.title, d.running);
     else snprintf(text, sizeof text, "%s", d.title);
     // Mark and Scroll of the system menu put their name in front, as
@@ -1165,8 +1165,9 @@ void Application::DosVmTrueTypeFace(char *name, unsigned capacity)
 // Windows measured for it and keeps in [TTFontDimenCache] ("0 15=9 15": the
 // height asked for and the cell the face gave; with Courier New "0 15=7 15").
 // A height Windows has not measured yet gets the width Lucida Console has.
-// Answers the number of cells written, width and height each.
-unsigned Application::DosVmTrueTypeCells(unsigned (*cells)[2], unsigned capacity)
+// Answers the number of cells written, width and height each, and in
+// `asked` the height each was asked for.
+unsigned Application::DosVmTrueTypeCells(unsigned (*cells)[2], unsigned capacity, unsigned *asked)
 {
     auto number = [](const char *&p, unsigned &value) {
         while (*p == ' ' || *p == '\t') ++p;
@@ -1207,6 +1208,7 @@ bool Application::DosVmLoadTrueType()
     auto &d = *dos_vm;
     if (d.truetype_tried) return d.truetype && d.truetype->Ready();
     d.truetype_tried = true;
+        if (asked) asked[written] = heights[i];
     char family[40];
     DosVmTrueTypeFace(family, sizeof family);
     d.truetype = new DosVmTrueType::Face;
@@ -1907,12 +1909,12 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     }
     // The batch file of the Program page runs before the program.
     char batch[0x51] = {};
+    l.conventional_top = l.conventional_start = 0;
     memcpy(batch, env + 4, 0x50);
     char *b = batch;
     while (*b == ' ') ++b;
     if (*b)
     {
-    l.conventional_top = l.conventional_start = 0;
         char line[0x60];
         snprintf(line, sizeof line, "call %s", b);
         add(line);
@@ -2693,10 +2695,10 @@ bool Application::BindRestoredDosVm(DosVm::Session *session, const DosVm::Launch
     dos_vm->voodoo_read = 0;
 #endif
     return true;
-}
-void Application::ResumeDosVm()
         saved.conventional_top != launch.conventional_top || saved.xms_kb != launch.xms_kb ||
         saved.dpmi != launch.dpmi || saved.dpmi_kb != launch.dpmi_kb ||
+}
+void Application::ResumeDosVm()
 {
     auto &t = threads[0];
     t.host_resume = true; t.host_resume_at = 1; t.host_resume_top = depth; t.host_resume_level = 0; t.tail = TailNone;
@@ -2808,33 +2810,30 @@ void Application::DosVmFillFontBox()
         return Api("SendMessageA", a);
     };
     send(0x14b, 0, 0); // CB_RESETCONTENT
-    auto add = [&](unsigned data) {
-        char text[24];
-        if (data == 0xffff) snprintf(text, sizeof text, "Auto");
-        else snprintf(text, sizeof text, "%2u x %2u", data & 0xff, (data >> 8) & 0x7f);
+    // The items of the Font page (PifFontList): Auto, then PIFMGR's sizes
+    // with their data and text.
+    auto add = [&](unsigned data, const char *text) {
         const unsigned s = String(text);
         if (!s) return;
         const unsigned at = send(0x143, 0, s); // CB_ADDSTRING
         Free(s);
         if (at < 0x8000) send(0x151, at, data); // CB_SETITEMDATA
     };
-    add(0xffff);
-    if ((d.fnt_flags & 4) && DosVmLoadFont())
-        for (unsigned i = 0; i < d.face_count; ++i) add(d.faces[i].width | d.faces[i].height << 8);
-    if (d.fnt_flags & 8)
-    {
-        unsigned cells[32][2];
-        const unsigned count = DosVmTrueTypeCells(cells, 32);
-        for (unsigned i = 0; i < count; ++i) add(cells[i][0] | cells[i][1] << 8 | 0x8000);
-    }
-    // The size of the group, or Auto.
+    char automatic[32] = "\x01"; // PIFMGR's string: a byte 01h before "Auto"
+    PifPagesString(3330, automatic + 1, sizeof automatic - 1);
+    add(DosVmAutoData, automatic);
+    DosVmFontSize sizes[80];
+    const unsigned count = DosVmFontSizes(sizes, 80, d.fnt_flags, true);
     unsigned selected = 0;
-    if (!(d.fnt_flags & 0x10))
+    for (unsigned i = 0; i < count; ++i)
     {
-        const unsigned want = d.fnt_width | d.fnt_height << 8 | ((d.fnt_flags & 0x800) ? 0x8000u : 0);
-        const unsigned count = send(0x146, 0, 0); // CB_GETCOUNT
-        for (unsigned i = 0; i < count && i < 64; ++i)
-            if (send(0x150, i, 0) == want) { selected = i; break; } // CB_GETITEMDATA
+        char text[24];
+        snprintf(text, sizeof text, "\t%2u\tx\t%2u", sizes[i].width, sizes[i].height);
+        add(sizes[i].data, text);
+        // The size of the group, or Auto.
+        if (!(d.fnt_flags & 0x10) && sizes[i].width == d.fnt_width && sizes[i].height == d.fnt_height &&
+            sizes[i].truetype == ((d.fnt_flags & 0x800) != 0))
+            selected = i + 1;
     }
     send(0x14e, selected, 0); // CB_SETCURSEL
 }
@@ -2845,13 +2844,16 @@ void Application::DosVmFillFontBox()
 void Application::DosVmChooseFont(unsigned data)
 {
     auto &d = *dos_vm;
-    if (data == 0xffff) d.fnt_flags |= 0x10;
+    unsigned width = 0, height = 0;
+    bool truetype = false;
+    const bool automatic = !DosVmFontData(data, width, height, truetype);
+    if (automatic) d.fnt_flags |= 0x10;
     else
     {
         d.fnt_flags &= ~0x810u;
-        if (data & 0x8000) d.fnt_flags |= 0x800;
-        d.fnt_width = data & 0xff;
-        d.fnt_height = (data >> 8) & 0x7f;
+        if (truetype) d.fnt_flags |= 0x800;
+        d.fnt_width = width;
+        d.fnt_height = height;
     }
     if (const unsigned props = d.props_path[0] ? PifMgrOpenHandle(d.props_path) : 0)
     {
@@ -2860,7 +2862,7 @@ void Application::DosVmChooseFont(unsigned data)
         {
             fnt[0] = (unsigned char)d.fnt_flags;
             fnt[1] = (unsigned char)(d.fnt_flags >> 8);
-            if (data != 0xffff)
+            if (!automatic)
             {
                 fnt[8] = (unsigned char)d.fnt_width; fnt[9] = 0;
                 fnt[0xa] = (unsigned char)d.fnt_height; fnt[0xb] = 0;
@@ -3794,7 +3796,7 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             const unsigned get[] = {d->font_box, 0x147, 0, 0}; // CB_GETCURSEL
             const unsigned at = Api("SendMessageA", get);
             const unsigned data_args[] = {d->font_box, 0x150, at, 0}; // CB_GETITEMDATA
-            if (at < 0x8000) DosVmChooseFont(Api("SendMessageA", data_args) & 0xffff);
+            if (at < 0x8000) DosVmChooseFont(Api("SendMessageA", data_args));
             return 0;
         }
         return DefaultWindowMessage(hwnd, message, wp, lp);

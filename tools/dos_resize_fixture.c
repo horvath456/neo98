@@ -21,9 +21,10 @@
  *               program's name, or one of its own, or parameters in the
  *               PIF, or memory settings, an environment size, "Close on
  *               exit"), without one, the PIF itself started
- *   cap         at 800 x 600, the window of Auto as it opens without a PIF
- *               and with PIFs whose FNT group keeps other cells (4 x 6,
- *               10 x 18) beside Auto: where its height ends
+ *   cap         at 800 x 600 and 1024 x 768, the window of Auto as it opens
+ *               without a PIF, with PIFs whose FNT group keeps other cells
+ *               (4 x 6, 10 x 18, 8 x 12) beside Auto, and without the
+ *               toolbar: where its height ends
  *   font        the size list of the Font page of the running window's
  *               property sheet and the box of its toolbar: every item's
  *               data and text
@@ -710,13 +711,16 @@ static void cap_case(void)
         const char *name, *program;
         int width, height;
     } cases[] = {{"auto", "C:\\CAPAUTO.COM", 0, 0}, {"c46", "C:\\CAP46.COM", 4, 6}, {"c1018", "C:\\CAP1018.COM", 10, 18},
-                 {"c812", "C:\\CAP812.COM", 8, 12}};
+                 {"c812", "C:\\CAP812.COM", 8, 12}, {"bare", "C:\\CAPBARE.COM", -1, 0}};
+    static const int screens[][2] = {{800, 600}, {1024, 768}};
     DEVMODEA mode;
-    int k;
+    int k, s;
+    for (s = 0; s < 2; ++s)
+    {
     ZeroMemory(&mode, sizeof mode);
     mode.dmSize = sizeof mode;
-    mode.dmPelsWidth = 800;
-    mode.dmPelsHeight = 600;
+    mode.dmPelsWidth = screens[s][0];
+    mode.dmPelsHeight = screens[s][1];
     mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
     begin("cap", "change");
     addf("%d", (int)ChangeDisplaySettingsA(&mode, 0));
@@ -739,7 +743,20 @@ static void cap_case(void)
         char prefix[32], command[64];
         HWND tty;
         CopyFileA("C:\\DOSPROBE.COM", cases[k].program, FALSE);
-        if (cases[k].width)
+        if (cases[k].width < 0)
+        {
+            /* Auto without the toolbar (WIN group, bit 1). */
+            unsigned char win[0x40];
+            HANDLE h = pif_open ? pif_open(cases[k].program, 0, 0, 0) : 0;
+            if (h && pif_get(h, (LPCSTR)9, win, sizeof win, 0) > 0)
+            {
+                win[0] &= ~2;
+                pif_set(h, (LPCSTR)9, win, 0x26, 0);
+            }
+            if (h)
+                pif_close(h, 0);
+        }
+        else if (cases[k].width)
         {
             unsigned char fnt[0x50];
             HANDLE h = pif_open ? pif_open(cases[k].program, 0, 0, 0) : 0;
@@ -755,7 +772,7 @@ static void cap_case(void)
             if (h)
                 pif_close(h, 0);
         }
-        wsprintfA(prefix, "cap.%s", cases[k].name);
+        wsprintfA(prefix, "cap%d.%s", screens[s][0], cases[k].name);
         wsprintfA(command, "%s W", cases[k].program);
         tty = start(command, 30);
         begin(prefix, "started");
@@ -765,6 +782,7 @@ static void cap_case(void)
             continue;
         window_state(prefix, "open", tty);
         finish(tty);
+    }
     }
     ChangeDisplaySettingsA(0, 0);
     wait(3000);

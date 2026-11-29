@@ -1996,7 +1996,7 @@ private:
     bool DosVmOpenWoaFont(unsigned &handle, char *found = nullptr, unsigned found_capacity = 0);
     bool DosVmLoadTrueType();
     void DosVmTrueTypeFace(char *name, unsigned capacity);
-    unsigned DosVmTrueTypeCells(unsigned (*cells)[2], unsigned capacity);
+    unsigned DosVmTrueTypeCells(unsigned (*cells)[2], unsigned capacity, unsigned *asked = nullptr);
     bool DosVmTextPicture();
     bool DosVmZoomed() const;
     unsigned DosVmFace(unsigned columns,unsigned rows,bool zoomed);
@@ -4018,6 +4018,13 @@ private:
     bool PifPageCheckNumbers(unsigned hwnd, unsigned sheet, const void *rows, unsigned count);
     void PifFontList(unsigned hwnd, const unsigned char *fnt);
     unsigned PifWoaCells(unsigned (*cells)[2], unsigned capacity, char *path = nullptr, unsigned path_capacity = 0);
+    unsigned PifFonCells(unsigned handle, unsigned (*cells)[2], unsigned capacity);
+    // A size of the Font page and of the MS-DOS window's box: its cell, its
+    // item data as PIFMGR gives it, TrueType or raster (DosVmFontSizes).
+    struct DosVmFontSize { unsigned width, height, data; bool truetype; };
+    unsigned DosVmFontSizes(DosVmFontSize *sizes, unsigned capacity, unsigned flags, bool listed);
+    bool DosVmFontData(unsigned data, unsigned &width, unsigned &height, bool &truetype);
+    static constexpr unsigned DosVmAutoData = 0xfffe;
     bool PifFontCell(const unsigned char *fnt, const unsigned char *win, unsigned &width, unsigned &height, bool &truetype);
     unsigned PifFontDrawItem(unsigned lp, bool compact = false);
     unsigned PifFontPreview(unsigned index, unsigned hwnd);

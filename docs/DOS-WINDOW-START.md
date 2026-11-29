@@ -37,6 +37,17 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   starts itself starts in its own folder.
 - **The parameters.** A program started by its own name with parameters gets
   them, also with a PIF of its own beside it.
+- **The title.** The PIF's title, or the program's name without one, with
+  parameters or without, by WinExec, ShellExecute or CreateProcess, also
+  by its name alone (measured with `tools/dos_resize_fixture.c`). A PIF
+  of the program's own that sets the size of the environment (Memory page)
+  has Windows start the program through COMMAND.COM, as its environment
+  shows (CMDLINE, `docs/DOS-WINDOW-MEMORY.md`): the title is then the PIF's
+  title and the program's name, "TENV - TENV", for as long as it runs, with
+  or without parameters; conventional, XMS and "Close on exit" alone do not
+  do that. (dos_settings_effect_fixture's PIF with all of these was
+  "SETPIF - SETPIF"; its parameters had nothing to do with it.) Neo98
+  names it so (`via_shell` in `src/x86_dos_vm.cpp`) and sets CMDLINE.
 - **The end.** When the program ends, the window closes if "Close on exit"
   is set; otherwise it stays as "Finished - " only when the program has put
   something on the screen. A program that never wrote to it closes its
@@ -85,6 +96,23 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   the system menu moves the view with the keys). Its frame tracking starts
   every step from the rectangle the drag began with, so the narrowing of
   the last case does not happen there.
+- **The sizes of the Font page.** PIFMGR's list, and the box of the
+  toolbar with the same items: Auto first (item data FFFEh, its string
+  begins with a byte 01h), then the sizes by width and height, the text
+  "\t 8\tx\t12" (tabs for the columns of the owner drawn list). PIFMGR
+  enumerates the family "Terminal": the system's OEM font first
+  (oemfonts.fon, VGAOEM.FON's 8 x 12), then the WOAFont's sizes in the
+  order of its file (DOSAPP.FON: 4 x 6, 5 x 12, 6 x 8, 7 x 12, 10 x 18,
+  12 x 16, 8 x 8; its 8 x 12 is a size already there), then the TrueType
+  sizes; a raster size's item data is eight times its place in that table
+  (8 x 12 is 0, 4 x 6 8, 8 x 8 38h), a TrueType size's its height in the
+  high word and eight times its place after the raster ones in the low
+  word (2 x 4 is 40040h, 13 x 22 1600B8h). A TrueType size with the cell
+  of a raster size is not listed (4 x 6 and 7 x 12 in Windows 98, 5 x 12
+  and 10 x 18 in Windows 95), so Windows 98 lists 22 sizes and Auto,
+  Windows 95 14 and Auto. Neo98 builds the same table (`DosVmFontSizes`)
+  for both lists; before, it listed the raster sizes and then all
+  TrueType ones (25) with the cell in the item data.
 - **The font "Auto".** WINOLDAP asks PIFMGR (its ordinals 32 to 37, which
   it loads by number) for the font of the window; for Auto PIFMGR scores
   every size of the list, the raster sizes of WOAFont and the TrueType sizes
@@ -99,7 +127,17 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   quarters of the work area's width, at least 492, and three quarters of its
   height less 18; a work area 300 pixels high made the window 207 high) with
   the toolbar added, at most 348 high, less the
-  toolbar and the four pixels of the margin. Then the window shrinks to the
+  toolbar and the four pixels of the margin. The 348 is no constant of
+  WINOLDAP or PIFMGR (15Ch occurs in WINOA386.MOD only as the number of a
+  message): WINOLDAP creates its window with CW_USEDEFAULT for all four
+  values (style 02CF0000h, WS_EX_WINDOWEDGE) and its text area with both
+  scroll bars, and its handler of WM_WINDOWPOSCHANGING limits every size
+  to the text in the cell it holds at that moment, as described below for a
+  size asked of the window. 348 is what that rule gives for 25 rows of a
+  12-pixel cell with a horizontal scroll bar: 300 + 4 + 16 + 28. That the
+  opening window is limited by the cells of the PIF's FNT group could not
+  be shown: PIFs made for the measurement opened at the size WINOLDAP had
+  written into their WIN group when the window closed before. Then the window shrinks to the
   text. Windows 95 took 6 x 8, 7 x 12, 8 x 12, 8 x 12 (maximized TrueType
   8 x 16, 10 x 20, 12 x 22, 12 x 22), Windows 98, with more TrueType sizes,
   TrueType 6 x 10, 7 x 12, 8 x 12, 8 x 12 (maximized TrueType 8 x 14,
@@ -140,6 +178,6 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   Neo98's machine now follows.
 
 `tools/test_dos_title_host.py` compares Neo98 with these answers;
-`tools/test_dos_pif_search_host.py`, `tools/test_dos_auto_font_host.py` and
-`tools/test_dos_settings_effect_host.py` the search, the font and the
-settings.
+`tools/test_dos_pif_search_host.py`, `tools/test_dos_auto_font_host.py`,
+`tools/test_dos_settings_effect_host.py` and `tools/test_dos_resize_host.py`
+the search, the font, the settings, and the sizes, titles and size lists.
