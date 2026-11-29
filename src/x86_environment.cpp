@@ -93,15 +93,24 @@ bool Application::InitializeProcessEnvironment()
     if (process_environment) return state != Failed;
     // This is the ARM process profile, not an implementation of CONFIG.SYS,
     // AUTOEXEC.BAT or process inheritance. Both host platforms use these same bytes.
-    // TEMP and TMP are the values IO.SYS of Win98 sets when AUTOEXEC.BAT does
-    // not name them: the TEMP folder Setup creates below the Windows folder
-
+    // The environment a program of Windows 98 starts with when AUTOEXEC.BAT
+    // sets nothing: IO.SYS sets TMP and TEMP (the TEMP folder Setup creates
+    // below the Windows folder), PROMPT, winbootdir and PATH, the Windows
+    // folder and its COMMAND folder, and COMSPEC, and Windows adds windir.
+    // Windows 95 sets the same. A SET or PATH line of AUTOEXEC.BAT puts its
+    // variable at the end, and COMMAND.COM then starts WIN.COM with
+    // CMDLINE=WIN; ShellExecute puts the Path of the program's App Paths key
+    // in front of PATH (tools/path_environment_fixture.c, measured in
+    // Windows 95 and 98 with and without an AUTOEXEC.BAT). The system folder
+    // is no part of PATH; LoadLibrary, SearchPath and CreateProcess look there
+    // by themselves.
     // MSVCRT snapshots COMSPEC into its own environment at process startup.
     // Its system(NULL) checks that interpreter, independently of later
     // SetEnvironmentVariable calls. Keep the standard Win98 command processor
     // in the default profile; an explicitly inherited block stays untouched.
     static const char initial[] =
-        "PATH=C:\\WINDOWS;C:\\WINDOWS\\SYSTEM\0TEMP=C:\\WINDOWS\\TEMP\0TMP=C:\\WINDOWS\\TEMP\0windir=C:\\WINDOWS\0COMSPEC=C:\\WINDOWS\\COMMAND.COM\0";
+        "TMP=C:\\WINDOWS\\TEMP\0TEMP=C:\\WINDOWS\\TEMP\0PROMPT=$p$g\0winbootdir=C:\\WINDOWS\0"
+        "PATH=C:\\WINDOWS;C:\\WINDOWS\\COMMAND\0COMSPEC=C:\\WINDOWS\\COMMAND.COM\0windir=C:\\WINDOWS\0";
     ProcessEnvironment e(*this);
     e.Source(initial_environment ? initial_environment : initial,
              initial_environment ? initial_environment_size : sizeof initial);

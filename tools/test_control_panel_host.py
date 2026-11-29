@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
-from test_support import active_caption_pair  # noqa: E402
+from test_support import window_frame, active_caption_pair  # noqa: E402
 import win98_c  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
@@ -81,7 +81,7 @@ def main():
     steps = ['0:wait=Shell_TrayWnd', '0:idle=500', '1:click=25,587', '1:idle=500',
              '2:move=95,421', '2.5:move=96,421', '2.5:idle=500', '5:move=200,421',
              '6:move=230,423', '6:idle=500', '7:down=230,423', '7.3:up=230,423',
-             '8:wait=CabinetWClass', '8:idle=500', f'9:shot={shot}', '10:menu=quit']
+             '8:wait=CabinetWClass', '8:idle=500', f'9:shot={shot}', '9.5:tops=1', '10:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))
     env.pop('NEO98_HOST_ATTACHED', None)
@@ -104,10 +104,14 @@ def main():
     check('screenshot written', shot.exists())
     if shot.exists():
         image = pixels(shot)
-        # The folder window opens at the top left of the work area over the
-        # desktop icons. Win98 may use a solid or a gradient active caption.
-        caption = [y for y in range(40, 120)
-                   if active_caption_pair(at(image, 300, y), at(image, 400, y))]
+        # The folder window opens where USER places a window by default (the
+        # windows before it decide); the points below are those of a window
+        # at 64,55, moved by where it is (the host's tops= listing). Win98
+        # may use a solid or a gradient active caption.
+        frame = window_frame(text, 'Control Panel', 'CabinetWClass') or (64, 55)
+        dx, dy = frame[0] - 64, frame[1] - 55
+        caption = [y for y in range(40 + dy, 120 + dy)
+                   if active_caption_pair(at(image, 300 + dx, y), at(image, 400 + dx, y))]
         check('folder caption on the screen', caption)
         # the 16-bit applets show their own icons, not the generic
         # one of ten colours. SHELL32 names their file through Shl3216 index
@@ -119,7 +123,7 @@ def main():
             return len({body[(y * width + x) * 3:(y * width + x) * 3 + 3]
                         for y in range(cy - 16, cy + 16) for x in range(cx - 16, cx + 16)})
         applets = {'Add New Hardware': (332, 188), 'Modems': (332, 338), 'Network': (257, 413)}
-        counts = {name: colours(*place) for name, place in applets.items()}
+        counts = {name: colours(x + dx, y + dy) for name, (x, y) in applets.items()}
         checks['16-bit applet icons ' + json.dumps(counts)] = all(n > 20 for n in counts.values())
     check('host ended', result.returncode == 0)
     report = {'log': str(log_path), 'exit_code': result.returncode, 'steps': steps,

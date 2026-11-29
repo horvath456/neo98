@@ -37,14 +37,17 @@ from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
 from test_device_manager_host import failures, host  # noqa: E402
 from test_wheel_host import Steps  # noqa: E402
-from test_support import active_caption_pair  # noqa: E402
+from test_support import active_caption_pair, window_frame  # noqa: E402
 
-# Next and Finish of the wizard at 64,55 on the 800 by 600 canvas.
-NEXT = 'click=360,352'
-# The dialog of SETUPX at 269,230: its caption at 500,241, and 515,300 in it
-# right of the wizard, where the desktop lies under it. Apple in the list of
-# manufacturers at 98,203, its row selected at 180,203 right of the pointer.
-CAPTION, INSIDE, APPLE, ROW = (500, 241), (515, 300), (98, 203), (180, 203)
+# The wizard opens where USER places a window by default, which the windows
+# before it decide: its Next and Finish at 296,297 in it.
+WIZARD = '#32770|Add Printer Wizard'
+NEXT = f'click=296,297@{WIZARD}'
+# The dialog of SETUPX at 269,230, in the middle of the 800 by 600 canvas: its
+# caption at 500,241, and 515,300 in it right of the wizard, where the desktop
+# lies under it. Apple in the list of manufacturers at 34,148 in the wizard,
+# its row selected at 116,148 right of the pointer.
+CAPTION, INSIDE, APPLE, ROW = (500, 241), (515, 300), (34, 148), (116, 148)
 CAPTION_LEFT = (480, 241)
 NAVY, FACE = (0, 0, 128), (192, 192, 192)
 FRAMES = 20
@@ -111,10 +114,10 @@ def main():
             (run / 'c/WINDOWS/INF' / name).unlink(missing_ok=True)
 
     steps = Steps('#32770|Add Printer Wizard', 3.0)
-    steps.add(NEXT, 0.1)
+    steps.add('tops=1', 0.1).add(NEXT, 0.1)
     for i in range(FRAMES):
         steps.add(f'shot={{out}}/f{i:02d}.ppm', 0.1)
-    steps.add('click=%d,%d' % APPLE, 4.0, before=30.0).add('shot={out}/apple.ppm', 0.5)
+    steps.add('click=%d,%d@%s' % (*APPLE, WIZARD), 4.0, before=30.0).add('shot={out}/apple.ppm', 0.5)
     code, text, run = host(binary, out, 'database', 'C:\\WINDOWS\\RUNDLL32.EXE',
                            'RUNDLL32.EXE SHELL32,PrintersGetCommand_RunDLL 0,18,0,WinUtils_NewObject',
                            steps.steps, int(steps.time) + 30, pristine, journal, prepare=without_database)
@@ -124,7 +127,9 @@ def main():
         bytes(pixel(p, CAPTION_LEFT)).hex(), bytes(pixel(p, CAPTION)).hex())]
     bare = [p.stem for p in shown if pixel(p, INSIDE) != FACE]
     check('the database dialog has its background from its first picture on', have and shown and not bare)
-    check('Apple lists its printers and the wizard stays', have and pixel(run / 'apple.ppm', ROW) == NAVY)
+    wizard = window_frame(text, 'Add Printer Wizard', '#32770')
+    row = (wizard[0] + ROW[0], wizard[1] + ROW[1]) if wizard else None
+    check('Apple lists its printers and the wizard stays', have and row and pixel(run / 'apple.ppm', row) == NAVY)
     check('no crash or call the host does not carry while it builds and picks',
           code == 0 and not failures(text) and 'CRASHREPORT' not in text)
     print(f'{sum(checks.values())}/{len(checks)} checks pass, log {run / "log.txt"}')

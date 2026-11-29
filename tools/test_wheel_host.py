@@ -53,6 +53,7 @@ import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
 from test_device_manager_host import failures, host  # noqa: E402
+from test_support import window_frame  # noqa: E402
 
 PAGE = ('<html><head><title>Wheel</title></head><body bgcolor=white>'
         + ''.join(f'<p>line {i:03d} of the wheel test</p>\n' for i in range(300)) + '</body></html>')
@@ -81,8 +82,17 @@ class Steps:
         return self
 
 
-# The text of Notepad without the column of the caret and the scroll bars.
+# The text of Notepad without the column of the caret and the scroll bars,
+# for a Notepad at 64,55; Notepad opens where USER places the first default
+# window, and `moved` shifts a box by where it is (the host's tops= listing).
 TEXT = (120, 105, 700, 520)
+FIND = (120, 360, 560, 520)
+
+
+def moved(box, text):
+    frame = window_frame(text, 'Long - Notepad', 'Notepad') or (64, 55)
+    dx, dy = frame[0] - 64, frame[1] - 55
+    return box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy
 
 
 def boxes(text):
@@ -146,7 +156,10 @@ def main():
             if then:
                 steps.add(f'shot={{out}}/{then}.ppm', 0.5, before=1.0)
 
-        steps.add('click=400,300').add('key=24').add('move=400,300').add('shot={out}/top.ppm', 0.5)
+        # Points relative to Notepad's window: in the text, and right of and
+        # below the Find dialog, which opens relative to Notepad.
+        steps.add('tops=1').add('click=336,245@Notepad').add('key=24').add('move=336,245@Notepad')
+        steps.add('shot={out}/top.ppm', 0.5)
         steps.add('wheel=-1', 1.2).add('shot={out}/notch.ppm', 0.5).add('wheel=1', 1.2)
         gesture('-13.4,0', then='line')
         gesture('-13.4,0', '-13.4,0', then='lines')
@@ -157,14 +170,15 @@ def main():
         # 27 more would be a second line with the 14 kept; back and forth they are gone.
         gesture('13.4,0', '-9,0', '9,0', '-9,0', then='turned')     # the top, then 27 each way: nothing
         # The Find dialog takes the focus (F3 without a search text); the pointer is over the text.
-        steps.add('key=72', 1.0).add('wait=|Find', 1.0).add('move=600,450', 0.5).add('shot={out}/find.ppm', 0.5)
+        steps.add('key=72', 1.0).add('wait=|Find', 1.0).add('move=500,350@Notepad', 0.5)
+        steps.add('shot={out}/find.ppm', 0.5)
         gesture('-13.4,0', then='find-line')
         gesture('13.4,0')
         # Momentum that arrives when the pointer is over another window, the dialog.
-        steps.add('scroll=-13.4,0,begin', 0.2, before=1.0).add('move=300,280', 0.2)
+        steps.add('scroll=-13.4,0,begin', 0.2, before=1.0).add('move=236,225@Notepad', 0.2)
         for _ in range(6):
             steps.add('scroll=-13.4,0,momentum', 0.1)
-        steps.add('move=600,450', 0.5, before=0.8).add('shot={out}/momentum-away.ppm', 0.5)
+        steps.add('move=500,350@Notepad', 0.5, before=0.8).add('shot={out}/momentum-away.ppm', 0.5)
         gesture('13.4,0')
         gesture('-40.2,0', then='find-scrolled')
         environment = {'NEO98_WHEEL_FOCUS': '1'} if focus_mode else {}
@@ -179,7 +193,7 @@ def main():
     code, text, run = notepad('notepad')
     if all((run / f'{name}.ppm').is_file() for name in names):
         # The window without the caret's line of the screen's edge and the pointer.
-        shots = {name: picture(run, name, TEXT) for name in names}
+        shots = {name: picture(run, name, moved(TEXT, text)) for name in names}
         report['notepad'] = shots
         check('Notepad: a notch scrolls the text', shots['notch'] != shots['top'])
         check('Notepad: a step of a third of a notch scrolls a line', shots['line'] not in (shots['top'], shots['notch']))
@@ -187,7 +201,8 @@ def main():
         check('Notepad: a step too small for a line scrolls nothing', shots['small'] == shots['top'])
         check('Notepad: the next one adds up to a line', shots['small-more'] == shots['line'])
         check('Notepad: a change of direction forgets what was collected', shots['turned'] == shots['top'])
-        find = {name: picture(run, name, (120, 360, 560, 520)) for name in ('find', 'find-line', 'momentum-away', 'find-scrolled')}
+        find = {name: picture(run, name, moved(FIND, text))
+                for name in ('find', 'find-line', 'momentum-away', 'find-scrolled')}
         check('Notepad: with the Find dialog in the focus the text under the pointer scrolls',
               len({find['find'], find['find-line'], find['find-scrolled']}) == 3)
         check('Notepad: momentum does not run on when the pointer is over another window by then',
@@ -197,11 +212,11 @@ def main():
     check('Notepad: no call the host does not carry', not failures(text))
     code, text, run = notepad('notepad-focus', focus_mode=True)
     if all((run / f'{name}.ppm').is_file() for name in ('find', 'find-scrolled', 'top', 'notch')):
-        find = {name: picture(run, name, (120, 360, 560, 520)) for name in ('find', 'find-scrolled')}
+        find = {name: picture(run, name, moved(FIND, text)) for name in ('find', 'find-scrolled')}
         check('wheel.focus (wie Win98): with the Find dialog in the focus the text does not scroll',
               find['find'] == find['find-scrolled'])
         check('wheel.focus: a notch scrolls the focused text as before',
-              picture(run, 'notch', TEXT) != picture(run, 'top', TEXT))
+              picture(run, 'notch', moved(TEXT, text)) != picture(run, 'top', moved(TEXT, text)))
     else:
         check('wheel.focus: the screenshots were taken', False)
 

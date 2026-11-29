@@ -39,12 +39,15 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
-from test_support import active_caption_pair  # noqa: E402
+from test_support import active_caption_pair, active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/progman-test'
 # Program Manager's first window on a 1024x768 desktop, its group First and
-# the part of Second beside it; the items of First, relative to the screen.
+# the part of Second beside it; the items of First, relative to the screen,
+# for a Program Manager at 64,55. It opens where USER places a window by
+# default (4,0 when it is the first window), and every point moves with it
+# (shifted, below, by where its active caption is in the picture).
 FRAME = (64, 54, 736, 536)
 FIRST = (68, 98, 582, 382)
 SECOND_EDGE = (582, 120, 604, 404)
@@ -110,7 +113,8 @@ def main():
     def run(command):
         return menu('46', 'r') + dialog('Run') + [f'0:type={command}', '0:key=0d']
 
-    steps = (['0:wait=Progman', '0:idle=1000'] +
+    # The pointer away from Program Manager, which may lie at the top left.
+    steps = (['0:wait=Progman', '0:move=1000,740', '0:idle=1000'] +
              menu('46', 'n') + dialog('Program Group Properties') + ['0:type=First', '0:key=0d', '0:idle=1000'] +
              item('Notepad', 'NOTEPAD.EXE') + item('File Manager', 'WINFILE.EXE') +
              menu('46', 'n') + dialog('New Program Object') + ['0:key=27', '0:key=0d'] +
@@ -140,26 +144,38 @@ def main():
     pictures = {name: read_png(WORK / f'{name}.png') if (WORK / f'{name}.png').is_file() else None
                 for name in ('second', 'groups', 'winfile', 'covered', 'notepad')}
     groups, covered, second = pictures['groups'], pictures['covered'], pictures['second']
+    origin = None
+    for picture in (second, groups):
+        if picture and not origin:
+            width, height, data = picture
+            origin = active_window_origin(lambda x, y: tuple(data[(y * width + x) * 3:(y * width + x) * 3 + 3]),
+                                          width, height)
+    dx, dy = (origin[0] - 64, origin[1] - 55) if origin else (0, 0)
+    box = lambda b: (max(b[0] + dx, 0), max(b[1] + dy, 0), b[2] + dx, b[3] + dy)
+    FRAME_HERE, FIRST_HERE, SECOND_HERE = box(FRAME), box(FIRST), box(SECOND_EDGE)
+    first_caption = tuple((x + dx, y + dy) for x, y in FIRST_CAPTION)
+    second_caption = tuple((x + dx, y + dy) for x, y in SECOND_CAPTION)
+    items, icon_top, title_top = tuple(x + dx for x in ITEMS), ICON_TOP + dy, TITLE_TOP + dy
     checks = {
         f'every menu, dialog, window and quiet moment came before the time limit: {timed_out} {result.returncode}':
             not timed_out and result.returncode == 0,
         'groups: File > New makes the groups and items without a missing gate': not stops and groups is not None,
         'groups: the new group Second is the active group on top':
-            second is not None and caption_active(second, SECOND_CAPTION) and
-            not caption_active(second, FIRST_CAPTION),
+            second is not None and caption_active(second, second_caption) and
+            not caption_active(second, first_caption),
         'groups: Window > 1 makes First the active group again':
-            groups is not None and caption_active(groups, FIRST_CAPTION),
+            groups is not None and caption_active(groups, first_caption),
         'groups: each item of First shows its icon':
-            groups is not None and all(len(colours(groups, x, ICON_TOP, x + 32, ICON_TOP + 32)) >= 4 for x in ITEMS),
+            groups is not None and all(len(colours(groups, x, icon_top, x + 32, icon_top + 32)) >= 4 for x in items),
         'groups: each title stands below its icon':
-            groups is not None and all(len(colours(groups, x - 12, TITLE_TOP, x + 44, TITLE_TOP + 12)) >= 2
-                                       for x in ITEMS),
+            groups is not None and all(len(colours(groups, x - 12, title_top, x + 44, title_top + 12)) >= 2
+                                       for x in items),
         'covered: File Manager starts from File > Run': 'NEO98 KMS input wait=WFS_Frame' in text,
         'covered: File Manager covers the group windows': pictures['winfile'] is not None and
-            area(pictures['winfile'], FIRST) != area(groups, FIRST) if groups else False,
+            area(pictures['winfile'], FIRST_HERE) != area(groups, FIRST_HERE) if groups else False,
         'covered: once File Manager is closed the group windows look as before':
             groups is not None and covered is not None and
-            all(area(groups, box) == area(covered, box) for box in (FRAME, FIRST, SECOND_EDGE)),
+            all(area(groups, b) == area(covered, b) for b in (FRAME_HERE, FIRST_HERE, SECOND_HERE)),
         'run: File > Run starts Notepad': 'NEO98 KMS input wait=Notepad' in text,
     }
     failed = [name for name, passed in checks.items() if not passed]

@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
 
 PARTS = ('libraries', 'picture', 'keys', 'busy')
@@ -105,10 +106,18 @@ def main():
                 check('picture: the picture was taken', False)
             check('picture: the host ends cleanly', code == 0)
         elif part == 'keys':
-            code, text, folder = run(out, part, ['0:wait=Notepad', '2:shot={out}/before.png', '3:type=Hallo KMS', '4:shot={out}/after.png', '5:quit=1'])
+            # The pointer leaves the corner, where Notepad opens: USER places
+            # it as the first default window. The first line of its text is
+            # 8..163 and 59..79 from the top left of the window in the picture
+            # (the desktop of 800x600 drawn at 1.2, the frame 5 there).
+            code, text, folder = run(out, part, ['0:wait=Notepad', '1:move=790,590', '2:shot={out}/before.png',
+                                                 '3:type=Hallo KMS', '4:shot={out}/after.png', '5:quit=1'])
             if (folder / 'before.png').exists() and (folder / 'after.png').exists():
                 before, after = read_png(folder / 'before.png'), read_png(folder / 'after.png')
-                changed = sum(1 for x in range(245, 400) for y in range(125, 145) if pixel(before, x, y) != pixel(after, x, y))
+                left, top = active_window_origin(lambda x, y: tuple(before[2][(y * before[0] + x) * 3:(y * before[0] + x) * 3 + 3]),
+                                                 before[0], before[1], frame=5) or (237, 66)
+                changed = sum(1 for x in range(left + 8, left + 163) for y in range(top + 59, top + 79)
+                              if pixel(before, x, y) != pixel(after, x, y))
                 check(f'keys: the typed text shows in the edit field ({changed} pixels)', changed > 100)
             else:
                 check('keys: the pictures were taken', False)

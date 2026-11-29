@@ -591,6 +591,9 @@ private:
     unsigned DecommitSessionPages(SessionBlock &, unsigned page, unsigned count);
     bool AttachSessionBlock(SessionBlock &, bool loaded_section = false);
     void ReleaseSessionBlock(SessionBlock &);
+    // This process lets the block of a view go; everywhere: every process
+    // that holds it lets it go, and it leaves the session.
+    void ReleaseSessionView(unsigned base, bool everywhere);
     bool HoldsSessionBlock(const SessionBlock &) const;
     void ShareImageSections(unsigned module);
     // The address a module of the session got when its preferred base was
@@ -1576,6 +1579,12 @@ private:
     // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
     // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
     bool injected_move = false;
+    // The thread of the parent that started this process, and until when
+    // the parent's thread goes first (HeldByStarter).
+    unsigned starter_thread = 0;
+    unsigned long long starter_until = 0;
+    bool HeldByStarter();
+    bool SendsWithinProcess(unsigned index);
     // NEO98_TEST_HOLD_STARTER: the thread that started a program, the new
     // process and the end of the hold (CreateProcessA, Runnable).
     unsigned hold_starter_thread = 0, hold_starter_child = 0;
@@ -2357,6 +2366,7 @@ private:
     bool ConfigTreeBuild(ConfigTree &tree);
     void ConfigDeviceId(const ConfigTree &tree, unsigned index, char (&out)[200]);
     bool Win16ConfigManagerCall(unsigned &result, unsigned &words,unsigned function32=~0u,unsigned arguments32=0);
+    bool Win16ShellVxdCall(unsigned &result, unsigned &words);
     unsigned ConfigManagerControl(const unsigned *args);
     unsigned BatteryControl(const unsigned *args);
     unsigned win16_added_pages[32] = {}, win16_added_templates[32] = {}, win16_added_count = 0;
@@ -2425,7 +2435,8 @@ private:
     Win16Block *Win16GlobalSlot();
     void Win16RegisterSegment(unsigned selector, unsigned memory, unsigned size);
     unsigned Win16LoadMenu(unsigned instance, unsigned id, const char *label);
-    unsigned Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags = 0);
+    unsigned Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags = 0,
+                             const unsigned *map = nullptr, unsigned pairs = 0);
     bool Win16SetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16GetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16BeginPaint(const Win16Frame &, unsigned &result, unsigned &words);
@@ -4153,6 +4164,9 @@ public:
     unsigned trace_from = 0; // APITRACE only from this call count on
     bool input_idle = false; // set at the first GetMessage/PeekMessage (WaitForInputIdle)
     bool startup_show_used = false; // STARTF_USESHOWWINDOW applies to the first captioned top-level show
+    // STARTF_USEPOSITION and STARTF_USESIZE apply to the first window of the
+    // top level that asks for a default place or size (User::StartupPlacement).
+    bool startup_position_used = false, startup_size_used = false;
     Application *parent_process = nullptr; // set for child processes; only the root composes the screen
     unsigned long long last_compose = 0;
     // Set while ComposeQuiet asks who else is runnable; see ComposeDue.

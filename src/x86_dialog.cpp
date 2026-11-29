@@ -301,9 +301,15 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
         r.left = 80;
         r.top = 65;
     }
-    // Shared original USER dialog style preparation.
-    Win98IndirectDialog::Styles(definition->style, definition->extended,
-                               image.SubsystemVersion() >= 0x40000);
+    // Shared original USER dialog style preparation. USER asks the version
+    // of the module the dialog's instance names (GetExpWinVer), not that of
+    // the program: a box of TAPIUI.DLL, a library for 4.0, gets
+    // WS_EX_CONTEXTHELP from DS_CONTEXTHELP in the 16-bit Phone Dialer, and
+    // a dialog of a library for 3.10 none in a program for 4.0 (measured in
+    // Windows 95 and 98 with tools/dialog_edge_fixture.c).
+    const unsigned dialog_version = InstanceVersion(instance);
+    const bool dialog_win40 = dialog_version ? dialog_version >= 0x400 : image.SubsystemVersion() >= 0x40000;
+    Win98IndirectDialog::Styles(definition->style, definition->extended, dialog_win40);
     // USER loads the menu of a template from the module of the dialog, by
     // number or by name (SNDREC32 names "APPMENU").
     unsigned menu = definition->menu_name[0] ? LoadNamedMenu(definition->menu_name, instance)
@@ -320,7 +326,7 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
         Win98IndirectDialog::Placement place;
         place.style = definition->style;
         place.extended = definition->extended;
-        place.win40 = image.SubsystemVersion() >= 0x40000;
+        place.win40 = dialog_win40;
         int screen_width = 800, screen_height = 600, depth = 0;
         User::ScreenMode(screen_width, screen_height, depth);
         place.monitor = place.screen = {0, 0, screen_width, screen_height};

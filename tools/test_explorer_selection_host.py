@@ -42,16 +42,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import window_frame  # noqa: E402
+
+FOLDER = 'CabinetWClass|My Computer'
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 
-def navy_behind_label(path):
-    """Navy pixels in the label box of "Printers" (x 305..361, y 208..223)."""
+def navy_behind_label(path, dx=0, dy=0):
+    """Navy pixels in the label box of "Printers" (x 305..361, y 208..223 in
+    a window at 64,55, moved by dx, dy)."""
     data = Path(path).read_bytes()
     magic, size, depth, body = data.split(b'\n', 3)
     width = int(size.split()[0])
     return sum(body[(y * width + x) * 3:(y * width + x) * 3 + 3] == b'\x00\x00\x80'
-               for y in range(208, 224) for x in range(305, 362))
+               for y in range(208 + dy, 224 + dy) for x in range(305 + dx, 362 + dx))
 
 
 def main():
@@ -73,13 +77,15 @@ def main():
     binary = ROOT / 'build/native-app/neo98-host'
     if '--no-build' not in sys.argv:
         binary = build_host()
-    # My Computer on the desktop at 37,20; the folder window opens with its
-    # caption at y 67 and Printers at 333,190; 700,350 is empty desktop.
+    # My Computer on the desktop at 37,20; the folder window opens where USER
+    # places a window by default, with its caption at y 12 and Printers at
+    # 269,135 in it (the host's tops= listing says where); 700,350 is empty
+    # desktop.
     steps = ['0:wait=Shell_TrayWnd', '0:idle=2000', '1:dblclick=37,20', '1:wait=CabinetWClass',
-             '1:idle=3000', '2:click=333,190', '2:idle=1500', f'3:shot={shots["selected"]}',
-             '4:click=300,67', '4:idle=1500', f'5:shot={shots["caption"]}',
+             '1:idle=3000', '1.5:tops=1', f'2:click=269,135@{FOLDER}', '2:idle=1500', f'3:shot={shots["selected"]}',
+             f'4:click=236,12@{FOLDER}', '4:idle=1500', f'5:shot={shots["caption"]}',
              '6:click=700,350', '6:idle=1500', f'7:shot={shots["desktop"]}',
-             '8:click=300,67', '8:idle=1500', f'9:shot={shots["back"]}', '10:menu=quit']
+             f'8:click=236,12@{FOLDER}', '8:idle=1500', f'9:shot={shots["back"]}', '10:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU'):
@@ -94,7 +100,9 @@ def main():
                                 stdin=subprocess.DEVNULL, timeout=600)
     present = all(path.exists() for path in shots.values())
     check('screenshots written', present)
-    counts = {name: navy_behind_label(path) for name, path in shots.items() if path.exists()}
+    frame = window_frame(log_path.read_text(errors='replace'), 'My Computer', 'CabinetWClass') or (64, 55)
+    counts = {name: navy_behind_label(path, frame[0] - 64, frame[1] - 55)
+              for name, path in shots.items() if path.exists()}
     if present:
         check('Printers selected with the highlight', counts['selected'] > 200)
         check('highlight stays after a click on the caption', counts['caption'] > 200)

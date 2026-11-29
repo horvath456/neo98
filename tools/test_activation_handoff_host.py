@@ -34,11 +34,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import window_frame  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
-# A point in Notepad's caption left of the title text: the active caption is
+# A point in Notepad's caption left of the title text, relative to the
+# window (Notepad opens where USER places the first default window; the
+# host's tops= listing says where): the active caption is
 # COLOR_ACTIVECAPTION (000080), the inactive one COLOR_INACTIVECAPTION (808080).
-CAPTION = (300, 62)
+CAPTION = (236, 7)
 # Win98 SE draws captions as a gradient (COLOR_ACTIVECAPTION #000080 to
 # COLOR_GRADIENTACTIVECAPTION #1084D0); the inactive one runs grey.
 def active_caption(rgb):
@@ -118,11 +121,12 @@ def main():
         closed, opened = out / f'{name}-closed.ppm', out / f'{name}-menu.ppm'
         for shot in (closed, opened):
             shot.unlink(missing_ok=True)
-        steps = ['0:wait=Notepad', '0:idle=1500', *CASES[name], '3:idle=1500', f'3:shot={closed}',
+        steps = ['0:wait=Notepad', '0:idle=1500', *CASES[name], '3:idle=1500', f'3:shot={closed}', '3:tops=1',
                  *alt(4, '46'), '4:wait=#32768', '4:idle=500', f'4:shot={opened}', '5:key=1b', '5:idle=300',
                  '6:menu=quit']
         code, text = run(out, name, steps, drive_c, registry, binary)
-        caption = image(closed)(*CAPTION) if closed.exists() else None
+        frame = window_frame(text, 'Untitled - Notepad', 'Notepad')
+        caption = image(closed)(frame[0] + CAPTION[0], frame[1] + CAPTION[1]) if closed.exists() and frame else None
         results[name] = {'steps': steps, 'caption': caption, 'exit': code}
         before, _, after = text.partition(f'screenshot {closed}')
         checks[f'{name}: window opened and closed'] = bool(after) and 'timed out' not in before

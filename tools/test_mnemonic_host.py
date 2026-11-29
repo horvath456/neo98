@@ -21,14 +21,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import window_frame  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 FIRST, SECOND = b'abc', b'z'
 MENU_GREY, HIGHLIGHT, BLACK = 0xc0c0c0, 0x000080, 0x000000
-# Notepad's window stands at the same place in every run: the F of File and
-# the item Help of its menu bar in screen pixels. File begins at x 68, and
-# Windows 98 starts its label, the underline of the F included, the menu
-# font's average width (6) into the item (tools/test_menu_bar_look_host.py).
+# The F of File and the item Help of Notepad's menu bar, in screen pixels of
+# a Notepad at 64,55; Notepad opens where USER places the first default
+# window, and the points move by where the host's tops= listing has it. File
+# begins at x 68 there, and Windows 98 starts its label, the underline of the
+# F included, the menu font's average width (6) into the item
+# (tools/test_menu_bar_look_host.py).
 UNDERLINE_ROW, UNDERLINE_X = 92, range(74, 80)
 HELP_PIXEL = (190, 84)
 
@@ -90,7 +93,7 @@ def main():
     binary = ROOT / 'build/native-app/neo98-host'
     if '--no-build' not in sys.argv:
         binary = build_host()
-    notepad = ['0:wait=Notepad', '0:idle=1500', f'0:shot={shots["bar"]}', '1:type=abc', '1:idle=500',
+    notepad = ['0:wait=Notepad', '0:idle=1500', '0:tops=1', f'0:shot={shots["bar"]}', '1:type=abc', '1:idle=500',
                # File, Save As from the keyboard.
                *alt(2, '46'), '2:wait=#32768', '2:idle=500', '2:type=a',
                '2:wait=#32770|Save As', '2:idle=1500',
@@ -121,11 +124,13 @@ def main():
     first, second = saved('B2690.TXT'), saved('B2690B.TXT')
     shutil.rmtree(drive_c, ignore_errors=True)
     underline = help_pixel = None
+    frame = window_frame(text, 'Untitled - Notepad', 'Notepad') or (64, 55)
+    dx, dy = frame[0] - 64, frame[1] - 55
     if shots['bar'].exists():
         bar = pixels(shots['bar'])
-        underline = all(bar(x, UNDERLINE_ROW) == BLACK for x in UNDERLINE_X)
+        underline = all(bar(x + dx, UNDERLINE_ROW + dy) == BLACK for x in UNDERLINE_X)
     if shots['about'].exists():
-        help_pixel = pixels(shots['about'])(*HELP_PIXEL)
+        help_pixel = pixels(shots['about'])(HELP_PIXEL[0] + dx, HELP_PIXEL[1] + dy)
     checks = {
         'Notepad open': 'input wait=Notepad reached' in text,
         'the F of File is underlined without ALT': underline is True,

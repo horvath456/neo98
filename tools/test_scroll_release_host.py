@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import window_frame  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
 # The dialog's owner is a plain WS_OVERLAPPED window, which Win98 gives a
@@ -58,6 +59,11 @@ HOLD = shifted(370, 324)
 PAGE = shifted(364, 290)
 ITEM = shifted(150, 280)
 AWAY = (700, 540)
+# The points above are those of the dialog at 67,74, under an owner at 64,55.
+# The owner asks for the default place and lies where USER puts it; the
+# clicks go relative to the dialog, and the boxes move by where the host's
+# tops= listing has it.
+DIALOG = (67, 74)
 
 
 def pixels(path):
@@ -97,15 +103,16 @@ def main():
     if '--no-build' not in sys.argv:
         binary = build_host()
     at = lambda p: f'{p[0]},{p[1]}'
+    on = lambda p: f'{p[0] - DIALOG[0]},{p[1] - DIALOG[1]}@#32770|Open With'
     rest = [f'move={at(AWAY)}', 'idle=700']
-    steps = ['0:wait=#32770|Open With', '0:idle=2500', f'0.5:move={at(AWAY)}', '0.5:idle=500',
+    steps = ['0:wait=#32770|Open With', '0:idle=2500', '0.2:tops=1', f'0.5:move={at(AWAY)}', '0.5:idle=500',
              f'1:shot={shots["start"]}',
              # The focus is in the description field: the wheel is not the list's.
              '2:wheel=-3', '2:idle=700', f'2.5:shot={shots["wheel-field"]}',
-             f'3:click={at(PAGE)}', '3:idle=700', *(f'3.5:{s}' for s in rest), f'4:shot={shots["page"]}',
-             f'5:move={at(HOLD)}', f'5:down={at(HOLD)}', '5:idle=300', f'5.5:shot={shots["held"]}',
-             f'6:up={at(HOLD)}', '6:idle=700', *(f'6.5:{s}' for s in rest), f'7:shot={shots["released"]}',
-             f'8:click={at(ITEM)}', '8:idle=700', *(f'8.5:{s}' for s in rest), f'9:shot={shots["focus"]}',
+             f'3:click={on(PAGE)}', '3:idle=700', *(f'3.5:{s}' for s in rest), f'4:shot={shots["page"]}',
+             f'5:move={on(HOLD)}', f'5:down={on(HOLD)}', '5:idle=300', f'5.5:shot={shots["held"]}',
+             f'6:up={on(HOLD)}', '6:idle=700', *(f'6.5:{s}' for s in rest), f'7:shot={shots["released"]}',
+             f'8:click={on(ITEM)}', '8:idle=700', *(f'8.5:{s}' for s in rest), f'9:shot={shots["focus"]}',
              # The list stands near its end by now, so the wheel turns back.
              '10:wheel=3', '10:idle=700', f'10.5:shot={shots["wheel-list"]}',
              '11:menu=quit']
@@ -124,7 +131,13 @@ def main():
     checks['host ended'] = result.returncode == 0
     checks['all screenshots'] = all(shot.exists() for shot in shots.values())
     numbers = {}
-    if checks['all screenshots']:
+    frame = window_frame(log_path.read_text(errors='replace'), 'Open With', '#32770')
+    checks['the dialog is listed'] = frame is not None
+    if checks['all screenshots'] and frame:
+        dx, dy = frame[0] - DIALOG[0], frame[1] - DIALOG[1]
+        LIST, BAR, TRACK, DOWN, DOWN_SEEN = (
+            (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy) for box in (globals()[name] for name in (
+                'LIST', 'BAR', 'TRACK', 'DOWN', 'DOWN_SEEN')))
         shot = {name: pixels(shots[name]) for name in names}
         # The track is USER's dither of COLOR_BTNFACE and COLOR_BTNHIGHLIGHT;
         # DSTINVERT turns it into 3f3f3f and black.

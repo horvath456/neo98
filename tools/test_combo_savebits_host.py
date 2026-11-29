@@ -36,10 +36,14 @@ import neo98  # noqa: E402
 import arm64_run  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import window_frame  # noqa: E402
 win98_c.use_pristine()  # tests start from setup's C:, never the user's
 
-# The button of the drop-down field, and a place for the pointer away from
-# the dialog while the screenshots are taken.
+# Display Properties opens where USER places a window by default; the places
+# below are those of a sheet at 64,55 and are moved by where it is (the
+# host's tops= listing). The button of the drop-down field, and a place for
+# the pointer away from the dialog while the screenshots are taken.
+SHEET = '#32770|Display Properties'
 ARROW = (240, 382)
 AWAY = (700, 540)
 # The list opens below the field: 97,391 to 252,445.
@@ -78,8 +82,8 @@ def main():
     if '--no-build' not in sys.argv:
         binary = build_host()
     away = f'{AWAY[0]},{AWAY[1]}'
-    arrow = f'{ARROW[0]},{ARROW[1]}'
-    steps = ['0:wait=#32770|Display Properties', '0:idle=2500', f'0.5:move={away}', '0.5:idle=500',
+    arrow = f'{ARROW[0] - 64},{ARROW[1] - 55}@{SHEET}'
+    steps = ['0:wait=#32770|Display Properties', '0:idle=2500', '0:tops=1', f'0.5:move={away}', '0.5:idle=500',
              f'1:shot={shots["before"]}',
              f'2:click={arrow}', '2:idle=1500', f'2.5:move={away}', '2.5:idle=500', f'3:shot={shots["open"]}',
              f'4:click={arrow}', '4:idle=1500', f'4.5:move={away}', '4.5:idle=500', f'5:shot={shots["closed"]}',
@@ -103,10 +107,14 @@ def main():
     checks['host ended'] = code == 0
     checks['three screenshots'] = all(shot.exists() for shot in shots.values())
     numbers = {}
+    sheet = window_frame(log_path.read_text(errors='replace'), 'Display Properties', '#32770') or DIALOG
+    dx, dy = sheet[0] - 64, sheet[1] - 55
+    LIST_HERE = (LIST[0] + dx, LIST[1] + dy, LIST[2] + dx, LIST[3] + dy)
+    DIALOG_HERE = (DIALOG[0] + dx, DIALOG[1] + dy, DIALOG[2] + dx, DIALOG[3] + dy)
     if checks['three screenshots']:
         before, opened, closed = (pixels(shots[name]) for name in ('before', 'open', 'closed'))
-        numbers['open list, changed pixels'] = differing(before, opened, LIST)
-        numbers['closed list, changed pixels'] = differing(before, closed, DIALOG)
+        numbers['open list, changed pixels'] = differing(before, opened, LIST_HERE)
+        numbers['closed list, changed pixels'] = differing(before, closed, DIALOG_HERE)
         area = (LIST[2] - LIST[0]) * (LIST[3] - LIST[1])
         checks['the open list covers what is below the field'] = numbers['open list, changed pixels'] * 2 > area
         checks['the closed list leaves nothing behind'] = numbers['closed list, changed pixels'] == 0
@@ -115,9 +123,9 @@ def main():
             at = (y * width + x) * 3
             return body[at:at + 3]
         # Windows 98: one black border outside four full 13-pixel rows.
-        checks['popup has one black outer border'] = all(pixel(97, y) == b'\0\0\0' for y in range(394, 448))
+        checks['popup has one black outer border'] = all(pixel(97 + dx, y + dy) == b'\0\0\0' for y in range(394, 448))
         checks['client margin is not overpainted by an inner bevel'] = all(
-            pixel(98, y) == (b'\xff\xff\xff' if y < 434 else b'\0\0\x80')
+            pixel(98 + dx, y + dy) == (b'\xff\xff\xff' if y < 434 else b'\0\0\x80')
             for y in range(395, 447))
     (out / 'results.json').write_text(json.dumps({'log': str(log_path), 'exit_code': code,
                                                   'steps': steps, 'numbers': numbers, 'checks': checks},
