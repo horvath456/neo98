@@ -503,7 +503,7 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         refresh();
         return 0;
     case 0xf:
-        User::ValidateRect(hwnd, nullptr);
+        User::ValidateClient(hwnd);
         return 0;
     case 7:
     case 8:

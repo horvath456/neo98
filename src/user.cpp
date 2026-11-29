@@ -4492,6 +4492,17 @@ void ClipAncestorUpdates(HWND h)
         w = parent;
     }
 }
+// The whole client area valid, the frame left as it is: ValidateRect of
+// Windows validates the client area, and a WM_NCPAINT the window is owed
+// stays owed. The list box answers WM_PAINT with this: a subclass that
+// RDW_FRAME reached gets its WM_NCPAINT afterwards (ServeControlPaints), as
+// Windows sends it from the list box's BeginPaint; validated with the frame,
+// it got none (tools/test_control_frame_host.py).
+void ValidateClient(HWND h)
+{
+    auto *w=Find(h);if(!w)return;
+    w->update.Clear();w->erase_pending=false;
+}
 bool ValidateRect(HWND h,const Gdi::RECT *rect)
 {
     auto *w=Find(h);if(!w)return false;

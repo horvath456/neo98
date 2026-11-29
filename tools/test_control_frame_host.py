@@ -17,8 +17,9 @@ well (SubclassedControl, src/user.cpp).
 
 Compared: the lines Neo98 gives as Windows. Left as they are, and listed as
 known differences: the combo box, the scroll bar and the edit with a scroll
-bar (their frame is still the composition's); the list box gets no
-WM_NCPAINT for RDW_FRAME. The button and the statics keep the border at a
+bar (their frame is still the composition's). The list box gets its
+WM_NCPAINT for RDW_FRAME now: its WM_PAINT validated the frame as well, so
+the message never went out. The button and the statics keep the border at a
 change of their text now: DefWindowProc of WM_SETTEXT redraws a caption,
 and these have none (they lost it before, and so at the step after).
 Windows 95 OSR2 gives every line as Windows 98 SE (measured again under
@@ -85,7 +86,7 @@ EXPECTED = {
     'memo.focus': '1,1,0',
 }
 # Not yet as in Windows (see above).
-KNOWN = {key for key in EXPECTED if key.split('.')[0] in ('combo', 'scrollbar', 'memo')} | {'listbox.redrawn'}
+KNOWN = {key for key in EXPECTED if key.split('.')[0] in ('combo', 'scrollbar', 'memo')}
 
 
 def main():
