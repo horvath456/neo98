@@ -156,8 +156,14 @@ unsigned Application::KeyboardGameApi(ApiName name,const unsigned *a){
         // USER hands its two arguments to the same that serves
         // ChangeDisplaySettingsExA, so the mode list and the change are the
         // ones of src/x86_user_session.cpp. Only the argument checks of this
-        // narrower entry stay here.
-        if(a[1]&~0x1000001fu)return ~3u;
+        // narrower entry stay here. USER (USER.620) refuses a flag only in
+        // 0FFFFFC0h, as ChangeDisplaySettingsExA: CDS_RESET (40000000h), which
+        // Display Properties of Windows 95 sends with CDS_TEST before it
+        // changes a mode at once, is one of the flags it takes
+        // (tools/test_display_change_host.py).
+        if(a[1]&0x0fffffc0u)return ~3u;
+        // CDS_VIDEOPARAMETERS needs the parameter of ChangeDisplaySettingsExA.
+        if(a[1]&0x20u)return ~4u;
         if(!a[0])return ChangeDisplaySettings(0,a[1]);
         unsigned short size=0;if(!Read(a[0]+36,&size,2)||size<124||!virtual_memory.Access(a[0],size,false))return ~4u;
         const unsigned fields=Read32(a[0]+40);

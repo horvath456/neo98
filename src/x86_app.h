@@ -1299,6 +1299,7 @@ private:
     bool MouseKey(unsigned key, bool extended, bool down, bool repeat);
     bool FilterKey(User::InputPacket &packet, bool down, bool repeat);
     bool ApplyAppearanceScheme(const char *name);
+    void HighContrastScheme(bool on);
     bool WriteSystemProfile(const char *section, const char *key, const char *value);
     // USER HWND_BROADCAST. Mode is the original delivery selector.
     unsigned BroadcastMessage(unsigned mode, unsigned message, unsigned wp, unsigned lp);
@@ -1427,7 +1428,7 @@ private:
     // EnumDisplaySettings walks and the change ChangeDisplaySettings applies.
     //
     void InstallScreenLease();
-    bool DisplayModeOf(unsigned devmode, int &width, int &height, int &depth);
+    bool DisplayModeOf(unsigned devmode, int &width, int &height, int &depth, bool test);
     unsigned ApplyDisplayMode(int width, int height, int depth, unsigned flags);
     // USER: the flags CDS_TEST, CDS_UPDATEREGISTRY and CDS_NORESET
     // around the change, and a null DEVMODE for the registry mode.
@@ -1435,6 +1436,8 @@ private:
     // HKCC\Display\Settings, "Resolution" and "BitsPerPixel" (USER
     // writes them, Windows 98 reads them). Without usable values: 800x600x32.
     void RegistryDisplayMode(int &width, int &height, int &depth);
+    void AskedRegistryDisplayMode(int &width, int &height, int &depth, bool test);
+    void GuestRegistryWrite(unsigned key, const char *name);
     void StoredDisplayMode(int &width, int &height, int &depth);
     bool WriteRegistryDisplayMode(int width, int height, int depth);
     // The display comes up in the registry mode once per desktop session.
@@ -3219,6 +3222,12 @@ private:
         Win98Critical::Mutex &data;
         Critical *next = nullptr;
         unsigned waiters[16] = {}, waiting = 0;
+        // The process list of KERNEL32's record: the processes that made the
+        // section (InitializeCriticalSection) or joined it
+        // (ReinitializeCriticalSection), by session process identity.
+        // UninitializeCriticalSection takes the caller out and deletes the
+        // section when none is left.
+        unsigned members[16] = {}, member_count = 0;
         explicit Critical(Win98Critical::Mutex *record = nullptr) : data(record ? *record : own) {}
         Critical(const Critical &) = delete;
         Critical &operator=(const Critical &) = delete;
@@ -3259,6 +3268,8 @@ private:
     unsigned ThunkLockCount();
     void ThunkLockCount(unsigned);
     void PromoteCritical(unsigned);
+    void JoinCritical(unsigned id);
+    bool LeaveCritical(Critical *record, unsigned process);
     Critical *FindCritical(unsigned);
     bool CriticalReady(unsigned, unsigned);
     bool HoldsCriticalSection();

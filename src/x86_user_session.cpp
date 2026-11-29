@@ -13,6 +13,7 @@
 #endif
 #include "registry.h"
 #include <stdio.h>
+#include <strings.h>
 #include <string.h>
 namespace X86 {
 namespace {
@@ -654,9 +655,8 @@ void Application::InstallScreenLease()
 // Decode a DEVMODE of at least 0x78 bytes. Missing or zero values come from
 // the registered desktop, not a temporary mode. Width and height form one
 // optional pair.
-bool Application::DisplayModeOf(unsigned devmode, int &width, int &height, int &depth)
+bool Application::DisplayModeOf(unsigned devmode, int &width, int &height, int &depth, bool test)
 {
-    RegistryDisplayMode(width, height, depth);
     unsigned short size = 0;
     if (!Read(devmode + 36, &size, 2)) { last_error = 87; return false; }
     if (size < 0x78) return false;
@@ -669,6 +669,11 @@ bool Application::DisplayModeOf(unsigned devmode, int &width, int &height, int &
         return v;
     };
     const unsigned fields = get32(40);
+    // A DEVMODE that names no size asks for the mode of the registry.
+    if ((fields & (FieldWidth | FieldHeight)) == (FieldWidth | FieldHeight) && get32(108) && get32(112))
+        RegistryDisplayMode(width, height, depth);
+    else
+        AskedRegistryDisplayMode(width, height, depth, test);
     if ((fields & FieldDepth) && get32(104)) depth = int(get32(104));
     if ((fields & (FieldWidth | FieldHeight)) == (FieldWidth | FieldHeight) &&
         get32(108) && get32(112))
@@ -684,6 +689,9 @@ bool Application::DisplayModeOf(unsigned devmode, int &width, int &height, int &
 namespace
 {
 int host_display_width = 0, host_display_height = 0;
+// A program wrote "Resolution" of HKCC\Display\Settings itself (RegSetValueEx)
+// since the host gave its size.
+bool guest_display_size_written = false;
 // The size SetHostDisplay gave, kept while the guest's own choice has taken
 // the desktop over; zero while the host gives none.
 int host_own_width = 0, host_own_height = 0;
@@ -717,6 +725,43 @@ void Application::RegistryDisplayMode(int &width, int &height, int &depth)
         width = host_display_width;
         height = host_display_height;
     }
+}
+// The mode of the registry for a program that asks for it by name
+// (ChangeDisplaySettings with no DEVMODE, or one that names no size). A size
+// the program wrote into HKCC\Display\Settings itself since the host gave
+// its size is the program's choice, and the host's size gives way to it, as
+// to one written by ChangeDisplaySettings: Display_SetMode of SETUPX writes
+// the new mode there, and Display Properties of Windows 95 then calls
+// ChangeDisplaySettings with CDS_RESET and a DEVMODE that names only
+// dmDisplayFlags. The host's own size written back gives the desktop back to
+// the host; CDS_TEST only looks.
+void Application::AskedRegistryDisplayMode(int &width, int &height, int &depth, bool test)
+{
+    RegistryDisplayMode(width, height, depth);
+    if (!host_display_width || !guest_display_size_written)
+        return;
+    int stored_width = 0, stored_height = 0, stored_depth = 0;
+    StoredDisplayMode(stored_width, stored_height, stored_depth);
+    width = stored_width;
+    height = stored_height;
+    depth = stored_depth;
+    if (test)
+        return;
+    guest_display_size_written = false;
+    if (stored_width != host_own_width || stored_height != host_own_height)
+        host_display_width = host_display_height = 0;
+}
+// Called for every value a program sets (src/x86_registry.cpp).
+void Application::GuestRegistryWrite(unsigned key, const char *name)
+{
+    if (!name || strcasecmp(name, "Resolution"))
+        return;
+    auto &registry = Registry::System();
+    unsigned settings = Registry::Missing;
+    bool created = false;
+    if (!registry.Open(registry.roots[CurrentConfigRoot], DisplaySettingsKey, false, settings, created) &&
+        settings == key)
+        guest_display_size_written = true;
 }
 void Application::StoredDisplayMode(int &width, int &height, int &depth)
 {
@@ -759,6 +804,7 @@ void Application::SetHostDisplay(int width, int height, bool apply)
         host_display_height = host_own_height = height;
     }
     else host_display_width = host_display_height = host_own_width = host_own_height = 0;
+    guest_display_size_written = false;
     host_display_pending = apply;
 }
 void Application::OfferHostScreen(int width, int height)
@@ -1009,10 +1055,10 @@ unsigned Application::ChangeDisplaySettings(unsigned devmode, unsigned flags)
     if (!devmode)
     {
         if (flags & (ChangeUpdateRegistry | ChangeNoReset)) return ChangeBadFlags;
-        RegistryDisplayMode(width, height, depth);
+        AskedRegistryDisplayMode(width, height, depth, (flags & ChangeTest) != 0);
         return ApplyDisplayMode(width, height, depth, flags);
     }
-    if (!DisplayModeOf(devmode, width, height, depth)) return ChangeBadMode;
+    if (!DisplayModeOf(devmode, width, height, depth, (flags & ChangeTest) != 0)) return ChangeBadMode;
     if (flags & ChangeTest) return ChangeSuccessful;
     if (flags & ChangeUpdateRegistry)
     {

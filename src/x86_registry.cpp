@@ -166,6 +166,8 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
             return 87;
         }
         result = store.Set(key, ReadString(a[1]), a[3], bytes, size);
+        if (!result)
+            GuestRegistryWrite(key, ReadString(a[1]));
         if (!result && log)
         {
             unsigned hash = 2166136261u;

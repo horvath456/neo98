@@ -13,10 +13,16 @@ tools/accessibility_fixture.c and Accessibility Options, on neo98-kms over one
 private copy of drive C: with the picture of a 1024x768 desktop in memory:
 
   get      every structure answers with SKF_AVAILABLE and the like and the
-           values of the registry Setup left; a wrong cbSize is refused
+           values of the registry Setup left; a wrong cbSize is refused;
+           HIGHCONTRAST answers no scheme before one was set and leaves the
+           caller's buffer alone, as Windows 98 SE and 95 OSR2 do
   set      StickyKeys on sends WM_SETTINGCHANGE with its action; ShowSounds is
            the metric SM_SHOWSOUNDS; High Contrast on makes the window colour
-           that of "High Contrast Black", off brings the colour back
+           that of "High Contrast Black (large)", the scheme Windows takes
+           while the registry names none, off brings the colour back; a
+           scheme of version 1, the layout Windows 95 writes, named by "High
+           Contrast Scheme", gives its colours, caption height and icon title
+           font (a 16-bit LOGFONT)
   again    a second start reads StickyKeys, ShowSounds and the keyboard
            preference back from the registry
   panel    Accessibility Options offers StickyKeys, FilterKeys and ToggleKeys
@@ -80,7 +86,7 @@ def session(kms, drive, program, command, steps, limit):
 def answers(drive, name):
     written = win98_c.path(name, drive)
     data = written.read_bytes() if written else b''
-    return struct.unpack('<32i', data[:128]) if len(data) >= 128 else None
+    return struct.unpack('<40i', data[:160]) if len(data) >= 160 else None
 
 
 def main():
@@ -100,7 +106,7 @@ def main():
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     subprocess.run(['i686-w64-mingw32-gcc', str(ROOT / 'tools/accessibility_fixture.c'), '-nostartfiles',
-                    '-Wl,-e,_mainCRTStartup', '-mwindows', '-lgdi32', '-luser32', '-lkernel32',
+                    '-Wl,-e,_mainCRTStartup', '-mwindows', '-lgdi32', '-luser32', '-ladvapi32', '-lkernel32',
                     '-o', str(drive / 'ACCESS.EXE')], check=True)
     try:
         # The panel first, as Setup left the settings, then the fixture twice.
@@ -116,7 +122,7 @@ def main():
     (WORK / 'log.txt').write_text(log)
     stops = [line for line in log.splitlines()
              if 'no native provider' in line or 'CRASHREPORT' in line or 'not ported' in line]
-    r = first or (0,) * 32
+    r = first or (0,) * 40
     names = ('FILTERKEYS', 'TOGGLEKEYS', 'MOUSEKEYS', 'STICKYKEYS', 'ACCESSTIMEOUT', 'SERIALKEYS', 'SOUNDSENTRY',
              'HIGHCONTRAST')
     flags = dict(zip(names, r[1:9]))
@@ -130,8 +136,8 @@ def main():
             all(flags[name] & 2 for name in names if name != 'ACCESSTIMEOUT'),
         f'get: the values Setup left: wait {r[9]}, repeat {r[10]}, time-out {r[11]}, mouse speed {r[12]}':
             (r[9], r[10], r[11], r[12]) == (1000, 500, 300000, 40),
-        f'get: the serial port and the High Contrast scheme are named: {chr(r[13] & 0xff)!r} {chr(r[14] & 0xff)!r}':
-            r[13] == ord('C') and r[14] == ord('H'),
+        f'get: the serial port is named, High Contrast answers no scheme before one was set: '
+        f'{chr(r[13] & 0xff)!r} {r[14]}': r[13] == ord('C') and r[14] == 0,
         f'get: a STICKYKEYS of another cbSize is refused: {r[15]}': r[15] == 0,
         f'get: ShowSounds, SM_SHOWSOUNDS and the keyboard preference are off: {r[16:19]}': r[16:19] == (0, 0, 0),
         f'set: StickyKeys on sends WM_SETTINGCHANGE with SPI_SETSTICKYKEYS: {r[19]} {r[20]:#x}':
@@ -141,6 +147,11 @@ def main():
             r[25] == 1 and r[26] == 0 and r[27] == 0xffffff and r[24] != 0,
         f'set: High Contrast off brings the window colour back: {r[29]:06x}': r[28] == 1 and r[29] == r[24],
         f'set: every change was announced: {r[30]}': r[30] >= 4,
+        f'set: a scheme of version 1 is put into effect: window {r[33]:06x}, text {r[34]:06x}, '
+        f'caption {r[31]} -> {r[35]}': r[32] == 1 and (r[33], r[34], r[35]) == (0x123456, 0x654321, 25),
+        f'set: its icon title font, a 16-bit LOGFONT there: {r[36]} {r[37]} {chr(r[38] & 0xff)!r}':
+            (r[36], r[37], r[38]) == (-13, 700, ord('A')),
+        f'set: High Contrast off brings caption height and window colour back: {r[39]}': r[39] == 1,
     }
     if second:
         checks[f'again: StickyKeys, ShowSounds and the keyboard preference are kept: '

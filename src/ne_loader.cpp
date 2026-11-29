@@ -14,6 +14,7 @@
 // pointer and a 32-bit pointer name the same byte and nothing has to be
 // copied between the two sides.
 // The KRNL386 contracts are in win98_ne_task.h.
+#include "neo98_hardware.h"
 #include "dll_routes.h"
 #include "jit_memory.h"
 #include "win98_atoms.h"
@@ -2602,13 +2603,19 @@ const char *Application::Win16SystemModuleName(unsigned handle) const
     const unsigned index = handle - Win16SystemHandle;
     return index < win16.state->system_module_count ? win16.state->system_modules[index] : nullptr;
 }
-// A natively provided 16-bit module has no loaded file. Report the
-// corresponding Windows 98 system filename and extension.
+// A natively provided 16-bit module has no loaded file. Report the file of
+// Windows that it stands for.
 bool Application::Win16SystemModulePath(unsigned handle, char *path, unsigned capacity) const
 {
     const char *bare = Win16SystemModuleName(handle);
     if (!bare)
         return false;
+    // DISPLAY is the driver the registry names for the port's display
+    // adapter (Class\Display\0000\DEFAULT "drv", src/neo98_hardware.h),
+    // FRAMEBUF.DRV, whose module is DISPLAY; Windows answers the file of the
+    // driver it loaded. Display_SetMode of SETUPX compares the two names and
+    // asks for a restart when they differ, which the old DISPLAY.DRV, a file
+    // no Windows has, always did.
     const char *file = Same(bare, "KERNEL") ? "KRNL386.EXE"
                        : Same(bare, "USER") ? "USER.EXE"
                        : Same(bare, "GDI")  ? "GDI.EXE"
@@ -2617,6 +2624,14 @@ bool Application::Win16SystemModulePath(unsigned handle, char *path, unsigned ca
                         Same(bare, "MOUSE") || Same(bare, "DISPLAY");
     if (file)
         snprintf(path, capacity, "C:\\WINDOWS\\SYSTEM\\%s", file);
+    else if (Same(bare, "DISPLAY"))
+    {
+        // KRNL386 keeps the file names of modules in capitals.
+        snprintf(path, capacity, "C:\\WINDOWS\\SYSTEM\\%s", Neo98Hardware::DisplayDriverFile);
+        for (char *p = path; *p; ++p)
+            if (*p >= 'a' && *p <= 'z')
+                *p = char(*p - 'a' + 'A');
+    }
     else
         snprintf(path, capacity, "C:\\WINDOWS\\SYSTEM\\%s.%s", bare, driver ? "DRV" : "DLL");
     return true;
