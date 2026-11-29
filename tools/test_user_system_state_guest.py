@@ -73,7 +73,7 @@ env.update(windows)
 
 IMPORTS = {
     'kernel32': {'ExitProcess': 4, 'SetLastError': 4, 'GetLastError': 0, 'GetModuleHandleA': 4,
-                 'Sleep': 4, 'LoadLibraryA': 4},
+                 'Sleep': 4, 'LoadLibraryA': 4, 'GetVersion': 0},
     'user32': {'SystemParametersInfoA': 16, 'SwapMouseButton': 4, 'GetSystemMetrics': 4,
                'GetAsyncKeyState': 4, 'GetKeyState': 4, 'mouse_event': 20, 'RegisterClassA': 4,
                'CreateWindowExA': 48, 'DefWindowProcA': 16, 'PeekMessageA': 20,
