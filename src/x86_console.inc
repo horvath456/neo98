@@ -170,7 +170,12 @@ unsigned Application::ConsoleApi(ApiName name,const unsigned *a){
     if(API_IS(name,"AllocConsole")){
         if(console)return bad(5);
         console=new ConsoleState;if(!console)return bad(8);
-        if(!console->screens[0].Resize(80,25)){FreeConsoleState();return bad(8);}
+        // The console of Windows 98 has 80 columns and 24 rows, its window
+        // all of them, whatever STARTUPINFO's dwXCountChars, dwYCountChars,
+        // dwFillAttribute and STARTF_RUNFULLSCREEN asked for (measured in
+        // Windows 98 SE).
+        if(!console->screens[0].Resize(80,24)){FreeConsoleState();return bad(8);}
+        {const short window[]={0,0,79,23};memcpy(console->screens[0].window,window,8);}
         console->screens[0].primary=true;
         for(auto &h:console->handles)h.generation=console_generation;
         strcpy(console->title,program_name);
@@ -287,7 +292,10 @@ unsigned Application::ConsoleApi(ApiName name,const unsigned *a){
     }
     API_CASE("GetLargestConsoleWindowSize")return 80|(25u<<16);
     API_CASE("GetConsoleScreenBufferInfo"){
-        unsigned short info[]={static_cast<unsigned short>(s.width),static_cast<unsigned short>(s.height),static_cast<unsigned short>(s.x),static_cast<unsigned short>(s.y),static_cast<unsigned short>(s.attribute),static_cast<unsigned short>(s.window[0]),static_cast<unsigned short>(s.window[1]),static_cast<unsigned short>(s.window[2]),static_cast<unsigned short>(s.window[3]),80,25};
+        unsigned short info[]={static_cast<unsigned short>(s.width),static_cast<unsigned short>(s.height),static_cast<unsigned short>(s.x),static_cast<unsigned short>(s.y),static_cast<unsigned short>(s.attribute),static_cast<unsigned short>(s.window[0]),static_cast<unsigned short>(s.window[1]),static_cast<unsigned short>(s.window[2]),static_cast<unsigned short>(s.window[3]),
+            // The largest window the buffer allows: its size, up to the
+            // largest of the screen (GetLargestConsoleWindowSize).
+            static_cast<unsigned short>(s.width<80?s.width:80),static_cast<unsigned short>(s.height<25?s.height:25)};
         if(!output(a[1],sizeof info))return bad(87);return Store(a[1],info,sizeof info);
     }
     API_CASE("GetConsoleCursorInfo"){unsigned data[]={s.cursor_size,s.cursor_visible?1u:0};if(!output(a[1],8))return bad(87);return Store(a[1],data,8);}
