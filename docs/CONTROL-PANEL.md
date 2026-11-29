@@ -217,9 +217,11 @@ Windows 98, which keeps the scaled value in a signed byte (-12 mickeys at
 speed 20 with both doublings are -168 pixels, and the pointer goes 88 to
 the right); at the speed of 10, which scales by 1, nothing wraps (40
 mickeys doubled twice move 160). Neo98 does the same; it moved the whole
-way before. Two of the nine numbers of the fixture that leave the byte
-come out otherwise in Windows (156 as the byte, where the wrap gives 140 and
-154), for a reason the measurement does not show.
+way before. The pointer then stays on the screen: the two numbers of the
+fixture that came out -100 in Windows, where the wrap gives -116 and -102,
+are movements from x 100 that stop at the left edge. Neo98 let a pointer
+that `mouse_event` moved leave the screen; it keeps it there now, as
+`SetCursorPos` does.
 Windows 95 has the doubling alone and answers `FALSE` for
 `SPI_GETMOUSESPEED`.
 
@@ -396,8 +398,6 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
   without grey levels (where Windows 98 draws them was not found yet).
 - Pointer trails are not drawn in a DirectDraw mode of another size and in
   the seamless view.
-- Two numbers of a movement that leaves the byte after the pointer speed
-  come out otherwise than in Windows 98 (Mouse, Pointer speed).
 - Windows 98 answers the actions 2000h, 2002h and 2004h
   (`SPI_GETFOREGROUNDLOCKTIMEOUT` with 15000, `SPI_GETACTIVEWNDTRKTIMEOUT`
   with 0, `SPI_GETFOREGROUNDFLASHCOUNT` with 3); Neo98 answers `FALSE`
