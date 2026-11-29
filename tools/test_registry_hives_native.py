@@ -137,6 +137,16 @@ def main():
           and monitor.get('devicedesc') == hardware['MonitorName'] and monitor.get('driver') == hardware['MonitorDriver']
           and card.get('devicedesc') == hardware['NetName'] and card.get('compatibleids') == hardware['NetCompatibleId']
           and devices['system\\currentcontrolset\\services\\class\\net\\0001'].get('driverdesc') == hardware['NetName'])
+    # MODES of the driver key are the port's modes (Windows 95's Settings
+    # page offers what it finds there), and the monitor Setup found has given
+    # way to the port's: one monitor, on the driver key Monitor\\0000.
+    display_class = 'system\\currentcontrolset\\services\\class\\display\\0000\\modes'
+    modes = sorted(path[len(display_class) + 1:] for path in devices
+                   if path.startswith(display_class + '\\') and path.count('\\') == display_class.count('\\') + 2)
+    offered = sorted(f'{bits}\\{size}' for bits, size in hardware_setup.display_modes())
+    check(f'MODES of the display adapter are the port\'s modes: {modes}', modes == offered)
+    monitors = [path for path in devices if path.startswith('enum\\monitor\\') and path.count('\\') == 3]
+    check(f'one monitor, the port\'s: {monitors}', monitors == [hardware['MonitorNode'].lower()])
     check('no floppy disk controller and no floppy disk drive',
           not [path for path in devices if path.startswith(('enum\\flop\\', 'enum\\root\\*pnp0700'))
                or path.endswith('class\\fdc\\0000')])

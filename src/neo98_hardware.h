@@ -39,6 +39,12 @@ constexpr char DisplayName[] = "NEO98 Display Adapter";
 constexpr char DisplayId[] = "*NEO9800";
 constexpr char DisplayNode[] = "Enum\\Root\\*NEO9800\\0000";
 constexpr char DisplayMode[] = "32,800,600";
+// The modes the driver offers whatever the host (the fixed modes of
+// src/win98_display_modes.h, in its order), as bits,width,height separated by
+// blanks: written under MODES of the driver key, where a display INF puts the
+// modes of its card and Windows 95's Settings page (DESKCP16) reads the colour
+// palettes and desktop areas it offers.
+constexpr char DisplayModes[] = "8,640,480 16,640,480 24,640,480 32,640,480 8,800,600 16,800,600 24,800,600 32,800,600 8,1024,768 16,1024,768 24,1024,768 32,1024,768 16,320,240 8,640,400";
 // The files the page Driver names. The driver itself is part of the port;
 // these are the files of Win98 it stands in for and the folder has: the
 // frame buffer driver over the DIB engine and the virtual display devices.

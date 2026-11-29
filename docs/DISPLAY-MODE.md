@@ -53,9 +53,26 @@ or colour palette. The DISPLAY module is now the file of the adapter's
 driver, `FRAMEBUF.DRV` (`Win16SystemModulePath`, `src/ne_loader.cpp`), and
 the change happens as in Windows.
 
-The page offers the modes listed under `MODES` of the adapter's driver key.
-The registry the host starts from still has those of the card the folder
-was installed on (for the installation under QEMU a Cirrus Logic: 4, 8, 16
-and 24 bits, 24 only up to 800 by 600), not the port's own; from 32 bits at
-1024 by 768 a smaller desktop area therefore comes with 24 bits and the
-Compatibility Warning.
+The page offers the modes listed under `MODES` of the adapter's driver key
+(`MODES\<bits>\<width>,<height>`, each with an empty default value, as a
+display INF writes them). The registry the host starts from had those of
+the card the folder was installed on (for the installation under QEMU a
+Cirrus Logic: 4, 8, 16 and 24 bits, 24 only up to 800 by 600), so from 32
+bits at 1024 by 768 a smaller desktop area also went to 24 bits and the
+Compatibility Warning came. The import of the hives now writes the port's
+own modes there (`Neo98Hardware::DisplayModes`, the fixed modes of
+`src/win98_display_modes.h`: 640 by 480, 800 by 600 and 1024 by 768 at 8,
+16, 24 and 32 bits, 320 by 240 at 16 and 640 by 400 at 8) and takes away
+those of the old card the port does not offer (`HardwareRemovals`,
+`tools/hardware_setup.py`). A smaller desktop area keeps the colours, and
+the page goes the way Windows 95 OSR2 goes for a change of the desktop area
+alone (measured under QEMU, 640 by 480 to 800 by 600 at 8 bits): no
+Compatibility Warning, "Windows will now adjust your display settings", the
+new mode, "Do you want to keep this setting?", and `Resolution` in
+`HKCC\Display\Settings` with the colours kept. Windows 98's page asks the
+driver through `EnumDisplaySettings` and does not read `MODES`.
+
+The monitor Setup found on its machine (`Enum\MONITOR\Default_Monitor\0001`,
+"(Unknown Monitor)" on a card without DDC) gives way to the port's monitor
+on the same driver key `Monitor\0000`, without the old INF and its modes, so
+the Device Manager has one monitor.

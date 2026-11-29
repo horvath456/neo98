@@ -1185,6 +1185,22 @@ class Import
                         PutText(0, information, "ChipType", Text(Neo98Hardware::DisplayChip));
                         PutText(0, information, "DACType", Text(Neo98Hardware::DisplayDac));
                         PutText(0, information, "Revision", Text(Neo98Hardware::DisplayRevision));
+                        // MODES\<bits>\<width>,<height>, each with an empty
+                        // default value as a display INF writes them: the
+                        // port's modes, not those of the old card
+                        // (HardwareRemovals takes those away).
+                        for (const char *mode = Neo98Hardware::DisplayModes; *mode;)
+                        {
+                            const char *end = mode, *comma = nullptr;
+                            while (*end && *end != ' ')
+                                if (*end++ == ',' && !comma)
+                                    comma = end - 1;
+                            if (comma)
+                                PutText(0, builder.Join(builder.Join(driver, Text("\\MODES\\"), {mode, (U)(comma - mode)}),
+                                                        Text("\\"), {comma + 1, (U)(end - comma - 1)}),
+                                        "", Text(""));
+                            mode = *end ? end + 1 : end;
+                        }
                         replaced.Push(instance);
                     }
                     else if (ValueIs(instance, "Class", "CDROM") && SameFolded(system.keys[enumerator].name, Text("SCSI")) &&
@@ -1206,6 +1222,18 @@ class Import
                             Put(0, node, value.name, value.type, payload);
                         }
                         replaced.Push(instance);
+                    }
+                    else if (ValueIs(instance, "Class", "Monitor") &&
+                             SameFolded(system.keys[enumerator].name, Text("MONITOR")) &&
+                             !SameFolded(system.keys[device].name, Text(Neo98Hardware::MonitorId)))
+                    {
+                        // The monitor Setup found on its machine ("(Unknown
+                        // Monitor)" on a card without DDC) gives way to the
+                        // port's monitor below. Its driver key is the one the
+                        // port's monitor gets; another one goes with it.
+                        replaced.Push(instance);
+                        if (!ValueIs(instance, "Driver", Neo98Hardware::MonitorDriver))
+                            removed.Push(instance);
                     }
                     else if (ValueIs(instance, "Class", "fdc") || SameFolded(system.keys[enumerator].name, Text("FLOP")))
                     {
@@ -1317,11 +1345,13 @@ class Import
     void HardwareRemovals()
     {
         const Tree &system = trees[0];
-        bool display = false;
+        bool display = false, monitor = false;
         for (U i = 0; i < replaced.count; ++i)
         {
             const U instance = replaced[i], device = system.keys[instance].parent;
             display = display || ValueIs(instance, "Class", "Display");
+            monitor = monitor || (ValueIs(instance, "Class", "Monitor") &&
+                                  ValueIs(instance, "Driver", Neo98Hardware::MonitorDriver));
             // "ROOT\*PNP0905\0000", the name ASD keeps the instance under.
             const Str path = system.Path(instance, builder);
             const Str id{path.p + 5, path.n - 5};
@@ -1356,6 +1386,63 @@ class Import
             // The mini driver of the old adapter; drv and vdd name the files
             // of Win98 the port's driver stands in for.
             Forget(0, Text("System\\CurrentControlSet\\Services\\Class\\Display\\0000\\DEFAULT"), Text("minivdd"));
+            // The modes of the old card the port does not offer (Hardware
+            // wrote the port's).
+            RemoveOtherModes(Text("System\\CurrentControlSet\\Services\\Class\\Display\\0000\\MODES"), true);
+        }
+        if (monitor)
+        {
+            // The INF of the old monitor, and its modes but the port's.
+            const Str key = builder.Join(Text("System\\CurrentControlSet\\Services\\Class\\"),
+                                         Text(Neo98Hardware::MonitorDriver));
+            static const char *const gone[] = {"InfPath", "InfSection"};
+            for (const char *name : gone)
+                Forget(0, key, Text(name));
+            RemoveOtherModes(builder.Join(key, Text("\\MODES")), false);
+        }
+    }
+    // Takes away the keys below MODES of the installation that the port does
+    // not offer: of a display driver MODES\<bits>\<width>,<height>
+    // (Neo98Hardware::DisplayModes), of a monitor MODES\<width>,<height>
+    // (its MonitorMaxResolution).
+    static bool Offered(Str bits, Str size)
+    {
+        for (const char *mode = Neo98Hardware::DisplayModes; *mode;)
+        {
+            const char *end = mode, *comma = nullptr;
+            while (*end && *end != ' ')
+                if (*end++ == ',' && !comma)
+                    comma = end - 1;
+            if (comma && SameFolded({mode, (U)(comma - mode)}, bits) &&
+                (!size.n || SameFolded({comma + 1, (U)(end - comma - 1)}, size)))
+                return true;
+            mode = *end ? end + 1 : end;
+        }
+        return false;
+    }
+    void RemoveOtherModes(Str modes, bool display)
+    {
+        const Tree &system = trees[0];
+        const U at = system.Find(modes);
+        if (at == None)
+            return;
+        for (U child = system.keys[at].first_child; child != None; child = system.keys[child].next)
+        {
+            const Str name = system.keys[child].name;
+            if (!display)
+            {
+                if (!SameFolded(name, Text(Neo98Hardware::MonitorMaxResolution)))
+                    Remove(0, system.Path(child, builder));
+                continue;
+            }
+            if (!Offered(name, {}))
+            {
+                Remove(0, system.Path(child, builder));
+                continue;
+            }
+            for (U size = system.keys[child].first_child; size != None; size = system.keys[size].next)
+                if (!Offered(name, system.keys[size].name))
+                    Remove(0, system.Path(size, builder));
         }
     }
 
