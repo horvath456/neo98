@@ -21,8 +21,12 @@ OUT = ROOT / 'build/display-publish-test'
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     program = OUT / 'publish'
-    subprocess.run(['clang++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', str(ROOT / 'tools/test_display_publish_host.cpp'),
-                    '-o', str(program)], check=True)
+    # As the hosts are built: the header of the palette tables then declares
+    # the tables of setup's drive instead of including those of
+    # build/generated, which only the private import tools make; the runner
+    # uses none of them.
+    subprocess.run(['clang++', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-DNEO98_RUNTIME_CONTENT',
+                    str(ROOT / 'tools/test_display_publish_host.cpp'), '-o', str(program)], check=True)
     result = subprocess.run([str(program)], capture_output=True, text=True)
     sys.stdout.write(result.stdout)
     if result.returncode or 'failures=0' not in result.stdout:
