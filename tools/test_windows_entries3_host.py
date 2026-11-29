@@ -433,8 +433,6 @@ KNOWN = {
         ('ioctl 2,866=0:00000000000000000000000000000000', 'the drives here have no block driver'),
     'sector 2,0=0000:eb58904d5357494e342e310002082000':
         ('sector 2,0=0207:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'the drives here have no sectors'),
-    'taskqueue=1,priority=0,master=1':
-        ('taskqueue=0,priority=0,master=0', 'GetTaskQueue and GlobalMasterHandle answer 0 here (rank 2)'),
     'codeinfo=5:4b0cdc2d5651dc2dbe170500':
         ('codeinfo=0:000000000000000000000000', 'USER is of our side here and has no file segments'),
 }
