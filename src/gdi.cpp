@@ -2131,6 +2131,11 @@ static bool TextExtent(HDC handle, const char *text, int length, SIZE *size,unsi
                                                -length, font, c->current.text_mode,nullptr,nullptr,options);
     if (extent == 0x80000000) return false;
     *size = {(int)(extent & 65535), (int)(extent >> 16)};
+    // GDI adds the overhang of a simulated bold raster font to the extent
+    // (measured in Windows 98 SE: "Normal" in MS Sans Serif of 11 pixels,
+    // bold, is 40 pixels wide, its characters 39); USER's DrawText takes it
+    // off again, and a menu item is that much wider.
+    size->cx += Win98TextSimulation::BoldOverhang(font);
     if (!(c->current.mapping.transform_flags&1))
     {
         const auto &m=c->current.mapping;

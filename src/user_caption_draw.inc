@@ -534,6 +534,13 @@ int DrawMenuBarTempBody(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU handle, G
     }
     if (save)
         Gdi::RestoreDC(dc, save);
-    return strip;
+    // The answer is the bar's height, a row and the line below it: the
+    // strip's height while the font fits, more when its rows need more
+    // (measured in Windows 98 SE: 39 for Arial of 30 pixels, rows of 38, in
+    // strips of 33 and 38).
+    int row = 0;
+    for (unsigned i = 0; i < menu->count && i < 48; ++i)
+        if (!menu->items[i].y && int(menu->items[i].height) > row) row = int(menu->items[i].height);
+    return row + 1 > strip ? row + 1 : strip;
 }
 
