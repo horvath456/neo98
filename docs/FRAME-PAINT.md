@@ -113,9 +113,9 @@ while the frame is not active) as wide as the border width of Display
 Properties times `SM_CXBORDER`, then, with a caption or a dialog frame, one
 pixel of `COLOR_3DFACE`; a dialog frame is the edge and `COLOR_3DFACE`; so
 is the square between two scroll bars. `PaintFrame` filled the body with a
-fixed c0c0c0 whatever the scheme, without the border colours. 27 of 28
-lines of the fixture as Windows 98 gave them; the one left is the scroll bar
-control's own track and lower arrow inside its frame.
+fixed c0c0c0 whatever the scheme, without the border colours. All 28 lines
+of the fixture as Windows 98 gave them (the scroll bar control's, below
+under Scroll bars).
 
 ## What it costs
 
@@ -148,35 +148,79 @@ totals of the whole run of about eight seconds:
 The render time is within the noise of that machine; the frame is painted
 as often, now in the edit's thread.
 
+## Controls of the port with a frame of the program's
+
+A list box, a button, a static, a scroll bar control and an edit with a
+frame of their own, with or without scroll bars, whose window procedure a
+program put in front of the port's, paint their frame in their thread as
+the subclassed edit does (`SubclassedControl`), and so does a combo box:
+measured in Windows 98 SE and 95 OSR2 with `tools/control_frame_fixture.c`
+(each control framed in red by its subclass), Windows sends them
+`WM_NCPAINT` for the first paint, a part that comes into view and
+`RDW_FRAME`, none for new content or the focus, and the red border stays.
+The combo box takes its client edge out of its style and draws it in its
+client area, so its own paint covers the red border; it gets the message
+anyway, also for a part that comes into view when it has no frame to show
+(`ExposeFrame`). `tools/test_control_frame_host.py`, 34 checks.
+
+- `DefWindowProc` of `WM_SETTEXT` redraws the caption of a window with
+  `WS_CAPTION` and nothing of one without: a button or static keeps the
+  program's border at a change of its text.
+- The list box, the combo box and the scroll bar control validate their
+  client area alone on `WM_PAINT` (`User::ValidateClient`), as
+  `ValidateRect` of Windows does; validating the frame's update with it took
+  the `WM_NCPAINT` of `RDW_FRAME` away.
+- The owed `WM_NCPAINT` goes out once per paint of the control: a list box
+  painted before its first composition, as Task Manager's, owed its whole
+  frame again at each new start of the paint and got the message without
+  end (`tools/test_taskman_host.py`).
+
+## Scroll bars
+
+USER draws a window's scroll bars at once, in the thread that changes them,
+with the window's DC, and the window gets no `WM_NCPAINT` for it: when
+`SetScrollInfo`, `SetScrollPos` or `SetScrollRange` redraw a bar, when
+`EnableScrollBar` changes its arrows, and while the tracker pushes an arrow
+or moves the thumb. A bar set without redrawing keeps its picture until the
+frame is painted again. Measured in Windows 98 SE and 95 OSR2, both alike,
+with `tools/frame_direct_fixture.c` (a window with a vertical bar that
+paints over its caption): the caption stays, the bar has changed before any
+message is dispatched, a held arrow is pushed at every `SB_LINEDOWN` and as
+before at `SB_ENDSCROLL`, and a dragged thumb moves after the
+`SB_THUMBTRACK` that reports its new place. Neo98 counted the bars in the
+frame's signature (`FrameSignature`), so every change owed the window a
+`WM_NCPAINT` for its whole frame, painted only when its thread next
+painted: a held arrow was never seen pushed (`tools/test_frame_track_guest.cpp`)
+and the list view of "Open With" kept its pushed arrow and inverted page
+after the release (`tools/test_scroll_release_host.py`). The bars are
+painted alone now (`PaintScrollBars`, `src/user.cpp`); inside the
+composition or under `LockWindowUpdate` the bar is owed as a part of the
+frame instead.
+
+A scroll bar control (`SCROLLBAR`) lays its bar into its client area: with
+`WS_BORDER` or `WS_EX_CLIENTEDGE` the arrows and the thumb lie inside the
+frame (`tools/test_border_colour_host.py`, the last of its lines). It starts
+with the range 0 to 0 and the thumb at the start of the track; a paint
+before the program set anything gave it the range 0 to 100 of a window's
+bars, and `SetScrollPos(50)` moved the thumb to the middle where Windows
+keeps it at 0.
+
 ## What is left
 
-- A list box, a button and a static with a frame of their own, whose
-  window procedure a program put in front of the port's, now paint their
-  frame in their thread as the subclassed edit does (`SubclassedControl`):
-  measured in Windows 98 SE with `tools/control_frame_fixture.c` (each
-  control framed in red by its subclass), Windows sends them `WM_NCPAINT`
-  for the first paint, a part that comes into view and `RDW_FRAME`, none for
-  new content or the focus, and the red border stays;
-  `tools/test_control_frame_host.py`. `DefWindowProc` of `WM_SETTEXT`
-  redraws the caption of a window with `WS_CAPTION` and nothing of one
-  without: a button or static keeps the program's border at a change of
-  its text, and Neo98, which painted the whole frame there, does so now.
-  Left: the combo box, the scroll bar control and an edit with scroll bars
-  keep their frame from the composition (Windows keeps the red border of
-  the latter two; the combo box's own paint covers it there too). The list
-  box gets its `WM_NCPAINT` for `RDW_FRAME` now: it answered `WM_PAINT`
-  with a `ValidateRect` that took the frame's update along, so the message
-  never went out; it validates its client area alone, as `ValidateRect` of
-  Windows does, and its thread sends the message. Windows 95
-  OSR2 gives every line as Windows 98 (measured again; an earlier run whose
-  screen was disturbed had given other numbers). The owed
-  `WM_NCPAINT` goes out once per paint of the control: a list box painted
-  before its first composition, as Task Manager's, owed its whole frame
-  again at each new start of the paint and got the message without end
-  (`tools/test_taskman_host.py`).
-- USER of Windows paints the scroll bars at once, in the calling thread,
-  without `WM_NCPAINT`; here they owe the window a `WM_NCPAINT` for its whole
-  frame, painted when its thread next paints.
+- When `SetScrollPos` or `SetScrollRange` redraw a scroll bar control with a
+  border, USER of Windows 98 and 95 draws the track and thumb in the
+  control's window DC at the coordinates of its client area, one border
+  width up and left, over the top row of the border, until the next
+  `WM_PAINT` (`tools/frame_direct_fixture.c`, `sbctl.set`); Neo98 draws them
+  in place. `tools/test_control_frame_host.py` lists the two lines this
+  changes as known.
+
+The checkered track and the inverted page of a held track cannot be measured
+under QEMU: its display (Cirrus at 16 bits per pixel) fills a pattern brush
+in one colour on the screen, also a checkered brush of the program's own
+that fills a DIB section checkered, and `PatBlt` with `DSTINVERT` changes
+nothing on the screen (`display.pattern` and `display.invert` of
+`tools/frame_direct_fixture.c`). Neo98 keeps both as USER's code draws them.
 
 ## Painted without WM_PAINT
 
@@ -194,7 +238,10 @@ Measured in Windows 95 OSR2 and Windows 98 SE with
   then the frame and the erase inside it. Now `SettleGeometry` marks the
   windows it uncovers, and the end of `PositionWindows` serves them
   (`SyncPaints`, `src/x86_position.cpp`); `DefWindowProc` of 88h is in
-  `src/x86_activation.cpp`.
+  `src/x86_activation.cpp`. `SPI_SETNONCLIENTMETRICS` gives every window its
+  new frame with `SWP_NOREDRAW` and then sends `WM_SYNCPAINT` to every
+  visible top-level window, those of the calling thread included
+  (`SendSyncPaints`, [FONT-SIZE.md](FONT-SIZE.md)).
 - **Caption buttons.** A press on a caption button reaches the window as
   `WM_NCLBUTTONDOWN` with the button's hit code (HTCLOSE...), and USER draws
   the button pushed and released at once, in the window's DC: the window

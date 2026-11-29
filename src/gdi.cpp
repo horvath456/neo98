@@ -179,6 +179,8 @@ struct Object {
     unsigned original_brush = 0;
     unsigned original_region = 0;
     bool monochrome_pattern = false, pattern_ready = false;
+    // lfQuality of a font object (SetFontQuality).
+    unsigned char font_quality = 0;
     // The hatch index of a BS_HATCHED brush, Win98GdiHatch::Styles for any
     // other brush, and the WORD dimension pair of a bitmap object.
     unsigned hatch_style = Win98GdiHatch::Styles;
@@ -1361,6 +1363,14 @@ void ProtectStockBrush(HBRUSH handle,bool on)
 {
     if(auto *brush=Find(handle,BrushObject))brush->protected_stock_brush=on;
 }
+// Whether two handles name the same object: the whole handle, or its low
+// word as a 16-bit caller holds it (Names).
+bool SameObject(HGDIOBJ a, HGDIOBJ b)
+{
+    if (a == b) return a != 0;
+    const Object *first = FindAny(a);
+    return first && first == FindAny(b);
+}
 bool ProtectedStockBrush(HBRUSH handle)
 {
     const auto *brush=Find(handle,BrushObject);
@@ -1495,6 +1505,10 @@ HFONT CreateFontView(const unsigned char *data, unsigned length)
     const auto handle = Allocate(FontObject);
     if (handle) Find(handle, FontObject)->font = font;
     return handle;
+}
+void SetFontQuality(HFONT handle, unsigned quality)
+{
+    if (auto *o = Find(handle, FontObject)) o->font_quality = (unsigned char)quality;
 }
 HFONT CreateFontOutline(const DibText::Font &view)
 {
@@ -2422,6 +2436,13 @@ static bool TextOutput(HDC handle, int x, int y, unsigned options, const RECT *r
             !RealizeDeviceColor(object, Pixel(physical_text.background), physical_text.background)) return false;
     }
     const auto &font = Find(c->current.font, FontObject)->font;
+    // Font smoothing goes to the display, never into a DIB section, at 16
+    // bits per pixel and more (GdiTrueType::Draw decides the rest).
+    {
+        const auto *target = Find(c->current.bitmap, BitmapObject);
+        GdiTrueType::SetSmoothTarget(target && !target->dib && bitmap.depth >= 16,
+                                     Find(c->current.font, FontObject)->font_quality);
+    }
     short *dx = nullptr;
     if (advances) {
         dx = new short[length];
@@ -2469,6 +2490,7 @@ static bool TextOutput(HDC handle, int x, int y, unsigned options, const RECT *r
         }
     }
     delete[] dx;
+    GdiTrueType::SetSmoothTarget(false, 0);
     // Underline and strikeout: GDI draws them itself after the text with a
     // PS_SOLID pen of width zero in the text colour and R2_COPYPEN, one
     // horizontal line per row, from the start of the run to its end without

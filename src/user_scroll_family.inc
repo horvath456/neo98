@@ -3,10 +3,13 @@
 // from host handles, fixed window-pool storage, the paint pass and message delivery.
 namespace {
 Win98Scroll::Owner ScrollOwner(Window&w){return{w.scroll_allocated,w.style,w.nonclient_flags,w.scroll};}
-void ScrollCommit(HWND h,Window&w,const Win98Scroll::Owner&o,const Win98Scroll::Effects&e,bool *layout){
+void ScrollCommit(HWND h,Window&w,const Win98Scroll::Owner&o,const Win98Scroll::Effects&e,unsigned bar,bool *layout){
  w.scroll_allocated=o.allocated;w.scroll=o.records;w.style=o.style;
  if(layout)*layout=e.layout;else if(e.layout)Layout(h);
  if(e.layout||e.paint)dirty=true;
+ // A bar shown or hidden changes the frame (SetWindowPos with
+ // SWP_FRAMECHANGED, WM_NCPAINT); a bar redrawn is drawn at once.
+ if(e.paint&&!e.layout)PaintScrollBars(h,bar==0?1u:bar==1?2u:3u);
 }
 }
 unsigned ScrollState(HWND h,unsigned op,unsigned bar,Win98Scroll::Info*info,unsigned value,bool *layout){
@@ -41,5 +44,5 @@ unsigned ScrollState(HWND h,unsigned op,unsigned bar,Win98Scroll::Info*info,unsi
  else if(op==2)e=Win98Scroll::Show(o,bar,(value&65535)!=0);
  else if(op==3){value&=65535;if(value&~3u)return 0;Win98Scroll::EnableWindow(o,bar,value,IsVisible(h),true,true,e);}
  else return 0;
- ScrollCommit(h,*w,o,e,layout);return e.result;
+ ScrollCommit(h,*w,o,e,bar,layout);return e.result;
 }

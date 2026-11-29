@@ -18,6 +18,26 @@ OSR2 and Windows 98 SE, which answer alike:
   and three WM_NCPAINT for the whole frame (press, leave, release).
 - menu: the menu bar clicked, the menu closed with Esc twice: no
   WM_NCPAINT (Neo98: two).
+- scroll: the vertical bar of a window that paints over its caption. USER
+  draws the bar at once, before any message is dispatched, when
+  SetScrollPos redraws it and when EnableScrollBar changes its arrows, not
+  when SetScrollPos is told not to redraw; a held arrow is pushed at every
+  SB_LINEDOWN and as before at SB_ENDSCROLL; a dragged thumb is drawn at its
+  new place after the SB_THUMBTRACK that reports it. The window gets no
+  WM_NCPAINT for any of it and keeps its caption. Neo98 owed the window a
+  WM_NCPAINT for its whole frame at each change and painted nothing until
+  the window's thread painted (the held arrow was never seen pushed).
+- sbctl: a SCROLLBAR control with WS_BORDER, first painted at its range of 0
+  to 0: its arrows and the thumb at the start of the track, inside the
+  border. Neo98 laid the bar under the border.
+
+Printed, not compared: the page of the track held above the thumb, and the
+pattern of the track. On the display of Windows 98 and 95 under QEMU (Cirrus
+at 16 bits per pixel) a pattern brush fills in one colour on the screen,
+also a checkered brush of the program's own that fills a DIB section
+checkered (display.pattern), and PatBlt with DSTINVERT changes nothing on
+the screen (display.invert): the checkered track and USER's inverted page
+cannot be seen there, and Neo98 keeps both.
 
     build/analysis-venv/bin/python tools/test_frame_direct_host.py [--no-build]
 """
@@ -50,7 +70,35 @@ EXPECTED = {
     'caption.before': '1',
     'caption.after': '0,1,window,hit=20',
     'menu.after': '0,1,loops=1',
+    'scroll.set': '0,1,1',
+    'scroll.quiet': '0,0,0,1',
+    'scroll.enable': '0,1,1,1',
     'done': '1',
+}
+# Windows 98 and 95 at 16 bits per pixel, the colours of the fixture: the
+# rows of the bordered SCROLLBAR control first painted (d WINDOWFRAME, l
+# 3DLIGHT, h 3DHILIGHT, f 3DFACE, s 3DSHADOW, k 3DDKSHADOW, t BTNTEXT).
+SBCTL_FIRST = {
+    0: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+    1: 'dlllllllllllllllklllllllllllllllkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlllllllllllllllkd',
+    2: 'dlhhhhhhhhhhhhhsklhhhhhhhhhhhhhskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhhhhhhhhhhhhhskd',
+    3: 'dlhffffffffffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    4: 'dlhffffffffffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    5: 'dlhffffffffffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    6: 'dlhfffffftfffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftfffffffskd',
+    7: 'dlhfffffttfffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttffffffskd',
+    8: 'dlhfffftttfffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftttfffffskd',
+    9: 'dlhfffttttfffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttttffffskd',
+    10: 'dlhfffftttfffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftttfffffskd',
+    11: 'dlhfffffttfffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttffffffskd',
+    12: 'dlhfffffftfffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftfffffffskd',
+    13: 'dlhffffffffffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    14: 'dlhffffffffffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    15: 'dlhffffffffffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    16: 'dlhffffffffffffsklhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    17: 'dlssssssssssssssklsssssssssssssskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlsssssssssssssskd',
+    18: 'dkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhkkkkkkkkkkkkkkkkd',
+    19: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
 }
 
 
@@ -79,12 +127,34 @@ def main():
                         '--registry', str(out / 'c.registry'), '--crash-report-dir', str(out / 'reports')],
                        cwd=out, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=240)
     written = win98_c.path('C:\\FRMDIR.TXT', drive)
-    got = dict(line.split('=', 1) for line in (written.read_text(errors='replace').splitlines() if written else [])
-               if '=' in line)
+    lines = written.read_text(errors='replace').splitlines() if written else []
+    (out / 'FRMDIR.TXT').write_text('\n'.join(lines) + '\n')
+    got = dict(line.split('=', 1) for line in lines if '=' in line)
     shutil.rmtree(drive, ignore_errors=True)
     if 'caption.after' in got:
         got['caption.after'] = re.sub(r'^(\d+,\d+),-?[1-9]\d*,', r'\1,window,', got['caption.after'])
     checks = {f'{key}: {got.get(key)} (Windows: {value})': got.get(key) == value for key, value in EXPECTED.items()}
+    def trace(key, pattern):
+        # ncpaint,trace,as before at the end,caption still red
+        fields = (got.get(key) or '').split(',')
+        return len(fields) == 4 and fields[0] == '0' and re.fullmatch(pattern, fields[1]) is not None \
+            and fields[2:] == ['1', '1']
+    checks[f'scroll.arrow: {got.get("scroll.arrow")} (Windows: 0,1111...,1,1)'] = trace('scroll.arrow', r'11+')
+    checks[f'scroll.thumb: {got.get("scroll.thumb")} (Windows: 0,00111,1,1)'] = trace('scroll.thumb', r'0011+')
+    for key in ('scroll.page', 'scroll.page.standard'):
+        print(f'not compared {key}: {got.get(key)} (Windows under QEMU: 0,00000000000,00000000000,1,1; '
+              f'its display inverts nothing)', flush=True)
+    # The control's rows: the border, the left arrow and the thumb, and the
+    # right arrow, as Windows draws them; the track between them only as a
+    # track (its pattern is not compared, see above).
+    for y, want in SBCTL_FIRST.items():
+        have = got.get(f'sbctl.first.y{y:02d}') or ''
+        if y in (0, 19):  # the border
+            same = have == want
+        else:
+            same = len(have) == len(want) and have[:33] == want[:33] and have[103:] == want[103:] and \
+                not set(have[33:103]) - set('fh')
+        checks[f'sbctl.first.y{y:02d}: {have} (Windows: {want})'] = same
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)
     if not all(checks.values()):

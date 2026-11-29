@@ -188,8 +188,12 @@ draws the whole trail, a slow one a shorter one, and a resting pointer is
 alone again after a few ticks. Neo98 draws the trail the same way over the
 picture of the desktop (`src/user_cursor.inc`), with the pointer's own
 picture at each place, including animated cursors and those of a scheme.
-In a DirectDraw mode of another size and in the seamless view, where the
-host's own pointer shows the cursor, there is no trail.
+A mode that goes converted into the host's frame (another size or depth,
+a DirectDraw mode of a program's) gets its trail as well: each picture is
+drawn into a patch of the mode with the older ones it overlaps
+(`MoveModePointer`); before, such a mode had the pointer alone. In the
+seamless view the host's own pointer shows the cursor, and there is no
+trail.
 
 Before, `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS` answered `FALSE`
 and the trail could not be switched on.
@@ -217,9 +221,11 @@ Windows 98, which keeps the scaled value in a signed byte (-12 mickeys at
 speed 20 with both doublings are -168 pixels, and the pointer goes 88 to
 the right); at the speed of 10, which scales by 1, nothing wraps (40
 mickeys doubled twice move 160). Neo98 does the same; it moved the whole
-way before. Two of the nine numbers of the fixture that leave the byte
-come out otherwise in Windows (156 as the byte, where the wrap gives 140 and
-154), for a reason the measurement does not show.
+way before. The pointer then stays on the screen: the two numbers of the
+fixture that came out -100 in Windows, where the wrap gives -116 and -102,
+are movements from x 100 that stop at the left edge. Neo98 let a pointer
+that `mouse_event` moved leave the screen; it keeps it there now, as
+`SetCursorPos` does.
 Windows 95 has the doubling alone and answers `FALSE` for
 `SPI_GETMOUSESPEED`.
 
@@ -256,10 +262,28 @@ stood two pixels too far right and the selected item was blue
 grey ring framed the whole preview where Windows has the dialog's face.
 Now 42 of the 51 pictures at 96 and 50 at 120 dots per inch are the same to
 the pixel ([POPUP-MENUS.md](POPUP-MENUS.md), The menu bar;
-[FRAME-PAINT.md](FRAME-PAINT.md), The colour of a thin border). What is
-left are the High Contrast schemes in their large sizes, and High Contrast
-White: a second line of a sunken edge under the bar, a few hundred pixels
-each.
+[FRAME-PAINT.md](FRAME-PAINT.md), The colour of a thin border).
+
+`tools/test_appearance_preview_host.py` repeats the comparison for every
+scheme with a program of its own (`tools/appearance_preview_fixture.c`),
+which cuts the picture at the preview control's own rectangle, read from
+the dialog, at 800 by 600 pixels and 16 bits per pixel, the mode Windows 98
+under QEMU offers, at 96 and 120 dots per inch: 36 of the 66 previews are
+the same to the pixel in the 5, 6 and 5 bits of that mode, and 25 more
+differ only where Windows dithers a colour that mode cannot show (averaged
+over 3 by 3 pixels, every channel within 16); Neo98 draws the nearest
+colour, and at 32 bits there is nothing to dither. The large High Contrast
+schemes showed a second sunken line under the bar: the preview draws the
+client edge of its window first and the bar over it, and where the scheme's
+menu font does not let the items fit in one row, USER wraps them into rows
+below, fills and draws every row and answers the strip's height
+(`DrawMenuBarTemp`, measured with `tools/menu_bar_look_fixture.c`); Neo98
+drew the first row alone. Left, and listed by the test: the three extra
+large High Contrast schemes and High Contrast White extra large at 96 dots
+per inch, where the client edge still shows a few rows above where the
+wrapped bar covers it in Windows, and High Contrast White at both sizes,
+whose items Disabled and Selected stand two pixels further right in
+Windows.
 
 
 ## Display, Effects
@@ -280,8 +304,8 @@ and what Neo98 does:
 | --- | --- | --- |
 | `MinAnimate` | `DrawAnimatedRects` with `IDANI_CAPTION` draws the window's caption (active, icon, text, the gradient when the captions have one), one pixel lower than `SM_CYCAPTION`, over a saved piece of the screen and moves it for 250 ms in a straight line from the first rectangle to the second, its left, its top and its width by the time gone by; a rectangle taller than a caption stands for a window and its caption begins inside the border. It answers `TRUE`; `IDANI_OPEN` and `IDANI_CLOSE` answer `TRUE` and draw nothing. A minimize lets the caption fly to the window's button on the taskbar (`HSHELL_GETMINRECT`) before the window goes, a restore out of the minimized state from the button before it comes. Without the switch `DrawAnimatedRects` answers `FALSE` and nothing flies | the same (`src/x86_animation.cpp`); without a taskbar that answers `HSHELL_GETMINRECT` nothing flies on a minimize |
 | menu | a popup slides in for 175 ms from the side the placement chose, the far edge first: the menu is printed into a bitmap and a growing part of it blitted, width and height by the time gone by. A menu wider than 300 pixels or with an owner-drawn item opens at once | the same (`src/user_menu_tracking.inc`) |
-| combo box | the drop-down list slides down (or up, when it opens above the box) for 175 ms, as `AnimateWindow` with `AW_SLIDE` does; `CB_SHOWDROPDOWN` shows it whole about 170 ms later than without the switch, and USER keeps the thread of a program that samples the screen meanwhile waiting until it is down (`tools/control_animation_fixture.c`) | not done: the list opens at once |
-| list box | `WM_VSCROLL` by a page or a line scrolls with `ScrollWindowEx` and `SW_SMOOTHSCROLL`: USER prints the window's new picture (`WM_PRINT`), scrolls a tenth of the distance first, at least a pixel, and then sizes each step by the time the first one took so that the whole scroll lasts 200 ms (the high word of the flags, 0 for that); a page of 11 rows took about 210 ms in 11 steps, a line of 13 rows about 150 ms in steps of a pixel. `LB_SETTOPINDEX` jumps | not done: the list scrolls at once |
+| combo box | the drop-down list slides down (or up, when it opens above the box) for 175 ms, as `AnimateWindow` with `AW_SLIDE` does; `CB_SHOWDROPDOWN` shows it whole about 170 ms later than without the switch, and USER keeps the thread of a program that samples the screen meanwhile waiting until it is down (`tools/control_animation_fixture.c`) | the same (`SlideWindowIn`, `src/x86_animation.cpp`): the list is shown and paints as always, and USER lays the step of each moment over it at every composition (`ShowScreenOverlay`, `src/user.cpp`); a sampling thread of the same program sees the steps |
+| list box | `WM_VSCROLL` by a page or a line scrolls with `ScrollWindowEx` and `SW_SMOOTHSCROLL`: USER prints the window's new picture (`WM_PRINT`), scrolls a tenth of the distance first, at least a pixel, and then sizes each step by the time the first one took so that the whole scroll lasts 200 ms (the high word of the flags, 0 for that); a page of 11 rows took about 210 ms in 11 steps, a line of 13 rows about 150 ms in steps of a pixel. `LB_SETTOPINDEX` jumps | a tenth first and the whole in 200 ms (`SmoothScroll`): the list paints whole rows only, so the steps between are made of its picture before and after the scroll, laid over it as for the combo box; `LB_SETTOPINDEX` jumps |
 
 USER skips the animations of menus, combo boxes and list boxes, and
 `DrawAnimatedRects`, and draws captions without their gradient, while a
@@ -294,18 +318,25 @@ offers no journal hooks (`SetWindowsHookEx` refuses them), so the rule
 never applies there. (This page called it a two-second rule of a busy
 system before.)
 
-"Smooth edges of screen fonts" stores `FontSmoothing` and calls
-`SPI_SETFONTSMOOTHING`; Windows 98 then draws TrueType text in grey levels
-at the sizes the font's `gasp` table allows (Arial at 8 pixels and from 18
-on, not between). `SPI_GETFONTSMOOTHING` answers 16 for the switch on, in
-Windows 98 as in Neo98. Called alone, without `SPIF_UPDATEINIFILE`, the
-switch drew no grey level at all in Windows 98 under QEMU: Arial from 6 to
-40 pixels, Times New Roman and Courier New, black on white and red on blue,
-on the screen and in a DIB section of 32 bits, at 8, 16 and 24 bits per
-pixel (`ChangeDisplaySettings`), with `ANTIALIASED_QUALITY` too
-(`tools/text_metrics_fixture.c`). Where it does, from the stored setting or
-after a restart, was not measured; Neo98 keeps and answers the setting but
-draws no grey levels. Windows 95 OSR2 without Plus! answers 0. "Use large icons" stores `Shell Icon Size` and sets the icon
+"Smooth edges of screen fonts" stores `FontSmoothing` (WIN.INI, section
+`TrueType`) and calls `SPI_SETFONTSMOOTHING`; `SPI_GETFONTSMOOTHING` answers 16
+for the switch on, in Windows 98 as in Neo98. Measured in Windows 98 SE under
+QEMU with `tools/font_smoothing_fixture.c`, the display at 16 bits per pixel:
+TrueType text is drawn in grey levels on the display, at once after the
+switch (no restart), and with `ANTIALIASED_QUALITY` also without it, never
+into a DIB section, at the sizes the font's `gasp` table gives grey (Arial
+and Times New Roman at 8 pixels and from 18, Courier New at 8 and 40 of the
+heights tried); black on white the levels between are bf, 9f and 7f, 4, 6
+and 8 sixteenths of the text colour. (The earlier run that found none had a
+display of 8 bits per pixel.) Neo98 draws the same now
+(`src/gdi_truetype.cpp`, `Draw`): the driver's grey image of the glyph
+(`GGO_GRAY4_BITMAP`) rounded to those five levels, blended into the target;
+from 18 pixels on the text has as many grey pixels as in Windows 98. At 8
+pixels, where the `gasp` table asks for grey without grid fitting, Windows
+has about twice as many (Arial 165, Neo98 81). Windows 95 OSR2 without Plus!
+answers 0.
+
+"Use large icons" stores `Shell Icon Size` and sets the icon
 spacing (`SPI_ICONHORIZONTALSPACING`, `SPI_ICONVERTICALSPACING`), "Show
 icons using all possible colors" stores `Shell Icon BPP`; Explorer reads
 both, in Neo98 as on Windows.
@@ -390,30 +421,27 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 
 ## Limits
 
-- "Animate windows, menus and lists": the combo box's list and the list
-  box's smooth scrolling do not animate (Display, Effects). The rule that
-  skips them after a journal playback hook cannot apply: Neo98 has no
-  journal hooks.
-- "Smooth edges of screen fonts" is kept and answered; text is drawn
-  without grey levels (where Windows 98 draws them was not found yet).
-- Pointer trails are not drawn in a DirectDraw mode of another size and in
-  the seamless view.
-- Two numbers of a movement that leaves the byte after the pointer speed
-  come out otherwise than in Windows 98 (Mouse, Pointer speed).
+- "Animate windows, menus and lists": the rule that skips the animations
+  after a journal playback hook cannot apply, Neo98 has no journal hooks.
+- "Smooth edges of screen fonts": at 8 pixels, where the `gasp` table asks
+  for grey without grid fitting, Windows draws about twice the grey pixels.
+- Pointer trails are not drawn in the seamless view, where the host's own
+  pointer shows the cursor.
 - Windows 98 answers the actions 2000h, 2002h and 2004h
   (`SPI_GETFOREGROUNDLOCKTIMEOUT` with 15000, `SPI_GETACTIVEWNDTRKTIMEOUT`
   with 0, `SPI_GETFOREGROUNDFLASHCOUNT` with 3); Neo98 answers `FALSE`
   without an error, as for an action USER does not have, and has no lock
   of the foreground behind them.
 - The password of a screen saver was not tried.
-- The preview of the High Contrast schemes in large sizes differs (Display,
-  Appearance).
+- The preview of the extra large High Contrast schemes and of High
+  Contrast White differs in a few hundred pixels (Display, Appearance).
 
 
 ## Tests
 
 | Test | What it holds |
 | --- | --- |
+| `tools/test_font_smoothing_host.py` | grey levels of TrueType text with and without "Smooth edges of screen fonts" and `ANTIALIASED_QUALITY`, on the screen and in a DIB section, at the sizes of the fonts' `gasp` tables, the levels black on white, in a new session |
 | `tools/test_control_settings_host.py` | the numbers of the table, set, read back, in a second process and in a new session; the repeat of a held key for two settings; the colours of a popup menu |
 | `tools/test_spi_answers_host.py` | which actions `SystemParametersInfo` answers and with what, as Windows 98 SE answered them, the last error of an action USER lacks |
 | `tools/test_guest_clock_host.py` | the clock over a restart, the zone, `--host-clock`, the removed file |
@@ -424,9 +452,11 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_process_count_host.py` | 64 processes at once, the error beyond |
 | `tools/test_screen_saver_host.py` | the saver started after the wait with `/s`, its window over the screen, the display off, the picture back after a movement |
 | `tools/test_appearance_scheme_host.py` | a scheme applied on the Appearance page, its fonts stored as Windows stores them |
+| `tools/test_appearance_preview_host.py` | the preview of every scheme at 96 and 120 dots per inch, cut at the preview control's rectangle, against Windows 98 SE |
 | `tools/test_menu_bar_look_host.py`, `tools/test_border_colour_host.py` | the menu bar and `DrawMenuBarTemp` as the preview draws them, and the ring of a thin border, as Windows 98 SE drew them |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
-| `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest; the Motion page switching the trail off and on |
+| `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest, also in a mode of 16 bits per pixel; the Motion page switching the trail off and on |
 | `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |
+| `tools/test_control_animation_host.py` | the combo box's list sliding in down and up, the list box scrolling a page and a line in steps, each with the switches on, and at once with them off, as Windows 98 SE measured |
 | `tools/test_animation_host.py` | `DrawAnimatedRects` with "MinAnimate" on and off: the answers, the time, the caption's path sampled from a second thread; a popup menu sliding in and opening at once |
 | `tools/test_animated_cursor.py` | the chunks, frames, sequence and rates of an animated cursor file, the step shown at a time, the files USER refuses |

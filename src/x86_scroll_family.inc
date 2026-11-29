@@ -97,6 +97,11 @@ unsigned Application::ScrollBarMessage(unsigned hwnd,unsigned message,unsigned w
    if(style&0x8000000)User::ScrollState(hwnd,3,bar,nullptr,3);
    return 0;
   }
+  // USER paints the bar in WM_PAINT; its BeginPaint sends the WM_NCPAINT the
+  // control is owed. The client area is valid here, the frame stays owed
+  // for the control's thread (User::ValidateClient): validated with the
+  // frame, a subclass that RDW_FRAME reached got no WM_NCPAINT.
+  case 0xf:User::ValidateClient(hwnd);return 0;
   // USER answers DLGC_WANTARROWS so the dialog manager leaves the
   // caret keys to the control.
   case 0x87:return 1;

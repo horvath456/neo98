@@ -153,6 +153,19 @@ Measured in Windows 98 SE and 95 OSR2 with `tools/taskbar_button_fixture.c`
 shown without the activation while another window is in front, then
 activated). Test: `tools/test_taskbar_button_host.py`.
 
+The buttons themselves are COMCTL32's tab control, drawn by Explorer on
+`WM_DRAWITEM` with `DrawCaptionTempA` and `DC_INBUTTON`: USER fills the whole
+button with its dither when it is pressed (`DC_ACTIVE`) and with the brush
+of `COLOR_BTNFACE` when it is not. After Phone Dialer had run, a raised
+button kept the checkered face and the bold label of its pressed state, the
+new label drawn over it one pixel off ("Firstt"): a 16-bit part of TAPI asks
+`GetSysColorBrush(COLOR_BTNFACE)` of USER.EXE, draws with it and deletes it,
+and the 16-bit handle is the low word of the 32-bit one. GDI names the same
+object by that word, but `DeleteObject` protected the system brushes by
+comparing whole handles, so the brush died and every later fill with it
+filled nothing. It compares the objects now (`Gdi::SameObject`); the test
+checks the checkered button on the screen at each step.
+
 Which window has a button is USER's decision too, made when the window
 shows (`TaskbarButton`): `WS_EX_APPWINDOW` has one, `WS_EX_TOOLWINDOW` none,
 a window of a module for 4.0 one when it has no owner and none under an

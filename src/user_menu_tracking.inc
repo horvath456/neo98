@@ -143,13 +143,15 @@ struct PopupEnvironment : MT::Environment {
  MT::W CurrentThread()override{return menu_thread?MT::W(menu_thread(CurrentContext(menu_context))):1;}MT::W WindowThread(unsigned h)override{return MT::W(User::WindowThread(h));}
  MT::Session*CurrentSession()override{return PopupSession();}bool IsWindow(unsigned h)override{return User::IsWindow(h);}bool IsMenu(unsigned h)override{return User::IsMenu(h);}
  MT::W MenuFlags(unsigned h)override{auto*m=FindMenu(h);return m?m->flags:0;}bool ButtonDown(MT::W button)override{return User::PhysicalKeyDown(button);}
- MT::Popup*CreatePopup(unsigned menu,unsigned owner,MT::Point at,bool owned)override{if(!FindMenu(menu)||!User::IsWindow(owner))return nullptr;FindMenu(menu)->flags|=1;menu_sounds|=1;for(auto&v:popup_views)if(!v.used){unsigned h=User::CreateWindow("#32768","",0x80000000,at.x,at.y,100,100,owned?owner:0,0,0,CurrentThread());if(!h)return nullptr;
-  // In Windows 98 the window of a popup menu carries WS_BORDER and
-  // WS_CLIPSIBLINGS and the extended styles 189h, and its frame of three
-  // pixels is the non-client area (tools/test_popup_client_host.py). Given
-  // that frame here, the popup no longer slid in (tools/test_animation_host.py:
-  // the whole menu in the first picture): not done yet.
-  v=PopupView{};v.used=true;v.bar_menu=creating_bar;v.bar_index=creating_index;creating_bar=creating_index=0;v.popup.owner=owner;v.popup.menu=menu;v.popup.window=h;v.popup.signature=0x5550;v.geometry.popup_class=true;return &v.popup;}return nullptr;}
+ MT::Popup*CreatePopup(unsigned menu,unsigned owner,MT::Point at,bool owned)override{if(!FindMenu(menu)||!User::IsWindow(owner))return nullptr;FindMenu(menu)->flags|=1;menu_sounds|=1;for(auto&v:popup_views)if(!v.used){unsigned h=User::CreateWindow("#32768","",0x84800000u,at.x,at.y,100,100,owned?owner:0,0,0,CurrentThread());if(!h)return nullptr;
+  // The window of a popup menu carries WS_BORDER and WS_CLIPSIBLINGS and the
+  // extended styles WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_EX_TOOLWINDOW and
+  // WS_EX_WINDOWEDGE in Windows 98 and 95 (tools/test_popup_client_host.py):
+  // its frame of three pixels is the non-client area, its client area begins
+  // inside it (ClientToScreen and the origin of its DC), and the frame
+  // answers HTBORDER. The frame is painted with the menu's picture and slides
+  // in with it (MenuWindow in src/user.cpp).
+  User::SetExtendedStyle(h,0x189);v=PopupView{};v.used=true;v.bar_menu=creating_bar;v.bar_index=creating_index;creating_bar=creating_index=0;v.popup.owner=owner;v.popup.menu=menu;v.popup.window=h;v.popup.signature=0x5550;v.geometry.popup_class=true;return &v.popup;}return nullptr;}
  MT::Session*BeginSession(MT::Popup&p,MT::W thread)override{if(popup_depth==8)return nullptr;auto&s=popup_sessions[popup_depth++];ClearPopupInput(&s);s={};s.current=&p;s.owner=p.owner;s.thread=thread;if(auto*v=PopupForCore(p))v->session=&s;return &s;}
  void FinishSession(MT::Session*s)override{if(s){ClearPopupInput(s);for(auto&v:popup_views)if(v.used&&v.session==s){CloseSubmenus(*s,v.popup);unsigned h=v.popup.window;ReleasePopupPixels(v);v.used=false;if(User::IsWindow(h))User::DestroyWindow(h);}}if(s&&popup_depth&&s==&popup_sessions[popup_depth-1]){*s={};--popup_depth;}dirty=true;}
  unsigned Send(unsigned h,MT::W message,MT::W wp,unsigned lp)override{

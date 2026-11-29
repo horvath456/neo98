@@ -486,9 +486,24 @@ int DrawMenuBarTempBody(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU handle, G
     if (!measured || !menu)
         return 0;
     const unsigned *colors = Win98Frame::SystemColors();
+    // Items that do not fit in the rectangle's width go on in a row below
+    // (MeasureMenuObject): USER fills and draws every row, below the
+    // rectangle too, and still answers the rectangle's height (measured in
+    // Windows 98 SE: 2 rows of 19 for a strip of 100 by 20, 3 of 39 for 100
+    // by 40 with Arial of 24 pixels). The preview of the Appearance page
+    // draws the client edge of its window first and the bar over it; with
+    // the first row alone the large and extra large High Contrast schemes
+    // showed that edge where Windows 98 has the second row of the bar
+    // (tools/test_appearance_preview_host.py).
+    // The rows reach down to the lowest item, which can lie below the
+    // layout's height when the font needs more than the strip gives a row.
+    int rows = height;
+    for (unsigned i = 0; i < menu->count && i < 48; ++i)
+        if (int(menu->items[i].y + menu->items[i].height) > rows) rows = int(menu->items[i].y + menu->items[i].height);
+    const bool wrapped = rows > strip;
     Gdi::RECT covered = rect;
-    if (covered.top + height < covered.bottom)
-        covered.bottom = covered.top + height;
+    if (wrapped || covered.top + height < covered.bottom)
+        covered.bottom = covered.top + (wrapped ? rows : height);
     Fill(dc, covered, colors[Win98MenuDraw::ColorMenu]);
     const int save = Gdi::SaveDC(dc);
     Gdi::SelectObject(dc, font ? font : MetricFont(0x501));

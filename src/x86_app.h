@@ -2812,6 +2812,16 @@ private:
     // minimize and restore with "MinAnimate").
     int CaptionInset(unsigned style, unsigned extended);
     bool AnimateCaption(unsigned hwnd, const Gdi::RECT &from, const Gdi::RECT &to);
+    // The drop-down list of a combo box sliding in, as AnimateWindow with
+    // AW_SLIDE: shown by `show` (SetWindowPos arguments), then for `time`
+    // ms a growing part of its picture, the far edge first
+    // (src/x86_animation.cpp).
+    void SlideWindowIn(unsigned hwnd, const unsigned (&show)[7], bool upward, unsigned time);
+    // A smooth scroll of `rect` (screen coordinates) by `distance` pixels,
+    // from the picture `before` (User::SaveScreenPicture) to the window's
+    // picture after the change: a tenth first, the whole in 200 ms
+    // (ScrollWindowEx with SW_SMOOTHSCROLL).
+    void SmoothScroll(unsigned hwnd, unsigned before, const Gdi::RECT &rect, int distance);
     unsigned DrawAnimatedRectsApi(const unsigned *a);
     struct CrtLocale;
     CrtLocale *crt_locale = nullptr;
@@ -3100,6 +3110,7 @@ private:
     bool EditDialogKey(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     void DialogRemoveDefault(unsigned dialog, unsigned from);
     void SyncPaints();
+    void SendSyncPaints();
     void DialogDefaultButton(unsigned dialog, unsigned old, unsigned now); //
     unsigned DialogFindMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //
     unsigned DialogGotoMnemonic(unsigned dialog, unsigned hwnd, unsigned character); //

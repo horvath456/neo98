@@ -230,6 +230,17 @@ unsigned Application::User32ImportApi(ApiName name, const unsigned *a)
                 x += dx;
                 y += dy;
             }
+            // The pointer stays on the screen, as SetCursorPos keeps it:
+            // without ClipCursor USER's clip is the screen of the current
+            // mode. A movement the pointer speed wrapped around (-116 pixels
+            // from x 100) stops at the left edge, which is the -100 Windows
+            // 98 measured there (tools/test_mouse_acceleration_host.py).
+            int width = 800, height = 600, depth = 32;
+            User::ScreenMode(width, height, depth);
+            if (x < 0) x = 0;
+            if (width > 0 && x >= width) x = width - 1;
+            if (y < 0) y = 0;
+            if (height > 0 && y >= height) y = height - 1;
         }
         unsigned buttons = User::PhysicalMouseButtons();
         if (a[0] & MouseLeftDown) buttons |= 1;

@@ -119,6 +119,85 @@ bool Application::AnimateCaption(unsigned hwnd, const Gdi::RECT &from, const Gdi
     last_error = error;
     return drawn;
 }
+// "Animate windows, menus and lists" (bit 2 of the preferences mask,
+// SPI_SETCOMBOBOXANIMATION): Windows 98 slides the drop-down list of a combo
+// box in for 175 ms, down from the box or up when it opens above, as
+// AnimateWindow with AW_SLIDE does: a growing part of the list's picture, its
+// far edge first; CB_SHOWDROPDOWN returns once the list is down
+// (tools/control_animation_fixture.c). The list is shown and paints as
+// always; USER lays the step of each moment over it (ShowScreenOverlay), the
+// list's last rows at the top of its place when it slides down, its first
+// rows at the bottom when it slides up, the screen as it was under the rest.
+void Application::SlideWindowIn(unsigned hwnd, const unsigned (&show)[7], bool upward, unsigned time)
+{
+    Gdi::RECT rect{};
+    User::Render();
+    const unsigned under = User::GetWindowRect(hwnd, &rect) ? User::SaveScreenPicture(rect) : 0;
+    const unsigned picture = under ? User::NewScreenPicture(rect) : 0;
+    if (!picture)
+    {
+        User::FreeScreenPicture(under);
+        Api("SetWindowPos", show);
+        return;
+    }
+    const int height = rect.bottom - rect.top;
+    // Nothing of the list yet; the composition takes its picture.
+    User::ShowScreenOverlay(rect, under, 0, height, 0, 0, picture);
+    Api("SetWindowPos", show);
+    User::UpdateControl(hwnd);
+    User::Render();
+    const unsigned long long start = Now();
+    for (;;)
+    {
+        const unsigned elapsed = unsigned((Now() - start) / 1000);
+        if (elapsed >= time || state == Failed || state == Exited || !User::IsWindow(hwnd)) break;
+        const int shown = int((long long)height * elapsed / time);
+        if (upward) User::ShowScreenOverlay(rect, under, 0, height - shown, picture, 0);
+        else User::ShowScreenOverlay(rect, picture, height - shown, shown, under, shown);
+        const unsigned one[] = {1};
+        Api("Sleep", one);
+    }
+    User::EndScreenOverlay();
+    User::FreeScreenPicture(picture);
+    User::FreeScreenPicture(under);
+}
+// "Animate windows, menus and lists" (bit 3, SPI_SETLISTBOXSMOOTHSCROLLING):
+// a list box scrolls a line or a page with ScrollWindowEx and SW_SMOOTHSCROLL.
+// USER scrolls a tenth of the distance first, at least a pixel, and sizes the
+// steps after it so that the whole scroll lasts 200 ms (measured in Windows
+// 98 SE under QEMU: a page of 11 rows in about 210 ms, a line of 13 rows in
+// about 150 ms). The list paints whole rows only; the steps between are made
+// of its picture before and after (USER's overlay): at an offset of d pixels
+// of D, down the list, the old rows from d on and then the first d of those
+// the new picture adds; up, the new rows on top and the old ones below.
+void Application::SmoothScroll(unsigned hwnd, unsigned before, const Gdi::RECT &rect, int distance)
+{
+    const int height = rect.bottom - rect.top, total = distance < 0 ? -distance : distance;
+    const unsigned after = total && total < height ? User::NewScreenPicture(rect) : 0;
+    if (!after) return;
+    const int first = total / 10 > 0 ? total / 10 : 1;
+    auto step = [&](int offset) {
+        if (distance > 0) User::ShowScreenOverlay(rect, before, offset, height - offset, after, height - total);
+        else User::ShowScreenOverlay(rect, after, total - offset, offset, before, 0);
+    };
+    // The old picture while the composition takes the new one.
+    User::ShowScreenOverlay(rect, before, 0, height, 0, 0, after);
+    User::UpdateControl(hwnd);
+    User::Render();
+    constexpr unsigned time = 200;
+    const unsigned long long start = Now();
+    for (;;)
+    {
+        const unsigned elapsed = unsigned((Now() - start) / 1000);
+        if (elapsed >= time || state == Failed || state == Exited || !User::IsWindow(hwnd)) break;
+        int offset = int((long long)total * elapsed / time);
+        step(offset < first ? first : offset);
+        const unsigned one[] = {1};
+        Api("Sleep", one);
+    }
+    User::EndScreenOverlay();
+    User::FreeScreenPicture(after);
+}
 // DrawAnimatedRects(hwnd, idAni, lprcFrom, lprcTo).
 unsigned Application::DrawAnimatedRectsApi(const unsigned *a)
 {

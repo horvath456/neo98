@@ -63,10 +63,13 @@ const ProfileKey *FindKey(unsigned identifier)
             return &entry;
     return nullptr;
 }
-// The broadcast section names the original loads with USER.
+// The broadcast section names the original loads with USER: its strings 50h
+// and 52h, and string 0, "Windows", for every action that names none
+// (WM_SETTINGCHANGE of SPI_SETNONCLIENTMETRICS and SPI_SETWORKAREA carried
+// "Windows" in Windows 98 SE, tools/frame_metrics_fixture.c, log).
 const char *SectionName(unsigned identifier)
 {
-    return identifier == 0x50 ? "Desktop" : identifier == 0x52 ? "(None)" : "";
+    return identifier == 0x50 ? "Desktop" : identifier == 0x52 ? "(None)" : identifier == 0 ? "Windows" : "";
 }
 } // namespace
 bool Application::WriteSystemProfile(const char *section, const char *key, const char *value)
@@ -253,6 +256,7 @@ unsigned Application::SystemParametersWrite(const unsigned *a)
             if (wider || higher)
                 app.RecalculateFrames(0, 4, wider, higher, 0, 0);
             User::RedrawWindow(User::GetDesktopWindow(), nullptr, 0, 0x485);
+            app.SendSyncPaints();
         }
         void ApplyMinimizedMetrics(const unsigned char *m) override
         {

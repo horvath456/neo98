@@ -18,9 +18,10 @@ must be the same, the absolute movement to the middle of the screen at the
 middle of the port's 800 by 600. A movement of more than 127 pixels after
 the scale wraps around: Windows 98's mouse driver keeps it in a signed byte
 (-12 mickeys at speed 20 with both doublings are -168 pixels, and the
-pointer goes 88 to the right). The port moved the whole way and the test
-let every such number differ; now 7 of the 9 that leave the byte are the
-same as in Windows, and only those numbers may differ (same()).
+pointer goes 88 to the right), and the pointer stays on the screen: a
+movement that wraps to -116 or -102 from x 100 stops at the left edge, the
+-100 Windows wrote twice. The port moved the whole way, and then let the
+pointer leave the screen; every number is the same as in Windows now.
 
     build/analysis-venv/bin/python tools/test_mouse_acceleration_host.py [--no-build]
 """
@@ -125,46 +126,12 @@ def numbers(line):
     return [int(n) for n in re.findall(r'-?\d+', line)]
 
 
-SCALE = [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112]
-
-
-def overflows(line, mickeys):
-    """Whether the movement of `mickeys` in a K line leaves the byte: doubled
-    by the thresholds and the speed of t=, scaled by the pointer speed of
-    sens= (0 is the default 10)."""
-    m = re.search(r't=(\d+),(\d+),(\d+) sens=(\d+)', line)
-    if not m:
-        return False
-    t1, t2, speed, sens = (int(g) for g in m.groups())
-    value = abs(mickeys)
-    if speed >= 1 and value > t1:
-        value *= 2
-    if speed >= 2 and value > t2:
-        value *= 2
-    scale = SCALE[(sens or 10) - 1]
-    return scale != 32 and value * scale // 32 > 127
-
-
 def same(port, measured):
     """Every number the same. Where the scaled movement leaves the byte,
-    Windows 98 wraps it around, and so does Neo98; two of those numbers come
-    out otherwise in Windows (156 as the byte where the wrap gives 140 and
-    154) for a reason the measurement does not show, and only there a
-    difference is let pass."""
-    if port == measured:
-        return True
-    if port.split(':')[0] != measured.split(':')[0] or ':' not in port:
-        return False
-    a, b = port.split(':', 1)[1].split(), measured.split(':', 1)[1].split()
-    if len(a) != len(b):
-        return False
-    for x, y in zip(a, b):
-        if x == y:
-            continue
-        mickeys = int(x.split('>')[0])
-        if x.split('>')[0] != y.split('>')[0] or not overflows(port, mickeys):
-            return False
-    return True
+    Windows 98 wraps it around, and so does Neo98; the pointer then stays on
+    the screen: -116 and -102 from x 100 stop at the left edge, the -100
+    Windows wrote twice."""
+    return port == measured
 
 
 def main():

@@ -239,6 +239,14 @@ using OwnerDraw = void (*)(void *, HWND parent, HWND control, Gdi::HDC, const Gd
 using ControlColor = unsigned (*)(void *, HWND parent, HWND control, Gdi::HDC, unsigned message);
 using CommonDraw = void (*)(void *,HWND,Gdi::HDC,const Gdi::RECT &);
 void SetCommonDraw(void *,CommonDraw);
+// Pictures of the screen for an animation that shows a window step by step,
+// and the step laid over the screen at each composition (src/user.cpp).
+unsigned SaveScreenPicture(const Gdi::RECT &);
+unsigned NewScreenPicture(const Gdi::RECT &);
+void FreeScreenPicture(unsigned);
+void ShowScreenOverlay(const Gdi::RECT &, unsigned first, int first_row, int split, unsigned second, int second_row,
+                       unsigned capture = 0);
+void EndScreenOverlay();
 void SetControlCallbacks(void *,OwnerDraw,ControlColor);
 using GuestPaint = void (*)(void *, HWND);
 void SetGuestPaint(void *,GuestPaint);   // WM_PAINT through a program's procedure of a STATIC

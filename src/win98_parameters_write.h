@@ -235,7 +235,7 @@ inline int Write(Environment &e, U action, U uiParam, const Parameter &p, U flag
     const bool update_ini = (flags & 1) != 0, send_change = (flags & 2) != 0;
     bool changed = false;
     bool ok = true;
-    U section = 0; // Resource identifier of the broadcast section name; zero loads nothing.
+    U section = 0; // Resource identifier of the broadcast section name; zero is USER's "Windows".
     switch (action)
     {
     case 20:
@@ -276,7 +276,7 @@ inline int Write(Environment &e, U action, U uiParam, const Parameter &p, U flag
     if (changed && send_change)
     {
         // The original loads the section name unconditionally; identifier zero
-        // produces the empty string that branches without a section pass on.
+        // is USER's string 0, "Windows".
         char name[41] = {};
         e.SectionString(section, name, sizeof name);
         e.Broadcast(action, name);

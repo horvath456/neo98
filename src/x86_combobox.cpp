@@ -132,7 +132,14 @@ struct Application::ComboBox {
    {const unsigned selection=List(0x188,0,0);List(0x197,selection==~0u?0:selection,0);}
    // USER shows the list topmost (WS_EX_TOPMOST from then on), above every
    // window, without activating it.
-   if(!Alive())return;shown_height=DropHeight();Layout();{const unsigned a[]={list,0xffffffffu,0,0,0,0,0x53};app.Api("SetWindowPos",a);}if(!Alive())return;if(!(state.flags&0x20))BeginList(false,0);}
+   if(!Alive())return;shown_height=DropHeight();Layout();
+   {const unsigned a[]={list,0xffffffffu,0,0,0,0,0x53};
+    // "Animate windows, menus and lists" (bit 2 of the preferences mask): the
+    // list slides in for 175 ms, up when it opens above the box
+    // (Application::SlideWindowIn).
+    if(User::SystemSettings().preferences&4){Gdi::RECT box{},drop{};User::GetWindowRect(hwnd,&box);User::GetWindowRect(list,&drop);app.SlideWindowIn(list,a,drop.top<box.top,175);}
+    else app.Api("SetWindowPos",a);}
+   if(!Alive())return;if(!(state.flags&0x20))BeginList(false,0);}
   else if(state.flags&0x80)Close(false);
   Invalidate();
  }
@@ -338,7 +345,10 @@ unsigned Application::ComboBoxMessage(unsigned hwnd,unsigned message,unsigned wp
  case 0xd:return b->edit?b->Edit(message,wp,lp):b->SelectedText(wp,lp,false);
  case 0xe:return b->edit?b->Edit(message,wp,lp):b->SelectedText(0,0,true);
  case 0x87:{unsigned message=0;if(lp&&!Read(lp+4,&message,sizeof message))return 0;return Win98ComboBox::DialogCode(s.flags,wp,lp!=0,message);}
- case 0xf:User::ValidateRect(hwnd,nullptr);return 0;
+ // The client area valid and a WM_NCPAINT the box is owed left owed, as
+ // BeginPaint sends it on Windows; a subclass that RDW_FRAME reached gets it
+ // (User::ValidateClient, tools/test_control_frame_host.py).
+ case 0xf:User::ValidateClient(hwnd);return 0;
  case 0x14:return 1;
  case 0x133:case 0x134:case 0x138:
   return SendFromNative(b->Parent(),message,wp,lp);

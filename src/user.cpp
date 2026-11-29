@@ -169,6 +169,9 @@ struct Window {
     // Invalidation and last painted state for content USER draws itself: the
     // frame, EDIT and SCROLLBAR (PaintWindow).
     bool native_invalid = true;
+    // A part of the window came into view (SettleGeometry): a control's
+    // frame owed for it needs a paint of its own (PaintWindow).
+    bool native_exposed = false;
     unsigned native_signature = 0;
     // A callback-driven control paints its initial frame on its owning thread
     // during PaintControlSurface.
@@ -673,25 +676,36 @@ bool GuestProcedure(const Window &w) { return w.procedure && (w.procedure & 0xff
 // DefWindowProc paints the border, and what the program draws over it
 // through its window DC stays until the frame has to be painted again. Such
 // an edit gets no WM_PAINT from the queue here; the WM_NCPAINT it is owed
-// comes when its thread looks for messages (ServeControlPaints). An edit
-// with scroll bars keeps its frame from the composition: its thumb moves
-// while the thread may be in a tracking loop that serves no paint.
-static bool SubclassedEdit(const Window &w) { return w.edit && GuestProcedure(w) && !(w.style & 0x00300000u); }
-// The same for a list box, a button and a static with a frame of their own
-// (WS_BORDER, a dialog frame, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE or
-// WS_EX_DLGMODALFRAME) and no scroll bar: Windows 95 and 98 send them
-// WM_NCPAINT for their first paint, a part that comes into view and
-// RDW_FRAME, none for new content or the focus, and what the program drew
-// over the frame stays (tools/control_frame_fixture.c).
+// comes when its thread looks for messages (ServeControlPaints). Its scroll
+// bars are drawn at once where they change, in the thread that changes them
+// (PaintScrollBars), as USER draws them.
+static bool SubclassedEdit(const Window &w) { return w.edit && GuestProcedure(w); }
+// The same for a list box, a button, a static and a scroll bar with a frame
+// of their own (WS_BORDER, a dialog frame, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE
+// or WS_EX_DLGMODALFRAME), with or without scroll bars, and for a combo box,
+// which takes its client edge out of the style and draws it in its client
+// area: Windows 95 and 98 send them WM_NCPAINT for their first paint, a part
+// that comes into view and RDW_FRAME, none for new content or the focus, and
+// what the program drew over the frame stays, unless the control's own paint
+// covers it, as the combo box's does (tools/control_frame_fixture.c).
 static bool SubclassedControl(const Window &w)
 {
     if (SubclassedEdit(w)) return true;
+    if (!GuestProcedure(w)) return false;
+    if (w.common == 6) return true;
     const bool framed = (w.style & 0x00c00000u) || (w.extended & 0x20201u);
-    return framed && GuestProcedure(w) && !(w.style & 0x00300000u) && (w.button || w.label || w.common == 4);
+    return framed && (w.button || w.label || w.common == 4 || w.common == 10);
 }
+// The window of a popup menu (#32768). Its frame, the non-client area of
+// three pixels Windows gives it (WS_BORDER and WS_EX_DLGMODALFRAME), is part
+// of the menu's own picture (PaintPopupMenus), which slides in with the menu:
+// neither WM_NCPAINT nor the composition paints it. Painted through
+// WM_NCPAINT at the first show, the whole frame stood on the screen before
+// the slide began (tools/test_animation_host.py).
+static bool MenuWindow(const Window &w) { return Equal(w.class_name, "#32768"); }
 static bool ThreadFrame(HWND h, const Window &w)
 {
-    return h != 0xff && w.thread && (Custom(w) || SubclassedControl(w)) && !(w.style & 0x20000000u);
+    return h != 0xff && w.thread && (Custom(w) || SubclassedControl(w)) && !(w.style & 0x20000000u) && !MenuWindow(w);
 }
 // Whether the caption shows active. A frame its thread paints follows the
 // frame-on bit, which DefWindowProc of WM_NCACTIVATE sets before it paints,
@@ -733,6 +747,18 @@ static void ExposeFrame(Window &w, const Gdi::RECT *exposed, unsigned count, con
             any = true;
         }
     }
+    // A window without a frame (its client area is the whole window, as a
+    // combo box's) gets WM_NCPAINT for what comes into view as well, with
+    // that region (measured in Windows 98 SE and 95 OSR2 with a subclassed
+    // combo box, tools/control_frame_fixture.c).
+    if (!any && count && !w.client.left && !w.client.top && w.client.right == w.width && w.client.bottom == w.height)
+        for (unsigned i = 0; i < count; ++i)
+        {
+            const auto &r = exposed[i];
+            if (r.right <= r.left || r.bottom <= r.top) continue;
+            w.frame_update.Add({r.left - client.left, r.top - client.top, r.right - client.left, r.bottom - client.top});
+            any = true;
+        }
     if (any) OweFrame(w, false);
 }
 Gdi::POINT Origin(const Window &w,unsigned depth=0);
@@ -1938,11 +1964,10 @@ static unsigned FrameSignature(HWND h, const Window &w)
             for (const char *t = MenuText(m->items[i]); *t; ++t) mix(unsigned(char(*t)));
             rect(w.menu_item[i]);
         }
-    if (w.scroll_allocated)
-    {
-        const auto *bytes = reinterpret_cast<const unsigned char *>(&w.scroll);
-        for (unsigned i = 0; i < sizeof w.scroll; ++i) mix(bytes[i]);
-    }
+    // The scroll bars are not part of it: USER draws them at once where they
+    // change (PaintScrollBars), and a bar a program set without redrawing it
+    // shows its new state at the next WM_NCPAINT, as on Windows. Which bars
+    // the frame has is in the style, the client rectangle and the flags.
     const unsigned *colors = Win98Frame::SystemColors();
     for (unsigned i = 0; i < Win98Frame::ColorCount; ++i) mix(colors[i]);
     mix(MetricFont(0x502)); mix(MetricFont(0x503)); mix(MetricFont(0x501));
@@ -1950,7 +1975,7 @@ static unsigned FrameSignature(HWND h, const Window &w)
 }
 // The frame alone, clipped to the window's visible region and to region (a
 // GDI region in screen coordinates; 0 or 1 for the whole frame).
-static void PaintVisibleFrame(HWND h, Window &w, unsigned region)
+static void PaintVisibleFrame(HWND h, Window &w, unsigned region, bool keep = true)
 {
     SurfaceTarget target(h);
     auto *visible = new RectList;
@@ -1972,7 +1997,7 @@ static void PaintVisibleFrame(HWND h, Window &w, unsigned region)
             PaintFrame(h, w, p);
             // A frame painted for the window (WM_NCPAINT, WM_NCACTIVATE)
             // is the one the composition keeps.
-            w.frame_signature = FrameSignature(h, w);
+            if (keep) w.frame_signature = FrameSignature(h, w);
         }
         Gdi::RestoreDC(screen, save);
     }
@@ -2011,6 +2036,46 @@ static void PaintCaptionButton(HWND h, Window &w, unsigned hit)
 {
     for (unsigned i = 0; i < w.button_slots && i < 4; ++i)
         if (w.button_slot[i].hit == hit) PaintFramePart(h, w, w.button_slot[i].cell);
+}
+// USER draws the scroll bars of a window at once, in the calling thread, with
+// the window's DC: when SetScrollInfo, SetScrollPos or SetScrollRange redraw a
+// bar, EnableScrollBar changes its arrows, and while the tracker pushes an
+// arrow, inverts a page or moves the thumb. The window gets no WM_NCPAINT for
+// any of it, and what it drew over its frame elsewhere stays (measured in
+// Windows 98 SE and 95 OSR2 with tools/frame_direct_fixture.c). Here that is a
+// window whose thread paints its frame (ThreadFrame); the composition draws
+// the bars of the others anyway. bars: bit 0 the horizontal bar, bit 1 the
+// vertical one.
+static void PaintScrollBars(HWND h, unsigned bars)
+{
+    auto *w = Find(h);
+    dirty = true;
+    if (!w || !ThreadFrame(h, *w) || !ShowsTree(h)) return;
+    const auto c = w->client;
+    const auto p = Origin(*w);
+    for (unsigned vertical = 0; vertical < 2; ++vertical)
+    {
+        if (!(bars & (1u << vertical)) || !(w->nonclient_flags & (vertical ? 2u : 4u))) continue;
+        const Gdi::RECT part = vertical ? Gdi::RECT{c.right, c.top, c.right + int(settings.Word(0x2e2)), c.bottom}
+                                        : Gdi::RECT{c.left, c.bottom, c.right, c.bottom + int(settings.Word(0x2e4))};
+        if (part.right <= part.left || part.bottom <= part.top) continue;
+        // Within the composition or under LockWindowUpdate nothing is
+        // painted now: the bar is owed to the window's frame instead, so it
+        // does not stay as it was.
+        if (rendering || Locked(h))
+        {
+            w->frame_update.Add({part.left - c.left, part.top - c.top, part.right - c.left, part.bottom - c.top});
+            OweFrame(*w, false);
+            continue;
+        }
+        const auto region = Gdi::CreateRegionRect(p.x + part.left, p.y + part.top, p.x + part.right, p.y + part.bottom);
+        if (!region) continue;
+        // The bar alone; what else the frame owes stays owed.
+        PaintVisibleFrame(h, *w, region, false);
+        Gdi::DeleteObject(region);
+        w = Find(h);
+        if (!w) return;
+    }
 }
 // Overlapping siblings share pixels if either lacks WS_CLIPSIBLINGS; the last
 // paint wins. A group box is excluded because it leaves its interior
@@ -2084,11 +2149,18 @@ void PaintWindow(HWND h, Window &w)
         // (native_signature 0): a program may draw into a control before
         // its first paint, which then leaves the frame out as already there
         // (PaintControlSurface). The list of Explorer's address bar came up
-        // without its border and scroll bar that way.
-        if (signature != w.native_signature && w.drawn && w.painted_generation == dirty.generation)
+        // without its border and scroll bar that way. And for a frame that
+        // came into view (native_invalid) of a control shown again as it
+        // was: its paint ran before this composition, the frame is owed
+        // from here on, and nothing else changes to ask for the paint that
+        // draws it. The drop-down list of a combo box opened a second time
+        // came up without its border and scroll bar.
+        if ((signature != w.native_signature || w.native_exposed) && w.drawn &&
+            w.painted_generation == dirty.generation)
             w.painted_generation = dirty.generation - 1;
     }
     w.native_invalid = false;
+    w.native_exposed = false;
     w.native_signature = signature;
     auto *visible = new RectList;
     if (due) WindowVisible(h, WindowScreenRect(w), false, *visible);
@@ -2125,7 +2197,7 @@ void PaintWindow(HWND h, Window &w)
                             OweFrame(w, true);
                     }
                 }
-                else PaintFrame(h, w, p);
+                else if (!MenuWindow(w)) PaintFrame(h, w, p);
                 Gdi::RestoreDC(screen, frame_save);
             }
             PaintNativeClient(h, w, p, client, area);
@@ -2994,6 +3066,98 @@ bool ButtonTracking(HWND h,bool tracking){auto*w=Find(h);if(!w)return false;cons
 bool CanvasInfo(HWND h,bool&has,bool&drawn){auto*w=Find(h);if(!w)return false;has=true;drawn=w->drawn;return true;}
 unsigned CommonControl(HWND h){auto *w=Find(h);return w?w->common:0;}
 void SetCommonDraw(void *p,CommonDraw draw){common_context=p;common_draw=draw;}
+// The pictures of an animation of USER's that shows a window step by step
+// (the drop-down list of a combo box sliding in, a list box scrolling
+// smoothly, src/x86_animation.cpp), and its picture over the screen: the
+// window paints as always underneath, and every composition lays the step
+// of the moment over it, as the slide of a popup menu does
+// (PaintPopupMenus): rows from `first` from its row first_row down to
+// `split`, the rest from `second` from its row second_row. The window's own
+// picture is taken within the composition, before the overlay covers it.
+namespace {
+struct ScreenPicture { unsigned *pixels = nullptr; int width = 0, height = 0; };
+ScreenPicture screen_pictures[4];
+struct ScreenOverlay
+{
+    bool active = false;
+    Gdi::RECT rect{};
+    unsigned first = 0, second = 0, capture = 0;
+    int first_row = 0, split = 0, second_row = 0;
+} screen_overlay;
+ScreenPicture *Picture(unsigned id) { return id && id <= 4 && screen_pictures[id - 1].pixels ? &screen_pictures[id - 1] : nullptr; }
+void TakePicture(ScreenPicture &p, const Gdi::RECT &rect)
+{
+    const auto dc = Gdi::CreateSurfaceDC({reinterpret_cast<unsigned char *>(p.pixels), p.width, p.height, p.width * 4, 32});
+    if (!dc) return;
+    Gdi::BitBlt(dc, 0, 0, p.width, p.height, screen, rect.left, rect.top, Gdi::SRCCOPY);
+    Gdi::DeleteDC(dc);
+}
+void PaintScreenOverlay()
+{
+    auto &o = screen_overlay;
+    if (!o.active) return;
+    if (auto *p = Picture(o.capture)) { TakePicture(*p, o.rect); o.capture = 0; }
+    auto *a = Picture(o.first), *b = Picture(o.second);
+    const int width = o.rect.right - o.rect.left, height = o.rect.bottom - o.rect.top;
+    const int saved = Gdi::SaveDC(screen);
+    if (!saved) return;
+    Gdi::IntersectClipRect(screen, o.rect.left, o.rect.top, o.rect.right, o.rect.bottom);
+    if (a && o.split > 0 && a->width == width)
+        Gdi::CopySurface(screen, o.rect.left, o.rect.top,
+                         {reinterpret_cast<unsigned char *>(a->pixels + size_t(o.first_row) * width), width, o.split,
+                          width * 4, 32});
+    if (b && o.split < height && b->width == width)
+        Gdi::CopySurface(screen, o.rect.left, o.rect.top + o.split,
+                         {reinterpret_cast<unsigned char *>(b->pixels + size_t(o.second_row) * width), width,
+                          height - o.split, width * 4, 32});
+    Gdi::RestoreDC(screen, saved);
+}
+} // namespace
+unsigned SaveScreenPicture(const Gdi::RECT &rect)
+{
+    const int width = rect.right - rect.left, height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (!screen_pictures[i].pixels)
+        {
+            auto &p = screen_pictures[i];
+            p.pixels = new unsigned[size_t(width) * height]{};
+            p.width = width;
+            p.height = height;
+            TakePicture(p, rect);
+            return i + 1;
+        }
+    return 0;
+}
+// An empty picture of the size of `rect`, for the composition to fill
+// (ShowScreenOverlay's capture).
+unsigned NewScreenPicture(const Gdi::RECT &rect)
+{
+    const int width = rect.right - rect.left, height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (!screen_pictures[i].pixels)
+        {
+            auto &p = screen_pictures[i];
+            p.pixels = new unsigned[size_t(width) * height]{};
+            p.width = width;
+            p.height = height;
+            return i + 1;
+        }
+    return 0;
+}
+void FreeScreenPicture(unsigned id)
+{
+    if (auto *p = Picture(id)) { delete[] p->pixels; *p = ScreenPicture{}; }
+    if (screen_overlay.first == id || screen_overlay.second == id) screen_overlay = ScreenOverlay{};
+}
+void ShowScreenOverlay(const Gdi::RECT &rect, unsigned first, int first_row, int split, unsigned second,
+                       int second_row, unsigned capture)
+{
+    screen_overlay = {true, rect, first, second, capture, first_row, split, second_row};
+    dirty = true;
+}
+void EndScreenOverlay() { screen_overlay = ScreenOverlay{}; dirty = true; }
 bool IsVisible(HWND h) {if(!Find(h))return false;for(unsigned n=0;h&&n<MaxWindows;++n){auto *w=Find(h);if(!w||!w->visible)return false;h=w->parent;}return true;}
 bool IsEnabled(HWND h) {auto *w=Find(h);return w&&w->enabled;}
 bool ReceivesInput(HWND h) {if(!Find(h))return false;for(unsigned n=0;h&&n<MaxWindows;++n){auto *w=Find(h);if(!w||!w->enabled)return false;h=w->parent;}return true;}
@@ -4747,7 +4911,7 @@ void ClipAncestorUpdates(HWND h)
 void ValidateClient(HWND h)
 {
     auto *w=Find(h);if(!w)return;
-    w->update.Clear();w->erase_pending=false;
+    w->update.Clear();w->erase_pending=false;dirty=true;
 }
 bool ValidateRect(HWND h,const Gdi::RECT *rect)
 {
@@ -7346,6 +7510,7 @@ bool Render()
         }
         PaintSiblings(Desktop);
         PaintPopupMenus();
+        PaintScreenOverlay();
     }
     if (host_window_surfaces) ComposeHostWindows();
     Gdi::RestoreDC(screen,render_save);

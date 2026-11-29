@@ -14,15 +14,27 @@
 //                       width of 200, gaps of 7 and 9, arranged from the
 //                       top right downwards
 //   FRAMES.EXE minget   MINIMIZEDMETRICS as a session starts with it
-// C:\FRAMES.TXT gets one line "name=value" per finding.
+//   FRAMES.EXE log      the same three windows and a fourth with both scroll
+//                       bars, the scroll bars 4 pixels wider as well, set
+//                       with SPIF_UPDATEINIFILE | SPIF_SENDCHANGE: every
+//                       message each window gets, in order, while the call
+//                       runs and in the second after it ("seq": window
+//                       letter and message, "|" where the call returned),
+//                       and the same rectangles as above
+// C:\FRAMES.TXT gets one line "name=value" per finding; in the log mode the
+// lines go to COM1 as well, the last "MEASURE_DONE", so that the same program
+// measures the real Windows under QEMU.
 #define WINVER 0x0400
 #define _WIN32_WINNT 0x0400
 #include <windows.h>
 
-static char text[4096];
+static char text[24576];
 static int used;
-static HWND windows[3];
-static struct { int changing, calculate, changed, framed, size, icon, setting; } seen[3];
+static HWND windows[4];
+static struct { int changing, calculate, changed, framed, size, icon, setting; } seen[4];
+static int count = 3, logging;
+static char sequence[16384];
+static int sequence_used;
 
 static void line(const char *name, const char *window, long value)
 {
@@ -31,9 +43,30 @@ static void line(const char *name, const char *window, long value)
 static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
     int i;
-    for (i = 0; i < 3; ++i)
+    for (i = 0; i < count; ++i)
         if (windows[i] == window)
         {
+            if (logging == 1 && sequence_used < (int)sizeof sequence - 200 && message != WM_NCHITTEST &&
+                message != WM_SETCURSOR && message != WM_MOUSEMOVE && message != WM_GETTEXT &&
+                message != WM_GETTEXTLENGTH && message != WM_GETICON && message != WM_TIMER)
+            {
+                // A letter for the window, the message, and what it carries
+                // that tells the cases apart.
+                sequence_used += wsprintfA(sequence + sequence_used, " %c%x", 'a' + i, message);
+                if (message == WM_WINDOWPOSCHANGING || message == WM_WINDOWPOSCHANGED)
+                {
+                    const WINDOWPOS *p = (const WINDOWPOS *)lp;
+                    sequence_used += wsprintfA(sequence + sequence_used, ":%x:%d,%d,%d,%d", p->flags, p->x, p->y,
+                                               p->cx, p->cy);
+                }
+                else if (message == WM_SIZE)
+                    sequence_used += wsprintfA(sequence + sequence_used, ":%d:%d,%d", wp, LOWORD(lp), HIWORD(lp));
+                else if (message == WM_SETTINGCHANGE)
+                    sequence_used += wsprintfA(sequence + sequence_used, ":%d:%s", wp, lp ? (const char *)lp : "0");
+                else if (message == WM_NCCALCSIZE || message == WM_SETICON || message == WM_NCPAINT ||
+                         message == WM_NCACTIVATE)
+                    sequence_used += wsprintfA(sequence + sequence_used, ":%d", wp == 1 ? 1 : wp ? 2 : 0);
+            }
             if (message == WM_WINDOWPOSCHANGING) ++seen[i].changing;
             if (message == WM_NCCALCSIZE) ++seen[i].calculate;
             if (message == WM_WINDOWPOSCHANGED)
@@ -50,7 +83,7 @@ static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM l
 static void rectangles(RECT *outer, RECT *client)
 {
     int i;
-    for (i = 0; i < 3; ++i)
+    for (i = 0; i < count; ++i)
     {
         GetWindowRect(windows[i], outer + i);
         GetClientRect(windows[i], client + i);
@@ -70,7 +103,31 @@ static void finish(void)
     HANDLE file = CreateFileA("C:\\FRAMES.TXT", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
     WriteFile(file, text, used, &written, 0);
     CloseHandle(file);
+    if (logging)
+    {
+        HANDLE com = CreateFileA("COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+        if (com != INVALID_HANDLE_VALUE)
+        {
+            WriteFile(com, text, used, &written, 0);
+            WriteFile(com, "MEASURE_DONE\r\n", 14, &written, 0);
+            CloseHandle(com);
+        }
+    }
     ExitProcess(0);
+}
+static void pump(DWORD milliseconds)
+{
+    const DWORD start = GetTickCount();
+    MSG m;
+    while (GetTickCount() - start < milliseconds)
+    {
+        while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&m);
+            DispatchMessageA(&m);
+        }
+        Sleep(10);
+    }
 }
 static void minimized(int set)
 {
@@ -98,13 +155,23 @@ static void minimized(int set)
 
 void mainCRTStartup(void)
 {
-    static const char *const names[3] = {"main", "child", "popup"};
+    static const char *const names[4] = {"main", "child", "popup", "scroll"};
     WNDCLASSA c = {0};
     NONCLIENTMETRICSA old, wide;
-    RECT before[3], client_before[3], after[3], client_after[3], back[3], client_back[3];
+    RECT before[4], client_before[4], after[4], client_after[4], back[4], client_back[4];
     HMENU menu;
     BOOL answer;
-    int i, caption, bar, frame, frame_y;
+    int i, caption, bar, frame, frame_y, scroll, flags = 0;
+    char path[MAX_PATH];
+    int length = GetModuleFileNameA(0, path, sizeof path);
+    /* Under QEMU, WIN.INI's run= starts the program without arguments:
+       there it is FRAMELOG.EXE. */
+    if (ends(GetCommandLineA(), "log") || (length > 12 && !lstrcmpiA(path + length - 12, "FRAMELOG.EXE")))
+    {
+        logging = 1;
+        count = 4;
+        flags = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
+    }
     if (ends(GetCommandLineA(), "minset")) minimized(1);
     if (ends(GetCommandLineA(), "minget")) minimized(0);
     line("drag box", "", GetSystemMetrics(SM_CXDRAG) * 100 + GetSystemMetrics(SM_CYDRAG));
@@ -122,8 +189,15 @@ void mainCRTStartup(void)
                                  220, 140, windows[0], 0, c.hInstance, 0);
     windows[2] = CreateWindowExA(0, "FrameMetrics", "Popup", WS_POPUP | WS_CAPTION | WS_VISIBLE, 520, 60, 200, 120, 0, 0,
                                  c.hInstance, 0);
+    if (logging)
+    {
+        windows[3] = CreateWindowExA(0, "FrameMetrics", "Scroll", WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_HSCROLL |
+                                     WS_VISIBLE, 300, 300, 300, 200, 0, 0, c.hInstance, 0);
+        pump(1000);
+    }
     old.cbSize = sizeof old;
     SystemParametersInfoA(SPI_GETNONCLIENTMETRICS, sizeof old, &old, 0);
+    scroll = GetSystemMetrics(SM_CXVSCROLL);
     caption = GetSystemMetrics(SM_CYCAPTION);
     bar = GetSystemMetrics(SM_CYMENU);
     frame = GetSystemMetrics(SM_CXFRAME);
@@ -135,14 +209,27 @@ void mainCRTStartup(void)
     wide.iBorderWidth += 3;
     wide.iCaptionHeight += 10;
     wide.iMenuHeight += 6;
-    answer = SystemParametersInfoA(SPI_SETNONCLIENTMETRICS, sizeof wide, &wide, 0);
+    if (logging)
+    {
+        wide.iScrollWidth += 4;
+        wide.iScrollHeight += 4;
+        sequence_used = 0;
+    }
+    answer = SystemParametersInfoA(SPI_SETNONCLIENTMETRICS, sizeof wide, &wide, flags);
+    if (logging)
+    {
+        sequence_used += wsprintfA(sequence + sequence_used, " |");
+        pump(1000);
+        logging = 2; /* no more entries below */
+    }
     line("set", "", answer);
+    if (count == 4) line("scroll bar", "", GetSystemMetrics(SM_CXVSCROLL) - scroll);
     line("caption", "", GetSystemMetrics(SM_CYCAPTION) - caption);
     line("menu bar", "", GetSystemMetrics(SM_CYMENU) - bar);
     line("sizing border", "", GetSystemMetrics(SM_CXFRAME) - frame);
     line("sizing border down", "", GetSystemMetrics(SM_CYFRAME) - frame_y);
     rectangles(after, client_after);
-    for (i = 0; i < 3; ++i)
+    for (i = 0; i < count; ++i)
     {
         line("left", names[i], after[i].left - before[i].left);
         line("top", names[i], after[i].top - before[i].top);
@@ -158,9 +245,23 @@ void mainCRTStartup(void)
         line("WM_SETICON 2", names[i], seen[i].icon);
         line("WM_SETTINGCHANGE", names[i], seen[i].setting);
     }
-    SystemParametersInfoA(SPI_SETNONCLIENTMETRICS, sizeof old, &old, 0);
+    SystemParametersInfoA(SPI_SETNONCLIENTMETRICS, sizeof old, &old, flags);
     rectangles(back, client_back);
-    for (i = 0; i < 3; ++i)
+    for (i = 0; i < count; ++i)
         line("back", names[i], EqualRect(back + i, before + i) && EqualRect(client_back + i, client_before + i));
+    if (logging)
+    {
+        /* The sequence in pieces of 200 characters. */
+        int at = 0, piece = 0;
+        char chunk[208], name[16];
+        while (at < sequence_used && used < (int)sizeof text - 300)
+        {
+            int n = sequence_used - at < 200 ? sequence_used - at : 200;
+            lstrcpynA(chunk, sequence + at, n + 1);
+            wsprintfA(name, "seq%02d", piece++);
+            used += wsprintfA(text + used, "%s=%s\r\n", name, chunk);
+            at += n;
+        }
+    }
     finish();
 }

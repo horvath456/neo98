@@ -17,7 +17,10 @@ HWND arrow_window=0;unsigned arrow_vertical=0,arrow_part=0xffff;
 bool ScrollBarCalc(HWND h,const Window &w,unsigned vertical,const Gdi::RECT &rect,
                    Win98Scroll::Geometry &g)
 {
- if(!w.scroll_allocated){w.scroll=Win98Scroll::Window{};w.scroll_allocated=true;}
+ // A SCROLLBAR control starts with the range 0 to 0 (ScrollState); a paint
+ // before the program set anything must not give it the default range of a
+ // window's bars, 0 to 100.
+ if(!w.scroll_allocated){w.scroll=Win98Scroll::Window{};if(w.common==10)w.scroll.bars[0].maximum=w.scroll.bars[1].maximum=0;w.scroll_allocated=true;}
  Win98Scroll::Bar bar=w.scroll.bars[vertical];
  if(scroll_thumb_active&&scroll_thumb_window==h&&scroll_thumb_vertical==vertical)
   bar.position=scroll_thumb_position;
@@ -35,14 +38,18 @@ bool ScrollGeometry(HWND h,const Window &w, unsigned vertical, Gdi::POINT origin
   Gdi::RECT{c.left,c.bottom,c.right,c.bottom+settings.Word(0x2e4)},origin);
  return ScrollBarCalc(h,w,vertical,rect,g);
 }
-// USER. A SCROLLBAR control is one bar filling its whole window; its
-// axis comes from SBS_VERT rather than from a nonclient flag.
+// USER. A SCROLLBAR control is one bar filling its client area; its
+// axis comes from SBS_VERT rather than from a nonclient flag. A control with
+// a frame of its own (WS_BORDER, WS_EX_CLIENTEDGE) has its bar inside that
+// frame: measured in Windows 98 SE and 95 OSR2, the thumb's raised edge and
+// the bottom of the lower arrow lie just inside the client edge
+// (tools/test_border_colour_host.py). The port laid the bar over the whole
+// window, under its frame.
 bool ScrollControlGeometry(HWND h,const Window &w,Gdi::RECT &rect,
                            Win98Scroll::Geometry &g,unsigned &vertical)
 {
  vertical=(w.style&1)!=0;
- const auto o=Origin(w);
- rect={o.x,o.y,o.x+w.width,o.y+w.height};
+ rect=At(w.client,Origin(w));
  return ScrollBarCalc(h,w,vertical,rect,g);
 }
 
@@ -94,8 +101,7 @@ void ScrollPaint(HWND h,const Window&w,unsigned vertical,Gdi::POINT origin){
 }
 // SBS_SIZEBOX and SBS_SIZEGRIP draw the size box instead of a bar.
 void ScrollControlPaint(HWND h,const Window&w){
- const auto o=Origin(w);
- Gdi::RECT box={o.x,o.y,o.x+w.width,o.y+w.height};
+ Gdi::RECT box=At(w.client,Origin(w));
  if(box.left>=box.right||box.top>=box.bottom)return;
  if(w.style&0x18){
   Win98Frame::DrawFrameControl(screen,&box,Win98Frame::Scroll,8); // DFCS_SCROLLSIZEGRIP
