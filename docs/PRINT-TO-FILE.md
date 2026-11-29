@@ -32,9 +32,10 @@ Measured on Windows 98 SE with Apple LaserWriter Plus on `FILE:`: Notepad
 and WordPad printing a file of two lines show the same dialog, owned by
 their window; Cancel ends the job without a message. The files they wrote
 and the files Neo98 writes for the same document differ in the creation
-date only, but for one thing: before each line of Notepad's text Windows
-clips to the line's rectangle (`178 294 924 53 rc`), Neo98 to the whole
-page (`0 0 2391 3233 rc`). That is left.
+date only. Before each line of Notepad's text Windows clips to the line's
+box (`178 294 924 53 rc`), the clip GDI gives every string
+([PRINTING.md](PRINTING.md)); Neo98 clipped to the whole page until that
+was built.
 
 `tools/test_print_to_file_host.py` installs Apple LaserWriter Plus on
 `FILE:` (`tools/install_printer.py --port FILE:`), prints the test page of
