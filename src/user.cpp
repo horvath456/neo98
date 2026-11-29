@@ -1839,7 +1839,8 @@ static unsigned FrameSignature(HWND h, const Window &w)
     mix(CaptionActive(h, w)); mix(w.enabled);
     mix(w.icon_small); mix(w.icon_large); mix(w.icon_drag); mix(SystemIconSelected(h));
     // A pressed caption button and the selected item of the menu bar are
-    // painted at once where they change (PaintFramePart), not owed.
+    // painted at once where they change (PaintFramePart), not owed; so is
+    // the hot item where its own thread changes it (SetMenuBarHot).
     mix(w.button_slots);
     for (unsigned i = 0; i < w.button_slots && i < 4; ++i) { mix(w.button_slot[i].state); rect(w.button_slot[i].cell); }
     for (const char *t = w.title; *t; ++t) mix(unsigned(char(*t)));

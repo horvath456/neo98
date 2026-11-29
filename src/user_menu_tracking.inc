@@ -435,7 +435,12 @@ void SetMenuBarHot(HWND h,int item){
  auto mark=[](HWND window,int index,bool on){
   auto*w=Find(window);if(!w||index<0)return;auto*m=FindMenu(w->menu);
   if(!m||unsigned(index)>=m->count||unsigned(index)>=w->menu_items)return;
-  if(on)m->items[index].state|=0x100u;else m->items[index].state&=~0x100u;};
+  if(on)m->items[index].state|=0x100u;else m->items[index].state&=~0x100u;
+  // Drawn at once by the window's own thread, as the selected item
+  // (BarHighlight): Windows owes the window no WM_NCPAINT for the hot item
+  // (tools/test_frame_direct_host.py). From another thread (the pointer
+  // leaving the bar) the frame is owed as before.
+  if(index<48&&w->thread==CurrentThread())PaintFramePart(window,*w,w->menu_item[index]);};
  mark(bar_hot_window,bar_hot_item,false);
  bar_hot_window=item>=0?h:0;bar_hot_item=item>=0?item:-1;
  mark(bar_hot_window,bar_hot_item,true);
