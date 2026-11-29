@@ -727,18 +727,18 @@ def main():
         # Parts 1 and 2: the names and the scroll bar.
         script = names_script()
         script.add('key=24').add('trees=1')                      # 1 Home
-        script.add('move=250,300').add('wheel=-1').add('trees=1')  # 2 a notch down
+        script.add('move=186,245@#32770|System Properties').add('wheel=-1').add('trees=1')  # 2 a notch down
         script.add('scroll=-13.4,0,begin', 0.1).add('scroll=-13.4,0', 0.1).add('scroll=-13.4,0', 0.8)
         script.add('trees=1')                                    # 3 three steps of a trackpad, a row each
         script.add('key=23').add('trees=1')                      # 4 End
         script.add('key=24').add('trees=1')                      # 5 Home again
         script.add('click=370,346@#32770|System Properties').add('trees=1')               # 6 the arrow down of the bar
-        script.add('key=24').add('down=434,172', 0.3).add('move=434,230', 0.3).add('move=434,290', 0.3)
-        script.add('up=434,290').add('trees=1').add('shot={out}/dragged.ppm')  # 7 the thumb dragged down
+        script.add('key=24').add('down=370,117@#32770|System Properties', 0.3).add('move=370,175@#32770|System Properties', 0.3).add('move=370,235@#32770|System Properties', 0.3)
+        script.add('up=370,235@#32770|System Properties').add('trees=1').add('shot={out}/dragged.ppm')  # 7 the thumb dragged down
         # Pixel/row rounding can shift the grab offset on release. Drag into
         # the top arrow to test the clamped endpoint, not an exact inverse.
-        script.add('down=434,290', 0.3).add('move=434,230', 0.3).add('move=434,150', 0.3)
-        script.add('up=434,150').add('trees=1')                    # 8 thumb back at the top
+        script.add('down=370,235@#32770|System Properties', 0.3).add('move=370,175@#32770|System Properties', 0.3).add('move=370,95@#32770|System Properties', 0.3)
+        script.add('up=370,95@#32770|System Properties').add('trees=1')                    # 8 thumb back at the top
         script.add('click=236,102@#32770|System Properties').add('key=24').add('key=22').add('trees=1')  # 9 Page Down from the first row
         code, text, run = host(binary, out, 'tree', program, COMMAND, script.steps, int(script.time) + 10,
                                pristine, win98_c.journal(pristine))
