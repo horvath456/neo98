@@ -83,10 +83,15 @@ def main():
     # tools/neo98_host.cpp), so a loaded machine only makes it slower.
     # Welcome and timedate.cpl have periodic timers. Wait for a short idle
     # interval; their visible windows and the screenshots remain the oracle.
+    # The release over the grip shows the band's sizing arrows (USER asks
+    # the window under the pointer with WM_SETCURSOR for the release), whose
+    # left half reaches into the place the button left; the pointer goes to
+    # the desktop before the picture of the band.
     steps = ['0:wait=Shell_TrayWnd', '0:wait=|Welcome to Windows 98', '0:idle=200',
              f'1:shot={shots["before"]}',
              '2:move=145,587', '2.5:down=145,587', '3:move=160,587', '3.5:move=200,587',
-             '4:move=250,587', '4.5:up=250,587', '4.5:idle=1000', f'6:shot={shots["band"]}',
+             '4:move=250,587', '4.5:up=250,587', '4.5:idle=1000', '5:move=600,480', '5:idle=200',
+             f'6:shot={shots["band"]}',
              '7:click=25,587', '7:idle=500', '10:move=95,557', '10:idle=500', '10.5:click=95,557',
              '10.5:wait=#32770|Shut Down Windows', '10.5:idle=1000', f'14:shot={shots["dialog"]}',
              '15:move=423,310', '15.5:click=423,310', '15.5:idle=1000',
