@@ -125,8 +125,11 @@ def main():
         # The menu bar ends about 40 pixels below the top of the frame; the two
         # toolbars and the ruler follow.
         figures['wordpad_teal'] = count(shots['wordpad'], TEAL, (left + 4, top + 40, right - 4, top + 130))
-        # The same rows beside the window: the desktop there is teal.
-        figures['desktop_teal'] = count(shots['wordpad'], TEAL, (0, top + 40, left, top + 130))
+        # The same rows beside the window, left and right of it: the desktop
+        # there is teal. WordPad opens where USER places a default window, at
+        # the left edge of the screen when it is the first.
+        figures['desktop_teal'] = (count(shots['wordpad'], TEAL, (0, top + 40, left, top + 130))
+                                   + count(shots['wordpad'], TEAL, (right, top + 40, 1 << 16, top + 130)))
     checks = {
         'the fixture ran': (fixture_code == 0 and shots['fixture'].exists()
                             and 'input wait=FramePaint reached' in fixture_log),
