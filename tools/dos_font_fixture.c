@@ -4,9 +4,10 @@
 //
 //   DOSFONT.EXE    starts C:\WINDOWS\COMMAND.COM, waits for its window (class
 //                  "tty") and the size box in its toolbar, and writes to
-//                  C:\DOSFONT.TXT: the sizes of the box (its item data: 0xffff
-//                  for Auto, else width | height << 8, with 0x8000 for a
-//                  TrueType size); the size of the picture after the TrueType
+//                  C:\DOSFONT.TXT: the sizes of the box (0xffff for Auto,
+//                  else width | height << 8 from the item's text "\t 8\tx\t12",
+//                  with 0x8000 for a TrueType size, whose item data PIFMGR
+//                  gives a height in its high word); the size of the picture after the TrueType
 //                  size 15 pixels high was chosen; and the size of the picture
 //                  with Auto, once in the work area as it is and once after
 //                  the work area was made 300 pixels high. Then it ends the
@@ -85,8 +86,22 @@ void mainCRTStartup(void)
     line("sizes", count);
     for (i = 0; i < count && i < 64; ++i)
     {
-        char key[16];
-        const unsigned data = (unsigned)SendMessageA(box, CB_GETITEMDATA, i, 0);
+        char key[16], item[32] = "";
+        const unsigned raw = (unsigned)SendMessageA(box, CB_GETITEMDATA, i, 0);
+        unsigned data = 0xffff, numbers[2] = {0, 0}, n = 0;
+        const char *p;
+        if (SendMessageA(box, CB_GETLBTEXTLEN, i, 0) < (LRESULT)sizeof item)
+            SendMessageA(box, CB_GETLBTEXT, i, (LPARAM)item);
+        for (p = item; *p && n < 2; ++p)
+            if (*p >= '0' && *p <= '9')
+            {
+                while (*p >= '0' && *p <= '9')
+                    numbers[n] = numbers[n] * 10 + (unsigned)(*p++ - '0');
+                ++n;
+                --p;
+            }
+        if (raw != 0xfffe && n == 2)
+            data = numbers[0] | numbers[1] << 8 | (raw >= 0x10000 ? 0x8000 : 0);
         wsprintfA(key, "size %d", i);
         line(key, data);
         if (data != 0xffff && (data & 0x8000) && ((data >> 8) & 0x7f) == 15)

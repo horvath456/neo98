@@ -25,6 +25,11 @@ struct Launch
     // extended memory of the machine is `memory_mb` megabytes.
     unsigned memory_mb = 16;
     bool xms = true, ems = true;
+    // As a DOS box of Windows has them: conventional memory ends at the
+    // paragraph `conventional_top` (0: at 640 KB), the XMS driver gives
+    // `xms_kb` KB (~0: all, 0: none), the DPMI host `dpmi_kb` KB (0: all).
+    unsigned conventional_top = 0, conventional_start = 0, xms_kb = ~0u, dpmi_kb = 0;
+    bool dpmi = true;
     // The rest is for the window, not the machine, and travels with the launch
     // so a provider can log one line about it; the machine detects idling
     // itself, so the idle sensitivity of the PIF is only logged.

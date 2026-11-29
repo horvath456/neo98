@@ -14,7 +14,7 @@ resumable  X86::Application::Api sites=13 llvm21=14  # callback/modal gates pres
 resumable  X86::Application::BuildFileDialog sites=3  # heap FileDialogFrame plus HostFileDialog; the loaded loop runs the same cleanup
 resumable  X86::Application::BuildMessageBox sites=2  # record HostMessageBox, when it is the handler of its gate (TakeFresh); FinishMessageBox is the rest
 loop       X86::Application::Call sites=4  # a callback of the flat side; its mark keeps the registers below and what the caller has left (call_marks, ResumeCall)
-resumable  X86::Application::CallWindowProcedure sites=5  # hands the tail CallWindow passes on to the procedure of the window and to DialogProcedure, on the straight way only; CallWindow passes none when a WH_CALLWNDPROCRET hook waits for the answer
+resumable  X86::Application::CallWindowProcedure sites=6  # hands the tail CallWindow passes on to the procedure of the window (the MS-DOS window and its text area among them) and to DialogProcedure, on the straight way only; CallWindow passes none when a WH_CALLWNDPROCRET hook waits for the answer
 resumable  X86::Application::CbtDestroyEnvironment::Send sites=2  # only recorded sheet or RemovePage WM_NCDESTROY retains USER disposal after the callback
 transient  X86::Application::CensusImportApi sites=2  # one callback inside a call
 resumable  X86::Application::CloseProgramDialog sites=2  # only the actual CAD system thread records modal presentation and its later focus/flag/shutdown completion
@@ -61,6 +61,7 @@ resumable  X86::Application::DialogProcedure::E::Call sites=3  # the call of Dia
 resumable  X86::Application::Dispatch sites=1  # tells the handler of a gate of the list TailGate that it is the gate's (TailFresh); FinishGate is its end out of a state
 resumable  X86::Application::DosVmToolbarCommand sites=2  # a recorded Properties/Font caller (a button of the strip or an item of the system menu) preserves timer/flags/window invalidation and the outer mouse reset
 resumable  X86::Application::DosVmWindowMessage sites=3  # hands the window-message tail on to its toolbar clicks (a press, and the host's properties request) and to the WINOLDAP items of the system menu; other messages do not gain a record
+resumable  X86::Application::DosVmGrabMessage sites=2  # hands the window-message tail on to the window's own handling of the mouse (DosVmWindowMessage) and to USER's default procedure; it paints and scrolls without a record
 transient  X86::Application::DragDetect sites=1  # waits for the mouse to move or the button to be released (a fraction of a second)
 transient  X86::Application::DragDropEnvironment::Invoke sites=6  # OLE drag callback retains the current drag operation.
 transient  X86::Application::DragObject sites=1  # a drag of the shell: waits for the button to be released

@@ -154,8 +154,11 @@ def main():
         return {
             f'{name}: the MS-DOS window has its size box, with Auto first and raster sizes ({len(raster)})':
                 found.get('box') == 1 and found.get('size 0') == 0xffff and len(raster) >= 4,
-            f'{name}: the TrueType sizes are the cells Windows keeps for its heights: {truetype}':
-                truetype == cells,
+            # PIFMGR lists a TrueType size whose cell is a raster size's only
+            # once, as the raster size, and all of them by width and height.
+            f'{name}: the TrueType sizes are the cells Windows keeps for its heights, '
+            f'those of a raster size left out: {truetype}':
+                sorted(truetype) == sorted(c for c in cells if c not in raster),
             f'{name}: the size 15 high is {chosen[0]} x 15 and its picture {80 * chosen[0]} pixels wide, 25 rows high '
             f'above a strip, with the margin: {found.get("truetype width")} x {found.get("truetype height")}':
                 chosen in truetype and found.get('truetype width') == 80 * chosen[0] + margin and 0 <= strip <= 40,

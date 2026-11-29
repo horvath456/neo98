@@ -291,6 +291,8 @@ struct neo98Drive : public DOS_Drive
 // searches: a program between FindFirst and FindNext holds the number of its
 // search in its DTA, and the names that search took live here.
 #include <dbp_serialize.h>
+// The DPMI host of the machine (neo98_dpmi.inc) is part of the state too.
+void DBP_Neo98DpmiSerialize(DBPArchive &ar);
 void DBPSerialize_Neo98(DBPArchive& ar)
 {
 	if (ar.mode == DBPArchive::MODE_ZERO) return;
@@ -336,4 +338,5 @@ void DBPSerialize_Neo98(DBPArchive& ar)
 			if (ar.had_error) return;
 		}
 	}
+	DBP_Neo98DpmiSerialize(ar);
 }
