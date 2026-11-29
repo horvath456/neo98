@@ -2211,6 +2211,9 @@ private:
     // structure on the caller's stack knows that stack is segmented.
     bool InWin16Gate() const { return win16_gate_depth != 0; }
     unsigned win16_gate_depth = 0;
+    // The high word of EAX a gate answers besides DX:AX (the SHELL VxD's
+    // function 107h); the gate's return writes it and clears it.
+    unsigned win16_eax_high = 0;
     // The SHELL, KEYBOARD and WIN87EM gates, src/win16_shell.cpp.
     bool Win16KeyboardCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
     // The ANSI and OEM tables of the tree's KEYBOARD.DRV (src/win98_keyboard_xlat.h),

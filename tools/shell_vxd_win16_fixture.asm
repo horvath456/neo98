@@ -18,6 +18,9 @@
 ; light grey, white, blue, magenta, navy (the highlight of the standard
 ; scheme) and anything else.
 ;
+; Then function 107h for the device IDs 0Ch (VDD), 0Dh, 17h, 1, 0Ah, 0Eh,
+; 26h and 0, one line each: the ID, the carry, EAX and EDX.
+;
 ; Then MEASURE_DONE. Each line goes to C:\SHVXD16.TXT and, when it opens, to
 ; COM1 (the same program measures the real Windows).
         bits 16
@@ -158,13 +161,55 @@ done:   push ds
         API 4, 8                        ; CreateMappedBitmap
         mov bx, l_mapped
         call census
-.end:   mov si, s_done
+.end:   call vxd107
+        mov si, s_done
         call put
         push word [outfile]
         API 1, 81                       ; _lclose
         mov ax, 4c00h
         API 1, 102                      ; DOS3Call
         jmp $
+
+; vxd107: function 107h of the entry for each device ID of the list, one
+; line each: the ID, the carry, EAX and EDX that came back. PIFMGR's Screen
+; page asks it for the VDD (0Ch) and compares the answer with 300h.
+vxd107: mov ax, [entry]
+        or ax, [entry + 2]
+        jz .done
+        mov si, devices
+.device:
+        movzx eax, word [si]
+        cmp ax, 0fffeh
+        je .done
+        mov [device], ax
+        mov [device_at], si
+        xor ebx, ebx
+        xor ecx, ecx
+        mov edx, 107h
+        push ds
+        call far [entry]
+        pop ds
+        pushf
+        pop word [flags]
+        and word [flags], 1
+        mov [r_eax], eax
+        mov [r_edx], edx
+        push dword [r_edx]
+        push dword [r_eax]
+        push word [flags]
+        push word [device]
+        push ds
+        push word f_vxd
+        push ds
+        push word line
+        API 2, 420                      ; wsprintf
+        add sp, 20
+        mov si, line
+        call put
+        mov si, [device_at]
+        add si, 2
+        jmp .device
+.done:  ret
 
 ; census: the line of the bitmap AX (label at ds:bx), which it deletes.
 census: mov [bitmap], ax
@@ -295,6 +340,10 @@ comname  db 'COM1', 0
 f_entry  db 'entry %04x:%04x', 13, 10, 0
 f_call   db 'call ecx=%08lx carry=%u eax=%08lx ecx=%08lx edx=%08lx head=%s name=%s', 13, 10, 0
 s_done   db 'MEASURE_DONE', 13, 10, 0
+f_vxd    db 'vxd107.%04x=carry %u eax %08lx edx %08lx', 13, 10, 0
+devices  dw 0ch, 0dh, 17h, 1, 0ah, 0eh, 26h, 0, 0fffeh
+device   dw 0
+device_at dw 0
 f_census db '%s %dx%d black %u grey %u light %u white %u blue %u magenta %u navy %u other %u', 13, 10, 0
 l_load   db 'loadbitmap', 0
 l_mapped db 'mapped', 0

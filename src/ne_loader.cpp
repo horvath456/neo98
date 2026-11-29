@@ -2236,6 +2236,11 @@ bool Application::Win16Transition(Import &item)
         return true;
     }
     Win16GateReturn(sp, frame.cs, frame.ip, words, result);
+    if (win16_eax_high)
+    {
+        Register(Reg::Eax, Register(Reg::Eax) | (win16_eax_high << 16));
+        win16_eax_high = 0;
+    }
     (void)gate;
     return true;
 }
@@ -2276,7 +2281,8 @@ void Application::Win16GateReturn(unsigned sp, unsigned cs, unsigned ip, unsigne
 // tasks, memory, environment, program), the rest of the first 14h bytes and
 // the name empty, carry clear, EAX 0 and EDX still 104h; ECX is the next
 // handle (an address of the VxD's ring 0 there, 1 to 6 here) and 0 after the
-// seventh. So PIFMGR loads no library.
+// seventh. So PIFMGR loads no library. Function 107h answers the version of
+// a VxD (below).
 bool Application::Win16ShellVxdCall(unsigned &result, unsigned &words)
 {
     words = 0;
@@ -2300,6 +2306,28 @@ bool Application::Win16ShellVxdCall(unsigned &result, unsigned &words)
         Register(Reg::Ecx, index + 1 < sizeof groups ? index + 1 : 0);
         Register(Reg::Eflags, Register(Reg::Eflags) & ~1u);
         result = 0x104u << 16;
+        return true;
+    }
+    if (function == 0x107)
+    {
+        // The version of the VxD whose device ID is in AX, with the ID in the
+        // high word: PIFMGR's Screen page asks it for the VDD (0Ch) and turns
+        // options off for a version up to 300h. Measured in Windows 98 SE
+        // (tools/shell_vxd_win16_fixture.asm): the VDD, VKD (0Dh), SHELL
+        // (17h), VCD (0Eh) and VPOWERD (26h) answer 40Ah, VTD (0Ah) 400h,
+        // ID 0 the bare 400h, VMM (1) 0; carry clear, EDX still 107h.
+        const unsigned device = Register(Reg::Eax) & 0xffff;
+        unsigned answer = 0;
+        switch (device)
+        {
+        case 0x0c: case 0x0d: case 0x0e: case 0x17: case 0x26: answer = (device << 16) | 0x40a; break;
+        case 0x0a: answer = (device << 16) | 0x400; break;
+        case 0x00: answer = 0x400; break;
+        default: break;
+        }
+        Register(Reg::Eflags, Register(Reg::Eflags) & ~1u);
+        result = (0x107u << 16) | (answer & 0xffff);
+        win16_eax_high = answer >> 16;
         return true;
     }
     char text[120];
