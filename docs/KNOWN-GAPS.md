@@ -94,9 +94,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
 | `GetLocaleInfoA` has no `LOCALE_FONTSIGNATURE` (58h) | `src/x86_font_charset.cpp`, `src/win98_crt_locale.cpp` | the font signature of the locale | `TranslateCharsetInfo` with `TCI_SRCLOCALE` (MAINCP16) | 1 |
-| A list box holds at most 1024 items, and a process at most 64 list boxes | `src/x86_listbox.cpp`, `src/x86_app.h` | 32767 items; no limit of list boxes | programs with long lists (files, fonts, records) | 2 |
 | No lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`; the actions 2000h to 2005h are answered (CONTROL-PANEL.md says otherwise, an earlier state) | `src/x86_user.cpp` | `SetForegroundWindow` of a background process waits for the time without input | programs that bring themselves to the front | 2 |
-| `LB_ADDSTRING` with a pointer that is no string ends the program with a fault | `src/x86_listbox.cpp` | adds an item (measured with 3039h) | none found | 3 |
 | `SendInput` with `INPUT_HARDWARE` | `src/x86_user32_gates.cpp` | posts the hardware message | none found | 3 |
 | `AlignRects` with more than one rectangle | `src/x86_user32_imports.cpp` | arranges the rectangles | none found | 3 |
 | `SetMagicColors` on a device with a palette | `src/x86_gdi32_gates.cpp` | rewrites the system palette | none found | 3 |

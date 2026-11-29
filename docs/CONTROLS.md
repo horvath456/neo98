@@ -231,8 +231,33 @@ by one; a list of many thousand rows that its owner draws from its own data
 
 Neo98 stopped the run at the creation of an `LBS_NODATA` list ("LBS_NODATA
 storage is not implemented") and at any `LB_SETCOUNT`, and answered 0 for
-`LB_RESETCONTENT` (`src/x86_listbox.cpp`). A list box of Neo98 holds at most
-1024 items, one of Windows 98 32767.
+`LB_RESETCONTENT` (`src/x86_listbox.cpp`).
+
+## How much a list box holds
+
+Measured in Windows 98 SE with `tools/listbox_limits_win16_fixture.asm` and
+`tools/listbox_limits_fixture.c` (`tools/test_listbox_limits_host.py`):
+
+- A list box holds 32736 items, in a 16-bit and in a 32-bit program alike,
+  with strings or of a count only. `LB_ADDSTRING` and `LB_INSERTSTRING` past
+  that answer `LB_ERR` (not `LB_ERRSPACE`); a deleted item makes room for
+  one again.
+- `LB_SETCOUNT` up to 32767 answers `LB_OKAY` and keeps as many items as
+  the list holds (32767 makes 32736); more answers `LB_ERR` and leaves the
+  list as it was.
+- `LB_INITSTORAGE` of an empty list answers the number of items asked for
+  (100 for 100); more than the list holds (40000) answers `LB_ERRSPACE`.
+- A process makes as many list boxes as it asks for: 300 took an item each.
+- A string pointer to memory that is not there (3039h): `LB_ADDSTRING` and
+  `LB_INSERTSTRING` add an empty item, in a sorted list at its place among
+  the others; `LB_FINDSTRING` with it answers `LB_ERR`, also when the list
+  has empty items. A null pointer adds an empty item too.
+
+Neo98 kept 1024 items in arrays of that size and answered `LB_ERRSPACE` for
+one more, had room for 64 list boxes per process (the 65th answered
+nothing), and ended the program on a pointer it could not read ("Guest read
+violates page protection"). The items and the table of list boxes now grow
+as the list does (`src/x86_listbox.cpp`).
 
 ## The messages of controls across processes
 

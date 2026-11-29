@@ -1192,7 +1192,10 @@ private:
     void DrawComboBox(unsigned,Gdi::HDC,const Gdi::RECT&);
     void FreeComboBoxes();
     struct ListBox;
-    ListBox *list_boxes[64] = {};
+    // The list boxes of the process; the table grows, as Windows 98 has no
+    // limit of its own on them (tools/listbox_limits_fixture.c).
+    ListBox **list_boxes = nullptr;
+    unsigned list_box_capacity = 0;
     ListBox *FindListBox(unsigned, bool create = false);
     // The drag list of COMCTL32 for native list boxes (src/x86_listbox.cpp).
     static constexpr unsigned DragListBegin = 0x485, DragListDrag = 0x486, DragListDropped = 0x487,
@@ -1211,6 +1214,7 @@ private:
     int DragListItem(unsigned list, int x, int y, bool scroll);
     void DragListInsert(unsigned parent, unsigned list, int item);
     unsigned ListBoxMessage(unsigned, unsigned, unsigned, unsigned);
+    bool UnreadableString(unsigned);
     void DrawListBox(unsigned, Gdi::HDC, const Gdi::RECT &, unsigned item = ~0u, unsigned action = 1, bool focus = true);
     void FreeListBoxes();
     unsigned ListNotify(List &, unsigned code, unsigned index, unsigned old_state, unsigned new_state);
