@@ -575,6 +575,60 @@ static void NotifyShellActivation(HWND h)
     shell_fullscreen = fullscreen;
     NotifyShell(4, h, fullscreen ? 1 : 0);
 }
+// USER keeps windows of programs for Windows 3.x on the taskbar by their
+// look. A window 100 pixels right of and below the monitor is one such a
+// program parked out of sight; one that covers the monitor counts as
+// captioned.
+static bool ParkedWindow(const Window &w)
+{
+    return w.x == settings.monitor[2] + 100 && w.y == settings.monitor[3] + 100;
+}
+static bool CoversMonitor(const Window &w)
+{
+    return w.x <= settings.monitor[0] && w.y <= settings.monitor[1] && w.x + w.width >= settings.monitor[2] &&
+           w.y + w.height >= settings.monitor[3];
+}
+static bool OldButtonLook(const Window &w)
+{
+    const unsigned look = (w.style >> 16) & 0xffu;
+    return CoversMonitor(w) || ((look & 0x0au) && ((look & 0xc0u) || (w.style & 0x20000000u)));
+}
+// USER: whether the owner of a window lets it have a button: a window
+// without an owner unless it is parked, none under an owner that is a tool
+// window, and under one with a system menu or a minimize box only when that
+// owner is captioned (or minimized, or covers the monitor) and parked.
+static bool OwnerLeavesButton(const Window &w)
+{
+    const auto *owner = w.owner ? Find(w.owner) : nullptr;
+    if (!owner) return !ParkedWindow(w);
+    if (owner->extended & 0x80u) return false;
+    const unsigned look = (owner->style >> 16) & 0xffu;
+    if (CoversMonitor(*owner) || ((look & 0x0au) && ((look & 0xc0u) || (owner->style & 0x20000000u))))
+        return ParkedWindow(*owner);
+    return true;
+}
+// USER: whether a window of the top level has a button of the taskbar.
+// WS_EX_APPWINDOW has one, WS_EX_TOOLWINDOW none, a window of a module for
+// 4.0 one when it has no owner and none under an owner for 4.0; every other
+// one by the look of a program for 3.x: a system menu or a minimize box, a
+// caption (or minimized, or covering the monitor), and what its owner leaves
+// it (OwnerLeavesButton). Measured in Windows 95 and 98 with
+// tools/top_owner_fixture.c: a captioned window of a program under a bare
+// pop-up of a library for 3.10 has a button of its own, one under a parked
+// window of such a library too, and the parked window none.
+static bool TaskbarButton(const Window &w)
+{
+    if (w.parent || (w.style & 0x40000000u)) return false;
+    if (w.extended & 0x40000u) return true;
+    if (w.extended & 0x80u) return false;
+    if (w.nonclient_flags & 0x00400000u)
+    {
+        const auto *owner = w.owner ? Find(w.owner) : nullptr;
+        if (!owner) return true;
+        if (owner->nonclient_flags & 0x00400000u) return false;
+    }
+    return OldButtonLook(w) && OwnerLeavesButton(w);
+}
 void ShellVisibility(HWND hwnd, Window &w)
 {
     if (!w.visible) TouchCancelWindow(hwnd);
@@ -582,12 +636,10 @@ void ShellVisibility(HWND hwnd, Window &w)
     // Shown again while it is still the active window of the foreground queue
     // (nothing took over when it was hidden), it is the visible foreground again.
     else if (w.visible && !foreground && !w.parent && activation_queue.active == hwnd) foreground = hwnd;
-    // Show a visible parentless window in the taskbar if it has
-    // WS_EX_APPWINDOW, or if it has neither an owner nor WS_EX_TOOLWINDOW. An
-    // explicit WS_EX_APPWINDOW request also applies to owned windows.
+    // A visible window of the top level is on the taskbar when USER gives
+    // it a button (TaskbarButton): USER tells the shell of it when it shows.
     const bool top = w.ready && w.visible && !w.parent && !(w.style & 0x40000000);
-    const bool visible = top && ((w.extended & 0x40000) ||
-                                 (!w.owner && !(w.extended & 0x80)));
+    const bool visible = top && TaskbarButton(w);
     if (w.shell_announced == visible) return;
     w.shell_announced = visible;
     NotifyShell(visible ? 1 : 2, hwnd);
@@ -3876,15 +3928,6 @@ void NotifyActivation(HWND h)
 {
     auto *w = Find(h);
     if (!w || !w->ready || !w->visible || w->parent) return;
-    // USER: an active tool window has no button, and the shell hears
-    // HSHELL_WINDOWACTIVATED with no window, so the taskbar lifts
-    // the button that was pressed. Progman, the desktop, is one: minimizing
-    // the last folder window left its button pressed.
-    if (!w->owner)
-    {
-        NotifyShellActivation(w->extended & 0x80 ? 0 : h);
-        return;
-    }
     // An owned window: USER lets the shell hear of it only when the
     // top owner of the window is a visible window of the top level. A top
     // owner without a button of the taskbar tells nothing, or, as a tool
@@ -3896,6 +3939,21 @@ void NotifyActivation(HWND h)
     // only if it was in front when the taskbar added it. Measured in
     // Windows 98 SE and 95 OSR2. Neo98 told nothing for an owned window,
     // or lifted the button for an owned tool window.
+    //
+    // USER goes to the top owner (the window itself without an owner). A
+    // top owner of a module for 4.0: the activated window when it is one
+    // for 4.0 with a button (TaskbarButton), else the top owner when it has
+    // one, else none. A top owner for 3.x: a tool window tells none, one that
+    // looks like a window with a button (OldButtonLook) tells itself when
+    // its owner leaves it the button (OwnerLeavesButton) and none otherwise;
+    // any other goes on to its last active pop-up, judged the same way
+    // once (by the rule of 4.0 when that is a window for 4.0). Measured in
+    // Windows 95 and 98 (tools/top_owner_fixture.c): a box under a bare pop-up
+    // of a library for 3.10 presses its own button, a box under a parked
+    // window of such a library presses none. USER also asks that the top
+    // owner shares the queue in front; the owner in another thread, in
+    // another process or given later with SetWindowLong(GWL_HWNDPARENT)
+    // passes that test there, so the port leaves it out.
     HWND root = h;
     for (unsigned n = 0; n < MaxWindows; ++n)
     {
@@ -3905,12 +3963,34 @@ void NotifyActivation(HWND h)
     }
     const auto *r = Find(root);
     if (!r || !r->visible || r->parent) return;
-    if (!r->shell_announced)
+    const auto modern = [&](HWND top, const Window &t) {
+        if ((w->nonclient_flags & 0x00400000u) && TaskbarButton(*w)) NotifyShellActivation(h);
+        else NotifyShellActivation(TaskbarButton(t) ? top : 0);
+    };
+    HWND candidate = root;
+    const Window *c = r;
+    for (unsigned round = 0; round < 2; ++round)
     {
-        if (r->extended & 0x80) NotifyShellActivation(0);
-        return;
+        if (c->nonclient_flags & 0x00400000u)
+        {
+            modern(candidate, *c);
+            return;
+        }
+        if (c->extended & 0x80u)
+        {
+            NotifyShellActivation(0);
+            return;
+        }
+        if (OldButtonLook(*c))
+        {
+            NotifyShellActivation(OwnerLeavesButton(*c) ? candidate : 0);
+            return;
+        }
+        if (round) return;
+        candidate = r->popup;
+        c = candidate ? Find(candidate) : nullptr;
+        if (!c) return;
     }
-    NotifyShellActivation(w->shell_announced ? h : root);
 }
 void RefreshShellActivation()
 {
