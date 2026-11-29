@@ -143,7 +143,14 @@ struct PopupEnvironment : MT::Environment {
  MT::W CurrentThread()override{return menu_thread?MT::W(menu_thread(CurrentContext(menu_context))):1;}MT::W WindowThread(unsigned h)override{return MT::W(User::WindowThread(h));}
  MT::Session*CurrentSession()override{return PopupSession();}bool IsWindow(unsigned h)override{return User::IsWindow(h);}bool IsMenu(unsigned h)override{return User::IsMenu(h);}
  MT::W MenuFlags(unsigned h)override{auto*m=FindMenu(h);return m?m->flags:0;}bool ButtonDown(MT::W button)override{return User::PhysicalKeyDown(button);}
- MT::Popup*CreatePopup(unsigned menu,unsigned owner,MT::Point at,bool owned)override{if(!FindMenu(menu)||!User::IsWindow(owner))return nullptr;FindMenu(menu)->flags|=1;menu_sounds|=1;for(auto&v:popup_views)if(!v.used){unsigned h=User::CreateWindow("#32768","",0x80000000,at.x,at.y,100,100,owned?owner:0,0,0,CurrentThread());if(!h)return nullptr;v=PopupView{};v.used=true;v.bar_menu=creating_bar;v.bar_index=creating_index;creating_bar=creating_index=0;v.popup.owner=owner;v.popup.menu=menu;v.popup.window=h;v.popup.signature=0x5550;v.geometry.popup_class=true;return &v.popup;}return nullptr;}
+ MT::Popup*CreatePopup(unsigned menu,unsigned owner,MT::Point at,bool owned)override{if(!FindMenu(menu)||!User::IsWindow(owner))return nullptr;FindMenu(menu)->flags|=1;menu_sounds|=1;for(auto&v:popup_views)if(!v.used){unsigned h=User::CreateWindow("#32768","",0x84800000u,at.x,at.y,100,100,owned?owner:0,0,0,CurrentThread());if(!h)return nullptr;
+  // The window of a popup menu carries WS_BORDER and WS_CLIPSIBLINGS and the
+  // extended styles WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_EX_TOOLWINDOW and
+  // WS_EX_WINDOWEDGE in Windows 98 (tools/test_popup_client_host.py): its
+  // frame of three pixels is the non-client area, its client area begins
+  // inside it (ClientToScreen and the origin of its DC), and the frame
+  // answers HTBORDER. The port's popup had no frame of its own.
+  User::SetExtendedStyle(h,0x189);v=PopupView{};v.used=true;v.bar_menu=creating_bar;v.bar_index=creating_index;creating_bar=creating_index=0;v.popup.owner=owner;v.popup.menu=menu;v.popup.window=h;v.popup.signature=0x5550;v.geometry.popup_class=true;return &v.popup;}return nullptr;}
  MT::Session*BeginSession(MT::Popup&p,MT::W thread)override{if(popup_depth==8)return nullptr;auto&s=popup_sessions[popup_depth++];ClearPopupInput(&s);s={};s.current=&p;s.owner=p.owner;s.thread=thread;if(auto*v=PopupForCore(p))v->session=&s;return &s;}
  void FinishSession(MT::Session*s)override{if(s){ClearPopupInput(s);for(auto&v:popup_views)if(v.used&&v.session==s){CloseSubmenus(*s,v.popup);unsigned h=v.popup.window;ReleasePopupPixels(v);v.used=false;if(User::IsWindow(h))User::DestroyWindow(h);}}if(s&&popup_depth&&s==&popup_sessions[popup_depth-1]){*s={};--popup_depth;}dirty=true;}
  unsigned Send(unsigned h,MT::W message,MT::W wp,unsigned lp)override{
@@ -772,7 +779,17 @@ Gdi::SelectObject(dc,MetricFont(0x501));
   case 2:MenuBlit(dc,mark,x+2,y+dy);break;
   default:break;
   }
-  const int text_x=x+(m->scroll?m->scroll:20);
+  // USER begins the text at the column of the check marks and bitmaps
+  // (the menu's accumulated width) or, when the menu has none, at the check
+  // mark's width rounded by the border (Scale): 21 at 96 dots per inch, not
+  // a fixed 20; with MNS_NOCHECK the edge pad.
+  const int text_x=x+(m->scroll?m->scroll:(m->flags&0x408)?environment.EdgePad():OD::Scale(environment,environment.CheckWidth()));
+  // The label stands the font's external leading below the item's top and
+  // half of what is left after it, one border row and the font's height
+  // further down (as on the bar, PaintBarLabel): 1 for MS Sans Serif 8 in
+  // an item of 17 rows. It was 2.
+  const int label_rest=int(i.height)-settings.menu_cell.external-short(settings.Word(0x2ea))-settings.menu_cell.height;
+  const int label_y=y+settings.menu_cell.external+(label_rest>0?label_rest/2:0);
   if(i.bitmap>=12&&i.bitmap!=0xffff&&!i.text){MenuBlit(dc,i.bitmap,text_x,y+1);}
   else{
    const char*source=MenuText(i);const char*tab=source;while(*tab&&*tab!='\t')++tab;
@@ -781,9 +798,9 @@ Gdi::SelectObject(dc,MetricFont(0x501));
    // room FinishColumn keeps for it: 9 empty pixels after the widest text
    // before a tab in Notepad's Search and Edit menus of Windows 98, 5 more
    // than the origin, one less than the menu font's average width of 6.
-   if(*tab){char accelerator[96];MenuLabel(tab+1,accelerator);Label(dc,v.geometry.client_x+i.layout22+settings.menu_cell.average-1,y+2,accelerator,color);}
-   PrefixLabel(dc,text_x,y+2,source,count,color); // underlined mnemonic
-   if(i.state&0x1000)PrefixLabel(dc,text_x+1,y+2,source,count,color); // bold stand-in for the default item
+   if(*tab){char accelerator[96];MenuLabel(tab+1,accelerator);Label(dc,v.geometry.client_x+i.layout22+settings.menu_cell.average-1,label_y,accelerator,color);}
+   PrefixLabel(dc,text_x,label_y,source,count,color); // underlined mnemonic
+   if(i.state&0x1000)PrefixLabel(dc,text_x+1,label_y,source,count,color); // bold stand-in for the default item
   }
   // The arrow's first column is ten pixels from the item's right edge, its
   // seven rows one above the middle of the item, as Windows 98 draws it.
