@@ -39,13 +39,15 @@ EXTRA = {'neo98_adc.inc': ROOT / 'tools/dosbox_pure_adc.inc', 'dos_voodoo_frame.
          'neo98_serial.inc': ROOT / 'tools/dosbox_pure_serial.inc',
          'neo98_paste.inc': ROOT / 'tools/dosbox_pure_paste.inc',
          'neo98_files.inc': ROOT / 'tools/dosbox_pure_files.inc',
-         'neo98_clipboard.inc': ROOT / 'tools/dosbox_pure_clipboard.inc'}
+         'neo98_clipboard.inc': ROOT / 'tools/dosbox_pure_clipboard.inc',
+         'neo98_dpmi.inc': ROOT / 'tools/dosbox_pure_dpmi.inc'}
 # An extra file only one translation unit includes: a change compiles that unit alone.
 INCLUDED_BY = {'neo98_adc.inc': 'src/hardware/sblaster.cpp', 'neo98_voodoo.inc': 'src/hardware/voodoo.cpp',
                'neo98_serial.inc': 'src/hardware/serialport/serialport.cpp',
                'neo98_paste.inc': 'dosbox_pure_libretro.cpp',
                'neo98_files.inc': 'dosbox_pure_libretro.cpp',
-               'neo98_clipboard.inc': 'dosbox_pure_libretro.cpp'}
+               'neo98_clipboard.inc': 'dosbox_pure_libretro.cpp',
+               'neo98_dpmi.inc': 'dosbox_pure_libretro.cpp'}
 LIBRARY_NAME = 'libdosbox-pure.a'
 # The same objects as a dynamic library that exports the libretro entry points
 # and the shared state alone. The host loads one copy of it per DOS session,
@@ -108,6 +110,7 @@ def patch_libretro(text):
 static Neo98DbpState DBP_Neo98;
 Neo98DbpState* DBP_Neo98State() { return &DBP_Neo98; }
 bool DBP_Neo98Active() { return DBP_Neo98.active; }
+const char* DBP_Neo98Environment() { return DBP_Neo98.environment; }
 ''')
     text = replace_once(text, 'static void init_dosbox_load_dosboxconf(', '''// NEO98: Z:NEO98END.COM. The autoexec runs it after the program. The DOS
 // return code is what INT 21h/4Ch left behind; ending the first shell stops
@@ -209,8 +212,11 @@ static bool DBP_Neo98CloseAware()
 }
 // NEO98: WINOLDAP's clipboard (INT 2Fh AX=17xxh, neo98_clipboard.inc).
 #include "neo98_clipboard.inc"
+// NEO98: the DPMI host of a DOS box of Windows (INT 2Fh AX=1687h, neo98_dpmi.inc).
+#include "neo98_dpmi.inc"
 static void DBP_Neo98Mount()
 {
+	DBP_Neo98DpmiInstall();
 	DOS_DelMultiplexHandler(DBP_Neo98CloseAware);
 	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
 	DOS_DelMultiplexHandler(DBP_Neo98Clipboard);
@@ -269,7 +275,6 @@ static void DBP_Neo98Autoexec(std::string& data)
 	// The search path of a DOS box under Win98, from its AUTOEXEC.BAT: the
 	// external commands of the tree (CHOICE, MORE, EDIT, XCOPY ...) run in
 	// the machine, only the internal ones come from this shell.
-	data += "PATH C:\\\\WINDOWS;C:\\\\WINDOWS\\\\COMMAND;Z:\\\\\\n";
 	const char* dir = DBP_Neo98.working_directory;
 	if (dir[0] && dir[1] == ':')
 	{
@@ -310,6 +315,11 @@ static void init_dosbox_load_dosboxconf(''')
 		{
 			dos->HandleInputline(DBP_Neo98.xms ? "xms=true" : "xms=false");
 			dos->HandleInputline(DBP_Neo98.ems ? "ems=true" : "ems=false");
+			// No upper memory, as in a DOS box of Windows without EMM386:
+			// the last block of conventional memory ends at A000h then
+			// (patch_conventional), not at the paragraph that links the
+			// upper memory.
+			dos->HandleInputline("umb=false");
 		}
 	}
 	dbp_boot_time = time_cb();
@@ -1120,6 +1130,217 @@ def patch_config(text):
     return replace_once(text, "#define C_MMX 0 ", "#define C_MMX 1 ")
 
 
+def patch_shell_environment(text):
+    """The environment of a DOS box of Windows 98 (tools/dos_memory_fixture.c,
+    docs/ENVIRONMENT.md): the session's strings the host hands over
+    (DBP_Neo98.environment), in their order and spelling, as many as the
+    shell's block holds; without them TMP, TEMP, PROMPT, winbootdir, PATH,
+    COMSPEC and windir in this order, with the shell of this machine for
+    COMSPEC and its drive Z: last in PATH. The Sound Blaster's BLASTER
+    follows from the autoexec."""
+    return replace_once(text, '''	/* Setup environment */
+	PhysPt env_write=PhysMake(env_seg,0);
+	MEM_BlockWrite(env_write,path_string,(Bitu)(strlen(path_string)+1));
+	env_write += (PhysPt)(strlen(path_string)+1);
+	MEM_BlockWrite(env_write,comspec_string,(Bitu)(strlen(comspec_string)+1));
+	env_write += (PhysPt)(strlen(comspec_string)+1);
+''', '''	/* Setup environment */
+	PhysPt env_write=PhysMake(env_seg,0);
+	extern bool DBP_Neo98Active();
+	extern const char* DBP_Neo98Environment();
+	if (DBP_Neo98Active() && DBP_Neo98Environment()[0]) { // NEO98: the session's variables, as Windows gives them
+		// The block ends at DOS_MEM_START; its last zero, the count and the shell's name follow the strings.
+		const PhysPt env_end = PhysMake(env_seg,0) + (PhysPt)(DOS_MEM_START-env_seg)*16 - 4 - (PhysPt)strlen(full_name);
+		for (const char* s = DBP_Neo98Environment(); *s;) {
+			const char* e = strchr(s,'\\n');
+			const Bitu n = e ? (Bitu)(e-s) : (Bitu)strlen(s);
+			if (!n || env_write + n + 1 >= env_end) break;
+			MEM_BlockWrite(env_write,s,n); env_write += (PhysPt)n;
+			mem_writeb(env_write++,0);
+			if (!e) break;
+			s = e+1;
+		}
+	} else if (DBP_Neo98Active()) { // NEO98: the variables of a DOS box of Windows 98
+		static const char* const strings[] = { "TMP=C:\\\\WINDOWS\\\\TEMP", "TEMP=C:\\\\WINDOWS\\\\TEMP", "PROMPT=$p$g",
+			"winbootdir=C:\\\\WINDOWS", "PATH=C:\\\\WINDOWS;C:\\\\WINDOWS\\\\COMMAND;Z:\\\\", "COMSPEC=Z:\\\\COMMAND.COM",
+			"windir=C:\\\\WINDOWS" };
+		for (const char* s : strings) { MEM_BlockWrite(env_write,s,(Bitu)(strlen(s)+1)); env_write += (PhysPt)(strlen(s)+1); }
+	} else {
+	MEM_BlockWrite(env_write,path_string,(Bitu)(strlen(path_string)+1));
+	env_write += (PhysPt)(strlen(path_string)+1);
+	MEM_BlockWrite(env_write,comspec_string,(Bitu)(strlen(comspec_string)+1));
+	env_write += (PhysPt)(strlen(comspec_string)+1);
+	}
+''')
+
+
+def patch_execute_memory(text):
+    """The environment of a program and the end of a DPMI client. MS-DOS makes
+    the program's copy of the environment as large as its strings, the
+    word before the name and the name (Windows 98: 192 bytes for 160 of
+    strings and C:\\MEMPLAIN.COM); DOSBox kept 83 bytes free and 256 at
+    least. A program that ends takes the DPMI client it was with it."""
+    text = replace_once(text, '''	Bit16u size=long2para(envsize+ENV_KEEPFREE);
+''', '''	Bit16u size=long2para(envsize+ENV_KEEPFREE);
+	{
+		char envname[DOS_PATHLENGTH];
+		if (DBP_Neo98Active() && DOS_Canonicalize(name,envname)) size=long2para(envsize+2+(Bitu)strlen(envname)+1); // NEO98
+	}
+''')
+    text = replace_once(text, '''	if (size < 16) size = 16;
+''', '''	if (size < 16 && !DBP_Neo98Active()) size = 16; // NEO98: as MS-DOS, the size of the strings
+''')
+    return replace_once(text, '''void DOS_Terminate(Bit16u pspseg,bool tsr,Bit8u exitcode) {
+''', '''void DBP_Neo98DpmiTerminate(Bit16u psp); // NEO98: neo98_dpmi.inc
+void DOS_Terminate(Bit16u pspseg,bool tsr,Bit8u exitcode) {
+	if (!tsr && DBP_Neo98Active()) DBP_Neo98DpmiTerminate(pspseg); // NEO98: a DPMI client ends with its program
+''')
+
+
+def patch_int_type(text):
+    """The kind of the last interrupt, for the DPMI host (neo98_dpmi.inc):
+    vector 08h of protected mode is the timer or a double fault, 0Dh the
+    printer or a general protection fault."""
+    text = replace_once(text, '''	lastint=num;
+	FillFlags();
+''', '''	lastint=num;
+	neo98_last_int_type=type; // NEO98
+	FillFlags();
+''')
+    return replace_once(text, '''void CPU_Interrupt(Bitu num,Bitu type,Bitu oldeip) {
+''', '''Bitu neo98_last_int_type = 0; // NEO98: neo98_dpmi.inc
+void CPU_Interrupt(Bitu num,Bitu type,Bitu oldeip) {
+''')
+
+
+def patch_conventional(text):
+    """The end of conventional memory as a DOS box of Windows has it: the PIF's
+    size counted from where Windows' MS-DOS ends (DBP_Neo98.conventional_top);
+    INT 12h answers it, and the free block ends there, the rest of the
+    first 640 KB a block of DOS's own. Without a limit the last block ends at
+    A000h, as Windows' does (tools/dos_memory_fixture.c): the machine has no
+    upper memory to link at 9FFFh then (umb=false)."""
+    text = replace_once(text, '''		/* complete memory up to 640k available */
+		/* last paragraph used to add UMB chain to low-memory MCB chain */
+		mcb.SetSize(0x9FFE - DOS_MEM_START - mcb_sizes);
+	}
+''', '''		/* complete memory up to 640k available */
+		/* last paragraph used to add UMB chain to low-memory MCB chain */
+		mcb.SetSize(0x9FFE - DOS_MEM_START - mcb_sizes);
+		if (DBP_Neo98Active()) mcb.SetSize(0x9FFF - DOS_MEM_START - mcb_sizes); // NEO98: no UMB link, the end at A000h
+		const unsigned top = DBP_Neo98Active() ? DBP_Neo98State()->conventional_top : 0; // NEO98
+		if (top > DOS_MEM_START + mcb_sizes + 0x100u && top < 0x9FFFu)
+		{
+			const unsigned start = DBP_Neo98State()->conventional_start;
+			if (start > DOS_MEM_START + mcb_sizes + 1u && start + 0x100u < top)
+			{
+				// What Windows' MS-DOS holds below its first free block.
+				mcb.SetPSPSeg(MCB_DOS);
+				mcb.SetSize((Bit16u)(start - 1 - (DOS_MEM_START + mcb_sizes)));
+				mcb.SetType(0x4d);
+				mcb.SetPt((Bit16u)start);
+				mcb.SetPSPSeg(MCB_FREE);
+				mcb_sizes = (Bit16u)(start - DOS_MEM_START);
+			}
+			mcb.SetSize((Bit16u)(top - 1 - (DOS_MEM_START + mcb_sizes)));
+			mcb.SetType(0x4d);
+			DOS_MCB rest((Bit16u)top);
+			rest.SetPSPSeg(MCB_DOS);
+			rest.SetSize((Bit16u)(0x9FFF - top));
+			rest.SetType(0x5a);
+			mem_writew(BIOS_MEMORY_SIZE, (Bit16u)(top / 64));
+		}
+	}
+''')
+    return replace_once(text, '#include "dosbox.h"\n', '#include "dosbox.h"\n#include "bios.h"\n#include "neo98_dbp.h" // NEO98\n')
+
+
+def patch_xms_limit(text):
+    """XMS as a DOS box of Windows gives it (tools/dos_memory_fixture.c):
+    version 3.00 of a driver 3.5Fh, the HMA there and DOS's, the free memory
+    and the blocks within the PIF's XMS size (DBP_Neo98.xms_kb), the
+    highest address after it."""
+    text = replace_once(text, '#define XMS_DRIVER_VERSION					0x0301	/* my driver version 3.01 */',
+                        '#define XMS_DRIVER_VERSION					0x035f	/* NEO98: the revision of Windows 95 and 98 */')
+    text = replace_once(text, '''Bitu XMS_QueryFreeMemory(Bit16u& largestFree, Bit16u& totalFree) {
+	/* Scan the tree for free memory and find largest free block */
+	totalFree=(Bit16u)(MEM_FreeTotal()*4);
+	largestFree=(Bit16u)(MEM_FreeLargest()*4);
+	if (!totalFree) return XMS_OUT_OF_SPACE;
+	return 0;
+}
+''', '''static Bitu XMS_Neo98Used() { // NEO98: KB in the blocks of the program
+	Bitu used=0;
+	for (Bitu i=1;i<XMS_HANDLES;i++) if (!xms_handles[i].free) used+=xms_handles[i].size;
+	return used;
+}
+static Bitu XMS_Neo98Left() { // NEO98: KB the PIF still allows, or all
+	const Bitu limit=DBP_Neo98Active() ? DBP_Neo98State()->xms_kb : ~0u;
+	if (limit==~0u) return ~(Bitu)0;
+	const Bitu used=XMS_Neo98Used();
+	return used<limit ? limit-used : 0;
+}
+Bitu XMS_QueryFreeMemory(Bit16u& largestFree, Bit16u& totalFree) {
+	/* Scan the tree for free memory and find largest free block */
+	Bitu total=MEM_FreeTotal()*4, largest=MEM_FreeLargest()*4;
+	const Bitu left=XMS_Neo98Left();
+	if (total>left) total=left;
+	if (largest>left) largest=left;
+	totalFree=(Bit16u)(total>0xffff ? 0xffff : total);
+	largestFree=(Bit16u)(largest>0xffff ? 0xffff : largest);
+	if (!totalFree && left) return XMS_OUT_OF_SPACE;
+	return 0;
+}
+''')
+    text = replace_once(text, '''	MemHandle mem;
+	if (size!=0) {
+		Bitu pages=(size/4) + ((size & 3) ? 1 : 0);''', '''	MemHandle mem;
+	if (size>XMS_Neo98Left()) return XMS_OUT_OF_SPACE; // NEO98
+	if (size!=0) {
+		Bitu pages=(size/4) + ((size & 3) ? 1 : 0);''')
+    text = replace_once(text, '''	if (xms_handles[handle].locked>0) return XMS_BLOCK_LOCKED;
+	Bitu pages=newSize/4 + ((newSize & 3) ? 1 : 0);''', '''	if (xms_handles[handle].locked>0) return XMS_BLOCK_LOCKED;
+	if (newSize>xms_handles[handle].size && newSize-xms_handles[handle].size>XMS_Neo98Left()) return XMS_OUT_OF_SPACE; // NEO98
+	Bitu pages=newSize/4 + ((newSize & 3) ? 1 : 0);''')
+    text = replace_once(text, '''		reg_bx=XMS_DRIVER_VERSION;
+		reg_dx=0;	/* No we don't have HMA */
+		break;
+	case XMS_ALLOCATE_HIGH_MEMORY:								/* 01 */
+		reg_ax=0;
+		reg_bl=HIGH_MEMORY_NOT_EXIST;
+		break;
+	case XMS_FREE_HIGH_MEMORY:									/* 02 */
+		reg_ax=0;
+		reg_bl=HIGH_MEMORY_NOT_EXIST;
+		break;
+''', '''		reg_bx=XMS_DRIVER_VERSION;
+		reg_dx=DBP_Neo98Active() ? 1 : 0;	/* NEO98: the HMA is there, DOS has it */
+		break;
+	case XMS_ALLOCATE_HIGH_MEMORY:								/* 01 */
+		reg_ax=0;
+		reg_bl=DBP_Neo98Active() ? HIGH_MEMORY_IN_USE : HIGH_MEMORY_NOT_EXIST;
+		break;
+	case XMS_FREE_HIGH_MEMORY:									/* 02 */
+		reg_ax=0;
+		reg_bl=DBP_Neo98Active() ? HIGH_MEMORY_NOT_ALLOCATED : HIGH_MEMORY_NOT_EXIST;
+		break;
+''')
+    text = replace_once(text, '''		reg_ecx = (MEM_TotalPages()*MEM_PAGESIZE)-1;			// highest known physical memory address
+''', '''		reg_ecx = (MEM_TotalPages()*MEM_PAGESIZE)-1;			// highest known physical memory address
+		if (DBP_Neo98Active() && DBP_Neo98State()->xms_kb!=~0u)
+		{
+			// NEO98: the sizes of 32 bits and the highest address after the PIF's XMS.
+			const Bitu left=XMS_Neo98Left();
+			Bitu total=MEM_FreeTotal()*4, largest=MEM_FreeLargest()*4;
+			if (total>left) total=left;
+			if (largest>left) largest=left;
+			reg_eax=(Bit32u)largest; reg_edx=(Bit32u)total;
+			reg_ecx=0x10ffff + DBP_Neo98State()->xms_kb * 1024;
+		}
+''')
+    return replace_once(text, '#include "dosbox.h"\n', '#include "dosbox.h"\n#include "neo98_dbp.h" // NEO98\n')
+
+
 PATCHES = {
     'include/config.h': patch_config,
     'src/cpu/core_normal/prefix_0f.h': lambda text: patch_cmov_normal(text, 16),
@@ -1128,7 +1349,7 @@ PATCHES = {
     'src/cpu/core_dynrec/dyn_fpu.h': patch_dyn_fpu,
     'src/cpu/core_dynrec/decoder_opcodes.h': patch_dyn_opcodes,
     'include/cpu.h': patch_cpu_type('cpu_h'),
-    'src/cpu/cpu.cpp': chain(patch_cpu_type('cpu_cpp'), patch_exception_trace),
+    'src/cpu/cpu.cpp': chain(patch_cpu_type('cpu_cpp'), patch_exception_trace, patch_int_type),
     'src/cpu/paging.cpp': chain(patch_cpu_type('paging'), patch_paging_busy),
     'src/cpu/callback.cpp': patch_callback_busy,
     'src/dosbox.cpp': patch_cpu_type('dosbox'),
@@ -1140,7 +1361,9 @@ PATCHES = {
     'dosbox_pure_libretro.cpp': patch_libretro,
     'src/shell/shell.cpp': patch_shell,
     'src/shell/shell_cmds.cpp': patch_shell_cmds,
-    'src/dos/dos_execute.cpp': patch_execute,
+    'src/dos/dos_execute.cpp': chain(patch_execute, patch_execute_memory),
+    'src/dos/dos_memory.cpp': patch_conventional,
+    'src/ints/xms.cpp': patch_xms_limit,
     'src/ints/int10.cpp': patch_int10,
     'src/dos/drive_cache.cpp': patch_cache,
     'src/dbp_serialize.cpp': patch_serialize,
@@ -1434,7 +1657,7 @@ PATCHES['src/dbp_serialize.cpp'] = chain(PATCHES['src/dbp_serialize.cpp'], patch
 PATCHES['src/ints/int10_vesa.cpp'] = chain(PATCHES['src/ints/int10_vesa.cpp'], patch_vesa_resume)
 PATCHES['src/ints/bios.cpp'] = chain(PATCHES['src/ints/bios.cpp'], patch_bios_resume)
 PATCHES['src/dosbox.cpp'] = chain(PATCHES['src/dosbox.cpp'], patch_shutdown_resume)
-PATCHES['src/shell/shell.cpp'] = chain(PATCHES['src/shell/shell.cpp'], patch_shell_shutdown)
+PATCHES['src/shell/shell.cpp'] = chain(PATCHES['src/shell/shell.cpp'], patch_shell_shutdown, patch_shell_environment)
 PATCHES['src/cpu/paging.cpp'] = chain(PATCHES['src/cpu/paging.cpp'], patch_paging_shutdown)
 PATCHES['src/cpu/core_dynrec.cpp'] = patch_dynrec_shutdown
 

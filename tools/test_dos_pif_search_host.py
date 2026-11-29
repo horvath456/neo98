@@ -14,11 +14,10 @@ WINDOWS\\PIF, the Windows folder, WINDOWS\\SYSTEM, the folders of PATH;
 never beside the program that starts it, nor in C:\\. For COMMAND.COM, whose
 folder is the Windows folder, the line of APPS.INF comes last.
 
-Not compared: the folder of PATH (Windows' PATH has C:\\WINDOWS\\COMMAND,
-Neo98's C:\\WINDOWS\\SYSTEM), and the start by the name alone
-("COMMAND.COM", found on PATH by WinExec), for which Windows looked in the
-current folder, WINDOWS\\PIF, WINDOWS\\SYSTEM and then the Windows folder;
-Neo98's machine gets the full path and looks as for the first.
+The start by the name alone ("COMMAND.COM", found on PATH by WinExec) looks
+in the current folder, WINDOWS\\PIF, WINDOWS\\SYSTEM and then the Windows
+folder, never on PATH or beside the program. Not compared: the folder of
+PATH (Windows' PATH has C:\\WINDOWS\\COMMAND, Neo98's C:\\WINDOWS\\SYSTEM).
 
     build/analysis-venv/bin/python tools/test_dos_pif_search_host.py [--no-build]
 """
@@ -55,6 +54,12 @@ EXPECTED = {
     'command.2': '"PIF pif"',
     'command.3': '"PIF system"',
     'command.4': '"MS-DOS Prompt"',
+    # By its name alone, found on PATH by WinExec.
+    'bare.0': '"PIF current"',
+    'bare.1': '"PIF pif"',
+    'bare.2': '"PIF system"',
+    'bare.3': '"PIF windows"',
+    'bare.4': '"MS-DOS Prompt"',
 }
 
 

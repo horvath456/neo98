@@ -243,8 +243,12 @@ inline void DefaultVmm40(unsigned char *v)
     static const unsigned char kbd[18] = {0x01, 0, 0, 0, 0x05, 0, 0x19, 0, 0x03, 0, 0xc8, 0, 0xe8, 0x03, 0x02, 0, 0x0a, 0};
     static const unsigned char mse[4] = {0x01, 0, 0, 0};
     static const unsigned char fnt[16] = {0x1c, 0, 0, 0, 0, 0, 0, 0, 0x07, 0, 0x0c, 0, 'T', 'e', 'r', 'm'};
-    static const unsigned char win[38] = {0x03, 0, 0, 0, 0x50, 0, 0x19, 0, 0x30, 0x02, 0x2c, 0x01, 0x3c, 0x02, 0x67, 0x01, 0x16, 0, 0, 0,
-                                          0x01, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0};
+    // WIN: the toolbar and "save settings", the length of the placement and
+    // nothing else, as PIFMGR makes a new PIF and answers a program without
+    // one (measured in Windows 98 SE with tools/dos_window_fixture.c); the
+    // window fills in the rest when it goes (DosVmKeepPlace).
+    static const unsigned char win[38] = {0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x16, 0, 0, 0,
+                                          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     Move(v + 0xaa, tsk, sizeof tsk);
     Move(v + 0xb8, vid, sizeof vid);
     Move(v + 0xc4, kbd, sizeof kbd);
@@ -726,9 +730,11 @@ inline bool Flush(Record &r, Environment &e, bool discard)
     return true;
 }
 
-// OPENPROPERTIES. Answers 1 with the record filled, 0 refused.
+// OPENPROPERTIES. Answers 1 with the record filled, 0 refused. `name_alone`:
+// the program was started by its name alone and found on PATH (WinExec of
+// "COMMAND.COM"), which changes where its PIF is looked for.
 inline unsigned Open(Record &r, Environment &e, const char *application, const char *pif_name, unsigned inf,
-                     unsigned flags)
+                     unsigned flags, bool name_alone = false)
 {
     using namespace Detail;
     (void)inf; // APPS.INF is read by AppsInf below, whatever handle the caller passed
@@ -769,6 +775,8 @@ inline unsigned Open(Record &r, Environment &e, const char *application, const c
         // folder, the program's folder, WINDOWS\PIF, the Windows folder, its
         // SYSTEM folder, the folders of PATH. Not beside the program that
         // starts it, nor in the root of the drive unless one of these is it.
+        // A program started by its name alone: the current folder,
+        // WINDOWS\PIF, SYSTEM, the Windows folder, and nowhere else.
         else
         {
             char windows[PathCapacity], path[PathCapacity];
@@ -795,12 +803,14 @@ inline unsigned Open(Record &r, Environment &e, const char *application, const c
                 found = true;
                 CopyN(candidate, current, sizeof candidate);
             }
-            if (!found && has_directory) found = e.ReadFile(candidate, file, sizeof file, size);
+            if (!found && has_directory && !name_alone) found = e.ReadFile(candidate, file, sizeof file, size);
             if (attempt(windows, "\\PIF")) r.flags |= RecordFromPifDirectory;
+            if (name_alone) attempt(windows, "\\SYSTEM");
             attempt(windows, "");
-            attempt(windows, "\\SYSTEM");
+            if (!name_alone) attempt(windows, "\\SYSTEM");
             char search[PathCapacity];
-            e.SearchPath(search);
+            if (name_alone) search[0] = 0;
+            else e.SearchPath(search);
             for (char *folder = search; !found && *folder;)
             {
                 char *end = folder;
