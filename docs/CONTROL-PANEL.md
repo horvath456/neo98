@@ -341,9 +341,15 @@ display of 8 bits per pixel.) Neo98 draws the same now
 (`src/gdi_truetype.cpp`, `Draw`): the driver's grey image of the glyph
 (`GGO_GRAY4_BITMAP`) rounded to those five levels, blended into the target;
 from 18 pixels on the text has as many grey pixels as in Windows 98. At 8
-pixels, where the `gasp` table asks for grey without grid fitting, Windows
-has about twice as many (Arial 165, Neo98 81). Windows 95 OSR2 without Plus!
-answers 0.
+pixels the `gasp` tables of the three faces ask for grey without grid
+fitting: Windows scales the glyph from the outline alone, without the font
+program, and advances each glyph by its unhinted width. Neo98 drew the
+hinted glyph there, with about half Windows' grey pixels; it asks the
+driver for the glyph without the font program now (flag 1000h), and of the
+23 rows of "Agw Smooth" in the three faces at 8 pixels all are as in Windows
+but three pixels of Arial where two glyphs overlap
+(`tools/test_smooth_glyph_host.py`, measured with
+`tools/smooth_glyph_fixture.c`). Windows 95 OSR2 without Plus! answers 0.
 
 "Use large icons" stores `Shell Icon Size` and sets the icon
 spacing (`SPI_ICONHORIZONTALSPACING`, `SPI_ICONVERTICALSPACING`), "Show
@@ -432,8 +438,9 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 
 - "Animate windows, menus and lists": the rule that skips the animations
   after a journal playback hook cannot apply, Neo98 has no journal hooks.
-- "Smooth edges of screen fonts": at 8 pixels, where the `gasp` table asks
-  for grey without grid fitting, Windows draws about twice the grey pixels.
+- "Smooth edges of screen fonts": at 8 pixels, where two glyphs of Arial
+  overlap, three pixels are a level lighter or darker than in Windows; the
+  extents of such text were not measured.
 - Pointer trails are not drawn in the seamless view, where the host's own
   pointer shows the cursor.
 - Windows 98 answers the actions 2000h, 2002h and 2004h
@@ -460,6 +467,7 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_edit_menu_host.py` | the context menu of a plain, a read-only and a password edit control, and from the keyboard |
 | `tools/test_process_count_host.py` | 64 processes at once, the error beyond |
 | `tools/test_screen_saver_host.py` | the saver started after the wait with `/s`, its window over the screen, the display off, the picture back after a movement |
+| `tools/test_smooth_glyph_host.py` | smoothed text at 8, 9 and 18 pixels, row by row, and the glyphs of `GetGlyphOutline`, as Windows 98 SE drew them |
 | `tools/test_appearance_scheme_host.py` | a scheme applied on the Appearance page, its fonts stored as Windows stores them |
 | `tools/test_appearance_preview_host.py` | the preview of every scheme at 96 and 120 dots per inch, cut at the preview control's rectangle, against Windows 98 SE |
 | `tools/test_menu_bar_look_host.py`, `tools/test_border_colour_host.py` | the menu bar and `DrawMenuBarTemp` as the preview draws them, and the ring of a thin border, as Windows 98 SE drew them |
