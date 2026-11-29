@@ -7381,8 +7381,8 @@ bool Application::Win16DosCall(unsigned &result)
             info[1] = length;
             info[2] = type == 5 ? 0x09 : type == 3 ? 0x03 : 0x01;
             info[3] = type == 3 ? 0x80 : 0xff;
-            const unsigned map = 1u << ((letter | 0x20) - 'a');
-            memcpy(info + 4, &map, 4);
+            // No drive is associated with it (dmiAssociatedDriveMap 0, as
+            // Windows 98 SE answers for C:; SHELL.263 measured it).
             const unsigned capacity = info[0] ? (info[0] < length ? info[0] : length) : length;
             Store(at, info, capacity);
             Register(Reg::Eflags, flags & ~1u);

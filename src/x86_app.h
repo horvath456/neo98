@@ -2220,6 +2220,12 @@ private:
     // The entries of SHELL, USER and KEYBOARD that Windows 98's own 16-bit
     // programs reach (src/win16_windows_entries.inc).
     bool Win16DropCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // WM_DROPFILES to a 16-bit window of another process: the drop travels
+    // as a copy and becomes a global block of the receiving task
+    // (src/win16_windows_entries.inc).
+    unsigned CarryDrop(unsigned hwnd, unsigned drop);
+    unsigned ShellFormatDrive(unsigned hwnd, unsigned drive);
+    unsigned Win16CarriedDrop(unsigned token);
     bool Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &, unsigned &result,
                            unsigned &words);
     unsigned Win16DpaAlloc(unsigned bytes);

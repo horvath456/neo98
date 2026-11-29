@@ -321,6 +321,8 @@ unsigned Application::SendFromNative(unsigned hwnd,unsigned message,unsigned wp,
 }
 unsigned Application::SendCrossProcess(unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout,unsigned flags,bool*completed){
  const unsigned tail=TakeTail();
+ // A drop to a 16-bit window travels as a copy (src/win16_windows_entries.inc).
+ if(message==0x233)wp=CarryDrop(hwnd,wp);
  auto*other=static_cast<Application*>(User::ProcessContextOf(User::WindowProcess(hwnd)));
  if(!other||other==this){last_error=50;return 0;}
  const unsigned receiver_process=other->process_id;

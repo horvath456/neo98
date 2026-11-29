@@ -16,6 +16,7 @@
 #include "win98_keyboard_xlat.h"
 #include "x86_app.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 namespace X86
 {
@@ -408,6 +409,97 @@ bool Application::Win16ShellCall(unsigned ordinal, const Win16Frame &frame, unsi
         result = Api("GetDriveTypeA", a);
         return true;
     }
+    case 300: // SHGetFileInfo(pszPath, dwFileAttributes, psfi, cbFileInfo, uFlags), retf 10h
+    {
+        // SHELL.DLL hands the call to SHELL32's SHGetFileInfoA through its
+        // thunk and narrows the SHFILEINFO: the icon as a 16-bit handle,
+        // iIcon a word, then the attributes and both names; cbFileInfo is not
+        // looked at (measured in Windows 98 SE: a cb of 10 still gets the
+        // name). The answer is SHELL32's: TRUE, the system image list, the
+        // EXE type.
+        words = 8;
+        const unsigned flags = frame.Word(0), out = frame.Pointer(2);
+        const unsigned scratch = Allocate(352);
+        if (!scratch)
+            return false;
+        unsigned char zero[352] = {};
+        Store(scratch, zero, sizeof zero);
+        const unsigned a[] = {frame.Pointer(6), frame.Long(4), out ? scratch : 0, out ? 352u : 0u, flags};
+        bool found = false;
+        result = Win16Shell32("SHGetFileInfoA", 0, a, 5, found);
+        if (state == Failed)
+            return false;
+        if (out)
+        {
+            unsigned char info[352] = {};
+            Read(scratch, info, sizeof info);
+            unsigned icon = 0, index = 0;
+            memcpy(&icon, info, 4);
+            memcpy(&index, info + 4, 4);
+            const unsigned word = icon ? Win16ImageAlias(icon, 0, false, 0, nullptr) : 0;
+            Win16Word(out, word);
+            Win16Word(out + 2, index);
+            Store(out + 4, info + 8, 4 + 260 + 80);
+        }
+        Free(scratch);
+        return true;
+    }
+    case 263: // SH16To32DriveIoctl(drive, function, buffer), retf 8
+    {
+        // SHELL32 makes the generic IOCTL of the drive (INT 21h 440Dh, BL the
+        // drive from 1, CX the function, DS:DX the buffer) through VWIN32 and
+        // answers TRUE without carry. The drives of this port have no block
+        // driver: only Get Drive Map Info (086Fh), which IFSMGR answers for
+        // every drive, succeeds, as INT 21h 440Dh does here
+        // (src/ne_loader.cpp); a drive that is not there fails (measured in
+        // Windows 98 SE: 086Fh of C: 10 10 03 80 with no associated drive,
+        // FALSE for T:).
+        words = 4;
+        const unsigned drive = frame.Word(3), function = frame.Word(2), buffer = frame.Pointer(0);
+        const char letter = char('A' + (drive & 31));
+        result = 0;
+        if (drive >= 26 || !files.store.Drive(letter) || function != 0x086f || !buffer)
+            return true;
+        const unsigned type = files.store.DriveType(letter);
+        unsigned char info[16] = {};
+        Read(buffer, info, 1);
+        info[1] = 0x10;
+        info[2] = type == 5 ? 0x09 : type == 3 ? 0x03 : 0x01;
+        info[3] = type == 3 ? 0x80 : 0xff;
+        const unsigned capacity = info[0] ? (info[0] < 16 ? info[0] : 16) : 16;
+        Store(buffer, info, capacity);
+        result = 1;
+        return true;
+    }
+    case 264: // SH16To32Int2526(drive, interrupt, buffer, count, sector), retf 0Eh
+    {
+        // Absolute sectors through VWIN32 (INT 21h 7305h, or INT 25h and
+        // 26h): AX 0 when they were read or written, the error otherwise
+        // (measured in Windows 98 SE: 0207h for a drive that is not there).
+        // The drives of this port are folders of the host without sectors:
+        // every drive answers so.
+        words = 7;
+        result = 0x0207;
+        return true;
+    }
+    case 400: // SHFormatDrive(hwnd, drive, fmtID, options), retf 8
+    {
+        // SHELL.DLL asks DSKMAINT.DLL what the drive allows
+        // (DMaint_GetFormatOptions) and shows its Format dialog only for a
+        // drive it can format; otherwise it shows the reason under the
+        // caption "Format" (string 10275) with MB_ICONINFORMATION and answers
+        // SHFMT_NOFORMAT (-3). Measured in Windows 98 SE: C:, which holds
+        // Windows, gives string 10279 ("Windows cannot format this drive
+        // because it contains files in use by Windows."), a drive that is not
+        // there 10276 ("This drive cannot be formatted."). The drives of this
+        // port are folders of the host, which DSKMAINT cannot format: the
+        // drive of Windows answers as C:, every other one as a drive that is
+        // not there. The dialog itself, for a drive that could be formatted,
+        // is not ported.
+        words = 4;
+        result = ShellFormatDrive(frame.Word(3), frame.Word(2));
+        return state != Failed;
+    }
     case 401: // SHCheckDrive(hwnd, options, drives, place), the ScanDisk
               // front end SCANDSKW.EXE hands its command line to, `retf 0Eh`.
     {
@@ -474,6 +566,36 @@ bool Application::Win16ShellCall(unsigned ordinal, const Win16Frame &frame, unsi
     return false;
 }
 
+// SHFormatDrive of SHELL.DLL, for SHELL.400 and for SHELL32's
+// SHFormatDrive, which thunks to it (src/x86_flat_thunk.cpp): the box
+// with the reason the drive cannot be formatted, and SHFMT_NOFORMAT.
+unsigned Application::ShellFormatDrive(unsigned hwnd, unsigned drive)
+{
+    if (!Win16HostedReady())
+        return 0xfffffffdu;
+    char windows[260] = {};
+    const unsigned scratch = Allocate(260);
+    if (!scratch)
+        return 0xfffffffdu;
+    const unsigned directory[] = {scratch, 260};
+    Api("GetWindowsDirectoryA", directory);
+    Read(scratch, windows, 259);
+    Free(scratch);
+    const bool system = drive < 26 && (windows[0] | 0x20) == (char('A' + drive) | 0x20);
+    const unsigned shell = Win16SystemModule("SHELL"), text = Allocate(512);
+    if (!shell || !text)
+    {
+        if (text)
+            Free(text);
+        return 0xfffffffdu;
+    }
+    Win16LoadStringInto(shell, system ? 10279 : 10276, text, 384);
+    Win16LoadStringInto(shell, 10275, text + 384, 128);
+    const unsigned a[] = {hwnd, text, text + 384, 0x40};
+    Api("MessageBoxA", a);
+    Free(text);
+    return 0xfffffffdu;
+}
 // An export of the original SHELL32, by name or by ordinal, called on the
 // flat stack of the task (Win16FlatEnter), the way SHELL.DLL's Shl1632 thunk
 // reaches it. `found` is false when SHELL32 has no such export.

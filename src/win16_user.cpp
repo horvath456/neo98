@@ -631,7 +631,8 @@ unsigned Application::Win16Deliver(unsigned procedure, unsigned hwnd, unsigned m
         log(text);
     }
     const unsigned kind = Win16U::KindOf(message, true);
-    unsigned message16 = message, wparam16 = wparam & 0xffff, lparam16 = lparam;
+    unsigned message16 = message, wparam16 = message == 0x233 ? Win16CarriedDrop(wparam) : wparam & 0xffff,
+             lparam16 = lparam;
     // WM_MOUSEWHEEL has its delta in the high word of wParam, for which a
     // 16-bit procedure has no place. The procedure of a 16-bit program that
     // does not know the message hands it on (CallWindowProc, DefWindowProc),
@@ -4168,6 +4169,8 @@ void Application::Win16ReadMessage(unsigned at, User::Message &out, Win16Control
 void Application::Win16WriteMessage(unsigned at, const User::Message &message)
 {
     unsigned number = message.message, wparam = message.wparam, lparam = message.lparam;
+    if (number == 0x233)
+        wparam = Win16CarriedDrop(wparam);
     if (number == 0x113 && lparam)
         lparam = Win16ProcedurePointer(lparam);
     // The MSG of 16-bit code has no place for the delta of WM_MOUSEWHEEL;

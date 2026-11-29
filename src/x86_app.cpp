@@ -9153,7 +9153,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (!Win98PostThreadMessage::MessageAllowed(a[1])) return 0;
         return Win98Broadcast::IsBroadcast(a[0])
                    ? BroadcastMessage(Win98Broadcast::Post, a[1], a[2], a[3])
-                   : User::PostMessage(a[0], a[1], a[2], a[3]);
+                   : User::PostMessage(a[0], a[1], a[1] == 0x233 ? CarryDrop(a[0], a[2]) : a[2], a[3]);
     }
     API(wsprintfA) return Printf(a[0], a[1], Register(Reg::Esp) + 12);
     API(wvsprintfA) return Printf(a[0], a[1], a[2]);
