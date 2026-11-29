@@ -958,13 +958,14 @@ bool Application::Win16MultimediaCall(unsigned ordinal, const Win16Frame &frame,
         return true;
     }
     default:
+        if (Win16MultimediaMoreCall(ordinal, frame, result, words))
+            return state != Failed;
+        if (state == Failed)
+            return false;
         break;
     }
     char text[240];
-    snprintf(text, sizeof text,
-             "Win16 MMSYSTEM ordinal %u is not ported yet: the device groups carry structures whose "
-             "16-bit shape is not converted",
-             ordinal);
+    snprintf(text, sizeof text, "Win16 MMSYSTEM ordinal %u is not ported yet", ordinal);
     Fail(text);
     return false;
 }
@@ -995,7 +996,9 @@ bool Application::Win16CreateToolbarEx(const Win16Frame &frame, unsigned &result
     const unsigned button_width = frame.Word(4), button_height = frame.Word(3);
     const unsigned bitmap_width = frame.Word(2), bitmap_height = frame.Word(1);
     const unsigned structure = frame.Word(0);
-    if (structure != 12)
+    // CreateToolbar (COMMCTRL.7) hands its worker the eight bytes of the
+    // TBBUTTON of Windows 3.1: no dwData and an idsHelp word for iString.
+    if (structure != 12 && structure != 8)
     {
         char text[200];
         snprintf(text, sizeof text,
@@ -1033,7 +1036,27 @@ bool Application::Win16CreateToolbarEx(const Win16Frame &frame, unsigned &result
     // module and resource, the buttons in their 16-bit form.
     if (bitmaps && (bitmap_module || bitmap_id))
         Win16Send(hwnd, 0x0413 /* TB_ADDBITMAP */, bitmaps, bitmap_module | bitmap_id << 16);
-    if (buttons && button_count)
+    if (buttons && button_count && structure == 8)
+    {
+        // The old buttons in the twelve bytes of this side, dwData and
+        // iString zero.
+        const unsigned handle = Win16GlobalAlloc(0x42, button_count * 12);
+        Win16Block *block = handle ? Win16GlobalBlock(handle) : nullptr;
+        if (block)
+        {
+            const unsigned base = Win16Linear(block->selector, 0);
+            for (unsigned i = 0; i < button_count; ++i)
+            {
+                unsigned char wide[12] = {}, old[8] = {};
+                Read(buttons + i * 8, old, sizeof old);
+                memcpy(wide, old, 6);
+                Store(base + i * 12, wide, sizeof wide);
+            }
+            Win16Send(hwnd, 0x0414 /* TB_ADDBUTTONS */, button_count, block->selector << 16);
+            Win16GlobalFree(handle);
+        }
+    }
+    else if (buttons && button_count)
         Win16Send(hwnd, 0x0414 /* TB_ADDBUTTONS */, button_count, frame.Long(6));
     Win16Send(hwnd, 0x0421 /* TB_AUTOSIZE */, 0, 0);
     result = hwnd;
@@ -1794,6 +1817,49 @@ bool Application::Win16CommonControlCall(unsigned ordinal, const Win16Frame &fra
     case 20: // CreateToolbarEx, fifteen words
         words = 15;
         return Win16CreateToolbarEx(frame, result);
+    case 7: // CreateToolbar(hwnd, ws, wID, nBitmaps, hBMInst, wBMID,
+            // lpButtons, iNumButtons), ten words: COMMCTRL.DLL calls the
+            // worker of CreateToolbarEx with CCS_NODIVIDER added, no sizes and
+            // buttons of eight bytes. The same frame of fifteen words is made
+            // here for it.
+    {
+        words = 10;
+        const unsigned block = Allocate(4 + 30);
+        if (!block)
+            return false;
+        const unsigned values[15] = {8, 0, 0, 0, 0, frame.Word(0), frame.Word(1), frame.Word(2), frame.Word(3),
+                                     frame.Word(4), frame.Word(5), frame.Word(6), (frame.Word(7) | 0x40) & 0xffff,
+                                     frame.Word(8), frame.Word(9)};
+        for (unsigned i = 0; i < 15; ++i)
+            Win16Word(block + 4 + i * 2, values[i]);
+        const Win16Frame wide{*this, block, frame.ip, frame.cs};
+        const bool ok = Win16CreateToolbarEx(wide, result);
+        Free(block);
+        return ok;
+    }
+    case 3: // ShowHideMenuCtl(hwnd, uFlags, lpInfo), four words
+        words = 4;
+        result = Win16ShowHideMenuCtl(frame.Word(3), frame.Word(2), frame.Pointer(0));
+        return state != Failed;
+    case 5: // DrawStatusText(hdc, lprc, pszText, uFlags), six words
+        words = 6;
+        result = Win16DrawStatusText(frame.Word(5), frame.Pointer(3), frame.Pointer(1), frame.Word(0));
+        return state != Failed;
+    case 13: // MakeDragList(hLB)
+        words = 1;
+        result = MakeDragList(frame.Word(0)) ? 1 : 0;
+        return true;
+    case 14: // LBItemFromPt(hLB, pt, bAutoScroll): the point by value, x the
+             // lower word
+        words = 4;
+        result = unsigned(DragListItem(frame.Word(3), int(short(frame.Word(1))), int(short(frame.Word(2))),
+                                       frame.Word(0) != 0)) & 0xffff;
+        return state != Failed;
+    case 15: // DrawInsert(hParent, hLB, nItem)
+        words = 3;
+        DragListInsert(frame.Word(2), frame.Word(1), int(short(frame.Word(0))));
+        result = 0;
+        return state != Failed;
     case 16: // CreateUpDownControl(style, x, y, cx, cy, parent, id, instance,
              // buddy, upper, lower, position), thirteen words, as COMMCTRL.DLL
              // and COMCTL32 make it: CreateWindowEx of the up-down class, then

@@ -291,6 +291,71 @@ struct Application::Win16Machine
     {
         unsigned stream = 0, far_pointer = 0, flat = 0, native = 0;
     } wave_headers[WaveHeaders];
+    // The MIDI devices a 16-bit program opened (src/win16_mmsystem.cpp):
+    // output, stream and input handles with their word, the native handle of
+    // WINMM and the program's callback; the MIDIHDR records of the program
+    // beside their native copies, as for the wave devices.
+    static constexpr unsigned MidiStreams = 8, MidiHeaders = 32;
+    struct MidiStream
+    {
+        unsigned word = 0, native = 0, callback = 0, instance = 0, kind = 0;
+        bool input = false, stream = false;
+    } midi_streams[MidiStreams];
+    struct MidiHeader
+    {
+        unsigned stream = 0, far_pointer = 0, flat = 0, native = 0;
+    } midi_headers[MidiHeaders];
+    // The mixers a 16-bit program opened: the word and the native handle.
+    static constexpr unsigned MixerHandles = 8;
+    struct MixerHandle
+    {
+        unsigned word = 0, native = 0;
+    } mixer_handles[MixerHandles];
+    // The yield procedures of MCI devices a 16-bit program set
+    // (mciSetYieldProc): far procedures, never called by the native MCI.
+    static constexpr unsigned MciYields = 8;
+    struct MciYield
+    {
+        unsigned device = 0, procedure = 0, data = 0;
+    } mci_yields[MciYields];
+    // The buffers of the 16-bit mmio handles (src/win16_mmio.cpp): the flat
+    // buffer of the native MMIOINFO and the selector and offset its first
+    // byte has on this side, the caller's own or one made for it (`own`).
+    struct MmioBuffer
+    {
+        unsigned flat = 0, selector = 0, offset = 0, bytes = 0;
+        bool own = false;
+        // A buffer the program handed to mmioSetBuffer or mmioOpen.
+        unsigned given_flat = 0, given_far = 0;
+    } mmio_buffers[32];
+    // The IO procedures of 16-bit programs (mmioInstallIOProc), in the
+    // order of the list: the newest first.
+    static constexpr unsigned MmioProcedures = 16;
+    struct MmioProcedure
+    {
+        unsigned fcc = 0, procedure = 0;
+    } mmio_procedures[MmioProcedures];
+    // A file whose IO procedure is a 16-bit one: the native MMIOINFO, the
+    // procedure and the 16-bit MMIOINFO it is shown (a block of the global
+    // heap, its selector).
+    struct MmioBridge
+    {
+        unsigned native = 0, procedure = 0, block = 0, selector = 0, word = 0;
+    } mmio_bridges[32];
+    // The procedure of the file mmioOpen is opening, before its native
+    // MMIOINFO is known.
+    unsigned mmio_opening = 0;
+    // The gate that stands for every 16-bit IO procedure in a native
+    // MMIOINFO (WINMM.__NEO98_Win16MmioIoProc).
+    unsigned mmio_bridge_gate = 0;
+    // The compare procedure of a 16-bit LVM_SORTITEMS or TVM_SORTCHILDRENCB
+    // while it runs, its lParamSort and the gate the native control calls
+    // (src/win16_common_controls.cpp).
+    unsigned compare_procedure = 0, compare_parameter = 0, compare_gate = 0;
+    // The order the 16-bit compare procedure gave the lParams of the items,
+    // which the gate answers from while the native control sorts.
+    static constexpr unsigned SortItems = 512;
+    unsigned sort_params[SortItems] = {}, sort_count = 0;
     // The ports OpenComm opened (USER.200 to 215, src/win16_comm.inc,
     // ): USER's entry and COMM.DRV's copy of the 25-byte DCB
     // ( + 61h each) for COM1 to COM10, and the event words CEVT hands

@@ -2230,6 +2230,22 @@ private:
     unsigned Win16TaskThread(unsigned task);
     void Win16PostCallback(unsigned kind, unsigned callback, unsigned message, unsigned word, unsigned parameter);
     void Win16WaveOutCallback(unsigned callback, unsigned word, unsigned instance, unsigned message, unsigned first);
+    // The rest of MMSYSTEM: timer, aux, MIDI, joystick, mixer, MCI and
+    // driver entries (src/win16_mmsystem.cpp).
+    bool Win16MultimediaMoreCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    bool Win16MidiCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    bool Win16MixerCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    bool Win16JoystickCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    bool Win16MidiNotify(unsigned handle, unsigned message, unsigned parameter);
+    unsigned Win16Caps(const char *native, unsigned device, unsigned target, unsigned bytes, unsigned native_bytes,
+                       const unsigned short (*map)[3], unsigned count);
+    void Win16FreeMidi();
+    // The 16-bit side of the multimedia timer (src/x86_mm_timer.cpp): the
+    // timers whose callback is a far procedure of a 16-bit program.
+    unsigned Win16TimeSetEvent(unsigned delay, unsigned resolution, unsigned procedure, unsigned user,
+                               unsigned flags);
+    unsigned Win16TimeKillEvent(unsigned number);
+    void Win16TimeCallback(unsigned procedure, unsigned number, unsigned user);
     void Win16FreeWaveOut();
     bool Win16CommonControlModule();
     // DPA_Create to DPA_Search of COMMCTRL, 328 to 339 (src/win16_dpa.inc).
@@ -2390,6 +2406,11 @@ private:
     unsigned Win16ToolbarCustomizeDialog(unsigned owner, unsigned toolbar);
     unsigned Win16CommonControlString(unsigned id, unsigned buffer, unsigned capacity);
     bool Win16CommonControlCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    template <class Send>
+    unsigned Win16SortThrough(unsigned procedure, unsigned parameter, const unsigned *params, unsigned count, Send send);
+    unsigned Win16CompareGate(const unsigned *a);
+    unsigned Win16DrawStatusText(unsigned dc, unsigned rect, unsigned text, unsigned flags);
+    unsigned Win16ShowHideMenuCtl(unsigned hwnd, unsigned id, unsigned info);
     // The property sheet of the 16-bit COMMCTRL, src/win16_property_sheet.cpp.
     struct Win16SheetPage;
     struct Win16SheetState;
@@ -2621,6 +2642,12 @@ private:
     struct Win16DibSection { unsigned handle = 0, selector = 0; } win16_dib_sections[32];
     unsigned Win16MmioNative(unsigned handle);
     bool Win16MmioCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    unsigned Win16MmioFar(unsigned slot, unsigned flat);
+    void Win16MmioInfoOut(unsigned slot, unsigned native, unsigned info16);
+    void Win16MmioInfoIn(unsigned slot, unsigned info16, unsigned native);
+    unsigned Win16MmioBridgeCall(unsigned info, unsigned message, unsigned first, unsigned second);
+    bool Win16MmioBridged(unsigned procedure);
+    void Win16FreeMmio();
     // MMSYSTEM's mmThread family (src/win16_mmthread.cpp).
     unsigned Win16MmThreadBlock(unsigned handle);
     bool Win16MmThreadCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);

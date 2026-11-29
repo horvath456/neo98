@@ -761,6 +761,8 @@ void Application::Win16FreeWaveOut()
     // A task that ends holding the sound gives the driver back, so the next
     // task's OpenSound is not refused for good.
     Win16SoundRelease();
+    Win16FreeMidi();
+    Win16FreeMmio();
     if (!win16.state) return;
     for (auto &header : win16.state->wave_headers)
     {

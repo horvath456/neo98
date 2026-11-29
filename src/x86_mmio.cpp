@@ -109,6 +109,8 @@ unsigned Application::MmioCall(unsigned info, unsigned message, unsigned first, 
         return MmioDosProcedure(info, message, first, second);
     if (procedure && procedure == mmio_mem_gate)
         return MmioMemProcedure(info, message, first, second);
+    if (procedure && Win16MmioBridged(procedure))
+        return Win16MmioBridgeCall(info, message, first, second);
     const unsigned arguments[4] = {info, message, first, second};
     return Call(procedure, arguments, 4);
 }
@@ -493,6 +495,10 @@ unsigned Application::MmioApi(ApiName name, const unsigned *a)
         return MmioDosProcedure(a[0], a[1], a[2], a[3]);
     API_CASE("__NEO98_MmioMemIoProc")
         return MmioMemProcedure(a[0], a[1], a[2], a[3]);
+    // A 16-bit IO procedure, for a 32-bit caller that found the gate in an
+    // MMIOINFO (src/win16_mmio.cpp).
+    API_CASE("__NEO98_Win16MmioIoProc")
+        return Win16MmioBridgeCall(a[0], a[1], a[2], a[3]);
         // IsBadStringPtrA first; then four bytes, a space for every
     // place past the end, CharUpperA with MMIO_TOUPPER. The original hands
     // CharUpperA the sign-extended character, so a byte from 80h up is read as

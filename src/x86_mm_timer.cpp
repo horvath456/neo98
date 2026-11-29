@@ -56,6 +56,9 @@ struct MultimediaTimer
     unsigned record = 0, number = 0, procedure = 0, user = 0, flags = 0;
     unsigned delay = 0, resolution = 0;
     unsigned long long due = 0;
+    // A timer of the 16-bit MMSYSTEM: `procedure` is a far procedure, called
+    // with the Pascal frame of the 16-bit TIMECALLBACK.
+    bool win16 = false;
 };
 MultimediaTimer armed[64];
 unsigned next_number = 0;
@@ -140,6 +143,8 @@ void Application::RunMultimediaTimerThread()
         {
             const unsigned identifier = ready->record, procedure = ready->procedure;
             const unsigned user = ready->user, type = ready->flags & 0xf0;
+            const unsigned number = ready->number;
+            const bool win16 = ready->win16;
             if (ready->flags & 1) ready->due = now + (unsigned long long)ready->delay * 1000;
             else if (identifier)
             {
@@ -150,7 +155,9 @@ void Application::RunMultimediaTimerThread()
                 *ready = MultimediaTimer{};
             }
             else *ready = MultimediaTimer{};
-            if (!type)
+            if (win16)
+                Win16TimeCallback(procedure, number, user);
+            else if (!type)
             {
                 const unsigned arguments[] = {identifier, 0, user, 0, 0};
                 Call(procedure, arguments, 5);
@@ -168,6 +175,45 @@ void Application::RunMultimediaTimerThread()
         thread.deadline = next && next < now + idle ? next : now + idle;
         Suspend(Idle);
     }
+}
+// MMSYSTEM.602 timeSetEvent of a 16-bit program, after VTD's own event
+// call (function 5 of its protected-mode entry): MMSYSTEM has checked the
+// procedure and the flags; the driver keeps the delay and the resolution as
+// words and names the timer by its small number, which is the one the 32-bit
+// event timers count with.
+unsigned Application::Win16TimeSetEvent(unsigned delay, unsigned resolution, unsigned procedure, unsigned user,
+                                        unsigned flags)
+{
+    MultimediaTimer *slot = nullptr;
+    for (auto &timer : armed)
+        if (!timer.process) { slot = &timer; break; }
+    if (!slot) return 0;
+    auto *owner = ProcessOf(this, true);
+    if (!owner) return 0;
+    EnsureMultimediaThread();
+    if (!owner->thread) return 0;
+    *slot = MultimediaTimer{};
+    slot->process = this;
+    slot->number = next_number = next_number % 0xffff + 1;
+    slot->procedure = procedure;
+    slot->user = user;
+    slot->flags = flags & 1;
+    slot->delay = (delay & 0xffff) ? delay & 0xffff : 1;
+    slot->resolution = resolution & 0xffff;
+    slot->due = Now() + (unsigned long long)slot->delay * 1000;
+    slot->win16 = true;
+    return slot->number;
+}
+// MMSYSTEM.603 timeKillEvent: VTD's function 6 with the number in CX.
+unsigned Application::Win16TimeKillEvent(unsigned number)
+{
+    for (auto &timer : armed)
+    {
+        if (timer.process != this || !timer.win16 || timer.number != number || !number) continue;
+        timer = MultimediaTimer{};
+        return 0;
+    }
+    return 11;
 }
 // A process drops its timers and its thread record. A timeBeginPeriod it did
 // not end stays in force, as in VTD.
