@@ -94,25 +94,22 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
 | `GetLocaleInfoA` has no `LOCALE_FONTSIGNATURE` (58h) | `src/x86_font_charset.cpp`, `src/win98_crt_locale.cpp` | the font signature of the locale | `TranslateCharsetInfo` with `TCI_SRCLOCALE` (MAINCP16) | 1 |
-| No lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`; the actions 2000h to 2005h are answered (CONTROL-PANEL.md says otherwise, an earlier state) | `src/x86_user.cpp` | `SetForegroundWindow` of a background process waits for the time without input | programs that bring themselves to the front | 2 |
-| `SendInput` with `INPUT_HARDWARE` | `src/x86_user32_gates.cpp` | posts the hardware message | none found | 3 |
-| `AlignRects` with more than one rectangle | `src/x86_user32_imports.cpp` | arranges the rectangles | none found | 3 |
+| No lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT` (the actions 2000h to 2005h are answered) | `src/x86_user.cpp` | `SetForegroundWindow` of a background process waits for the time without input | programs that bring themselves to the front | 2 |
+| `AlignRects` with more than one rectangle | `src/x86_user32_imports.cpp` | arranges the rectangles (measured: two to four monitors side by side snap together, the first at 0,0; with flag 0 to a grid of eighths) | none found | 3 |
+| `EnumFontsA` and `EnumFontFamiliesA` without a face | `src/x86_font_query.cpp` | measured: the TrueType Symbol beside the raster one (21 faces on the drive, Neo98 20), the TrueType faces in the order of their registration (Marlett first), each at the size of an em of 32 units (Arial 36 pixels high, Neo98 18), the full name and the style empty for `EnumFontsA` | font lists of programs | 2 |
 | `SetMagicColors` on a device with a palette | `src/x86_gdi32_gates.cpp` | rewrites the system palette | none found | 3 |
-| `MultiByteToWideChar` and `WideCharToMultiByte` with UTF-7 | `src/win98_nls.cpp` | converts | none found | 3 |
-| `GetDriveTypeA` after `SetFileApisToOEM` with a name outside ASCII | `src/x86_volume_information.inc` | converts the name from the OEM code page | none found | 3 |
 | An NT system call through INT 2Eh, other interrupts from 32-bit code | `src/x86_interrupts.cpp` | the fault or the VxD's answer | none found | 3 |
 
 ## Behaviour the pages name
 
 | Gap | Where | Windows 98 SE | Rank |
 | --- | --- | --- | --- |
-| Minimized windows have no width setting (`MinWidth`) | FONT-SIZE.md | takes it from the registry | 2 |
 | Pointer trails in the seamless view, where the host's own pointer shows | CONTROL-PANEL.md | draws them | 2 |
 | The password of a screen saver was not tried | CONTROL-PANEL.md | asks for it on the way back | 1 |
 | The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi, the Disabled and Selected menu items of High Contrast White (2 pixels further right in Windows) | CONTROL-PANEL.md | as measured | 3 |
 | The formatting rectangle of an edit is two points narrower; `EM_SETRECT` from another process | CONTROLS.md | insets the rectangle, cuts it to whole lines, answers 1 | 3 |
 | The table of loaded locales has no limit | LOCALES.md | about 64 locales per process, then `GetLocaleInfoA` answers nothing for a new one | 3 |
-| A registry value a program wrote is answered at once by the locale functions | LOCALES.md | keeps the values it read | 3 |
+| A registry value a program wrote is answered at once by the locale functions | LOCALES.md | keeps the values it read (measured: `sDecimal` written into the registry leaves `GetLocaleInfoA` and `GetNumberFormatA` at "."; `SetLocaleInfoA` writes the registry and its own value) | 3 |
 | A 32-bit program started by a 16-bit one gets an instance word that is no module | PROGRAM-START-ERRORS.md | the instance of the program's 16-bit module | 2 |
 | DirectX 3's DSOUND.DLL plays through its own emulation | DIRECTX-VERSIONS.md | the VxD interface of DSOUND 4.03 with a card's driver | 3 |
 | MS-DOS window: `compact` of the clipboard answers 00FF0000h; the property sheet opens from the system menu; a field's `WM_SETFOCUS` passes no `WH_CALLWNDPROC`; the window's frame cannot make it smaller; INT 12h, XMS and the DPMI host of the machine are not those of Windows; marking works with posted clicks | DOS-WINDOW-CLIPBOARD.md, DOS-WINDOW-HOOKS.md, DOS-WINDOW-START.md, DOS-WINDOW-MENU.md | as the page says | 2 |
@@ -137,7 +134,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | `STARTUPINFO` flags 8, 10h, 20h, 1000h and 80000000h are refused (error 50) | `src/x86_process_children.inc` | accepts them all, passes them to `GetStartupInfo`, applies none; the console is 80 by 24, the largest window 102 by 37 | 2 |
 | `SetWindowLong(GWL_STYLE)` leaves `WS_EX_WINDOWEDGE` as it was | WINDOW-CREATION.md | recomputes it from the new style before `WM_STYLECHANGED` | 3 |
 | COMMCTRL's `CreateMappedBitmap` without `CMB_MASKED` | FIRST-START.md | a bitmap twice as wide, the right half the mask | 3 |
-| The first start's jobs cost about 35 s of the host's processor: each INF section makes some 115,000 16-bit string calls (`lstrcmpi`, `lstrcpy`, `AnsiUpper`), each a trap into the host | FIRST-START.md | runs them as 16-bit code | 3 |
 | A bordered scroll bar control that `SetScrollPos` or `SetScrollRange` redraws is drawn in place | FRAME-PAINT.md | draws the track and thumb through the window DC at client coordinates, one border up and left, until the next paint | 3 |
 | Brushes on a display of 16 bits per pixel are one flat colour | CONTROL-PANEL.md | dithers colours the display cannot show between neighbouring levels | 2 |
 | Font smoothing at 8 pixels has about half Windows' grey pixels (from 18 pixels they match) | CONTROL-PANEL.md | as measured | 3 |
