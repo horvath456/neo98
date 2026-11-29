@@ -54,18 +54,27 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
 import win98_c  # noqa: E402
 from test_media_center_host import read_png  # noqa: E402
+from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/accessibility'
-# "Use StickyKeys", "Use FilterKeys" and "Use ToggleKeys" on the page Keyboard.
-LABELS = {'StickyKeys': (155, 177, 232, 190), 'FilterKeys': (155, 273, 225, 286),
-          'ToggleKeys': (155, 369, 236, 383)}
+# "Use StickyKeys", "Use FilterKeys" and "Use ToggleKeys" on the page
+# Keyboard, relative to the sheet, which opens where USER places the window of
+# RUNDLL32 (it asks for the default place).
+LABELS = {'StickyKeys': (91, 122, 168, 135), 'FilterKeys': (91, 218, 161, 231),
+          'ToggleKeys': (91, 314, 172, 328)}
 BLACK, GREY = (0, 0, 0), (128, 128, 128)
 
 
 def count(picture, box, colour):
-    width, _, data = picture
-    left, top, right, bottom = box
+    """Pixels of the colour in the box, relative to the active window of the
+    picture (its caption inside a dialog frame of 3); -1 without one."""
+    width, height, data = picture
+    origin = active_window_origin(lambda x, y: tuple(data[(y * width + x) * 3:(y * width + x) * 3 + 3]),
+                                  width, height, frame=3)
+    if not origin:
+        return -1
+    left, top, right, bottom = box[0] + origin[0], box[1] + origin[1], box[2] + origin[0], box[3] + origin[1]
     return sum(1 for y in range(top, bottom) for x in range(left, right)
                if tuple(data[(y * width + x) * 3:(y * width + x) * 3 + 3]) == colour)
 
@@ -111,7 +120,8 @@ def main():
     try:
         # The panel first, as Setup left the settings, then the fixture twice.
         log = session(args.kms, drive, 'C:\\WINDOWS\\RUNDLL32.EXE', 'rundll32.exe shell32.dll,Control_RunDLL access.cpl',
-                      ['0:wait=#32770', '0:idle=500', '0:shot={out}/panel.png', '0.5:quit=1'], 90)
+                      ['0:wait=#32770', '0:move=1000,700', '0:idle=500', '0:shot={out}/panel.png', '0.5:quit=1'],
+                      90)
         log += session(args.kms, drive, 'C:\\ACCESS.EXE', None, [], 90)
         first = answers(drive, 'C:\\ACCESS.TXT')
         log += session(args.kms, drive, 'C:\\ACCESS.EXE', 'ACCESS.EXE again', [], 90)
