@@ -632,7 +632,8 @@ unsigned Application::Win16Deliver(unsigned procedure, unsigned hwnd, unsigned m
         log(text);
     }
     const unsigned kind = Win16U::KindOf(message, true);
-    unsigned message16 = message, wparam16 = wparam & 0xffff, lparam16 = lparam;
+    unsigned message16 = message, wparam16 = message == 0x233 ? Win16CarriedDrop(wparam) : wparam & 0xffff,
+             lparam16 = lparam;
     // WM_MOUSEWHEEL has its delta in the high word of wParam, for which a
     // 16-bit procedure has no place. The procedure of a 16-bit program that
     // does not know the message hands it on (CallWindowProc, DefWindowProc),
@@ -1660,6 +1661,19 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     {
         const unsigned a[] = {arg(0), pointer(1), frame.Word(0)};
         result = Api("GetClassNameA", a);
+        // The 16-bit COMMCTRL registers its controls without the "32"; here
+        // they are COMCTL32's (src/user.cpp). An up-down a 16-bit module made
+        // (COMMCTRL.16, its instance a word) is msctls_updown, as Windows 98
+        // SE answers DINDI.DLL's (tools/windows_entries2_win16_fixture.asm).
+        char name[20] = {};
+        unsigned instance = 0;
+        if (result == 15 && pointer(1) && frame.Word(0) > 13 && Read(pointer(1), name, 16) &&
+            !strcmp(name, "msctls_updown32") && (instance = User::WindowInstance(arg(0))) && instance < 0x10000)
+        {
+            const char zero = 0;
+            Store(pointer(1) + 13, &zero, 1);
+            result = 13;
+        }
         return true;
     }
     case 66: result = User::GetDC(arg(0)); return true;
@@ -4235,6 +4249,8 @@ void Application::Win16ReadMessage(unsigned at, User::Message &out, Win16Control
 void Application::Win16WriteMessage(unsigned at, const User::Message &message)
 {
     unsigned number = message.message, wparam = message.wparam, lparam = message.lparam;
+    if (number == 0x233)
+        wparam = Win16CarriedDrop(wparam);
     if (number == 0x113 && lparam)
         lparam = Win16ProcedurePointer(lparam);
     // The MSG of 16-bit code has no place for the delta of WM_MOUSEWHEEL;
@@ -5533,6 +5549,10 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         result = 0;
         return true;
     }
+    // The metafile records, LineDDA and the outline metrics of GDI.EXE
+    // (src/win16_metafile.cpp).
+    if (Win16GdiRecordCall(ordinal, frame, result, words))
+        return state != Failed;
     const char *name = nullptr;
     words = Win16GdiWords(ordinal, name);
     if (words == Win16U::Unported)
@@ -5566,9 +5586,13 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         if (ordinal == 122) EndVga();
         result = ordinal == 121 ? 0xffff : 1;
         return true;
-    case 1: { const unsigned a[] = {arg(0), frame.Long(0)}; result = Api("SetBkColor", a); return true; }
+    // SetBkColor, SetTextColor and SelectObject go through GDI32's entry,
+    // where a metafile DC records them (CreatePenIndirect, SelectObject and
+    // SetTextColor records of a 16-bit metafile, measured with EnumMetaFile in
+    // Windows 98 SE).
+    case 1: { const unsigned a[] = {arg(0), frame.Long(0)}; result = GdiApi("SetBkColor", a); return true; }
     case 2: { const unsigned a[] = {arg(0), arg(1)}; result = Api("SetBkMode", a); return true; }
-    case 9: { const unsigned a[] = {arg(0), frame.Long(0)}; result = Api("SetTextColor", a); return true; }
+    case 9: { const unsigned a[] = {arg(0), frame.Long(0)}; result = GdiApi("SetTextColor", a); return true; }
     case 19: { const unsigned a[] = {arg(0), number(1), number(2)}; result = Api("LineTo", a); return true; }
     case 20: // MoveTo answers the previous position in DX:AX.
     {
@@ -5591,7 +5615,7 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         result = Api("FloodFill", a);
         return true;
     }
-    case 45: { const unsigned a[] = {arg(0), arg(1)}; result = Api("SelectObject", a); return true; }
+    case 45: { const unsigned a[] = {arg(0), arg(1)}; result = GdiApi("SelectObject", a); return true; }
     case 154: // GetNearestColor(hdc, colour)
     {
         const unsigned a[] = {arg(0), frame.Long(0)};

@@ -239,16 +239,19 @@ struct Application::Win16Machine
     unsigned resource_count = 0;
     // The modules of our side a program asked for by name with LoadLibrary.
     // They have no file and no segments; their handle names the table below.
-    char system_modules[8][16] = {};
+    // Room for the modules of our side TOOLHELP's module list names besides
+    // those the process uses (src/win16_toolhelp.cpp).
+    static constexpr unsigned SystemModuleCapacity = 32;
+    char system_modules[SystemModuleCapacity][16] = {};
     unsigned system_module_count = 0;
     // The file of the tree behind each of them (USER.EXE for USER), read the
     // first time a program asks such a handle for a resource. Win98 loaded
     // that file as the module, and its resources are what LoadString with
     // the handle of USER answers: SYSDM takes the version "4.10.2222" from
     // string 204h of USER.
-    unsigned char *system_files[8] = {};
-    Win98Ne::Image system_images[8];
-    bool system_read[8] = {};
+    unsigned char *system_files[SystemModuleCapacity] = {};
+    Win98Ne::Image system_images[SystemModuleCapacity];
+    bool system_read[SystemModuleCapacity] = {};
     // The disk transfer address DOS function 1Ah set, as the far pointer it
     // came in as; function 2Fh hands it back.
     unsigned transfer_address = 0, transfer_selector = 0, transfer_offset = 0;

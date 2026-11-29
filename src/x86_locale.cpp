@@ -173,6 +173,37 @@ unsigned Application::LocaleInfo(const unsigned *a)
         return 0;
     const unsigned lcid = Win98SystemLocale::ResolveLocale(a[0], system_locale.system,
                                                           [this] { return UserDefaultLocale(); });
+    // LOCALE_FONTSIGNATURE: the 32 bytes of the record's LOCALESIGNATURE, for
+    // every locale LOCALE.NLS has, also with LOCALE_RETURN_NUMBER; 0 bytes
+    // asks for the size, and a smaller buffer gets as many bytes as it holds
+    // and error 122 (measured in Windows 98 SE,
+    // tools/windows_entries3_fixture.c). TranslateCharsetInfo with
+    // TCI_SRCLOCALE reads it (src/win98_font_charset.h).
+    if ((a[1] & 0x1fffffff) == 0x58)
+    {
+        const unsigned *signature = Win98Locale::Signature(lcid);
+        if (!signature || a[3] > 0x7fffffff || (a[3] && !a[2]))
+        {
+            last_error = 87;
+            return 0;
+        }
+        if (!a[3])
+            return 32;
+        // KERNEL32 writes one byte more than a buffer that is too small holds
+        // (measured: 5 bytes into a buffer of 4).
+        const unsigned bytes = a[3] < 32 ? a[3] + 1 : 32;
+        if (!virtual_memory.Access(a[2], bytes, true) || !Store(a[2], signature, bytes))
+        {
+            last_error = 87;
+            return 0;
+        }
+        if (a[3] < 32)
+        {
+            last_error = 122;
+            return 0;
+        }
+        return 32;
+    }
     // SystemInfo's legacy default aliases belong to its CRT profile provider.
     // The public API must look up only the LCID resolved by the original prefix.
     const char *value = LocaleValue(lcid, a[1]);

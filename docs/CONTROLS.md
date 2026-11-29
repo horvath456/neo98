@@ -295,6 +295,20 @@ also after `UpdateWindow` (System Properties > Device Manager, a device's
 `tools/button_click_fixture.c`; test: `tools/test_button_click_host.py`
 (`Application::ButtonProcedure`, `src/x86_app.cpp`).
 
+## The up-down control
+
+The up-down of COMCTL32 and Neo98's own, which the 16-bit COMMCTRL makes,
+place themselves beside their buddy with `UDS_ALIGNRIGHT` and
+`UDS_ALIGNLEFT`: the buddy gives up 15 pixels on that side, and the
+up-down, 17 pixels wide and as tall as the buddy, lies over the 2 of them
+next to it, whatever the buddy's border; `UDM_SETBUDDY` places it the same
+way. A message of the control's range it does not know answers 0
+(measured in Windows 98 SE, `tools/windows_entries3_fixture.c`: the
+geometry of ten cases, the `UDM_` messages, the pixels of the right-aligned
+control). Where the up-down overlaps its buddy, Windows paints the up-down
+over the edit; Neo98 sometimes the edit over the up-down
+([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+
 ## The messages of controls across processes
 
 A program may send a list box, a combo box or an edit control of another

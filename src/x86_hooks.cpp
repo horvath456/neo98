@@ -26,6 +26,54 @@ struct SessionHook
 constexpr unsigned Missing = Application::ModuleCapacity;
 SessionHook session_hooks[16];
 unsigned session_hook_serial = 0, session_hook_generation = 0;
+// The journal hooks of the session. Windows 98 calls a journal hook in the
+// thread that set it, when that thread reads its messages, whichever thread
+// takes the input: a record hook gets the events another thread read once
+// the thread that set it calls GetMessage or PeekMessage, and a playback
+// hook plays nothing while that thread waits outside a message wait
+// (measured, tools/hook_types_fixture.c, record.thread and
+// playback.thread). The procedure lies in the program or a DLL; the entry
+// of the hook is in the global chain of its own process.
+struct JournalHook
+{
+    unsigned handle = 0; // of the entry in the owner's global chain
+    int type = 0;        // 0 record, 1 playback
+    Application *owner = nullptr;
+    unsigned thread = 0; // the thread that set it, which calls it
+    bool primed = false, waiting = false;
+    unsigned long long due = 0; // playback: when the hook said to wait until
+};
+JournalHook journal_hooks[8];
+// The events a record hook has yet to hear, for the thread that set it.
+struct JournalEvent
+{
+    Application *owner = nullptr;
+    unsigned thread = 0, data[5] = {};
+};
+JournalEvent journal_events[128];
+unsigned journal_event_count = 0;
+Application *journal_serving = nullptr;
+unsigned journal_serving_thread = 0;
+bool journal_host_control = false, journal_host_alt = false;
+void JournalQueue(Application *owner, unsigned thread, const unsigned (&data)[5])
+{
+    if (journal_event_count == sizeof journal_events / sizeof journal_events[0])
+    {
+        // A thread that never reads its messages: the oldest event goes.
+        for (unsigned i = 1; i < journal_event_count; ++i) journal_events[i - 1] = journal_events[i];
+        --journal_event_count;
+    }
+    auto &e = journal_events[journal_event_count++];
+    e.owner = owner;
+    e.thread = thread;
+    for (unsigned i = 0; i < 5; ++i) e.data[i] = data[i];
+}
+void JournalPlaybackChanged()
+{
+    bool on = false;
+    for (const auto &j : journal_hooks) on = on || (j.handle && j.type == 1);
+    User::SetJournalPlayback(on);
+}
 } // namespace
 struct Application::HookEnvironment final : Win98Hooks::Environment
 {
@@ -249,6 +297,7 @@ void Application::SyncSessionHooks()
 // The process ends: the hooks it set for the session end with it.
 void Application::RemoveSessionHooks()
 {
+    ForgetJournal(0, 0);
     for (auto &hook : session_hooks)
         if (hook.owner == this)
         {
@@ -258,10 +307,298 @@ void Application::RemoveSessionHooks()
 }
 void Application::RemoveThreadHooks(unsigned thread)
 {
+    // The journal hooks the thread set go with it.
+    for (const auto &j : journal_hooks)
+        if (j.handle && j.owner == this && j.thread == thread)
+        {
+            const unsigned handle = j.handle;
+            ForgetJournal(handle, 0);
+            HookEnvironment e(*this);
+            Win98Hooks::Remove(e, handle);
+        }
     HookEnvironment e(*this);
     for (auto &slot : hooks)
         if (slot.handle && slot.record.task == thread)
             Win98Hooks::Remove(e, slot.handle);
+}
+// The journal entry of a hook that goes: `handle` of this process, or every
+// hook of this process when it is 0 and `thread` is 0. A playback hook that
+// goes starts USER's quiet time (User::SetJournalPlayback).
+void Application::ForgetJournal(unsigned handle, unsigned thread)
+{
+    bool playback = false;
+    for (auto &j : journal_hooks)
+        if (j.handle && j.owner == this && (!handle || j.handle == handle) && (!thread || j.thread == thread))
+        {
+            playback = playback || j.type == 1;
+            j = {};
+        }
+    bool left = false;
+    for (const auto &j : journal_hooks) left = left || (j.handle && j.owner == this && j.type == 0);
+    if (!left)
+    {
+        unsigned kept = 0;
+        for (unsigned i = 0; i < journal_event_count; ++i)
+            if (journal_events[i].owner != this) journal_events[kept++] = journal_events[i];
+        journal_event_count = kept;
+    }
+    if (playback) JournalPlaybackChanged();
+}
+bool Application::JournalPlaybackOn()
+{
+    for (const auto &j : journal_hooks)
+        if (j.handle && j.type == 1) return true;
+    return false;
+}
+bool Application::JournalAny()
+{
+    for (const auto &j : journal_hooks)
+        if (j.handle) return true;
+    return false;
+}
+// An event taken from the input queue, for the record hooks of the session
+// (WH_JOURNALRECORD): an EVENTMSG (message, paramL, paramH, time, hwnd) as
+// Windows 98 SE records it (tools/hook_types_fixture.c): a key with the
+// virtual key in the low byte of paramL and the scan code in the high one,
+// paramH the repeat count with 8000h for an extended key, no window; a move
+// with the point on the screen and no window; a button with the point and
+// the window under it, and a move after a button went up. Each record hook
+// hears it in the thread that set it (ServeJournal).
+void Application::JournalRecord(const User::InputPacket &packet)
+{
+    bool any = false;
+    for (const auto &j : journal_hooks) any = any || (j.handle && j.type == 0);
+    if (!any) return;
+    unsigned events[8][5] = {};
+    unsigned count = 0;
+    const unsigned time = packet.milliseconds ? packet.milliseconds : TickCount();
+    if (packet.kind == 1)
+    {
+        const unsigned vk = packet.key & 0xff, scan = (packet.parameter >> 16) & 0xff;
+        const unsigned extended = (packet.parameter >> 24) & 1;
+        const unsigned repeat = packet.parameter & 0x7fff ? packet.parameter & 0x7fff : 1;
+        const unsigned message = packet.message ? packet.message : 0x100;
+        events[count][0] = message;
+        events[count][1] = vk | scan << 8;
+        events[count][2] = repeat | (extended ? 0x8000u : 0u);
+        events[count][3] = time;
+        events[count++][4] = 0;
+    }
+    else if (packet.kind == 2)
+    {
+        if (packet.moved && !packet.changed)
+        {
+            const unsigned move[5] = {0x200, unsigned(packet.x), unsigned(packet.y), time, 0};
+            for (unsigned i = 0; i < 5; ++i) events[count][i] = move[i];
+            ++count;
+        }
+        static const struct { unsigned bit, down, up; } buttons[] = {{1, 0x201, 0x202}, {2, 0x204, 0x205}, {4, 0x207, 0x208}};
+        bool released = false;
+        for (const auto &b : buttons)
+        {
+            if (!(packet.changed & b.bit)) continue;
+            const bool down = (packet.buttons & b.bit) != 0;
+            released = released || !down;
+            events[count][0] = down ? b.down : b.up;
+            events[count][1] = unsigned(packet.x);
+            events[count][2] = unsigned(packet.y);
+            events[count][3] = time;
+            events[count++][4] = User::PacketWindow(packet);
+        }
+        if (released)
+        {
+            const unsigned move[5] = {0x200, unsigned(packet.x), unsigned(packet.y), time, 0};
+            for (unsigned i = 0; i < 5; ++i) events[count][i] = move[i];
+            ++count;
+        }
+    }
+    // One event per process with a record hook, for the thread of the hook
+    // at the head of its chain, which hands it on with CallNextHookEx.
+    for (unsigned k = 0; k < sizeof journal_hooks / sizeof journal_hooks[0]; ++k)
+    {
+        const auto &j = journal_hooks[k];
+        if (!j.handle || j.type) continue;
+        bool later = false;
+        for (unsigned m = k + 1; m < sizeof journal_hooks / sizeof journal_hooks[0]; ++m)
+            later = later || (journal_hooks[m].handle && !journal_hooks[m].type && journal_hooks[m].owner == j.owner);
+        if (later) continue;
+        for (unsigned i = 0; i < count; ++i) JournalQueue(j.owner, j.thread, events[i]);
+    }
+}
+// Whether the thread has journal work: events for its record hook, or a
+// playback hook of its that may be asked for the next event.
+bool Application::JournalReady(unsigned index)
+{
+    if (index >= ThreadCapacity) return false;
+    const unsigned id = threads[index].id;
+    for (unsigned i = 0; i < journal_event_count; ++i)
+        if (journal_events[i].owner == this && journal_events[i].thread == id) return true;
+    for (const auto &j : journal_hooks)
+        if (j.handle && j.type == 1 && j.owner == this && j.thread == id && (!j.waiting || Now() >= j.due))
+            return true;
+    return false;
+}
+// The journal work of this thread, at the start of each reading of its
+// messages (PeekMessage, GetMessage): the record events it has to hear and
+// one event of its playback hook. Windows 98 asks a playback hook for the
+// event with HC_GETNEXT, once more for the first event after the hook was
+// set, plays it when the answer is 0 or the time it named has passed, and
+// then tells the hook with HC_SKIP (measured: g0 g0 s0 g1 s1 ... for keys,
+// one HC_GETNEXT more before a mouse move). The
+// event goes into the input of the session as the devices' would, which are
+// off meanwhile.
+void Application::ServeJournal()
+{
+    if (!journal_event_count && !JournalPlaybackOn()) return;
+    const unsigned me = ThreadId();
+    if (journal_serving == this && journal_serving_thread == me) return; // the hook reads its messages
+    if (state == Failed || state == Exited || threads[current_thread].done) return;
+    struct Serving
+    {
+        Application *app;
+        unsigned thread;
+        Serving(Application *a, unsigned t) : app(journal_serving), thread(journal_serving_thread)
+        {
+            journal_serving = a;
+            journal_serving_thread = t;
+        }
+        ~Serving()
+        {
+            journal_serving = app;
+            journal_serving_thread = thread;
+        }
+    } serving(this, me);
+    const unsigned scratch = Allocate(20);
+    if (!scratch)
+        return;
+    for (unsigned i = 0; i < journal_event_count && state != Failed && state != Exited;)
+    {
+        if (journal_events[i].owner != this || journal_events[i].thread != me)
+        {
+            ++i;
+            continue;
+        }
+        unsigned data[5];
+        for (unsigned k = 0; k < 5; ++k) data[k] = journal_events[i].data[k];
+        for (unsigned k = i + 1; k < journal_event_count; ++k) journal_events[k - 1] = journal_events[k];
+        --journal_event_count;
+        Store(scratch, data, sizeof data);
+        MessageHook(0, 0, 0, scratch); // HC_ACTION
+    }
+    const auto find = [&](unsigned handle) -> JournalHook * {
+        for (auto &j : journal_hooks)
+            if (j.handle && j.type == 1 && j.owner == this && j.thread == me && (!handle || j.handle == handle))
+                return &j;
+        return nullptr;
+    };
+    JournalHook *playback = find(0);
+    if (playback && (!playback->waiting || Now() >= playback->due) && state != Failed && state != Exited)
+    {
+        const unsigned handle = playback->handle;
+        const unsigned zero[5] = {};
+        Store(scratch, zero, sizeof zero);
+        if (!playback->primed)
+        {
+            playback->primed = true;
+            MessageHook(1, 1, 0, scratch); // HC_GETNEXT
+        }
+        const unsigned wait = (playback = find(handle)) && state != Failed ? MessageHook(1, 1, 0, scratch) : 0;
+        if ((playback = find(handle)) && state != Failed && state != Exited)
+        {
+            if (wait && wait < 0x80000000u)
+            {
+                playback->waiting = true;
+                playback->due = Now() + (unsigned long long)wait * 1000;
+            }
+            else
+            {
+                playback->waiting = false;
+                unsigned event[5] = {};
+                Read(scratch, event, sizeof event);
+                // A mouse move is asked for once more before it is played
+                // (measured: g0 g0 g0 s0 for a move first, g0 g0 s0 for a
+                // key).
+                if (event[0] == 0x200)
+                {
+                    MessageHook(1, 1, 0, scratch); // HC_GETNEXT
+                    if (!(playback = find(handle)) || state == Failed || state == Exited)
+                    {
+                        if (state != Failed) Free(scratch);
+                        return;
+                    }
+                    Read(scratch, event, sizeof event);
+                }
+                JournalPlay(event);
+                if (find(handle) && state != Failed && state != Exited)
+                    MessageHook(1, 2, 0, 0); // HC_SKIP
+            }
+        }
+    }
+    if (state != Failed) Free(scratch);
+}
+// An event of a playback hook, put into the input of the session: a key
+// becomes WM_KEYDOWN or WM_KEYUP of the focus with lParam's high word paramH
+// (scan code, extended bit), a mouse event moves the pointer to paramL,
+// paramH on the screen and presses or releases its button (measured:
+// playback.keys, playback.mouse).
+void Application::JournalPlay(const unsigned (&event)[5])
+{
+    struct Injected { unsigned &depth; Injected(unsigned &d) : depth(d) { ++depth; } ~Injected() { --depth; } } injected(injected_input);
+    const unsigned message = event[0];
+    if (message >= 0x100 && message <= 0x108)
+    {
+        const unsigned vk = event[1] & 0xff, high = event[2];
+        const bool up = message == 0x101 || message == 0x105;
+        unsigned character = 0;
+        if (!up)
+        {
+            const unsigned arguments[] = {vk, 2};
+            character = KeyboardGameApi("MapVirtualKeyA", arguments) & 255;
+        }
+        RawKey(vk, character, !up, high & 0xff, (high >> 8) & 1);
+        return;
+    }
+    if (message < 0x200 || message > 0x209) return;
+    unsigned buttons = User::PhysicalMouseButtons();
+    switch (message)
+    {
+    case 0x201: case 0x203: buttons |= 1; break;
+    case 0x202: buttons &= ~1u; break;
+    case 0x204: case 0x206: buttons |= 2; break;
+    case 0x205: buttons &= ~2u; break;
+    case 0x207: case 0x209: buttons |= 4; break;
+    case 0x208: buttons &= ~4u; break;
+    default: break;
+    }
+    injected_move = true;
+    MouseButtons(int(event[1]), int(event[2]), buttons);
+    injected_move = false;
+}
+// A key of the devices while journal hooks are set. Ctrl+Esc and
+// Ctrl+Alt+Del end every journal hook of the session and post
+// WM_CANCELJOURNAL to the thread of each; while a playback hook is set the
+// devices are off otherwise: true drops the key.
+bool Application::JournalHostKey(unsigned key, bool down)
+{
+    if (key == 0x11 || key == 0xa2 || key == 0xa3) journal_host_control = down;
+    if (key == 0x12 || key == 0xa4 || key == 0xa5) journal_host_alt = down;
+    if (down && journal_host_control && (key == 0x1b || (key == 0x2e && journal_host_alt)))
+    {
+        for (auto &j : journal_hooks)
+        {
+            if (!j.handle) continue;
+            Application *owner = j.owner;
+            const unsigned handle = j.handle, thread = j.thread;
+            owner->ForgetJournal(handle, 0);
+            // The entry stays in the owner's chain without its procedure;
+            // only ServeJournal calls the journal chains.
+            for (auto &slot : owner->hooks)
+                if (slot.handle == handle) slot.record.procedure = 0;
+            User::PostThreadMessage(thread, 0x4b, 0, 0); // WM_CANCELJOURNAL
+        }
+        return false;
+    }
+    return JournalPlaybackOn();
 }
 // WH_KEYBOARD and WH_MOUSE run while GetMessage or PeekMessage hands an
 // input message to the thread: HC_ACTION for a removed message, HC_NOREMOVE
@@ -382,6 +719,7 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
         return Win98Hooks::CallNext(e, a[0], signed_word(a[1]), e.Valid(a[0]) && e.Read(a[0]).type==5 ? a[2] : a[2] & 0xffff, a[3]);
     API_CASE("UnhookWindowsHookEx")
     {
+        ForgetJournal(a[0], 0);
         // The handle of a hook for the session is the one of its entry in
         // the process that set it; with it the hook leaves every process.
         for (auto &mirror : session_hook_mirrors)
@@ -405,11 +743,54 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
         // all threads.
         if (type < -1 || type > 12 || !a[1] || ((type == 0 || type == 1 || type == 6) && a[3]))
             return 0;
-        // The journal hooks have no producer here yet: a playback hook that
-        // is never asked for an event would hold its program forever, so
-        // they are refused, as a failure Windows 98 does not give.
         if (type == 0 || type == 1)
+        {
+            // A journal hook: for all threads, with the procedure in the
+            // program or in a DLL, called in this thread (JournalHook).
+            if (!virtual_memory.Executable(a[1]) && !Win16IsMark(a[1]))
+            {
+                last_error = 87;
+                return 0;
+            }
+            JournalHook *journal = nullptr;
+            for (auto &j : journal_hooks)
+                if (!j.handle && !journal) journal = &j;
+            if (!journal || hook_serial >= 65535)
+            {
+                last_error = 8;
+                return 0;
+            }
+            for (auto &slot : hooks)
+                if (!slot.handle)
+                {
+                    slot.handle = 0x4b480000 | ++hook_serial;
+                    slot.record = {};
+                    slot.record.type = type;
+                    slot.record.task = 0;
+                    slot.record.procedure = a[1];
+                    Win98Hooks::Link(e, slot.handle);
+                    *journal = {};
+                    journal->handle = slot.handle;
+                    journal->type = type;
+                    journal->owner = this;
+                    journal->thread = ThreadId();
+                    if (type == 1)
+                        JournalPlaybackChanged();
+                    else
+                    {
+                        // The first event a record hook hears is a move to
+                        // where the pointer is, with no window (measured:
+                        // record2, before any input).
+                        Gdi::POINT at{};
+                        User::CursorPosition(&at);
+                        const unsigned move[5] = {0x200, unsigned(at.x), unsigned(at.y), TickCount(), 0};
+                        JournalQueue(this, ThreadId(), move);
+                    }
+                    return slot.handle;
+                }
+            last_error = 8;
             return 0;
+        }
         // Win9x also accepts the executable's procedure for a global hook.
         // Its global chain is local to this loaded image; DLL hooks below
         // retain the session-wide module-loading route.

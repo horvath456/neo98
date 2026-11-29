@@ -495,6 +495,17 @@ private:
     bool dispatching_posted = false;
     bool FilterMessage(User::Message &, int code);
     void RemoveThreadHooks(unsigned thread);
+    // Journal hooks (WH_JOURNALRECORD, WH_JOURNALPLAYBACK) of the session:
+    // each runs in the thread that set it, when that thread reads its
+    // messages (src/x86_hooks.cpp, docs/HOOK-TYPES.md).
+    static bool JournalPlaybackOn();
+    static bool JournalAny();
+    void JournalRecord(const User::InputPacket &);
+    void ServeJournal();
+    bool JournalReady(unsigned thread_index);
+    bool JournalHostKey(unsigned key, bool down);
+    void JournalPlay(const unsigned (&event)[5]);
+    void ForgetJournal(unsigned handle, unsigned thread);
     unsigned process_id=0;
     static unsigned AllocateThreadIdentity();
     // The memory of a process object and what of it the host has to back
@@ -2212,6 +2223,12 @@ private:
     // The entries of SHELL, USER and KEYBOARD that Windows 98's own 16-bit
     // programs reach (src/win16_windows_entries.inc).
     bool Win16DropCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // WM_DROPFILES to a 16-bit window of another process: the drop travels
+    // as a copy and becomes a global block of the receiving task
+    // (src/win16_windows_entries.inc).
+    unsigned CarryDrop(unsigned hwnd, unsigned drop);
+    unsigned ShellFormatDrive(unsigned hwnd, unsigned drive);
+    unsigned Win16CarriedDrop(unsigned token);
     bool Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &, unsigned &result,
                            unsigned &words);
     unsigned Win16DpaAlloc(unsigned bytes);
@@ -2297,6 +2314,11 @@ private:
     // `record` is the 264-byte record of the shared enumeration
     // (src/x86_font_query.cpp); the 16-bit callback gets ENUMLOGFONT and
     // NEWTEXTMETRIC in their 16-bit forms.
+    // GDI.100, 175, 176, 308, 412 and 493 (src/win16_metafile.cpp).
+    bool Win16GdiRecordCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // The modules TOOLHELP lists (src/win16_toolhelp.cpp).
+    struct ToolhelpModuleRow { unsigned handle, usage; char name[10]; char path[260]; };
+    unsigned ToolhelpModules(ToolhelpModuleRow *rows, unsigned capacity);
     unsigned Win16FontCallback(unsigned far_pointer, const unsigned char *record, unsigned font_type,
                                unsigned parameter);
     // Set while GDI.613, EnumFontFamiliesEx, runs: its callback gets

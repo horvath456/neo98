@@ -1089,7 +1089,8 @@ unsigned Application::ShowTransition(unsigned hwnd, unsigned command, unsigned b
             // the taskbar while the window is still there
             // (src/x86_animation.cpp). Without a taskbar that answers
             // HSHELL_GETMINRECT nothing flies.
-            if (visible && (before & 0xc0000000) != 0x40000000 && User::SystemSettings().min_animate)
+            if (visible && (before & 0xc0000000) != 0x40000000 && User::SystemSettings().min_animate &&
+                !User::JournalPlaybackQuiet())
             {
                 Gdi::RECT from = {}, to = {};
                 User::GetWindowRect(hwnd, &from);
@@ -1130,7 +1131,8 @@ unsigned Application::ShowTransition(unsigned hwnd, unsigned command, unsigned b
         if (maximize) target = maximized;
         // Out of the minimized state the caption flies from the window's
         // button, or its icon, to the place it opens to.
-        if (minimized && visible && (before & 0xc0000000) != 0x40000000 && User::SystemSettings().min_animate)
+        if (minimized && visible && (before & 0xc0000000) != 0x40000000 && User::SystemSettings().min_animate &&
+            !User::JournalPlaybackQuiet())
         {
             Gdi::RECT from = {};
             if (ShellMinRect(hwnd, from) && (from.left != from.right || from.top != from.bottom) &&

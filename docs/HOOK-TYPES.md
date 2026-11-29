@@ -10,7 +10,7 @@ with `tools/hook_types_fixture.c` (`tools/test_hook_types_host.py`).
 | Type | For a thread | For all threads (a DLL, or the program's own module) |
 | --- | --- | --- |
 | -1 `WH_MSGFILTER`, 2 `WH_KEYBOARD`, 3 `WH_GETMESSAGE`, 4 `WH_CALLWNDPROC`, 5 `WH_CBT`, 7 `WH_MOUSE`, 8 `WH_HARDWARE`, 9 `WH_DEBUG`, 10 `WH_SHELL`, 11 `WH_FOREGROUNDIDLE`, 12 `WH_CALLWNDPROCRET` | set | set (measured for 10 and 12) |
-| 0 `WH_JOURNALRECORD`, 1 `WH_JOURNALPLAYBACK` | 0 | set (Neo98: 0) |
+| 0 `WH_JOURNALRECORD`, 1 `WH_JOURNALPLAYBACK` | 0 | set |
 | 6 `WH_SYSMSGFILTER` | 0 | set (not measured) |
 | -2, 13 to 15, 100 | 0 | 0 |
 
@@ -69,25 +69,48 @@ keyboard layout switch is.
 
 ## Journal hooks
 
-Not in Neo98: `SetWindowsHookEx` refuses `WH_JOURNALRECORD` and
-`WH_JOURNALPLAYBACK`, with the error left alone. What Windows 98 SE does,
-measured with the program in front and its edit control focused:
+`WH_JOURNALRECORD` and `WH_JOURNALPLAYBACK` are hooks of the session, set
+for all threads with the procedure in the program or in a DLL. Windows 98
+calls a journal hook in the thread that set it, and only when that thread
+reads its messages (`GetMessage`, `PeekMessage`; a `MsgWaitForMultipleObjects`
+or `WaitMessage` returns as for input): measured with a second thread that
+reads the input while the first waits for an event, the record hook heard
+nothing until the first thread pumped, then everything, and the playback
+hook played nothing until then (`record.thread`, `playback.thread`). Neo98
+does the same (`src/x86_hooks.cpp`): the hooks are kept for the session with
+the thread that set them, and each thread serves its own at the start of
+every reading of its messages (`ServeJournal`).
 
-- **Record.** For each event taken from the system queue the hook gets
-  `HC_ACTION` and an `EVENTMSG`: a key as its message (100h, 101h),
-  paramL the virtual key in the low byte and the scan code in the high byte,
-  paramH 1, a time and no window; a mouse movement as 200h. A message
-  posted to a window is no event.
+- **Record.** For each event taken from the input queue the hook gets
+  `HC_ACTION` and an `EVENTMSG`: a key as its message (100h, 101h), paramL
+  the virtual key in the low byte and the scan code in the high byte, paramH
+  the repeat count with 8000h for an extended key (Right: 4D27h, 8001h), a
+  time and no window; a mouse move as 200h with the point on the screen and
+  no window; a button as its message with the point and the window under it
+  (201h, 202h of a button control), and a move after a button went up. The
+  first event is a move to where the pointer stands, heard right after the
+  hook was set. A message posted to a window is no event.
 - **Playback.** The real devices are off while the hook is set. The system
   asks for an event with `HC_GETNEXT` (twice for the first event, then once
-  each) and takes it with `HC_SKIP`; the answer of `HC_GETNEXT` is the time
-  to wait, 0 at once. A key of the hook becomes `WM_KEYDOWN` or `WM_KEYUP`
-  of the focus window with lParam repeat count 1 and paramH in the high word
-  (C000h added for a release), and `TranslateMessage` makes the
-  characters: "A" (41h) and "B" (42h) typed "ab".
+  each, and once more before a mouse move) and takes it with `HC_SKIP`; the
+  answer of `HC_GETNEXT` is the time to wait, 0 at once. A key of the hook
+  becomes `WM_KEYDOWN` or `WM_KEYUP` of the focus window with lParam repeat
+  count 1 and paramH in the high word (C000h added for a release), and
+  `TranslateMessage` makes the characters: "A" (41h) and "B" (42h) typed
+  "ab". A mouse event moves the pointer to paramL, paramH and presses or
+  releases its button: a move and a click played on a button click it.
+- Ctrl+Esc and Ctrl+Alt+Del of the devices end every journal hook and post
+  `WM_CANCELJOURNAL` to the thread of each (not measured).
+- While a playback hook is set and for 2048 ms after the last one went, USER
+  makes no animations and draws captions without their gradient
+  ([CONTROL-PANEL.md](CONTROL-PANEL.md)).
 
 The record hook of NetMeeting's whiteboard and the playback of `SendKeys`
-in the run-times of Visual Basic 4 and 5 need them.
+in the run-times of Visual Basic 4 and 5 use them.
+
+Not the same in Neo98: Neo98 also records the move USER makes at the pointer
+when a window of the top level appears elsewhere on the screen; Windows 98
+records the move after a window goes, not this one.
 
 ## The other types
 

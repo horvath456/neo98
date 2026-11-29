@@ -82,7 +82,15 @@ bool Application::Win16DropCall(unsigned ordinal, const Win16Frame &frame, unsig
                 Store(scratch, name, n + 1);
                 const unsigned a[] = {scratch, scratch + 260, 260};
                 const unsigned length = Api("GetShortPathNameA", a);
-                if (length && length < 260) Read(scratch + 260, name, length + 1);
+                // INT 21h 7160h answers the whole path, with its drive: "\"
+                // of the drive is "C:\" (measured in Windows 98 SE).
+                if (length && length < 260)
+                {
+                    const unsigned full[] = {scratch + 260, 260, scratch, 0};
+                    const unsigned whole = Api("GetFullPathNameA", full);
+                    if (whole && whole < 260) Read(scratch, name, whole + 1);
+                    else Read(scratch + 260, name, length + 1);
+                }
                 Free(scratch);
             }
         result = strlen(name);
@@ -121,6 +129,99 @@ bool Application::Win16DropCall(unsigned ordinal, const Win16Frame &frame, unsig
     default:
         return false;
     }
+}
+
+// A drop posted or sent to a 16-bit window of another process. Windows 98
+// copies the block of the drop into a global block of the 16-bit side, which
+// the window frees with DragFinish, and frees the handle of the sender: a
+// DROPFILES of a 32-bit program arrives whole (pFiles 14h, the point, fNC,
+// fWide) in a block of its size rounded up to 32 bytes, wide names as they
+// are, and the 32-bit handle is gone after PostMessage or SendMessage
+// (measured, tools/windows_entries3_fixture.c). Here every program is a
+// process of its own, also a 16-bit one, so a drop of a 16-bit program to
+// another one travels the same way. The bytes wait in the session under a
+// token that stands in wParam until the receiving task reads or is sent the
+// message (Win16CarriedDrop).
+namespace
+{
+struct CarriedDrop
+{
+    unsigned token = 0, handle = 0, process = 0, size = 0;
+    unsigned char *bytes = nullptr;
+};
+CarriedDrop carried_drops[16];
+unsigned carried_drop_serial = 0, carried_drop_next = 0;
+constexpr unsigned CarriedDropMark = 0xd2000000u;
+} // namespace
+unsigned Application::CarryDrop(unsigned hwnd, unsigned drop)
+{
+    const unsigned process = User::WindowProcess(hwnd);
+    if (!drop || !process || process == process_id || !Win16IsMark(User::Procedure(hwnd)))
+        return drop;
+    unsigned char *bytes = nullptr;
+    unsigned size = 0;
+    if (win16.state && drop < 0x10000)
+    {
+        auto *block = Win16GlobalBlock(drop);
+        if (!block || !block->memory)
+            return drop;
+        size = block->size;
+        bytes = static_cast<unsigned char *>(malloc(size ? size : 1));
+        if (!bytes || !Read(block->memory, bytes, size))
+        {
+            free(bytes);
+            return drop;
+        }
+        Win16GlobalFree(drop);
+    }
+    else
+    {
+        size = Api("GlobalSize", &drop);
+        const unsigned at = size ? Api("GlobalLock", &drop) : 0;
+        if (!at)
+            return drop;
+        bytes = static_cast<unsigned char *>(malloc(size));
+        const bool read = bytes && Read(at, bytes, size);
+        Api("GlobalUnlock", &drop);
+        if (!read)
+        {
+            free(bytes);
+            return drop;
+        }
+        Api("GlobalFree", &drop);
+    }
+    auto &slot = carried_drops[carried_drop_next++ % 16];
+    free(slot.bytes);
+    slot = {};
+    slot.token = CarriedDropMark | (++carried_drop_serial & 0xffffff);
+    slot.process = process;
+    slot.size = size;
+    slot.bytes = bytes;
+    return slot.token;
+}
+// The 16-bit handle of a carried drop in the receiving task; the same handle
+// for a message peeked before it is taken. Any other wParam is its own word.
+unsigned Application::Win16CarriedDrop(unsigned token)
+{
+    if ((token & 0xff000000u) != CarriedDropMark)
+        return token & 0xffff;
+    for (auto &slot : carried_drops)
+    {
+        if (slot.token != token)
+            continue;
+        if (slot.handle || slot.process != process_id || !slot.bytes)
+            return slot.handle;
+        const unsigned handle = Win16GlobalAlloc(2, slot.size);
+        auto *block = handle ? Win16GlobalBlock(handle) : nullptr;
+        if (!block || !block->memory)
+            return 0;
+        Store(block->memory, slot.bytes, slot.size);
+        free(slot.bytes);
+        slot.bytes = nullptr;
+        slot.handle = handle;
+        return handle;
+    }
+    return 0;
 }
 
 bool Application::Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &frame, unsigned &result,

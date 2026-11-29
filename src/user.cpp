@@ -2296,6 +2296,7 @@ static HWND WheelWindow(const InputPacket &p)
     return under;
 }
 void* InputContext(const InputPacket&p){const HWND held=p.kind==2?CaptureFor(p):0;HWND h=p.kind==2?(held?held:InputWindow(p)):p.kind==3?WheelWindow(p):focus;auto*owner=Process(WindowProcess(h));return owner?owner->context:nullptr;}
+HWND PacketWindow(const InputPacket &p) { return InputWindow(p); }
 unsigned CurrentProcess(){return active_process;}unsigned CurrentThread(){return active_thread;}
 unsigned WindowProcess(HWND h){auto*w=Find(h);return w?w->process:0;}
 void* CurrentContext(void*fallback){auto*p=Process(active_process);if(p)return p->context;if(processes)return processes->context;return fallback;}
@@ -5435,6 +5436,21 @@ bool PaintInProgress()
 void SetMetadataProvider(void*p,MetadataCurrent task,MetadataClock clock,MetadataClock timer_clock){metadata_context=p;metadata_current=task;metadata_clock=clock;mouse_timer_clock=timer_clock;}
 static MetadataTask& CurrentMetadata(){auto*p=metadata_current?metadata_current(CurrentContext(metadata_context)):nullptr;return p?*p:standalone_metadata;}
 unsigned MessageClock(){return metadata_clock?metadata_clock(CurrentContext(metadata_context)):0;}
+static bool journal_playback = false, journal_playback_went = false;
+static unsigned journal_playback_gone = 0;
+void SetJournalPlayback(bool installed)
+{
+    if (journal_playback && !installed)
+    {
+        journal_playback_gone = MessageClock();
+        journal_playback_went = true;
+    }
+    journal_playback = installed;
+}
+bool JournalPlaybackQuiet()
+{
+    return journal_playback || (journal_playback_went && MessageClock() - journal_playback_gone <= 0x800);
+}
 static unsigned MouseTimerClock(){return mouse_timer_clock?mouse_timer_clock(CurrentContext(metadata_context)):MessageClock();}
 static void AcceptInputMetadata(const InputPacket&p){
     const auto position=Win98MessageMetadata::Pack(p.x,p.y);

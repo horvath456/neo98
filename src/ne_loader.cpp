@@ -21,6 +21,9 @@
 #include "win98_local_heap.h"
 #include "win98_ne_image.h"
 #include "win98_ne_task.h"
+#include "win98_shell_about.h"
+#include "gdi.h"
+#include "user.h"
 #include "win16_machine.h"
 #include "win98_win16_user.h"
 #include "win16_string_code.h"
@@ -2760,7 +2763,7 @@ unsigned Application::Win16SystemModule(const char *name)
     for (unsigned i = 0; i < machine.system_module_count; ++i)
         if (Same(machine.system_modules[i], name))
             return Win16SystemHandle + i;
-    if (machine.system_module_count >= 8)
+    if (machine.system_module_count >= Win16Machine::SystemModuleCapacity)
         return 0;
     const unsigned index = machine.system_module_count++;
     CopyText(machine.system_modules[index], name, sizeof machine.system_modules[index]);
@@ -2786,12 +2789,14 @@ bool Application::Win16SystemModulePath(unsigned handle, char *path, unsigned ca
     // driver it loaded. Display_SetMode of SETUPX compares the two names and
     // asks for a restart when they differ, which the old DISPLAY.DRV, a file
     // no Windows has, always did.
+    // The module SOUND is the file MMSOUND.DRV in Windows 98.
     const char *file = Same(bare, "KERNEL") ? "KRNL386.EXE"
                        : Same(bare, "USER") ? "USER.EXE"
                        : Same(bare, "GDI")  ? "GDI.EXE"
+                       : Same(bare, "SOUND") ? "MMSOUND.DRV"
                                             : nullptr;
     const bool driver = Same(bare, "KEYBOARD") || Same(bare, "SOUND") || Same(bare, "SYSTEM") ||
-                        Same(bare, "MOUSE") || Same(bare, "DISPLAY");
+                        Same(bare, "MOUSE") || Same(bare, "DISPLAY") || Same(bare, "COMM");
     if (file)
         snprintf(path, capacity, "C:\\WINDOWS\\SYSTEM\\%s", file);
     else if (Same(bare, "DISPLAY"))
@@ -3449,9 +3454,27 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         words = 2;
         const unsigned pointer = frame.Pointer(0);
         const char *name = pointer ? ReadString(pointer) : nullptr;
-        // A handle instead of a string: the high word is zero then.
+        // A handle instead of a string: the high word is zero then. KRNL386
+        // answers the module that owns it (GetExePtr): the module of an
+        // instance or a segment, measured with TOOLHELP's ModuleFindHandle in
+        // Windows 98 SE (tools/windows_entries3_win16_fixture.asm).
         if (!frame.Word(1))
         {
+            const unsigned word = Win98NeTask::NormalizeHandle(frame.Word(0));
+            for (unsigned i = 0; i < machine.module_count; ++i)
+            {
+                const auto &m = machine.modules[i];
+                if (!m.handle) continue;
+                bool owns = Win98NeTask::NormalizeHandle(m.handle) == word ||
+                            (m.instance && Win98NeTask::NormalizeHandle(m.instance) == word);
+                for (unsigned seg = 1; !owns && m.selector && seg <= m.segments; ++seg)
+                    owns = m.selector[seg] && Win98NeTask::NormalizeHandle(m.selector[seg]) == word;
+                if (owns)
+                {
+                    result = m.handle;
+                    return true;
+                }
+            }
             auto *block = Win16GlobalBlock(frame.Word(0));
             result = block ? block->handle : frame.Word(0);
             return true;
@@ -5365,12 +5388,125 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
     case 79: return Win16UserCall(431, frame, result, words); // AnsiUpper
     case 80: return Win16UserCall(432, frame, result, words); // AnsiLower
     case 87: return Win16UserCall(430, frame, result, words); // lstrcmp
+    case 700: // The flat stack of a thunk (COMPOBJ.DLL)
+    {
+        // KRNL386: the first call of a thread gives it a selector of
+        // 64 KB, zero-filled, with the words at 6, 8 and 0Ah of its head 0,
+        // 0 and 10h, keeps it and SS:SP FFFEh in the thread's record, and
+        // answers FFFFh; every later call, and a call that cannot have the
+        // block, answers the caller's AX with bit 0 set (measured in Windows
+        // 98 SE: FFFFh, 1235h, 2223h). COMPOBJ only tests the answer for
+        // zero. The thread keeps the block for its life.
+        words = 0;
+        const unsigned ax = Register(Reg::Eax) & 0xffff, thread = ThreadId();
+        result = ax | 1;
+        static struct { unsigned process, thread; } given[64];
+        static unsigned next_given = 0;
+        for (const auto &g : given)
+            if (g.process == process_id && g.thread == thread) return true;
+        const unsigned handle = Win16GlobalAlloc(0x42, 0x10000);
+        auto *block = handle ? Win16GlobalBlock(handle) : nullptr;
+        if (!block || !block->memory) return true;
+        Win16Word(block->memory + 0x0a, 0x10);
+        given[next_given++ % 64] = {process_id, thread};
+        result = 0xffff;
+        return true;
+    }
     case 462: // GetCurrentThreadId: Windows 98 reads the id out of the current
               // thread's record, the answer of KERNEL32.
     {
         words = 0;
         const unsigned a[] = {};
         result = Api("GetCurrentThreadId", a);
+        return true;
+    }
+    case 104: // GetCodeInfo(lpProc, lpSegInfo)
+    {
+        // The SEGINFO of the segment a procedure lies in, from the module's
+        // segment table: the place in the file in sectors, its bytes there,
+        // the flags, the bytes to allocate, the handle and the sector shift
+        // (measured in Windows 98 SE: TRUE for wsprintf of USER). A module
+        // handle with a segment number in place of the offset names that
+        // segment; MSISYS.OCX of MSINFO32 asks so for segment 1 of every
+        // module it lists. A module of our side answers from the file of
+        // Windows it stands for, with no handle of a segment.
+        words = 4;
+        result = 0;
+        const unsigned procedure = frame.Long(2), info = frame.Pointer(0);
+        if (!info)
+            return true;
+        const auto fill = [&](const Win98Ne::Image &image, unsigned number, unsigned handle) {
+            Win98Ne::Segment segment;
+            if (!image.SegmentAt(number, segment))
+                return false;
+            const unsigned shift = image.Alignment();
+            Win16Word(info, segment.file_offset >> shift);
+            Win16Word(info + 2, segment.file_bytes & 0xffff);
+            Win16Word(info + 4, segment.flags);
+            Win16Word(info + 6, segment.allocation & 0xffff);
+            Win16Word(info + 8, handle);
+            Win16Word(info + 10, shift);
+            return true;
+        };
+        if (Win16SystemModuleName(procedure >> 16))
+        {
+            if (const auto *image = Win16SystemImage(procedure >> 16))
+                result = fill(*image, procedure & 0xffff, 0) ? 1 : 0;
+            return true;
+        }
+        for (unsigned i = 0; i < machine.module_count; ++i)
+        {
+            const auto &m = machine.modules[i];
+            if (m.handle && Win98NeTask::NormalizeHandle(m.handle) == Win98NeTask::NormalizeHandle(procedure >> 16))
+            {
+                const unsigned number = procedure & 0xffff;
+                result = number && number <= m.segments && m.selector &&
+                         fill(m.image, number, m.selector[number]) ? 1 : 0;
+                return true;
+            }
+        }
+        const unsigned selector = Win98NeTask::NormalizeHandle(procedure >> 16);
+        for (unsigned i = 0; i < machine.module_count; ++i)
+        {
+            const auto &m = machine.modules[i];
+            for (unsigned seg = 1; m.handle && m.selector && seg <= m.segments; ++seg)
+            {
+                Win98Ne::Segment segment;
+                if (!m.selector[seg] || Win98NeTask::NormalizeHandle(m.selector[seg]) != selector ||
+                    !m.image.SegmentAt(seg, segment))
+                    continue;
+                const unsigned shift = m.image.Alignment();
+                Win16Word(info, segment.file_offset >> shift);
+                Win16Word(info + 2, segment.file_bytes & 0xffff);
+                Win16Word(info + 4, segment.flags);
+                Win16Word(info + 6, segment.allocation & 0xffff);
+                Win16Word(info + 8, m.selector[seg]);
+                Win16Word(info + 10, shift);
+                result = 1;
+                return true;
+            }
+        }
+        return true;
+    }
+    case 138: // GetHeapSpaces(hModule)
+    {
+        // DX the size of the module's local heap, AX its free bytes (measured
+        // in Windows 98 SE: USER EC0Fh with C564h free, GDI F90Fh with C804h
+        // free). USER and GDI are of our side; their heaps answer the share
+        // GetFreeSystemResources reports of a heap of F000h bytes, which is
+        // what resource meters show. Another module answers zero.
+        words = 1;
+        result = 0;
+        const char *name = Win16SystemModuleName(frame.Word(0));
+        if (name && (Same(name, "USER") || Same(name, "GDI")))
+        {
+            const unsigned gdi = Win98ShellAbout::Percent(Gdi::LiveObjects(), Gdi::ObjectCapacity());
+            const unsigned windows = Win98ShellAbout::Percent(User::LiveWindows(), User::WindowCapacity);
+            const unsigned menus = Win98ShellAbout::Percent(User::LiveMenus(), User::MenuCapacity());
+            const unsigned share =
+                Win98ShellAbout::FreeSystemResources(Same(name, "USER") ? 2 : 1, gdi, windows <= menus ? windows : menus);
+            result = 0xf000u << 16 | ((0xf000u * (share & 0xffff)) / 100);
+        }
         return true;
     }
     // ---- entries of the system components themselves. USER, GDI and the
@@ -5384,8 +5520,6 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
     case 35:  // GetTaskQueue(hTask)
     case 66:  // AllocResource(hInstance, hResInfo, size)
     case 67:  // SetResourceHandler(hInstance, type, lpLoadFunc)
-    case 104: // GetCodeInfo(lpProc, lpSegInfo)
-    case 138: // GetHeapSpaces(hModule)
     case 168: // DirectResAlloc(hInstance, flags, size)
     case 196: // SelectorAccessRights(selector, operation, value)
     case 201: // ReplaceInst
@@ -7480,8 +7614,8 @@ bool Application::Win16DosCall(unsigned &result)
             info[1] = length;
             info[2] = type == 5 ? 0x09 : type == 3 ? 0x03 : 0x01;
             info[3] = type == 3 ? 0x80 : 0xff;
-            const unsigned map = 1u << ((letter | 0x20) - 'a');
-            memcpy(info + 4, &map, 4);
+            // No drive is associated with it (dmiAssociatedDriveMap 0, as
+            // Windows 98 SE answers for C:; SHELL.263 measured it).
             const unsigned capacity = info[0] ? (info[0] < length ? info[0] : length) : length;
             Store(at, info, capacity);
             Register(Reg::Eflags, flags & ~1u);

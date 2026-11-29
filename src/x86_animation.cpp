@@ -201,7 +201,9 @@ void Application::SmoothScroll(unsigned hwnd, unsigned before, const Gdi::RECT &
 // DrawAnimatedRects(hwnd, idAni, lprcFrom, lprcTo).
 unsigned Application::DrawAnimatedRectsApi(const unsigned *a)
 {
-    if (!User::SystemSettings().min_animate) return 0;
+    // A journal playback hook set, or gone less than 2048 ms ago, answers as
+    // the switch off does: USER takes the same way out for both.
+    if (!User::SystemSettings().min_animate || User::JournalPlaybackQuiet()) return 0;
     if (a[1] != 3) return 1;   // IDANI_CAPTION alone draws
     Gdi::RECT from{}, to{};
     if (!a[2] || !a[3] || !Read(a[2], &from, sizeof from) || !Read(a[3], &to, sizeof to)) return 1;

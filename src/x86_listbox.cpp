@@ -1267,7 +1267,8 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
             unsigned before = 0;
             Gdi::RECT area{};
             int distance = 0;
-            if (!multi && command <= 3 && (User::SystemSettings().preferences & 8) && User::IsVisible(hwnd))
+            if (!multi && command <= 3 && (User::SystemSettings().preferences & 8) && !User::JournalPlaybackQuiet() &&
+                User::IsVisible(hwnd))
             {
                 b.first = old_first;
                 b.Settle();

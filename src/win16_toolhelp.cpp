@@ -20,11 +20,67 @@
 // registered procedure yet.
 #include "win16_machine.h"
 #include "win98_ne_task.h"
+#include "win98_shell_about.h"
+#include "gdi.h"
+#include "user.h"
 #include "x86_app.h"
 #include <stdio.h>
 #include <string.h>
 namespace X86
 {
+// The modules of TOOLHELP's module list and of the module databases of the
+// global heap walk (src/win16_toolhelp.cpp, Win16ToolhelpCall): the
+// modules Windows loaded when it started, as far as the port stands in for
+// them, the modules this process loaded and the modules of our side they
+// import.
+unsigned Application::ToolhelpModules(ToolhelpModuleRow *rows, unsigned capacity)
+{
+    auto &machine = *win16.state;
+    unsigned count = 0;
+    static const char *const boot[] = {"KERNEL", "SYSTEM", "KEYBOARD", "MOUSE", "DISPLAY", "SOUND", "COMM",
+                                       "GDI", "USER", "MMSYSTEM", "SHELL", "COMMCTRL", "COMMDLG", "VER"};
+    const auto system = [&](const char *name) {
+        if (count == capacity) return;
+        const unsigned handle = Win16SystemModule(name);
+        if (!handle) return;
+        for (unsigned i = 0; i < count; ++i)
+            if (rows[i].handle == handle) return;
+        auto &r = rows[count++];
+        r.handle = handle;
+        r.usage = 1;
+        snprintf(r.name, sizeof r.name, "%s", name);
+        Win16SystemModulePath(handle, r.path, sizeof r.path);
+    };
+    for (const char *name : boot) system(name);
+    for (unsigned i = 0; i < machine.module_count && count < capacity; ++i)
+    {
+        const auto &m = machine.modules[i];
+        if (!m.handle) continue;
+        auto &r = rows[count++];
+        r.handle = m.handle;
+        r.usage = m.references ? m.references : 1;
+        snprintf(r.name, sizeof r.name, "%s", m.name);
+        snprintf(r.path, sizeof r.path, "%s", m.path);
+    }
+    // The modules of our side that the loaded ones import come after
+    // them, as Windows loads them for those (TOOLHELP after the program).
+    for (unsigned i = 0; i < machine.module_count; ++i)
+    {
+        const auto &image = machine.modules[i].image;
+        if (!machine.modules[i].handle) continue;
+        for (unsigned k = 1; k <= image.Modules(); ++k)
+        {
+            char imported[16] = {};
+            image.ModuleName(k, imported, sizeof imported);
+            bool loaded = false;
+            for (unsigned m = 0; m < machine.module_count; ++m)
+                loaded = loaded || !strcmp(machine.modules[m].name, imported);
+            if (imported[0] && !loaded) system(imported);
+        }
+    }
+    for (unsigned i = 0; i < machine.system_module_count; ++i) system(machine.system_modules[i]);
+    return count;
+}
 bool Application::Win16VersionCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words)
 {
     // The retf of each routine in VER.DLL: 2 eight words, 3
@@ -270,9 +326,16 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
         result = remove(machine.toolhelp_interrupt, frame.Word(0));
         return true;
     // The walk of the task list. TOOLHELP walks KERNEL's chain of task
-    // databases; a task is a process here, so the list of a process has its
-    // own task. A TASKENTRY is 28h bytes; a dwSize of another value is
-    // refused, as TOOLHELP refuses it.
+    // databases, which holds every task of the session: MSGSRV32, the shell,
+    // every 16-bit program and every Win32 process, the latter under the
+    // name of its file with the first letter a capital ("Explorer",
+    // "Gaps32"), and KERNEL32 (measured in Windows 98 SE: "Systray Taskmon
+    // Welcome Gaps32 Explorer Spool32 Mstask Mprexe MSGSRV32 KERNEL32
+    // GAPS16"). Here every program is a process: the Win32 processes come
+    // first, the newest first, then the 16-bit tasks. Only the task of this
+    // process has a task database and a stack to show; the others carry a
+    // word of their own as hTask, which TaskFindHandle and TaskNext know. A
+    // TASKENTRY is 28h bytes; a dwSize of another value is refused.
     case 63: // TaskFirst(lpTask), retf 4
     case 64: // TaskNext(lpTask), retf 4
     case 65: // TaskFindHandle(lpTask, hTask), retf 6
@@ -282,11 +345,42 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
         result = 0;
         if (!entry || Read32(entry) != 0x28)
             return true;
-        // The tasks: hTask, the instance, the module and the prefix.
-        struct Task { unsigned task, instance, module, prefix; } tasks[17] = {};
+        struct Task { unsigned task, instance, module, prefix; char name[10]; bool own; } tasks[64] = {};
         unsigned count = 0;
-        if (machine.task && machine.module_count)
-            tasks[count++] = {machine.task, machine.instance_handle, machine.modules[0].handle, machine.prefix};
+        const auto add_other = [&](Application *app, bool sixteen) {
+            if (count == 64 || app == this || !app || app->state == Exited || app->state == Failed) return;
+            const bool is16 = app->win16.state && app->win16.state->task && app->win16.state->module_count;
+            if (is16 != sixteen) return;
+            auto &t = tasks[count];
+            t.task = 0x0e06 + count * 0x10;
+            if (is16)
+                snprintf(t.name, sizeof t.name, "%s", app->win16.state->modules[0].name);
+            else
+            {
+                const char *base = app->program_name;
+                for (const char *p = base; *p; ++p)
+                    if (*p == '\\' || *p == '/' || *p == ':') base = p + 1;
+                unsigned n = 0;
+                for (; base[n] && base[n] != '.' && n < 8; ++n)
+                    t.name[n] = n ? char(base[n] >= 'A' && base[n] <= 'Z' ? base[n] + 32 : base[n])
+                                  : char(base[n] >= 'a' && base[n] <= 'z' ? base[n] - 32 : base[n]);
+                if (!n) return;
+            }
+            ++count;
+        };
+        const unsigned processes = User::ProcessContextCount();
+        for (unsigned i = processes; i-- > 0;)
+            add_other(static_cast<Application *>(User::ProcessContextAt(i)), false);
+        if (count < 64)
+            snprintf(tasks[count++].name, sizeof tasks[0].name, "KERNEL32"), tasks[count - 1].task = 0x0e06 + (count - 1) * 0x10;
+        for (unsigned i = processes; i-- > 0;)
+            add_other(static_cast<Application *>(User::ProcessContextAt(i)), true);
+        if (machine.task && machine.module_count && count < 64)
+        {
+            auto &t = tasks[count++];
+            t = {machine.task, machine.instance_handle, machine.modules[0].handle, machine.prefix, {}, true};
+            snprintf(t.name, sizeof t.name, "%s", machine.modules[0].name);
+        }
         unsigned wanted = ordinal == 63 ? (count ? tasks[0].task : 0)
                           : ordinal == 64 ? Win16Word(entry + 38) : frame.Word(0);
         unsigned at = count;
@@ -296,7 +390,8 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
         if (at == count)
             return true;
         const auto &task = tasks[at];
-        const unsigned database = Win16Linear(task.task, 0), data = Win16Linear(task.instance, 0);
+        const unsigned database = task.own ? Win16Linear(task.task, 0) : 0,
+                       data = task.own ? Win16Linear(task.instance, 0) : 0;
         unsigned char bytes[0x28] = {};
         Read(entry, bytes, 4);
         auto word = [&](unsigned offset, unsigned value) {
@@ -304,9 +399,8 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
             bytes[offset + 1] = (value >> 8) & 0xff;
         };
         word(4, task.task);
-        // The parent: the task of the process for any later one, none known
-        // for the task of the process itself.
-        word(6, at ? machine.task : 0);
+        // The parent: the task of the process for a later task of it.
+        word(6, task.own && task.task != machine.task ? machine.task : 0);
         word(8, task.instance);
         word(10, task.module);
         word(12, database ? Win16Word(database + Win98NeTask::TaskStackSegment) : 0);
@@ -316,10 +410,8 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
         word(20, data ? Win16Word(data + Win98NeTask::InstanceStackBottom) : 0);
         word(22, database ? Win16Word(database + Win98NeTask::TaskEvents) : 0);
         word(24, database ? Win16Word(database + Win98NeTask::TaskQueue) : 0);
-        for (unsigned i = 0; i < machine.module_count; ++i)
-            if (machine.modules[i].handle == task.module)
-                for (unsigned k = 0; k < 9 && machine.modules[i].name[k]; ++k)
-                    bytes[26 + k] = machine.modules[i].name[k];
+        for (unsigned k = 0; k < 9 && task.name[k]; ++k)
+            bytes[26 + k] = task.name[k];
         // The prefix lies 100h into the task database under Windows.
         word(36, 0x100);
         word(38, at + 1 < count ? tasks[at + 1].task : 0);
@@ -327,22 +419,284 @@ bool Application::Win16ToolhelpCall(unsigned ordinal, const Win16Frame &frame, u
         result = 1;
         return true;
     }
-    // The walks of the global heap and of the module list, as MSISYS.OCX of
-    // MSINFO32 takes them for "16-bit Modules Loaded". The global
-    // heap of this port is not KRNL386's arena chain and a 32-bit process
-    // has no module list of 16-bit tasks to show: each walk is empty, which
-    // TOOLHELP answers with FALSE.
+    // The module list, as MSISYS.OCX of MSINFO32 walks it for "16-bit Modules
+    // Loaded": KERNEL's chain of module databases, the modules Windows
+    // loaded when it started first (KERNEL, SYSTEM, KEYBOARD, MOUSE,
+    // DISPLAY, SOUND, COMM, GDI, USER, ...), then those of the programs
+    // (measured in Windows 98 SE: 35 modules, the program and TOOLHELP the
+    // last). Here those of Windows are the modules of our side the port
+    // stands in for, with the files of Windows they stand for, then the
+    // modules this process loaded, then the other modules of our side it
+    // uses. A MODULEENTRY is 114h bytes: the name at 4, hModule at 0Eh, the
+    // use count at 10h, the file at 12h and the place of the next at 112h.
+    // ModuleFindName and ModuleFindHandle walk the list in the entry, which
+    // holds the last module when none is found.
+    case 59: // ModuleFirst(lpModule), retf 4
+    case 60: // ModuleNext(lpModule), retf 4
+    case 61: // ModuleFindName(lpModule, lpstrName), retf 8
+    case 62: // ModuleFindHandle(lpModule, hModule), retf 6
+    {
+        words = ordinal == 61 ? 4 : ordinal == 62 ? 3 : 2;
+        const unsigned entry = frame.Pointer(ordinal == 61 ? 2 : ordinal == 62 ? 1 : 0);
+        result = 0;
+        if (!entry || Read32(entry) != 0x114)
+            return true;
+        ToolhelpModuleRow rows[96] = {};
+        const unsigned count = ToolhelpModules(rows, 96);
+        unsigned at = 0;
+        if (ordinal == 60)
+        {
+            // wNext holds the place of the next module, from one.
+            at = Win16Word(entry + 0x112);
+            if (!at || at > count) return true;
+            --at;
+        }
+        const auto fill = [&](unsigned index) {
+            unsigned char bytes[0x114] = {};
+            bytes[0] = 0x14;
+            bytes[1] = 1;
+            const auto &r = rows[index];
+            memcpy(bytes + 4, r.name, 9);
+            bytes[0x0e] = r.handle & 0xff;
+            bytes[0x0f] = (r.handle >> 8) & 0xff;
+            bytes[0x10] = r.usage & 0xff;
+            bytes[0x11] = (r.usage >> 8) & 0xff;
+            memcpy(bytes + 0x12, r.path, 255);
+            const unsigned next = index + 1 < count ? index + 2 : 0;
+            bytes[0x112] = next & 0xff;
+            bytes[0x113] = (next >> 8) & 0xff;
+            Store(entry, bytes, sizeof bytes);
+        };
+        if (ordinal == 59 || ordinal == 60)
+        {
+            if (at >= count) return true;
+            fill(at);
+            result = 1;
+            return true;
+        }
+        char wanted[16] = {};
+        if (ordinal == 61)
+            if (const unsigned name = frame.Pointer(0))
+                for (unsigned k = 0; k < 15; ++k)
+                {
+                    unsigned char c = 0;
+                    Read(name + k, &c, 1);
+                    if (!c) break;
+                    wanted[k] = char(c >= 'a' && c <= 'z' ? c - 32 : c);
+                }
+        for (unsigned i = 0; i < count; ++i)
+        {
+            fill(i);
+            const bool found = ordinal == 61 ? !strcmp(rows[i].name, wanted) : rows[i].handle == frame.Word(0);
+            if (found)
+            {
+                result = rows[i].handle;
+                return true;
+            }
+        }
+        return true;
+    }
+    // The global heap: KRNL386 walks its arenas, every block of the
+    // session from the sentinel on (measured in Windows 98 SE: 573 blocks,
+    // types 0 to 9). The heap of this process is the blocks of its task and
+    // its modules: a GLOBALENTRY (24h bytes) per block, its flat address,
+    // size, handle, lock counts, owner (the module, or the task's PDB) and
+    // type: GT_DGROUP for a module's automatic data segment, GT_CODE or
+    // GT_DATA for its other segments with the segment number, GT_UNKNOWN for
+    // a block of GlobalAlloc. dwNext names the place of the next block.
+    // GLOBAL_LRU asks for the discardable blocks, GLOBAL_FREE for the free
+    // ones, of which this heap keeps none.
     case 51: // GlobalFirst(lpGlobal, wFlags), retf 6
     case 52: // GlobalNext(lpGlobal, wFlags), retf 6
     case 54: // GlobalEntryHandle(lpGlobal, hItem), retf 6
-        words = 3;
+    case 55: // GlobalEntryModule(lpGlobal, hModule, wSeg), retf 8
+    {
+        words = ordinal == 55 ? 4 : 3;
+        const unsigned entry = frame.Pointer(ordinal == 55 ? 2 : 1);
         result = 0;
+        if (!entry || Read32(entry) != 0x24)
+            return true;
+        const unsigned flags = ordinal == 51 || ordinal == 52 ? frame.Word(0) : 0;
+        const auto describe = [&](unsigned index, unsigned (&values)[13]) {
+            const auto &b = machine.globals[index];
+            unsigned type = 0, data = 0, owner = b.owner ? b.owner : machine.prefix;
+            for (unsigned m = 0; m < machine.module_count; ++m)
+            {
+                const auto &module = machine.modules[m];
+                if (!module.handle) continue;
+                for (unsigned seg = 1; module.selector && seg <= module.segments; ++seg)
+                    if (module.selector[seg] && Win98NeTask::NormalizeHandle(module.selector[seg]) == Win98NeTask::NormalizeHandle(b.handle))
+                    {
+                        Win98Ne::Segment segment;
+                        owner = module.handle;
+                        data = seg;
+                        type = module.selector[seg] == module.instance ? 1
+                               : module.image.SegmentAt(seg, segment) && !segment.Code() ? 2 : 3;
+                    }
+            }
+            values[0] = 0x24;
+            values[1] = b.memory;
+            values[2] = b.size;
+            values[3] = b.handle;
+            values[4] = b.locks;
+            values[5] = b.page_locks;
+            values[6] = (b.flags & 0x100) ? 1 : 0;
+            values[7] = type == 1;
+            values[8] = owner;
+            values[9] = type;
+            values[10] = data;
+            values[11] = index + 1;
+            values[12] = 0;
+        };
+        const auto store = [&](const unsigned (&v)[13]) {
+            unsigned char bytes[0x24] = {};
+            const auto dword = [&](unsigned at, unsigned value) {
+                for (unsigned k = 0; k < 4; ++k) bytes[at + k] = (value >> (8 * k)) & 0xff;
+            };
+            const auto word = [&](unsigned at, unsigned value) {
+                bytes[at] = value & 0xff;
+                bytes[at + 1] = (value >> 8) & 0xff;
+            };
+            dword(0, v[0]); dword(4, v[1]); dword(8, v[2]);
+            word(12, v[3]); word(14, v[4]); word(16, v[5]); word(18, v[6]); word(20, v[7]);
+            word(22, v[8]); word(24, v[9]); word(26, v[10]);
+            dword(28, v[11]); dword(32, v[12]);
+            Store(entry, bytes, sizeof bytes);
+        };
+        unsigned values[13] = {};
+        if (ordinal == 54 || ordinal == 55)
+        {
+            unsigned handle = frame.Word(0);
+            if (ordinal == 55)
+            {
+                handle = 0;
+                for (unsigned m = 0; m < machine.module_count; ++m)
+                {
+                    const auto &module = machine.modules[m];
+                    if (module.handle == frame.Word(1) && frame.Word(0) >= 1 && frame.Word(0) <= module.segments && module.selector)
+                        handle = module.selector[frame.Word(0)];
+                }
+            }
+            for (unsigned i = 0; handle && i < machine.global_capacity; ++i)
+            {
+                const auto &b = machine.globals[i];
+                if (b.handle && Win98NeTask::NormalizeHandle(b.handle) == Win98NeTask::NormalizeHandle(handle))
+                {
+                    describe(i, values);
+                    store(values);
+                    result = 1;
+                    return true;
+                }
+            }
+            return true;
+        }
+        if (flags == 2)
+            return true; // GLOBAL_FREE
+        unsigned from = ordinal == 51 ? 0 : Read32(entry + 28);
+        for (unsigned i = from; i < machine.global_capacity; ++i)
+        {
+            const auto &b = machine.globals[i];
+            if (!b.handle || (flags == 1 && !(b.flags & 0x100)))
+                continue;
+            describe(i, values);
+            store(values);
+            result = 1;
+            return true;
+        }
+        // Then the database of every module (GT_MODULE), its handle the
+        // block and its owner: MSINFO32's "16-bit Modules Loaded" walks the
+        // heap for them (MSISYS.OCX).
+        if (flags)
+            return true;
+        ToolhelpModuleRow rows[96] = {};
+        const unsigned count = ToolhelpModules(rows, 96);
+        const unsigned at = from > machine.global_capacity ? from - machine.global_capacity : 0;
+        if (at >= count)
+            return true;
+        const unsigned database = Win16SystemModuleName(rows[at].handle) ? 0 : Win16Linear(rows[at].handle, 0);
+        const unsigned module[13] = {0x24, database, 0x100, rows[at].handle, 0, 0, 0, 0, rows[at].handle, 6, 0,
+                                     machine.global_capacity + at + 1, 0};
+        store(module);
+        result = 1;
         return true;
-    case 59: // ModuleFirst(lpModule), retf 4
-    case 60: // ModuleNext(lpModule), retf 4
+    }
+    // GlobalHandleToSel: the selector of a handle.
+    case 50: // GlobalHandleToSel(hMem), retf 2
+    {
+        words = 1;
+        auto *block = Win16GlobalBlock(frame.Word(0));
+        result = block ? block->selector : 0;
+        return true;
+    }
+    // GlobalInfo: the number of blocks the walk above gives, none free and
+    // none in the LRU list. GLOBALINFO is 10 bytes.
+    case 53: // GlobalInfo(lpGlobalInfo), retf 4
+    {
         words = 2;
+        const unsigned info = frame.Pointer(0);
         result = 0;
+        if (!info || Read32(info) != 10)
+            return true;
+        unsigned items = 0, lru = 0;
+        for (unsigned i = 0; i < machine.global_capacity; ++i)
+            if (machine.globals[i].handle)
+            {
+                ++items;
+                lru += (machine.globals[i].flags & 0x100) != 0;
+            }
+        Win16Word(info + 4, items);
+        Win16Word(info + 6, 0);
+        Win16Word(info + 8, lru);
+        result = 1;
         return true;
+    }
+    // SystemHeapInfo: the free share of USER's and GDI's heaps, the
+    // percentages GetFreeSystemResources answers, and their data segments,
+    // which here are the modules of our side. SYSHEAPINFO is 12 bytes.
+    case 71: // SystemHeapInfo(lpSysHeap), retf 4
+    {
+        words = 2;
+        const unsigned info = frame.Pointer(0);
+        result = 0;
+        if (!info || Read32(info) != 12)
+            return true;
+        const unsigned gdi = Win98ShellAbout::Percent(Gdi::LiveObjects(), Gdi::ObjectCapacity());
+        const unsigned windows = Win98ShellAbout::Percent(User::LiveWindows(), User::WindowCapacity);
+        const unsigned menus = Win98ShellAbout::Percent(User::LiveMenus(), User::MenuCapacity());
+        const unsigned user = windows <= menus ? windows : menus;
+        Win16Word(info + 4, Win98ShellAbout::FreeSystemResources(2, gdi, user) & 0xffff);
+        Win16Word(info + 6, Win98ShellAbout::FreeSystemResources(1, gdi, user) & 0xffff);
+        Win16Word(info + 8, Win16SystemModule("USER"));
+        Win16Word(info + 10, Win16SystemModule("GDI"));
+        result = 1;
+        return true;
+    }
+    // MemManInfo: the memory of the machine from GlobalMemoryStatus, in
+    // pages of 4 KB. MEMMANINFO is 2Ah bytes.
+    case 72: // MemManInfo(lpEnhMode), retf 4
+    {
+        words = 2;
+        const unsigned info = frame.Pointer(0);
+        result = 0;
+        if (!info || Read32(info) != 0x2a)
+            return true;
+        const unsigned status = Allocate(32);
+        if (!status)
+            return true;
+        Write32(status, 32);
+        Api("GlobalMemoryStatus", &status);
+        const unsigned physical = Read32(status + 8), free_physical = Read32(status + 12),
+                       virtual_total = Read32(status + 24), free_virtual = Read32(status + 28),
+                       page_file = Read32(status + 16);
+        Free(status);
+        const unsigned values[10] = {0x2a, free_virtual, free_physical / 4096, free_physical / 4096,
+                                     virtual_total / 4096, (physical - free_physical) / 4096, free_physical / 4096,
+                                     physical / 4096, free_virtual / 4096, page_file / 4096};
+        Store(info, values, sizeof values);
+        Win16Word(info + 40, 4096);
+        result = 1;
+        return true;
+    }
     case ExitGate:
     {
         // The end of a task that INT 21h function 4Ch asked for, moved here
