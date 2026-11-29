@@ -1186,7 +1186,13 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         // views had the same).
         // NCCALCSIZE also needs the guest RECT provider: leaving it unchanged
         // made SetWindowPos discard the list's border/client-edge inset.
-        if (message == 0x83 || message == 0xa1 || message == 0xa3 || message == 0x112)
+        // WM_SETCURSOR and WM_MOUSEACTIVATE go to DefWindowProc as well,
+        // which asks the parent first, even the desktop of a drop-down list
+        // (the desktop answers MA_ACTIVATE): sent to a ComboLBox
+        // directly, WM_MOUSEACTIVATE answers 1 in Windows 95 and 98, and
+        // the list answered 0.
+        if (message == 0x83 || message == 0xa1 || message == 0xa3 || message == 0x112 || message == 0x20 ||
+            message == 0x21)
             return DefaultWindowMessage(hwnd, message, wp, lp);
         return User::DefaultMessage(hwnd, message, wp, lp);
     }

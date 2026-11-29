@@ -51,13 +51,15 @@ closed when the button went down, nothing was chosen, the press then fell
 to the plain list box, which took the focus, and the program lost the
 activation to its own hidden list.
 
-Measured with `tools/combo_list_fixture.c` in Windows 98 SE: the style and
-relations of both lists, the open list, and a press with the mouse on an
-item while the fixture runs MFC's test before every message it dispatches.
-Neo98 agrees in every value but one: `WM_MOUSEACTIVATE` sent to the list
-directly answers 0 where Windows 98 answers 1 (`MA_ACTIVATE`), because the
-port's list box keeps that message from `DefWindowProc`; a real press never
-sends it, the box holds the capture while its list is open.
+Measured with `tools/combo_list_fixture.c` in Windows 98 SE and 95 OSR2:
+the style and relations of both lists, the open list, and a press with the
+mouse on an item while the fixture runs MFC's test before every message it
+dispatches. `WM_MOUSEACTIVATE` sent to the list directly answers 1
+(`MA_ACTIVATE`): the list box hands it to `DefWindowProc`, which asks the
+parent first, here the desktop, whose answer is 1. Neo98's list box kept the
+message from `DefWindowProc` and answered 0; it hands it on now, and
+`WM_SETCURSOR` as well (`src/x86_listbox.cpp`). A real press never sends it,
+the box holds the capture while its list is open.
 
 ## Tests
 

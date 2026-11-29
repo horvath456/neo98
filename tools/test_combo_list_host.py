@@ -12,7 +12,9 @@ the desktop. The port made the list a popup owned by the top-level window,
 so in WordPad (font size) and Imaging (zoom) the list closed before the
 press reached it, nothing was chosen, and the press then activated the
 hidden list, so the program lost the activation. FindWindowA("ComboLBox")
-finds the open list, as FindWindowExA from the desktop does.
+finds the open list, as FindWindowExA from the desktop does. Sent to the
+list directly, WM_MOUSEACTIVATE answers MA_ACTIVATE, as DefWindowProc
+does after asking the desktop; the port answered 0.
 
 tools/combo_list_fixture.c, measured with the same program in Windows 98 SE
 under QEMU (docs/CONTROLS.md): the list's style and relations, then a press
@@ -52,6 +54,10 @@ EXPECTED = {
     # FindWindowA is FindWindowExA from the desktop's first child, which the
     # open list is (dropped.top), so it finds that list.
     'dropped.findwindow': '1',
+    # Sent to the list directly, WM_MOUSEACTIVATE answers MA_ACTIVATE (1),
+    # in Windows 95 OSR2 as in 98 SE: DefWindowProc asks the parent first,
+    # here the desktop, which answers 1. The list answered 0.
+    'dropped.mouseactivate': '1',
     'click.cancelled': '0', 'click.selection': '3', 'click.selendok': '1', 'click.dropped': '0',
     'click.active': '1', 'click.foreground': '1',
 }
