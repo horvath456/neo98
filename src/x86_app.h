@@ -354,6 +354,8 @@ class Application final : private Pe32::AddressSpace
     // False when the guest shows no pointer.
     static bool HostPointer(unsigned &identifier, unsigned &handle, int &width, int &height, int &hot_x, int &hot_y,
                             unsigned *argb, unsigned capacity);
+    static bool HostCursorPicture(void *context, unsigned cursor, unsigned &identifier, unsigned &handle, int &width,
+                                  int &height, int &hot_x, int &hot_y, unsigned *argb, unsigned capacity);
     // The program a window of the guest belongs to, for a host that shows
     // every program with an entry of its own (the Dock):
     // the process, its program name, and the icon of the window as ARGB rows
@@ -492,6 +494,7 @@ private:
     unsigned MessageHook(int type, int code, unsigned wp, User::Message &);
     bool InputHook(const User::Message &, bool removed);
     void CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned other_thread);
+    bool CallWndHookPresent() const;
     bool CallWndProcReturnHooked();
     void CallWndProcReturnHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned result,
                                unsigned other_thread);
@@ -1608,6 +1611,13 @@ private:
     void DsoundVxdTrace(unsigned code, unsigned in, unsigned bytes, unsigned result);
     bool DsoundVxdFormat(unsigned address, Sound::Format &format);
     void FreeDsoundVxd();
+    // src/x86_drwatson.cpp: \\.\DRWATSON.VXD, the VxD of Dr. Watson.
+    bool DrWatsonVxdOpen();
+    unsigned DrWatsonVxdControl(const unsigned *);
+    void DrWatsonRelease();
+    bool DrWatsonFault(unsigned code, const unsigned *context, unsigned exception_record, const char *text);
+    // The EXCEPTION_RECORD of the fault FaultBox shows, for Dr. Watson.
+    unsigned fault_exception_record = 0;
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
     struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
     QuartzRing quartz_rings[8];
@@ -1635,6 +1645,9 @@ private:
     // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
     // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
     bool injected_move = false;
+    // The mouse moved the pointer; the thread that takes the move raises
+    // its WinEvent (InputHook).
+    static bool cursor_event_pending;
     // The thread of the parent that started this process, until when the
     // parent's thread goes first at most, and the parent's count of calls
     // at the start (HeldByStarter).
@@ -2108,6 +2121,10 @@ private:
     void DosVmReleaseKeys();
     void DosVmHoldShiftKeys();
     void DosVmCloseQuestion(char *out, unsigned capacity);
+    static constexpr unsigned DosIllegalBoxToken = 0x71000059;
+    void DosVmIllegalBox(unsigned reason, const char *place);
+    unsigned DosVmIllegalBoxMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    void DosVmIllegalBoxDetails(unsigned hwnd);
     void DosVmPaste();
     void DosVmClipboardCall(DosVm::ClipboardCall &call);
     bool DosVmWindowsPath(const char *dos, char (&out)[260]);
@@ -2304,10 +2321,10 @@ private:
     // The entries of SHELL, USER and KEYBOARD that Windows 98's own 16-bit
     // programs reach (src/win16_windows_entries.inc).
     bool Win16DropCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
-    // WM_DROPFILES to a 16-bit window of another process: the drop travels
-    // as a copy and becomes a global block of the receiving task
-    // (src/win16_windows_entries.inc).
-    unsigned CarryDrop(unsigned hwnd, unsigned drop);
+    // WM_DROPFILES posted to a window, or sent to one of another process:
+    // the drop travels as a copy and becomes a global block of the
+    // receiving task (src/win16_windows_entries.inc).
+    unsigned CarryDrop(unsigned hwnd, unsigned drop, bool sent = false);
     unsigned ShellFormatDrive(unsigned hwnd, unsigned drive);
     unsigned Win16CarriedDrop(unsigned token);
     unsigned Win32CarriedDrop(unsigned token);

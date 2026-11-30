@@ -87,13 +87,18 @@ Before, the window had USER's system menu only. Its titles ("Mark - ",
 window's procedure, and a procedure put before the window's own sees each
 new title. Before, Neo98 set the text without the message.
 
-WINOLDAP takes the mouse and the keys of the system, not posted messages: a
-posted click does not mark in Windows. Measured with real input
-(`tools/dos_mark_fixture.c`, keybd_event and mouse_event) the two versions
-answer alike, and `tools/test_dos_mark_host.py` compares Neo98 with them:
-the titles of Mark, Select and Scroll, the text copied by the keys, by the
-mouse and by the toolbar's Mark and Copy buttons, a drag without Mark (with
-QuickEdit off it does nothing). Neo98 still marks with posted clicks.
+WINOLDAP's text area is a window of its own (`ttyGrab`): a drag posted to
+the MS-DOS window itself, over the text, marks nothing in Windows
+(`tools/dos_system_menu_fixture.c`), one posted to the text area marks as
+the mouse does (`tools/dos_mark_fixture.c`, measured in Windows 98 SE on
+30 November 2026). Measured with real input (`tools/dos_mark_fixture.c`,
+keybd_event and mouse_event) the two versions answer alike, and
+`tools/test_dos_mark_host.py` compares Neo98 with them: the titles of Mark,
+Select and Scroll, the text copied by the keys, by the mouse and by the
+toolbar's Mark and Copy buttons, a drag without Mark (with QuickEdit off it
+does nothing), and the posted drag to the text area. Neo98's text area hands
+the mouse on to the window, which marks only with what came that way;
+before, a drag posted to the window itself marked a block as well.
 
 ## The toolbar
 

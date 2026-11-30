@@ -240,6 +240,10 @@ struct Application::DosVmState
     // another: WINOLDAP never learns that the paste ended, and the window
     // stays as it is, with its title, until it is closed.
     bool paste_unended = false;
+    // The cell Auto chose last, as it is and maximized (DosVmAutoChoice).
+    unsigned auto_kept[2][3] = {};
+    // WINOLDAP's box for a program Windows ends (DosVmIllegalBox): its texts.
+    char illegal_title[64] = {}, illegal_text[256] = {}, illegal_why[128] = {}, illegal_at[24] = {};
     // Something has been on the screen: text other than blanks, or a
     // graphics mode. A program that ends without ever having shown anything
     // closes its window also without "Close on exit", as in Windows 95 and
@@ -253,6 +257,8 @@ struct Application::DosVmState
     // top left cell; with Shift they mark from where it was. A block marked
     // by the mouse makes the title "Select - " (WINOLDAP's string E006h).
     int mark_x = 0, mark_y = 0;
+    // The mouse message the window handles now came from its text area.
+    bool from_grab = false;
     bool mouse_selection = false;
     unsigned text_columns = 0, text_rows = 0;
     unsigned sound = 0; // the mixer source of the machine's sound
@@ -263,7 +269,7 @@ struct Application::DosVmState
     // place there when the window goes (the WIN group), and with "Restore
     // settings on startup" (flWinInit bit 0 clear) the window opens where
     // the group's rcNormalPosition says (`placed`, `place`).
-    bool own_pif = false, placed = false;
+    bool own_pif = false, placed = false, place_zoomed = false;
     int place[4] = {};
     // The Misc page, applied by the window while the program runs: the
     // question on close (TSK_NOWARNTERMINATE clear), Alt+Enter kept by
@@ -464,6 +470,8 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
                       right = (short)Win98PifMgr::Detail::Word(win + 34), bottom = (short)Win98PifMgr::Detail::Word(win + 36);
             d.placed = !(Win98PifMgr::Detail::Word(win + 2) & 1) && right > left && bottom > top;
             d.place[0] = left, d.place[1] = top, d.place[2] = right, d.place[3] = bottom;
+            // A window closed maximized opens maximized (showCmd, word 10).
+            d.place_zoomed = d.placed && Win98PifMgr::Detail::Word(win + 20) == 3;
         }
         d.pif_flags = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit);
         d.hotkey = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgHotKey);
@@ -939,6 +947,111 @@ void Application::DosVmCloseQuestion(char *out, unsigned capacity)
     delete[] module;
 }
 
+// WINOLDAP's box for a program Windows ends: "This program has performed an
+// illegal operation and will be terminated." with "  Quit all programs, and
+// then restart your computer." (strings 299 and 300 of WINOA386.MOD), the
+// help text of its dialog 5, OK and Details>>; the details name the reason
+// (306 an invalid instruction, 307 an invalid page, 308 a general
+// protection fault, 309 another), the place and "None" for the interrupts
+// in service. Measured in Windows 98 SE with tools/dos_dpmi_api_fixture.c
+// (endZ, endT, endF): a DPMI client that ends by INT 21h AH=00h or INT 20h
+// in protected mode or faults without a handler.
+void Application::DosVmIllegalBox(unsigned reason, const char *place)
+{
+    auto &d = *dos_vm;
+    unsigned size = 0, error = 0, offset = 0, bytes = 0;
+    unsigned char *module = DosVmWoaModule(size);
+    Win98Ne::Image image;
+    if (!module || !image.Parse(module, size, error) || !image.ResourceAt(0x8005, 0x8005, nullptr, offset, bytes) ||
+        offset + bytes > size)
+    {
+        delete[] module;
+        return;
+    }
+    char first[160] = {}, second[128] = {};
+    WoaString(image, module, 299, first, sizeof first);
+    WoaString(image, module, 300, second, sizeof second);
+    snprintf(d.illegal_text, sizeof d.illegal_text, "%s%s", first, second);
+    if (!WoaString(image, module, reason >= 306 && reason <= 309 ? reason : 309, d.illegal_why, sizeof d.illegal_why))
+        d.illegal_why[0] = 0;
+    snprintf(d.illegal_at, sizeof d.illegal_at, "%s", place ? place : "");
+    // The title is the program's, as the window names it after "Finished - "
+    // or the PIF's title.
+    snprintf(d.illegal_title, sizeof d.illegal_title, "%s", d.title);
+    auto *converted = new (std::nothrow) unsigned char[4 * bytes + 64];
+    unsigned length = 0;
+    const bool ok = converted && ConvertDialogTemplate(module + offset, bytes, converted, 4 * bytes + 64, length);
+    delete[] module;
+    if (!ok) { delete[] converted; return; }
+    if (log)
+    {
+        char text[200];
+        snprintf(text, sizeof text, "DOSVM illegal operation box reason=%u at %s", reason, d.illegal_at);
+        log(text);
+    }
+    const unsigned hwnd = CreateDialogTemplate(converted, length, d.window, DosIllegalBoxToken, 0, true);
+    delete[] converted;
+    if (hwnd) RunModal(hwnd);
+}
+unsigned Application::DosVmIllegalBoxMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
+{
+    (void)lp;
+    if (!dos_vm) return 0;
+    auto &d = *dos_vm;
+    const auto set = [&](unsigned window, const char *text) {
+        const unsigned guest = String(text);
+        if (!guest) return;
+        Send(window, 0xc, 0, guest);
+        Free(guest);
+    };
+    if (message == 0x110) // WM_INITDIALOG
+    {
+        set(hwnd, d.illegal_title);
+        set(User::GetDlgItem(hwnd, 3), d.illegal_text);
+        set(User::GetDlgItem(hwnd, 6), d.illegal_why);
+        set(User::GetDlgItem(hwnd, 7), d.illegal_at);
+        // No faulting component: the line stays, without its text.
+        set(User::GetDlgItem(hwnd, 9), "");
+        set(User::GetDlgItem(hwnd, 8), "");
+        return 1;
+    }
+    if (message != 0x111) return 0; // WM_COMMAND
+    const unsigned id = wp & 0xffff;
+    if (id == 1 || id == 2)
+    {
+        unsigned arguments[] = {hwnd, 1};
+        Api("EndDialog", arguments);
+        return 1;
+    }
+    if (id == 5) // Details>>: the box grows down to the mark below the lines.
+    {
+        DosVmIllegalBoxDetails(hwnd);
+        return 1;
+    }
+    return 0;
+}
+
+// Details>>: the box grows down to its mark (control 11), the top of the mark
+// its new bottom edge (171 to 256 pixels high in Windows 98 SE); the button
+// stays as it is.
+void Application::DosVmIllegalBoxDetails(unsigned hwnd)
+{
+    const unsigned memory = Allocate(32);
+    if (!memory) return;
+    const unsigned mark = User::GetDlgItem(hwnd, 11);
+    unsigned window_arguments[] = {hwnd, memory}, mark_arguments[] = {mark, memory + 16};
+    Api("GetWindowRect", window_arguments);
+    Api("GetWindowRect", mark_arguments);
+    const unsigned left = Read32(memory), top = Read32(memory + 4), right = Read32(memory + 8);
+    const unsigned bottom = Read32(memory + 20);
+    if (mark && bottom > top)
+    {
+        unsigned position[] = {hwnd, 0, 0, 0, right - left, bottom - top, 6}; // SWP_NOMOVE | SWP_NOZORDER
+        Api("SetWindowPos", position);
+    }
+    Free(memory);
+}
+
 // The system menu WINOLDAP gives the window when it makes it: "&Close" of
 // its own strings in place of USER's (without Alt+F4, which goes to the DOS
 // program), then the Edit popup of its menu 500 (Mark E002h, Copy E000h,
@@ -1144,7 +1257,7 @@ bool Application::DosVmCreateWindow()
     if (d.hotkey) Send(d.window, 0x32, d.hotkey, 0); // WM_SETHOTKEY
     // Run of the Program page: flPrgInit 0x1 minimized. Maximized is the
     // largest window, which for the MS-DOS window is the one it has.
-    ShowWindow(d.window, (d.pif_flags & 1) && !d.launch.fullscreen ? 7 : 5);
+    ShowWindow(d.window, (d.pif_flags & 1) && !d.launch.fullscreen ? 7 : d.place_zoomed && !d.launch.fullscreen ? 3 : 5);
     NoteDosWindow(d.window, d.Strip());
     // Under a host that keeps DOS windows the PIF's "full screen" starts in
     // the window; Alt+Enter takes the whole display from there.
@@ -1490,11 +1603,26 @@ bool Application::DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, 
     const unsigned count = DosVmAutoCells(cells, 48, d.fnt_flags);
     int area_width = 0, area_height = 0;
     DosVmAutoArea(d.Strip(), zoomed, area_width, area_height, rows);
+    // An area with nothing in one direction keeps the cell chosen before:
+    // Windows 98 kept 2 x 4 for a window whose text area the keys of Size
+    // had taken to nothing while its right edge went out (188 wide, with
+    // the vertical bar; tools/dos_resize_fixture.c, "key", grow).
+    auto &kept = d.auto_kept[zoomed ? 1 : 0];
+    if ((area_width <= 0 || area_height <= 0) && kept[0])
+    {
+        width = kept[0];
+        height = kept[1];
+        truetype = kept[2] != 0;
+        return true;
+    }
     const unsigned found = DosVmAutoCell(cells, count, columns, rows, area_width, area_height);
     if (found >= count) return false;
     width = cells[found][0];
     height = cells[found][1];
     truetype = cells[found][2] != 0;
+    kept[0] = width;
+    kept[1] = height;
+    kept[2] = truetype ? 1 : 0;
     return true;
 }
 
@@ -2366,18 +2494,33 @@ void Application::DosVmKeepPlace()
 {
     auto &d = *dos_vm;
     if (!d.own_pif || !d.props_path[0] || !d.window || !User::IsWindow(d.window) || d.fullscreen) return;
-    Gdi::RECT window = {}, text = {};
-    User::GetWindowRect(d.window, &window);
-    if (DosVmZoomed()) return; // the place of a maximized window is not measured
+    Gdi::RECT text = {};
     if (d.grab && User::IsWindow(d.grab)) User::GetClientRect(d.grab, &text);
+    // The window's placement, as GetWindowPlacement answers it: a window
+    // closed maximized keeps its normal place with flags 2
+    // (WPF_RESTORETOMAXIMIZED), SW_SHOWMAXIMIZED and the place it took
+    // maximized (measured in Windows 98 SE with tools/dos_window_fixture.c,
+    // "maxplace": 80 25 640 350 412 259 22 2 3 -1 -1 -4 -4 40 30 452 289;
+    // the text area the maximized one, the window's size the normal one).
+    const unsigned placement = Allocate(44);
+    if (!placement) return;
+    Write32(placement, 44);
+    const unsigned get[] = {d.window, placement};
+    int place[11] = {0, 1, -1, -1, -1, -1, 0, 0, 0, 0};
+    if (Api("GetWindowPlacement", get))
+        for (unsigned i = 0; i < 10; ++i) place[i] = (int)Read32(placement + 4 + i * 4);
+    Free(placement);
+    // Maximized, the group says WPF_RESTORETOMAXIMIZED as WINOLDAP wrote it.
+    if (place[1] == 3) place[0] |= 2;
     const unsigned props = PifMgrOpenHandle(d.props_path);
     if (!props) return;
     unsigned char win[38] = {};
     if (PifMgrGroup(props, Win98PifMgr::GroupWin, win, sizeof win))
     {
         const int words[17] = {(int)(d.text_columns ? d.text_columns : 80), (int)(d.text_rows ? d.text_rows : 25),
-                               text.right, text.bottom, window.right - window.left, window.bottom - window.top,
-                               22, 0, 1, -1, -1, -1, -1, window.left, window.top, window.right, window.bottom};
+                               text.right, text.bottom, place[8] - place[6], place[9] - place[7],
+                               22, place[0], place[1], place[2], place[3], place[4], place[5],
+                               place[6], place[7], place[8], place[9]};
         for (unsigned i = 0; i < 17; ++i)
         {
             win[4 + i * 2] = (unsigned char)words[i];
@@ -2675,6 +2818,14 @@ bool Application::DosVmService(bool modal)
             provider->Stop(provider->owner, d.session);
             d.session = nullptr;
             return true;
+        }
+        // A program Windows would have ended with an illegal operation:
+        // WINOLDAP's box first, then the window goes.
+        if (crashed && provider->Illegal)
+        {
+            unsigned reason = 0;
+            char place[24] = {};
+            if (provider->Illegal(provider->owner, d.session, reason, place, sizeof place)) DosVmIllegalBox(reason, place);
         }
         if (d.launch.close_on_exit || crashed || d.closing || !d.screen_written)
         {
@@ -3166,7 +3317,8 @@ char *Application::DosVmClipboardGet(unsigned hwnd)
 // otherwise); the data is the clipboard's as USER gives it, CF_OEMTEXT made
 // of CF_TEXT and the other way round; a size is that of the block in the
 // global heap of Windows, rounded up to 32 bytes, and the data fills it, its
-// end zero; compact answers 00FF0000h; 170Ah answers GetDeviceCaps of the
+// end zero; compact answers GlobalCompact's largest free block (00FF0000h at
+// most); 170Ah answers GetDeviceCaps of the
 // display.
 void Application::DosVmClipboardCall(DosVm::ClipboardCall &call)
 {
@@ -3233,9 +3385,17 @@ void Application::DosVmClipboardCall(DosVm::ClipboardCall &call)
         call.ax = 1;
         break;
     case 0x09:
-        call.ax = 0;
-        call.dx = 0xff;
+    {
+        // WINOLDAP calls KERNEL's GlobalCompact with SI:CX: the largest free
+        // block of the global heap, at most KRNL386's limit of a block
+        // (00FF0000h, what Windows 98 answers with memory to spare).
+        unsigned total = 0, largest = 0;
+        HeapFree(total, largest);
+        const unsigned answer = largest > 0x00ff0000u ? 0x00ff0000u : largest;
+        call.ax = answer & 0xffff;
+        call.dx = answer >> 16;
         break;
+    }
     case 0x0a:
     {
         const unsigned screen[] = {0};
@@ -3772,7 +3932,14 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             int edges[4] = {};
             Read(lp, edges, sizeof edges);
             int width = edges[2] - edges[0], height = edges[3] - edges[1];
+            const int asked_width = width, asked_height = height;
             DosVmAsk(width, height);
+            if (log)
+            {
+                char text[120];
+                snprintf(text, sizeof text, "DOSVM sizing edge=%u size=%dx%d takes=%dx%d", wp, asked_width, asked_height, width, height);
+                log(text);
+            }
             if (wp == 1 || wp == 4 || wp == 7) edges[0] = edges[2] - width; // WMSZ_LEFT, TOPLEFT, BOTTOMLEFT
             else edges[2] = edges[0] + width;
             if (wp == 3 || wp == 4 || wp == 5) edges[1] = edges[3] - height; // WMSZ_TOP, TOPLEFT, TOPRIGHT
@@ -3885,6 +4052,9 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         // the scale it shows the picture at. In a window Win98 maps the
         // pointer to the DOS screen the same way, the DOS cursor follows the
         // Windows pointer over the client area.
+        // Handed on by the text area (ttyGrab), or sent to the window itself.
+        const bool forwarded = d && d->from_grab;
+        if (d) d->from_grab = false;
         if (!d || !d->session) return 0;
         const int x = (short)(lp & 0xffff), y = (short)(lp >> 16);
         // The toolbar and the game both hit HTCLIENT. USER's hit-test cache
@@ -3911,6 +4081,12 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             if (cx < 0) cx = 0; if (cy < 0) cy = 0;
             if (cx >= (int)d->text_columns) cx = (int)d->text_columns - 1;
             if (cy >= (int)d->text_rows) cy = (int)d->text_rows - 1;
+            // WINOLDAP's text area is a window of its own (ttyGrab): a click
+            // or a move posted to the window itself, over the text, marks
+            // nothing; one posted to the text area marks as the mouse does
+            // (measured in Windows 98 SE).
+            if ((message == 0x0201 || message == 0x0200 || message == 0x0202) && !forwarded)
+                return 0;
             if (message == 0x0201)
             {
                 d->selecting = true; d->selected = true; d->mouse_selection = true;
@@ -4114,6 +4290,8 @@ unsigned Application::DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned
         if (d && d->window && d->grab == hwnd)
         {
             const int x = (short)(lp & 0xffff) + d->scroll_x, y = (short)(lp >> 16) + d->scroll_y + d->Strip();
+            // Whether the mouse of the system brought it (Mark takes no other).
+            if (message <= 0x0202) d->from_grab = true;
             GiveTail(tail);
             return DosVmWindowMessage(d->window, message, wp, ((unsigned)y & 0xffff) << 16 | ((unsigned)x & 0xffff));
         }

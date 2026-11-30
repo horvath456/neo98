@@ -52,9 +52,12 @@ GlobalSize is the size asked for, so the window rounds it up to 32 and
 fills the rest of the block with zeros. A clipboard the program left open
 is closed at its end. Before, Neo98 answered none of these functions.
 
-Not the same: compact answers 00FF0000h whatever Neo98's memory is, and the
-display of the device capabilities is Neo98's (its colours and bits of a
-pixel).
+Compact is KERNEL's GlobalCompact with SI:CX in WINOLDAP: the largest
+free block of the global heap, at most KRNL386's limit of a block,
+00FF0000h, which is what Windows answers with memory to spare. Neo98
+answers its own GlobalCompact the same way (before, the constant whatever
+its memory). The display of the device capabilities is Neo98's (its
+colours and bits of a pixel).
 
 INT 2Fh AX=1600h, which asks whether Windows runs and which version, stays
 unanswered: games and other programs that refuse to run in a DOS box of

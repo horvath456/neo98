@@ -306,6 +306,7 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             if (h && SameText(h->name, "DINPUT.VXD")) return app.DinputVxdControl(a);
             if (h && SameText(h->name, "DSOUND.VXD")) return app.DsoundVxdControl(a);
             if (h && SameText(h->name, "QUARTZ.VXD")) return app.QuartzVxdControl(a);
+            if (h && SameText(h->name, "DRWATSON.VXD")) return app.DrWatsonVxdControl(a);
             // The kernel's own lists (processes, VxDs) are not handed out.
             if (h && SameText(h->name, "MSISYS.VXD")) return 50;
             if (h && SameText(h->name, "HWINFOD.VXD"))
@@ -481,6 +482,14 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
             return handle;
         }
+        // \\.\DRWATSON.VXD, which Dr. Watson writes into the system folder
+        // before it opens it (src/x86_drwatson.cpp).
+        if (SameText(path, "DRWATSON.VXD") && DrWatsonVxdOpen())
+        {
+            const unsigned handle = ps.Add(S::Device, 0, "DRWATSON.VXD", false);
+            if (!handle) { last_error = 4; return ~0u; }
+            return handle;
+        }
         // \\.\MSISYS.VXD: the control of MSINFO32 that fills "System
         // Information" (MSISYS.OCX 10001AC2) writes a VxD of its own into the
         // system folder, opens it and ends the whole program when that fails.
@@ -551,6 +560,7 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
         if (h->kind == S::Device && SameText(h->name, "WSOCK2")) Wsock2CloseDevice();
         if (h->kind == S::Device && SameText(h->name, "DINPUT.VXD")) FreeDinputVxd();
         if (h->kind == S::Device && SameText(h->name, "DSOUND.VXD")) FreeDsoundVxd();
+        if (h->kind == S::Device && SameText(h->name, "DRWATSON.VXD")) DrWatsonRelease();
         if (h->kind == S::Socket && ps.sockets_loaded && ps.socket_objects[h->object].references == 1)
         {
         // the destructor of a socket object: while WSOCK32 is

@@ -177,8 +177,10 @@ void SubtractShape(RectList &out, const Window &w)
 // At each ancestor, subtract earlier visible siblings as required by
 // WS_CLIPSIBLINGS and intersect the ancestor's client and window regions. Do
 // not subtract WS_EX_TRANSPARENT children or siblings. Use actual
-// window-region shapes.
-void WindowVisible(HWND h, const Gdi::RECT &area, bool children, RectList &out)
+// window-region shapes. style: the window's own WS_CLIPCHILDREN counts, as
+// for GetDC, GetWindowDC, BeginPaint and GetDCEx with DCX_USESTYLE; GetDCEx
+// without it clips by its flags alone.
+void WindowVisible(HWND h, const Gdi::RECT &area, bool children, RectList &out, bool style = true)
 {
     USER_PROFILE(UserVisible);
     out.Clear();
@@ -190,7 +192,7 @@ void WindowVisible(HWND h, const Gdi::RECT &area, bool children, RectList &out)
     out.Clip({0, 0, width, height});
     if (self->region && out.n) IntersectShape(out, *self, true);
     auto takes_out = [](const Window &w) { return Shows(w) && !(w.extended & 0x20u); };
-    if (children || (self->style & 0x02000000u))
+    if (children || (style && (self->style & 0x02000000u)))
     {
         // Children occupy only their parent's client area. Pixels extending
         // over the parent frame, such as the taskbar clock over

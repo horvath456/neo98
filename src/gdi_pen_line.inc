@@ -10,55 +10,51 @@ bool DeletePenObject(unsigned handle){
  return Win98PenLine::Delete(e,object->references*4,object->private_default?0xcf47:0x4f47);
 }
 struct PenAllocation {unsigned AllocatePen(const Win98PenLine::Pen&p){return Gdi::AllocatePen(p);}};
-// Wide strokes: the wide stroker. GDI
-// routes effective widths above one to GDI's own stroker, which widens the
-// polyline into polygons with the round caps and round joins of a CreatePen
-// pen and fills them with the pen colour and ROP2. That stroker is not
-// implemented. This provider fills the same shape directly: a pixel belongs
-// to the stroke when its centre lies closer to a segment than half the width
-// (for an even width the centre is the pixel's middle, so a vertical line of
-// width 4 at x=30 covers 28..31 like the polygon's top-left rule; for an odd
-// width it is the lattice point, so width 3 covers 29..31). Every pixel is
-// written once, so an XOR ROP2 does not cancel at the joins.
+// Wide strokes: GDI.EXE's wide line (src/win98_gdi_wide_line.h). A pen
+// polygon is swept along the polyline into one outline, which is filled in
+// WINDING mode with the pen's colour and ROP2, so every pixel of one call is
+// written once (an XOR ROP2 does not cancel at the joins, but two LineTo
+// calls that meet do). The cap and join of the pen play no part.
 bool DrawWidePolyline(Context &dc,const Win98PenLine::Point*points,unsigned count,int width,BitmapIO &io){
  auto *object=Find(dc.current.bitmap,BitmapObject);
  const auto *pen=Find(dc.current.pen,PenObject);
  unsigned foreground;
  if(!RealizeDeviceColor(*object,pen->pen.color,foreground,&dc.current)){io.Error(50);return false;}
+ if(count<2)return true;
+ // A PS_INSIDEFRAME pen fills with a brush of its colour, which may dither.
+ DibEng::Brush realized{};unsigned pattern[64]{};
+ if(pen->pen.style==6){
+  const unsigned brush=CreateSolidBrush(pen->pen.color);
+  auto *b=brush?Find(brush,BrushObject):nullptr;
+  const bool ok=b&&RealizeBrush(*b,dc.current,pattern,realized);
+  if(brush)DeleteObject(brush);
+  if(!ok){io.Error(50);return false;}
+ }else realized.color=foreground;
+ Win98WideLine::Point shape[16];
+ Win98WideLine::Pen(shape,width,width);
+ std::vector<Win98WideLine::Point> line(count);
+ for(unsigned i=0;i<count;++i)line[i]={points[i].x,points[i].y};
+ const auto outline=Win98WideLine::Outline(line.data(),count,shape);
+ std::vector<Win98GdiShapes::Point> closed;closed.reserve(outline.size()+1);
+ int bottom=-32768;
+ for(const auto &q:outline){closed.push_back({q.x,q.y});if(q.y>bottom)bottom=q.y;}
+ closed.push_back(closed[0]);
+ std::vector<Win98GdiShapes::Edge> edges(closed.size()+2);
+ const unsigned edge_count=Win98GdiShapes::BuildEdges(edges.data(),closed.data(),0,unsigned(closed.size()));
  BitmapAccess access(object,true);auto &bitmap=object->bitmap;
- int left=points[0].x,top=points[0].y,right=left,bottom=top;
- for(unsigned i=1;i<count;++i){
-  if(points[i].x<left)left=points[i].x;if(points[i].x>right)right=points[i].x;
-  if(points[i].y<top)top=points[i].y;if(points[i].y>bottom)bottom=points[i].y;
- }
- left-=width;top-=width;right+=width+1;bottom+=width+1;
- const bool odd=width&1;const long long limit=odd?(long long)(width-1)*(width-1):(long long)width*width;
- for(unsigned c=0;c<dc.current.clips;++c){
-  RECT clip;if(!Intersect(clip,ClipAt(dc.current,c),{0,0,bitmap.width,bitmap.height}))continue;
-  const int x0=clip.left>left?clip.left:left,x1=clip.right<right?clip.right:right;
-  const int y0=clip.top>top?clip.top:top,y1=clip.bottom<bottom?clip.bottom:bottom;
-  for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
-   // Doubled coordinates keep the half-pixel centre in integers.
-   const long long sx=2ll*x+(odd?0:1),sy=2ll*y+(odd?0:1);
-   bool inside=false;
-   for(unsigned i=1;i<count&&!inside;++i){
-    const long long ax=2ll*points[i-1].x,ay=2ll*points[i-1].y,bx=2ll*points[i].x,by=2ll*points[i].y;
-    const long long dx=bx-ax,dy=by-ay,vx=sx-ax,vy=sy-ay,length=dx*dx+dy*dy,along=vx*dx+vy*dy;
-    __int128 distance;
-    if(!length||along<=0)distance=vx*vx+vy*vy;
-    else if(along>=length){const long long wx=sx-bx,wy=sy-by;distance=wx*wx+wy*wy;}
-    else{
-     // |v|^2 - along^2/length, compared after multiplying by length.
-     const __int128 scaled=(__int128)(vx*vx+vy*vy)*length-(__int128)along*along;
-     inside=odd?scaled<=(__int128)limit*length:scaled<(__int128)limit*length;
-     continue;
-    }
-    inside=odd?distance<=limit:distance<limit;
+ struct Sink {Context&dc;DibEng::Bitmap&bitmap;const DibEng::Brush&brush;
+  bool Span(int y,int left,int right){
+   if(y<0||y>=bitmap.height)return true;
+   for(unsigned c=0;c<dc.current.clips;++c){
+    const auto clip=ClipAt(dc.current,c);
+    if(y<clip.top||y>=clip.bottom)continue;
+    int l=left>clip.left?left:clip.left,r=right<clip.right?right:clip.right;
+    if(l<0)l=0;if(r>bitmap.width)r=bitmap.width;
+    for(int x=l;x<r;++x){const unsigned color=brush.pattern?brush.pattern[(unsigned(y)&7)*8+(unsigned(x)&7)]:brush.color;DibEng::WritePixel(bitmap,x,y,Win98PenLine::Rop(dc.current.text_mode.rop2,color,DibEng::ReadPixel(bitmap,x,y)));}
    }
-   if(inside)DibEng::WritePixel(bitmap,x,y,Win98PenLine::Rop(dc.current.text_mode.rop2,foreground,DibEng::ReadPixel(bitmap,x,y)));
-  }
- }
- return true;
+   return true;
+  }} sink{dc,bitmap,realized};
+ return !edge_count||Win98GdiShapes::PolygonSpans(sink,edges.data(),edge_count,closed.data(),bottom,2);
 }
 bool DrawPenPolyline(Context &dc,const Win98PenLine::Point*points,unsigned count,BitmapIO &io){
  const auto *pen=Find(dc.current.pen,PenObject);const unsigned style=Win98PenLine::RealizedStyle(pen->pen);

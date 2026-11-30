@@ -22,7 +22,17 @@
 ;       the way the second letter says, then reports what is left and
 ;       becomes a client itself: N INT 21h AH=4Ch in protected mode, R the
 ;       same through 0300h in real mode, S after the raw switch to real
-;       mode, Z INT 21h AH=00h, T INT 20h (both in protected mode);
+;       mode, Z INT 21h AH=00h, T INT 20h (both in protected mode), F a
+;       selector that is not there, U an invalid instruction (both without
+;       an exception handler);
+;   R   DOS's own answers in real mode: the country information of 65xxh
+;       and 6601h, 5E00h, the IOCTL calls 4408h, 4409h, 440Dh 0860h and
+;       0866h for C:, 7303h, 71A0h, the handles of searches by long name
+;       (714Eh) opened and closed in turn, 3000h, 3306h, and the mouse's
+;       alternate handlers (0018h, 0019h) and 0014h;
+;   L   the long file names in real mode on the drive of the second letter
+;       ("LD"): 71A0h, a folder and a file made by their long names, found,
+;       named in full, renamed, deleted;
 ;   C   the child of the EXEC of A and B: it writes its command tail, its
 ;       two FCBs and the start of its environment to C:\XCHILD.OUT and ends
 ;       with code 5Ah;
@@ -167,12 +177,597 @@ start:
     jne .not_end
     jmp end_parent
 .not_end:
+    cmp byte [mode], 'R'
+    jne .not_answers
+    call dos_answers
+    jmp finish_rm
+.not_answers:
+    cmp byte [mode], 'L'
+    jne .not_lfn
+    call lfn_drive
+    jmp finish_rm
+.not_lfn:
     cmp byte [mode], 'B'
     je .client
     cmp byte [mode], 'A'
     jne finish_rm
 .client:
     jmp api_client
+
+; R: DOS's own answers in real mode, every pointer into the program's segment.
+%macro RFILL 2
+    mov al, %1
+    mov cx, %2
+    call fill
+%endmacro
+dos_answers:
+    push ds
+    pop es
+    ; 6501h: the extended country information, 41 bytes.
+    NAME n_r6501
+    RFILL 0x23, 48
+    mov di, buf
+    mov bx, 0xffff
+    mov dx, 0xffff
+    mov cx, 41
+    mov ax, 0x6501
+    int 0x21
+    call carry_ax
+    mov ax, cx
+    call hex16c
+    mov si, buf
+    mov cx, 41
+    call dump
+    call newline
+    ; 6502h-6507h: AX after each (and the five bytes of 6502h).
+    NAME n_r65xx
+    mov byte [sub_mode], 2
+.r65_next:
+    RFILL 0x23, 8
+    mov di, buf
+    mov bx, 0xffff
+    mov dx, 0xffff
+    mov cx, 5
+    mov al, [sub_mode]
+    mov ah, 0x65
+    int 0x21
+    call carry_ax
+    inc byte [sub_mode]
+    cmp byte [sub_mode], 8
+    jb .r65_next
+    ; 6501h with the code page and country given.
+    RFILL 0x23, 8
+    mov di, buf
+    mov bx, 437
+    mov dx, 1
+    mov cx, 41
+    mov ax, 0x6501
+    int 0x21
+    call carry_ax
+    ; 6520h: 'a' in capitals; 6523h: 'Y' a yes.
+    mov dl, 'a'
+    mov ax, 0x6520
+    int 0x21
+    call carry_ax
+    mov al, dl
+    call hex8
+    mov al, ','
+    call putc
+    mov dl, 'Y'
+    mov ax, 0x6523
+    int 0x21
+    call carry_ax
+    call newline
+    NAME n_r6601
+    xor bx, bx
+    xor dx, dx
+    mov ax, 0x6601
+    int 0x21
+    call carry_ax
+    mov ax, bx
+    call hex16c
+    mov ax, dx
+    call hex16
+    call newline
+    ; 5E00h: the machine name.
+    NAME n_r5e00
+    RFILL 0x23, 20
+    mov dx, buf
+    mov cx, 0x2323
+    mov ax, 0x5e00
+    int 0x21
+    call carry_ax
+    mov ax, cx
+    call hex16c
+    mov si, buf
+    mov cx, 16
+    call dump
+    call newline
+    ; 4408h, 4409h: removable, remote (C:).
+    NAME n_r4408
+    mov bl, 3
+    mov ax, 0x4408
+    int 0x21
+    call carry_ax
+    mov bl, 3
+    mov dx, 0x2323
+    mov ax, 0x4409
+    int 0x21
+    call carry_ax
+    mov ax, dx
+    call hex16
+    call newline
+    ; 440Dh 0866h: the media ID of C: and of the default drive.
+    NAME n_r440d66
+    RFILL 0x23, 32
+    mov word [buf], 0
+    mov dx, buf
+    mov bx, 3
+    mov cx, 0x0866
+    mov ax, 0x440d
+    int 0x21
+    call carry_ax
+    mov si, buf
+    mov cx, 25
+    call dump
+    mov al, ','
+    call putc
+    RFILL 0x23, 32
+    mov word [buf], 0
+    mov dx, buf
+    mov bx, 0
+    mov cx, 0x0866
+    mov ax, 0x440d
+    int 0x21
+    call carry_ax
+    mov si, buf
+    mov cx, 25
+    call dump
+    call newline
+    ; 440Dh 0860h: the device parameters of C:, the default and the
+    ; current BPB.
+    NAME n_r440d60
+    RFILL 0x23, 0x60
+    mov byte [buf], 0
+    mov dx, buf
+    mov bx, 3
+    mov cx, 0x0860
+    mov ax, 0x440d
+    int 0x21
+    call carry_ax
+    mov si, buf
+    mov cx, 0x50
+    call dump
+    mov al, ','
+    call putc
+    RFILL 0x23, 0x60
+    mov byte [buf], 1
+    mov dx, buf
+    mov bx, 3
+    mov cx, 0x0860
+    mov ax, 0x440d
+    int 0x21
+    call carry_ax
+    mov si, buf
+    mov cx, 0x50
+    call dump
+    call newline
+    ; 440Dh 4860h: the same in the category of FAT32.
+    NAME n_r440d4860
+    RFILL 0x23, 0x60
+    mov byte [buf], 1
+    mov dx, buf
+    mov bx, 3
+    mov cx, 0x4860
+    mov ax, 0x440d
+    int 0x21
+    call carry_ax
+    mov si, buf
+    mov cx, 0x50
+    call dump
+    call newline
+    ; 7303h: the free space of C:\.
+    NAME n_r7303
+    RFILL 0x23, 0x30
+    mov word [buf], 0x2c
+    mov word [buf + 2], 0
+    mov dx, root_text
+    mov di, buf
+    mov cx, 0x2c
+    mov ax, 0x7303
+    stc
+    int 0x21
+    call carry_ax
+    mov si, buf
+    mov cx, 0x2c
+    call dump
+    call newline
+    ; 71A0h of C:\.
+    NAME n_r71a0
+    RFILL 0x23, 32
+    mov dx, root_text
+    mov di, buf
+    mov cx, 32
+    mov ax, 0x71a0
+    stc
+    int 0x21
+    call carry_ax
+    push dx
+    push cx
+    mov ax, bx
+    call hex16c
+    pop ax
+    call hex16c
+    pop ax
+    call hex16c
+    mov si, buf
+    call puts_safe
+    call newline
+    ; 714Eh: three searches, the second closed, a fourth, all closed, a
+    ; fifth; the handle of each.
+    NAME n_r714e
+    call r_find
+    mov [rh], ax
+    call r_find
+    mov [rh + 2], ax
+    call r_find
+    mov [rh + 4], ax
+    mov bx, [rh + 2]
+    mov ax, 0x71a1
+    int 0x21
+    call carry_ax
+    call r_find
+    mov [rh + 6], ax
+    mov bx, [rh]
+    mov ax, 0x71a1
+    int 0x21
+    mov bx, [rh + 4]
+    mov ax, 0x71a1
+    int 0x21
+    mov bx, [rh + 6]
+    mov ax, 0x71a1
+    int 0x21
+    call r_find
+    mov bx, ax
+    mov ax, 0x71a1
+    int 0x21
+    call newline
+    NAME n_r3000
+    mov ax, 0x3000
+    int 0x21
+    call carry_ax
+    mov ax, bx
+    call hex16c
+    mov ax, cx
+    call hex16c
+    mov ax, 0x3306
+    int 0x21
+    call carry_ax
+    mov ax, bx
+    call hex16c
+    mov ax, dx
+    call hex16
+    call newline
+    ; INT 33h: 0014h exchanged twice, the alternate handlers of 0018h and
+    ; what 0019h finds of them.
+    NAME n_r3314
+    xor ax, ax
+    int 0x33
+    call hex16c
+    mov cx, 0x1f
+    mov dx, r_handler
+    mov ax, 0x14
+    int 0x33
+    call r_es_dx
+    xor cx, cx
+    push es
+    xor dx, dx
+    mov es, dx
+    mov ax, 0x14
+    int 0x33
+    call r_es_dx
+    pop es
+    call newline
+    NAME n_r3318
+    push ds
+    pop es
+    mov cx, 0x22
+    mov dx, r_alt1
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x22
+    mov ax, 0x19
+    int 0x33
+    call r_bx_dx
+    mov cx, 0x44
+    mov ax, 0x19
+    int 0x33
+    call r_bx_dx
+    mov cx, 0x24
+    mov dx, r_alt2
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x48
+    mov dx, r_alt3
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x81
+    mov dx, r_alt4
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x01
+    mov dx, r_alt4
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x22
+    mov dx, r_alt4
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x22
+    mov ax, 0x19
+    int 0x33
+    call r_bx_dx
+    ; More masks: how many the driver takes.
+    mov cx, 0x42
+    mov dx, r_alt5
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x84
+    mov dx, r_alt6
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0xe1
+    mov dx, r_alt7
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x30
+    mov dx, r_alt8
+    mov ax, 0x18
+    int 0x33
+    call hex16c
+    mov cx, 0x30
+    mov ax, 0x19
+    int 0x33
+    call r_bx_dx
+    mov cx, 0x81
+    mov ax, 0x19
+    int 0x33
+    call r_bx_dx
+    mov cx, 0x24
+    mov ax, 0x19
+    int 0x33
+    call r_bx_dx
+    xor ax, ax
+    int 0x33
+    mov cx, 0x22
+    mov ax, 0x19
+    int 0x33
+    call r_bx_dx
+    call newline
+    ret
+; One search of C:\*.* by long name: its handle (or the error) in AX, written.
+r_find:
+    mov di, find
+    mov dx, r_pattern
+    mov cx, 0x37
+    mov si, 1
+    mov ax, 0x714e
+    stc
+    int 0x21
+    call carry_ax
+    ret
+r_es_dx:
+    push dx
+    push cx
+    mov ax, es
+    call hex16
+    mov al, ':'
+    call putc
+    pop ax
+    pop dx
+    push ax
+    mov ax, dx
+    call hex16c
+    pop ax
+    call hex16c
+    ret
+r_bx_dx:
+    push dx
+    push bx
+    call hex16
+    mov al, '/'
+    call putc
+    mov ax, cx
+    call hex16
+    mov al, '/'
+    call putc
+    pop ax
+    call hex16
+    mov al, ':'
+    call putc
+    pop ax
+    call hex16c
+    ret
+r_handler:
+    retf
+r_alt1:
+    retf
+r_alt2:
+    retf
+r_alt3:
+    retf
+r_alt4:
+    retf
+r_alt5:
+    retf
+r_alt6:
+    retf
+r_alt7:
+    retf
+r_alt8:
+    retf
+
+; L: the long file names on another drive, in real mode.
+lfn_drive:
+    push ds
+    pop es
+    mov al, [sub_mode]
+    mov [ld_root], al
+    mov [ld_dir], al
+    mov [ld_file], al
+    mov [ld_file2], al
+    mov [ld_pattern], al
+    NAME n_ld71a0
+    RFILL 0x23, 32
+    mov dx, ld_root
+    mov di, buf
+    mov cx, 32
+    mov ax, 0x71a0
+    stc
+    int 0x21
+    call carry_ax
+    push dx
+    push cx
+    mov ax, bx
+    call hex16c
+    pop ax
+    call hex16c
+    pop ax
+    call hex16c
+    mov si, buf
+    call puts_safe
+    call newline
+    NAME n_ld7139
+    mov dx, ld_dir
+    mov ax, 0x7139
+    stc
+    int 0x21
+    call carry_ax
+    call newline
+    NAME n_ld716c
+    mov si, ld_file
+    mov bx, 0x0002
+    mov dx, 0x0012
+    xor cx, cx
+    mov ax, 0x716c
+    stc
+    int 0x21
+    call carry_ax
+    jc .no_file
+    mov [lfn_handle], ax
+    mov ax, cx
+    call hex16
+    mov bx, [lfn_handle]
+    mov dx, hello_text
+    mov cx, 5
+    mov ah, 0x40
+    int 0x21
+    mov bx, [lfn_handle]
+    mov ah, 0x3e
+    int 0x21
+.no_file:
+    call newline
+    NAME n_ld714e
+    call ld_find
+    call newline
+    NAME n_ld7160
+    mov byte [sub_mode], 1
+.full:
+    RFILL 0x23, 8
+    mov si, ld_file
+    mov di, find
+    mov cl, [sub_mode]
+    xor ch, ch
+    mov ax, 0x7160
+    stc
+    int 0x21
+    call carry_ax
+    mov si, find
+    call puts_safe
+    mov al, ','
+    call putc
+    inc byte [sub_mode]
+    cmp byte [sub_mode], 3
+    jb .full
+    call newline
+    NAME n_ld7143
+    mov dx, ld_file
+    xor bl, bl
+    mov ax, 0x7143
+    stc
+    int 0x21
+    call carry_ax
+    mov ax, cx
+    call hex16
+    call newline
+    NAME n_ld7156
+    mov dx, ld_file
+    mov di, ld_file2
+    mov ax, 0x7156
+    stc
+    int 0x21
+    call carry_ax
+    call ld_find
+    mov dx, ld_file2
+    xor si, si
+    mov ax, 0x7141
+    stc
+    int 0x21
+    call carry_ax
+    mov dx, ld_dir
+    mov ax, 0x713a
+    stc
+    int 0x21
+    call carry_ax
+    call newline
+    ret
+; 714Eh of the pattern: the handle written as a mark, the names found.
+ld_find:
+    mov di, find
+    mov cx, 160
+    mov ax, 0x2323
+    rep stosw
+    mov dx, ld_pattern
+    mov di, find
+    mov cx, 0x0037
+    mov si, 1
+    mov ax, 0x714e
+    stc
+    int 0x21
+    jc .none
+    push ax
+    mov al, 'h'
+    call putc
+    mov al, ','
+    call putc
+    mov eax, [find]
+    call hex32c
+    mov eax, [find + 0x20]
+    call hex32c
+    mov si, find + 0x2c
+    call puts_safe
+    mov al, ','
+    call putc
+    mov si, find + 0x130
+    call puts_safe
+    mov al, ','
+    call putc
+    pop bx
+    mov ax, 0x71a1
+    int 0x21
+    ret
+.none:
+    call carry_ax
+    ret
 
 ; Closes the file, renames it and ends (real mode).
 finish_rm:
@@ -2756,6 +3351,8 @@ end_child:
     je .int20
     cmp al, 'F'
     je .fault
+    cmp al, 'U'
+    je .invalid
     mov ax, 0x4c11
     int 0x21
 .rm:
@@ -2775,6 +3372,11 @@ end_child:
     mov ax, 0x0fff
     mov es, ax
     mov ax, 0x4c24
+    int 0x21
+.invalid:
+    ; An invalid instruction, without a handler.
+    ud2
+    mov ax, 0x4c25
     int 0x21
 .int20:
     int 0x20
@@ -3107,6 +3709,34 @@ n_34 db 'd34_52', 0
 n_32 db 'd32', 0
 n_60 db 'd60', 0
 n_5e00 db 'd5e00', 0
+n_r6501 db 'r6501', 0
+n_ld71a0 db 'ld71a0', 0
+n_ld7139 db 'ld7139', 0
+n_ld716c db 'ld716c', 0
+n_ld714e db 'ld714e', 0
+n_ld7160 db 'ld7160', 0
+n_ld7143 db 'ld7143', 0
+n_ld7156 db 'ld7156', 0
+ld_root db 'D:\', 0
+ld_dir db 'D:\Long Folder Name', 0
+ld_file db 'D:\Long Folder Name\A Long File Name.text', 0
+ld_file2 db 'D:\Long Folder Name\Another Long Name.text', 0
+ld_pattern db 'D:\Long Folder Name\*.text', 0
+n_r65xx db 'r65xx', 0
+n_r6601 db 'r6601', 0
+n_r5e00 db 'r5e00', 0
+n_r4408 db 'r4408', 0
+n_r440d66 db 'r440d66', 0
+n_r440d60 db 'r440d60', 0
+n_r440d4860 db 'r440d4860', 0
+n_r7303 db 'r7303', 0
+n_r71a0 db 'r71a0', 0
+n_r714e db 'r714e', 0
+n_r3000 db 'r3000', 0
+n_r3314 db 'r3314', 0
+n_r3318 db 'r3318', 0
+r_pattern db 'C:\*.*', 0
+rh dw 0, 0, 0, 0
 n_fcb db 'dfcb', 0
 n_71a0 db 'l71a0', 0
 n_7139 db 'l7139', 0

@@ -138,6 +138,70 @@ Win98GdiShapes::Point ShapePoint(const State &s, unsigned x, unsigned y) {
   return {p.x, p.y};
 }
 } // namespace
+// GDI's wide Ellipse and RoundRect (Win98GdiShapes::WideRingContours): the
+// inner contour filled with the brush, the ring between the two in the pen's
+// colour (a PS_INSIDEFRAME pen's colour as a brush, which may dither).
+template <class V>
+bool WideShape(ShapeSink &sink, Win98GdiShapes::Rect r, int gap_x, int gap_y, int pen_width, bool inside_frame,
+               V vertices) {
+  using namespace Win98GdiShapes;
+  auto &dc = sink.dc;
+  auto &io = sink.io;
+  const U capacity = U(2 * (r.right - r.left + r.bottom - r.top + gap_x + gap_y) + 8 * pen_width + 80);
+  std::vector<Point> points(capacity + 1);
+  const auto ring = WideRingContours(points.data(), capacity, r, gap_x, gap_y, pen_width, pen_width, inside_frame,
+                                     vertices);
+  if (ring.nothing)
+    return true;
+  std::vector<Edge> edges(capacity + 1);
+  auto raster = [&](const Point *p, U count, U contours, const U *counts, U mode) {
+    std::vector<Point> copy(p, p + count);
+    U edge_count = 0, base = 0;
+    int bottom = -32768;
+    for (U i = 0; i < count; ++i)
+      if (copy[i].y > bottom)
+        bottom = copy[i].y;
+    for (U i = 0; i < contours; ++i) {
+      edge_count += BuildEdges(edges.data() + edge_count, copy.data(), base, counts[i]);
+      base += counts[i];
+    }
+    BitmapAccess access(Find(dc.current.bitmap, BitmapObject), true);
+    return PolygonSpans(sink, edges.data(), edge_count, copy.data(), bottom, mode);
+  };
+  if (sink.fill) {
+    if (ring.fill_rectangle)
+      sink.Fill(ring.fill_rect);
+    else if (ring.fill) {
+      std::vector<Point> inner(points.begin(), points.begin() + ring.fill);
+      inner.push_back(inner[0]);
+      const U n = U(inner.size());
+      if (!raster(inner.data(), n, 1, &n, 1))
+        return false;
+    }
+  }
+  if (!ring.total)
+    return false;
+  const auto *pen = Find(dc.current.pen, PenObject);
+  if (inside_frame) {
+    const unsigned brush = CreateSolidBrush(pen->pen.color);
+    auto *object = brush ? Find(brush, BrushObject) : nullptr;
+    const bool realized = object && RealizeBrush(*object, dc.current, sink.pattern, sink.brush);
+    if (brush)
+      DeleteObject(brush);
+    if (!realized) {
+      io.Error(50);
+      return false;
+    }
+  } else {
+    unsigned color = 0;
+    RealizeDeviceColor(*Find(dc.current.bitmap, BitmapObject), pen->pen.color, color, &dc.current);
+    sink.brush = {};
+    sink.brush.color = color;
+  }
+  const U counts[] = {ring.inner, ring.total - ring.inner};
+  return ring.inner ? raster(points.data(), ring.total, 2, counts, 1)
+                    : raster(points.data(), ring.total, 1, &ring.total, 1);
+}
 bool IsShapeApi(ApiName n){switch(n.id){API_CASE("Rectangle") API_CASE("Ellipse") API_CASE("Polygon") API_CASE("PolyPolygon") API_CASE("GetPolyFillMode") API_CASE("SetPolyFillMode") return true;default:return false;}}
 unsigned ShapeApi(ApiName name, const unsigned *a, BitmapIO &io) {
   using namespace Win98GdiShapes;
@@ -170,7 +234,8 @@ unsigned ShapeApi(ApiName name, const unsigned *a, BitmapIO &io) {
     const bool wide=style!=5 && pen_width>1;
     // PS_INSIDEFRAME: the wide pen stays inside the rectangle, which shrinks
     // by the part of the pen that would stand outside.
-    if (wide && Find(dc->current.pen,PenObject)->pen.style==6) {
+    const bool inside_frame = wide && Find(dc->current.pen,PenObject)->pen.style==6;
+    if (inside_frame && API_IS(name,"Rectangle")) {
       if (r.left > r.right) { int v=r.left; r.left=r.right; r.right=v; }
       if (r.top > r.bottom) { int v=r.top; r.top=r.bottom; r.bottom=v; }
       r.left+=pen_width/2; r.top+=pen_width/2;
@@ -220,32 +285,9 @@ unsigned ShapeApi(ApiName name, const unsigned *a, BitmapIO &io) {
       return 0;
     }
     auto *points = reinterpret_cast<Point *>(memory.data);
-    if (wide) {
-      unsigned inner=0,total=WideEllipseContours(points,capacity,r,pen_width,inner);
-      if (!total) { io.Error(87); return 0; }
-      // Allocate the edge store before drawing either contour.
-      DibTemporary edge_memory;
-      if (!edge_memory.Allocate(total*sizeof(Edge))) { io.Error(8); return 0; }
-      auto *edges=reinterpret_cast<Edge *>(edge_memory.data);
-      auto raster=[&](unsigned count,unsigned contours,const unsigned *counts) {
-        unsigned edge_count=0,base=0;
-        int bottom=-32768;
-        for(unsigned i=0;i<count;++i) if(points[i].y>bottom) bottom=points[i].y;
-        for(unsigned i=0;i<contours;++i) {
-          edge_count+=BuildEdges(edges+edge_count,points,base,counts[i]);
-          base+=counts[i];
-        }
-        BitmapAccess access(Find(dc->current.bitmap,BitmapObject),true);
-        return PolygonSpans(sink,edges,edge_count,points,bottom,1);
-      };
-      if(inner && sink.fill && !raster(inner,1,&inner)) return 0;
-      unsigned color=0;
-      RealizeDeviceColor(*Find(dc->current.bitmap,BitmapObject),
-                         Find(dc->current.pen,PenObject)->pen.color,color,&dc->current);
-      sink.brush={}; sink.brush.color=color;
-      unsigned counts[]={inner,total-inner};
-      return inner?raster(total,2,counts):raster(total,1,&total);
-    }
+    if (wide)
+      return WideShape(sink, r, 0, 0, pen_width, inside_frame,
+                       [](Point *out, U room, Rect box) { return EllipseVertices(out, room, box); });
     unsigned n = EllipseVertices(points, capacity, r);
     if (n < 2)
       return 0;

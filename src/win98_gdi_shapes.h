@@ -395,27 +395,120 @@ template <class E> U WideRectangle(E &e, Rect r, int width, bool fill) {
   for (int y=bottom;y<r.bottom;++y) e.PenSpan(y,r.left,r.right);
   return 1;
 }
-// GDI, solid-pen Ellipse branch. The input bounds already
-// exclude right/bottom (GDI). The inner contour is filled with the
-// brush, then the closed inner and outer contours form an alternate-fill
-// polygon in the pen colour. No rounded-polyline approximation is involved.
-inline U WideEllipseContours(Point *points,U capacity,Rect r,int width,U &inner) {
-  Rect in{Word(U(r.left+(width+1)/2)),Word(U(r.top+(width+1)/2)),
-          Word(U(r.right-width/2)),Word(U(r.bottom-width/2))};
-  inner=0;
-  if (in.left<=in.right && in.top<=in.bottom) {
-    inner=EllipseVertices(points,capacity,in);
-    if (inner>2) {
-      if (inner>=capacity) return 0;
-      points[inner]=points[0]; ++inner;
-    } else inner=0;
+// PS_INSIDEFRAME: GDI nudges the vertices of a wide Ellipse's or
+// RoundRect's contour by a pixel, quarter by quarter, and inserts two points
+// (the contour needs room for n + 2).
+inline U InsideFrameVertices(Point *p, U n) {
+  p[0].x += 1;
+  U i = 1;
+  while (i < n && p[i].y <= p[i - 1].y) {
+    p[i].x += 1;
+    ++i;
   }
-  Rect outer{Word(U(in.left-width)),Word(U(in.top-width)),
-             Word(U(in.right+width)),Word(U(in.bottom+width))};
-  U n=EllipseVertices(points+inner,capacity-inner,outer);
-  if (n<=2 || inner+n>=capacity) return 0;
-  points[inner+n]=points[inner];
-  return inner+n+1;
+  p[i - 1].x -= 1;
+  while (i < n && p[i].x <= p[i - 1].x)
+    ++i;
+  --i;
+  while (i < n && p[i + 1].y != p[i].y)
+    ++i;
+  const U m = i, s = U((n >> 1) - m + n) & 65535;
+  for (U k = n + 1; k > s; --k)
+    p[k] = p[k - 2];
+  for (U k = s; k > m; --k)
+    p[k] = p[k - 1];
+  U c = m + 1;
+  while (c < s && p[c + 1].y >= p[c].y) {
+    p[c].x += 1;
+    p[c].y += 1;
+    ++c;
+  }
+  for (; c < n + 2; ++c) {
+    if (c < s)
+      p[c].y += 1;
+    else
+      p[c].x += 1;
+  }
+  return n + 2;
+}
+// GDI's wide Ellipse and RoundRect. The bounds already exclude right and
+// bottom; a RoundRect passes the box of its corner ellipse and the straight
+// extents (gap_x, gap_y). The inner contour is the shape shrunk by half the
+// pen (the larger half at the top left), a PS_INSIDEFRAME pen's by the whole
+// pen; the outer one that grown by the pen again. The inner contour is
+// filled with the brush (or, where only the corners vanish, the rectangle
+// fill_rect), then both contours form one alternate-fill polygon in the pen
+// colour. vertices(out, capacity, rect) makes a contour (GDI's own shape
+// vertices). Answers the points of both contours (0 on failure); inner is
+// the count of the first, fill the count of the inner polygon to fill.
+struct WideRing {
+  U inner = 0, fill = 0, total = 0;
+  bool fill_rectangle = false, nothing = false;
+  Rect fill_rect{};
+};
+template <class V>
+inline WideRing WideRingContours(Point *points, U capacity, Rect r, int gap_x, int gap_y, int wx, int wy,
+                                 bool inside_frame, V vertices) {
+  WideRing ring;
+  if (inside_frame) {
+    if (r.right == r.left || r.bottom == r.top) {
+      ring.nothing = true;
+      return ring;
+    }
+    r.left = Word(U(r.left + wx));
+    r.top = Word(U(r.top + wy));
+    r.right = Word(U(r.right - wx));
+    r.bottom = Word(U(r.bottom - wy));
+  } else {
+    r.left = Word(U(r.left + (wx + 1) / 2));
+    r.top = Word(U(r.top + (wy + 1) / 2));
+    r.right = Word(U(r.right - wx / 2));
+    r.bottom = Word(U(r.bottom - wy / 2));
+  }
+  const int right = r.right + gap_x, bottom = r.bottom + gap_y;
+  U n = 0;
+  if (right < r.left || bottom < r.top) {
+    n = 0;
+  } else if (r.right < r.left || r.bottom < r.top) {
+    if (capacity < 5)
+      return ring;
+    const int x = Word(U(right + 1)), y = Word(U(bottom + 1));
+    points[0] = {x, r.top};
+    points[1] = {x, y};
+    points[2] = {r.left, y};
+    points[3] = {r.left, r.top};
+    points[4] = {x, r.top};
+    ring.fill_rectangle = true;
+    ring.fill_rect = {r.left, r.top, x, y};
+    n = 5;
+  } else {
+    n = vertices(points, capacity > 3 ? capacity - 3 : 0, r);
+    if (n > 2) {
+      if (inside_frame)
+        n = InsideFrameVertices(points, n);
+      ring.fill = n;
+      points[n] = points[0];
+      ++n;
+    }
+  }
+  ring.inner = n;
+  Rect outer{Word(U(r.left - wx)), Word(U(r.top - wy)), Word(U(r.right + wx)), Word(U(r.bottom + wy))};
+  if (n + 3 >= capacity)
+    return ring;
+  U m = vertices(points + n, capacity - n - 3, outer);
+  if (m <= 2)
+    return ring;
+  if (inside_frame)
+    m = InsideFrameVertices(points + n, m);
+  points[n + m] = points[n];
+  ring.total = n + m + 1;
+  return ring;
+}
+// The solid-pen Ellipse's contours (inner: the count of the first).
+inline U WideEllipseContours(Point *points, U capacity, Rect r, int width, U &inner) {
+  const auto ring = WideRingContours(points, capacity, r, 0, 0, width, width, false,
+                                     [](Point *out, U room, Rect box) { return EllipseVertices(out, room, box); });
+  inner = ring.inner;
+  return ring.total;
 }
 // GDI,0205..023D,02B2..02BA,0319..0341,
 // 04BE..0513 and0617..0660. Thin/null-pen software rectangle decisions.

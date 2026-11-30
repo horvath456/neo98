@@ -666,12 +666,19 @@ bool Application::JournalHostKey(unsigned key, bool down)
 // MOUSEHOOKSTRUCT (point, window, hit-test code, extra information). The
 // emulation layer of the original DINPUT reads the keyboard this way when
 // DINPUT.VXD is absent.
+bool Application::cursor_event_pending = false;
 bool Application::InputHook(const User::Message &message, bool removed)
 {
-    HookEnvironment e(*this);
     const bool key = message.message >= 0x100 && message.message <= 0x108;
     const bool mouse = (message.message >= 0x200 && message.message <= 0x209) ||
                        (message.message >= 0xa0 && message.message <= 0xa9);
+    if ((message.message == 0x200 || message.message == 0xa0) && cursor_event_pending)
+    {
+        cursor_event_pending = false;
+        WinEventNotify(0x800b, 0, 0xfffffff7u, 0, false);
+        if (state == Failed || state == Exited) return false;
+    }
+    HookEnvironment e(*this);
     if (key && Win98Hooks::First(e, 2))
         return MessageHook(2, removed ? 0 : 3, message.wparam, message.lparam) != 0;
     if (!mouse || !Win98Hooks::First(e, 7)) return false;
@@ -700,6 +707,16 @@ void Application::CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, 
     Store(scratch, record, sizeof record);
     MessageHook(4, 0, other_thread, scratch);
     Free(scratch);
+}
+// Whether a WH_CALLWNDPROC or WH_CALLWNDPROCRET hook is set in this process
+// or for the session (without bringing the session's hooks in).
+bool Application::CallWndHookPresent() const
+{
+    for (const auto &slot : hooks)
+        if (slot.handle && (slot.record.type == 4 || slot.record.type == 12)) return true;
+    for (const auto &hook : session_hooks)
+        if (hook.id && (hook.type == 4 || hook.type == 12)) return true;
+    return false;
 }
 // WH_CALLWNDPROCRET runs after the window procedure of a sent message has
 // returned, with wParam as for WH_CALLWNDPROC; lParam points to a

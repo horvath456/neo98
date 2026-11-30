@@ -333,6 +333,31 @@ void mainCRTStartup(void)
         key(VK_ESCAPE);
         wait(500);
         title("escape", tty);
+        /* Mark and a drag of posted messages to the text area (WINOLDAP's
+           ttyGrab, the child under the text): it marks as the mouse does,
+           where a drag posted to the window itself marks nothing
+           (tools/dos_system_menu_fixture.c). */
+        PostMessageA(tty, WM_SYSCOMMAND, mark, 0);
+        wait(1000);
+        {
+            POINT a = {cell_width / 2, text_top + cell_height / 2};
+            POINT b = {9 * cell_width + cell_width / 2, text_top + cell_height + cell_height / 2};
+            HWND area = ChildWindowFromPoint(tty, a);
+            if (!area)
+                area = tty;
+            MapWindowPoints(tty, area, &a, 1);
+            MapWindowPoints(tty, area, &b, 1);
+            PostMessageA(area, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(a.x, a.y));
+            PostMessageA(area, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(b.x, b.y));
+            wait(500);
+            title("posted.during", tty);
+            PostMessageA(area, WM_LBUTTONUP, 0, MAKELPARAM(b.x, b.y));
+            wait(500);
+            title("posted.after", tty);
+        }
+        key(VK_ESCAPE);
+        wait(500);
+        title("posted.escape", tty);
         /* A drag without Mark: QuickEdit is off. */
         empty_clipboard();
         drag("plain", 0, 0, 9, 1);

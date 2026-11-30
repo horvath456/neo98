@@ -96,12 +96,21 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   mouse); an arrow key of Size moves the edge by 9 pixels (409, 418, then
   409 for Left), as Neo98 does now (`src/user_frame_track.inc`; before, 8).
   The keys of Size on the MS-DOS window (`tools/dos_resize_fixture.c`,
-  "key") agree with Windows 98 for the left edge (332 x 234); taking the
-  bottom edge up by twelve steps Windows 98 made the window 172 x 126, its
-  font 2 x 4, where Neo98 keeps 332 x 126 and 4 x 6, as Windows 95 keeps
-  the width (332 x 101 there): WINOLDAP of Windows 98 narrows the window
-  by a rule these measurements do not show (the earlier explanation, that
-  USER keeps the rectangle WM_SIZING gave back, does not hold). Neo98 asks
+  "key"): the hooks of `tools/dos_size_hook_fixture.c` saw every
+  WM_SIZING in Windows 98 SE ("dossize" of `tools/dos_window_fixture.c`).
+  WINOLDAP chooses Auto for every rectangle it is given and gives back
+  the text's size where that is smaller: taking the bottom edge up, 332 x
+  207 came back 252 x 184 (3 x 5), 332 x 180 came back 172 x 159 (2 x 4).
+  USER proposes the edge that moves where the drag began moved by the
+  whole way, and the other edges where the window's last answer put them:
+  the next proposal was 252 x 207, then 172 x 180 (for the left edge, the
+  height 284 the window had given back). So the window ends 172 x 126 with
+  2 x 4; an area with nothing in one direction keeps the cell chosen
+  before (the right edge taken out from 172 x 27 ended 188 x 27, 2 x 4 with
+  the vertical bar). Windows 95 keeps the width (332 x 101 there). Neo98
+  does the same now (`TrackTo` in `src/user_frame_track.inc`,
+  `DosVmAutoChoice`); before, USER proposed the edges the drag began with,
+  and the window stayed 332 x 126 with 4 x 6. Neo98 asks
   the same of its window as the rest of this paragraph says (`DosVmAsk`,
   `DosVmFit`, `DosVmLayout` in `src/x86_dos_vm.cpp`; the child is
   `DosVmGrabMessage`, which scrolls by its bars, and Scroll of the system
@@ -143,12 +152,23 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   it. A program without a PIF of its own keeps nothing. A new PIF of
   PIFMGR has only the flags 3 and the length 22 in the group (Neo98's had
   80, 25, 560, 300, 572 and 359, from the MS-DOS Prompt's PIF of the
-  drive). Neo98 keeps and takes the place the same way (`DosVmKeepPlace`;
-  only with "Restore settings on startup", flWinInit bit 0 clear, which was
-  not varied). Not measured: the place of a window closed while maximized
-  (Neo98 keeps nothing then). PIFMGR of Windows kept nothing of a WIN
-  group a program wrote through PifMgr_SetProperties (no PIF file was even
-  made); Neo98's PIFMGR keeps it.
+  drive). The group holds what GetWindowPlacement answers, the 22 bytes of
+  a WINDOWPLACEMENT of 16 bits ("maxplace", a PIF of its own that PIFMGR
+  wrote for a changed Program group): a window closed as it opened kept
+  80 25 480 250 492 309 22 0 1 -1 -1 -1 -1 0 0 492 309; one moved to
+  40,30, sized 412 x 259 and closed maximized kept 80 25 640 350 412 259
+  22 2 3 -1 -1 -4 -4 40 30 452 289 (the maximized text area, the normal
+  size, WPF_RESTORETOMAXIMIZED, SW_SHOWMAXIMIZED, the maximized place) and
+  opened maximized again, restored to 40,30 412 x 259; closed restored it
+  kept flags 0, SW_SHOWNORMAL and the maximized place -4,-4. Neo98 keeps
+  and takes the place the same way (`DosVmKeepPlace`, from
+  GetWindowPlacement; only with "Restore settings on startup", flWinInit
+  bit 0 clear, which was not varied); before, it kept nothing of a window
+  closed maximized and opened it normal. PIFMGR of Windows answered 38 to a
+  program that wrote the WIN group through PifMgr_SetProperties and kept
+  nothing of it, not even a new PIF ("more": WSET.PIF; the PIFs of the
+  "win" part were never made for that reason, and those windows kept
+  nothing); Neo98's PIFMGR does the same now (it kept the group before).
 - **The sizes of the Font page.** PIFMGR's list, and the box of the
   toolbar with the same items: Auto first (item data FFFEh, its string
   begins with a byte 01h), then the sizes by width and height, the text
@@ -197,7 +217,10 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   for every number of lines, and a first picture of 640 x 400 left the
   window at the size it opened with). A PIF of 43 lines opened 7 x 12 in
   572 x 609 in Windows 98, its text area 34 pixels higher than the text:
-  not explained, and not modelled. The PIFs of the first measurement
+  the hooks saw WINOLDAP limit the window USER made (768 x 565) to 668 x
+  565, then to 572 x 532, and a SetWindowPos of its own make it 572 x 609
+  later, as for 50 lines 652 x 459 (the text's size there); where the 609
+  comes from is not explained, and it is not modelled. The PIFs of the first measurement
   "opened at the size WINOLDAP had written into their WIN group when the
   window closed before": that is the place a window keeps in its PIF
   (below). Then the window shrinks to the
@@ -244,5 +267,6 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
 `tools/test_dos_pif_search_host.py`, `tools/test_dos_auto_font_host.py`,
 `tools/test_dos_settings_effect_host.py` and `tools/test_dos_resize_host.py`
 the search, the font, the settings, and the sizes, titles and size lists;
-`tools/test_dos_window_host.py` the places, the box, the place a PIF keeps,
-the opening limit and USER's frame tracking (48 lines of Windows 98).
+`tools/test_dos_window_host.py` the places, the box, the place a PIF keeps
+(also of a window closed maximized), the opening limit, the keys of Size and
+USER's frame tracking (58 lines of Windows 98).

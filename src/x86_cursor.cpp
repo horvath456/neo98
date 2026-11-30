@@ -335,6 +335,17 @@ bool Application::HostPointer(unsigned &identifier, unsigned &handle, int &width
     auto *owner = static_cast<Application *>(User::PointerOwner());
     const unsigned cursor = User::PointerShape();
     if (!owner || !cursor || !User::PointerVisible()) return false;
+    return HostCursorPicture(owner, cursor, identifier, handle, width, height, hot_x, hot_y, argb, capacity);
+}
+// The picture of a cursor of a process for the host: ARGB, the AND plane's
+// kept pixels clear, the inverted ones black.
+bool Application::HostCursorPicture(void *context, unsigned cursor, unsigned &identifier, unsigned &handle, int &width,
+                                    int &height, int &hot_x, int &hot_y, unsigned *argb, unsigned capacity)
+{
+    identifier = handle = 0;
+    width = height = hot_x = hot_y = 0;
+    auto *owner = static_cast<Application *>(context);
+    if (!owner || !cursor) return false;
     handle = cursor;
     for (unsigned i = 0; i < Win98Cursor::Count; ++i)
         if (owner->system_cursors[i] == cursor) { identifier = Win98Cursor::Identifier(i); break; }

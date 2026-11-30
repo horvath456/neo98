@@ -378,6 +378,7 @@ unsigned TakeQueueActivation(unsigned thread);
 bool HasQueueActivation(unsigned thread);
 void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window);
 bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window);
+bool PostedBeforeDeactivation(unsigned thread, unsigned filter, unsigned minimum, unsigned maximum);
 // The foreground goes to a window that is no window of the guest
 // (Application::HostActivation); the queue that had it deactivates its window
 // when its thread next reads the queue.
@@ -523,6 +524,12 @@ void SetPointerTrails(unsigned length);
 unsigned PointerTrails();
 void PointerTrailTick(unsigned now);
 void ForgetPointerTrail(void *leaving);
+// Where the host shows the pointer itself (the seamless view), the trail
+// is the host's to show: the pictures behind the pointer, oldest first, each
+// the place of the hot spot, the cursor and the process whose table holds
+// it. Answers their count; serial changes whenever they change.
+struct HostTrailImage { int x, y; unsigned shape; void *context; };
+unsigned HostPointerTrail(HostTrailImage *out, unsigned capacity, unsigned &serial);
 // A move the clip forces is routed at once, or with moved_x/moved_y given,
 // handed back to the caller to queue as input.
 bool ClipPointer(const Gdi::RECT *, int *moved_x = nullptr, int *moved_y = nullptr);
@@ -643,6 +650,8 @@ bool SetMenuDefault(HMENU, unsigned item, bool by_position);
 HMENU GetMenu(HWND);
 bool SetMenu(HWND, HMENU, bool layout = true);
 bool DrawMenuBar(HWND, bool layout=true);
+void PaintMenuBarItem(HWND, HMENU, unsigned item, bool by_position);
+void AllowOwnerMeasure(HWND);
 int DrawMenuBarTemp(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU menu, Gdi::HFONT font); // USER
 HMENU SystemMenuRoot(HWND);
 bool SetSystemMenuRoot(HWND, HMENU);
