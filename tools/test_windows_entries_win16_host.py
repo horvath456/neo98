@@ -154,16 +154,7 @@ DONE16B
 # Where Neo98 is not Windows 98 SE yet (docs/KNOWN-GAPS.md): the line of
 # Windows and what Neo98 writes there, None for a line Neo98 does not reach,
 # so that a change shows.
-GAPS = {
-    # COMMCTRL.16 CreateUpDownControl stops the run: the 16-bit COMMCTRL has
-    # its own class msctls_updown, and the port's up-down control knows
-    # neither the alignment styles nor the UDM_ messages.
-    'updown=1,class=msctls_updown,range=3f,pos=7/1,parent=1': None,
-    'DONE16B': None,
-    # TranslateCharsetInfo from a locale needs LOCALE_FONTSIGNATURE, which
-    # the locale tables of Neo98 do not carry.
-    'charset=1,204,0,0': 'charset=0,21845,21845,55555555',
-}
+GAPS = {}
 
 
 def run(binary, out, pristine, source, program, modules, written_name):

@@ -420,6 +420,8 @@ class Application final : private Pe32::AddressSpace
     // stand-in for a window of another, 32-bit process (0 otherwise), which
     // the 16-bit GetWindowWord and GetWindowLong answer for GWW_HINSTANCE.
     static Application *Win32StandInProcess(unsigned word);
+    bool Win32ModulePath(const Application &other, char *path, unsigned capacity);
+    static unsigned Win32ExpectedVersion(const Application &other);
     unsigned Win16ForeignInstance(unsigned hwnd) const;
     unsigned Win16StartError(const char *command);
     // The selector of the task database of a 16-bit program's process, or 0,
@@ -473,6 +475,8 @@ private:
     unsigned session_hooks_seen = 0;
     bool session_hooks_busy = false;
     void SyncSessionHooks();
+    struct HookCensusRow { int type = 0; Application *owner = nullptr; char module[260] = {}; };
+    unsigned HookCensus(HookCensusRow *rows, unsigned capacity);
     void RemoveSessionHooks();
     struct CbtDestroyEnvironment;
     unsigned CbtDestroyWindow(unsigned,bool);
@@ -495,6 +499,17 @@ private:
     bool dispatching_posted = false;
     bool FilterMessage(User::Message &, int code);
     void RemoveThreadHooks(unsigned thread);
+    // Journal hooks (WH_JOURNALRECORD, WH_JOURNALPLAYBACK) of the session:
+    // each runs in the thread that set it, when that thread reads its
+    // messages (src/x86_hooks.cpp, docs/HOOK-TYPES.md).
+    static bool JournalPlaybackOn();
+    static bool JournalAny();
+    void JournalRecord(const User::InputPacket &);
+    void ServeJournal();
+    bool JournalReady(unsigned thread_index);
+    bool JournalHostKey(unsigned key, bool down);
+    void JournalPlay(const unsigned (&event)[5]);
+    void ForgetJournal(unsigned handle, unsigned thread);
     unsigned process_id=0;
     static unsigned AllocateThreadIdentity();
     // The memory of a process object and what of it the host has to back
@@ -1861,6 +1876,11 @@ private:
     bool MetafileIcon(unsigned, int, int, const WinImage::Image &, unsigned, unsigned &);
     bool MetafileWrite(MetafileSlot &, unsigned, const unsigned short *, unsigned);
     unsigned MetafileSelect(MetafileSlot &, unsigned, unsigned);
+    bool MetafileRecordMore(MetafileSlot &, ApiName, const unsigned *, unsigned &);
+    int MetafileObjectSlot(MetafileSlot &, unsigned object, unsigned type);
+    bool MetafileRegionRecord(MetafileSlot &, unsigned region);
+    unsigned MetafilePackedDib(unsigned info, unsigned bits, unsigned rows, unsigned usage, unsigned char *&out);
+    unsigned MetafileSourceDib(unsigned source, unsigned char *&out);
     bool MetafileCreateRecord(MetafileSlot &, unsigned, unsigned);
     unsigned MetafilePoly(MetafileSlot &, ApiName, const unsigned *);
     unsigned MetafilePolyPolygon(MetafileSlot &, const unsigned *);
@@ -1891,6 +1911,19 @@ private:
     bool EnhancedRecordRaw(unsigned dc, unsigned type, const unsigned char *payload, unsigned bytes);
     void EnhancedBoundsRaw(unsigned dc, int left, int top, int right, int bottom);
     unsigned EnhancedOpenFile(unsigned path);
+    unsigned EnhancedObjectIndex(MetafileSlot &, unsigned object);
+    unsigned EnhancedPoints(MetafileSlot &, unsigned type16, unsigned type32, const int *points, unsigned count,
+                            const unsigned *prefix, unsigned prefix_count, const int *extra_point);
+    bool EnhancedDibSizes(unsigned info, unsigned usage, unsigned scans, unsigned &info_bytes, unsigned &bits_bytes);
+    bool EnhancedRecordMore(MetafileSlot &, ApiName, const unsigned *, unsigned &);
+    bool EnhancedPlayMore(unsigned dc, unsigned handles, unsigned count, unsigned type, const unsigned char *payload,
+                          unsigned bytes, unsigned &result);
+    unsigned EnhancedAttach(unsigned dc, const char *file, const int *frame);
+    unsigned EnhancedDetach(unsigned dc);
+    bool EnhancedAttached(unsigned dc);
+    unsigned EnhancedPlayHandle(unsigned dc, unsigned handle, unsigned rectangle);
+    bool emf_play_continue = false;
+    void EnhancedDelete(unsigned handle);
     // src/x86_gdi32_gates.cpp: the GDI.EXE gates of phase 2 of branch dlls.
     unsigned Gdi32GateApi(ApiName, const unsigned *);
     unsigned GdiDcKind(unsigned dc);
@@ -2103,6 +2136,9 @@ private:
     void Win16Word(unsigned linear, unsigned value);
     unsigned Win16Gate(const char *module, const char *name, unsigned ordinal);
     unsigned Win16GatePointer(unsigned gate);
+    unsigned Win16StringPointer(const char *module, unsigned ordinal);
+    bool Win16StringTables();
+    bool Win16StringFault();
     Win16Module *Win16Find(const char *name);
     unsigned Win16ReadFile(const char *path, unsigned char *&bytes, unsigned &length);
     bool Win16KernelConstant(unsigned ordinal, unsigned &value);
@@ -2140,6 +2176,7 @@ private:
     unsigned Win16LibraryOfCode(unsigned selector);
     bool Win16GlobalMap(Win16Block &, unsigned memory, unsigned size);
     Win16Block *Win16GlobalBlock(unsigned handle);
+    unsigned Win16LoadResourceBlock(unsigned index);
     bool Win16GlobalFree(unsigned handle);
 
   public:
@@ -2189,6 +2226,10 @@ private:
     // structure on the caller's stack knows that stack is segmented.
     bool InWin16Gate() const { return win16_gate_depth != 0; }
     unsigned win16_gate_depth = 0;
+    // A gate of KERNEL that answers in the high word of EAX as well
+    // (KERNEL.613): the high word Win16GateReturn leaves there.
+    bool win16_eax_high = false;
+    unsigned win16_eax_high_word = 0;
     // The SHELL, KEYBOARD and WIN87EM gates, src/win16_shell.cpp.
     bool Win16KeyboardCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
     // The ANSI and OEM tables of the tree's KEYBOARD.DRV (src/win98_keyboard_xlat.h),
@@ -2216,6 +2257,13 @@ private:
     // The entries of SHELL, USER and KEYBOARD that Windows 98's own 16-bit
     // programs reach (src/win16_windows_entries.inc).
     bool Win16DropCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // WM_DROPFILES to a 16-bit window of another process: the drop travels
+    // as a copy and becomes a global block of the receiving task
+    // (src/win16_windows_entries.inc).
+    unsigned CarryDrop(unsigned hwnd, unsigned drop);
+    unsigned ShellFormatDrive(unsigned hwnd, unsigned drive);
+    unsigned Win16CarriedDrop(unsigned token);
+    unsigned Win32CarriedDrop(unsigned token);
     bool Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &, unsigned &result,
                            unsigned &words);
     unsigned Win16DpaAlloc(unsigned bytes);
@@ -2301,6 +2349,14 @@ private:
     // `record` is the 264-byte record of the shared enumeration
     // (src/x86_font_query.cpp); the 16-bit callback gets ENUMLOGFONT and
     // NEWTEXTMETRIC in their 16-bit forms.
+    // GDI.100, 175, 176, 308, 412 and 493 (src/win16_metafile.cpp).
+    bool Win16GdiRecordCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
+    // The modules TOOLHELP lists (src/win16_toolhelp.cpp).
+    struct ToolhelpModuleRow { unsigned handle, usage; char name[10]; char path[260]; };
+    unsigned ToolhelpModules(ToolhelpModuleRow *rows, unsigned capacity);
+    unsigned Win16ForeignTask(unsigned process);
+    Application *Win16TaskProcess(unsigned task);
+    void Win16TerminateTask(unsigned task);
     unsigned Win16FontCallback(unsigned far_pointer, const unsigned char *record, unsigned font_type,
                                unsigned parameter);
     // Set while GDI.613, EnumFontFamiliesEx, runs: its callback gets
@@ -2340,6 +2396,7 @@ private:
     bool Win16GetObject(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16GetClassInfo(const Win16Frame &, unsigned &result, unsigned &words);
     Win16Module *Win16ModuleOf(unsigned instance);
+    bool Win16InstancePath(unsigned instance, char *path, unsigned capacity);
     bool Win16OwnsInstance(unsigned instance);
     bool Win16WidenMenuTemplate(const unsigned char *data, unsigned length, unsigned &position, unsigned level,
                                 unsigned char *out, unsigned limit, unsigned &written);
@@ -2433,6 +2490,12 @@ private:
     // Win16FontEnumCallback (src/x86_font_query.cpp).
     struct Win16FontDialog;
     static constexpr unsigned Win16FontDialogToken = 0x71000047, Win16FontEnumToken = 0x71000048;
+    // The output procedure of a 16-bit GrayString or DrawState (USER.185,
+    // USER.449): DrawStateA calls this token, Call hands it to the procedure
+    // with the program's own lData.
+    static constexpr unsigned Win16DrawStateToken = 0x71000062;
+    unsigned win16_draw_state_procedure = 0, win16_draw_state_data = 0;
+    bool win16_draw_state_gray = false;
     bool Win16ChooseFont(const Win16Frame &frame, unsigned &result);
     unsigned Win16FontDialogMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned Win16FontEnumCallback(unsigned record, unsigned type);
@@ -2464,7 +2527,7 @@ private:
     void Win16RegisterSegment(unsigned selector, unsigned memory, unsigned size);
     unsigned Win16LoadMenu(unsigned instance, unsigned id, const char *label);
     unsigned Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags = 0,
-                             const unsigned *map = nullptr, unsigned pairs = 0);
+                             const unsigned *map = nullptr, unsigned pairs = 0, bool masked = false);
     bool Win16SetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16GetClipboardData(const Win16Frame &, unsigned &result, unsigned &words);
     bool Win16BeginPaint(const Win16Frame &, unsigned &result, unsigned &words);
@@ -2693,7 +2756,12 @@ private:
     unsigned PrintMapFlat(unsigned flat);
     void PrintUnmapFar(unsigned far);
     int PrintControl(PrintDc &, unsigned escape, unsigned in_far, unsigned out_far);
-    unsigned PrintDocumentMode(PrintDc &, unsigned fwtype);
+    unsigned PrintDocumentMode(PrintDc &, unsigned fwtype, unsigned datatype, unsigned output);
+    void PrintResetDc(PrintDc &);
+    bool PrintRecordPage(PrintDc &);
+    void PrintDropPage(PrintDc &);
+    int PrintPlayBands(PrintDc &, unsigned page);
+    bool PrintRecording(unsigned hdc);
     int PrinterStartDoc(PrintDc &, unsigned docinfo);
     int PrinterStartPage(PrintDc &);
     int PrinterEndPage(PrintDc &);
@@ -2711,7 +2779,10 @@ private:
     bool PrintRealizeBrush(PrintDc &);
     bool PrintRealizeFont(PrintDc &);
     bool PrintPrepare(PrintDc &, bool pen, bool brush, bool font);
+    Gdi::HGDIOBJ PrintClipRegion(PrintDc &);
     unsigned PrintClipRects(PrintDc &, Gdi::RECT *rects, unsigned capacity);
+    bool PrintRecordText(PrintDc &, int x, int y, unsigned options, const Gdi::RECT *rect, const char *text,
+                         unsigned count, const int *dx);
     bool PrintOutput(PrintDc &, unsigned style, const Gdi::POINT *points, unsigned count, bool pen, bool brush);
     bool PrintDevicePoints(unsigned hdc, unsigned points, unsigned count, Gdi::POINT *out);
     unsigned PrintExtTextOut(PrintDc &, int x, int y, unsigned clip_far, unsigned count, bool measure,
@@ -2734,6 +2805,32 @@ private:
     static bool PrintHookWidths(void *, unsigned, unsigned, unsigned, int *);
     static bool PrintHookPatBlt(void *, unsigned, int, int, int, int, unsigned);
     void PrintInstallHooks(PrintDc &);
+    // src/x86_print_shapes.cpp and src/x86_print_bitmaps.cpp.
+    unsigned PrintCaps(PrintDc &, unsigned offset);
+    bool PrintPolyline(PrintDc &, const Gdi::POINT *points, unsigned count);
+    bool PrintFillPolygons(PrintDc &, const Gdi::POINT *points, const unsigned *counts, unsigned polygons,
+                           unsigned fill_mode);
+    bool PrintFillScanlines(PrintDc &, Gdi::HGDIOBJ region);
+    bool PrintSimulatedShape(PrintDc &, const Gdi::POINT *points, unsigned count, bool fill, bool outline);
+    bool PrinterCurve(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrinterPolyLines(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    unsigned PrintDeviceRegion(PrintDc &, unsigned region);
+    bool PrintPaintRegion(PrintDc &, unsigned device_region, unsigned rop);
+    bool PrinterRegion(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrinterPixel(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrinterPath(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrintWideStroke(PrintDc &);
+    unsigned print_path_points = 0, print_path_count = 0;
+    bool PrinterFloodFill(PrintDc &, const unsigned *a, unsigned &result);
+    bool PrinterDrawEscape(PrintDc &, const unsigned *a, unsigned &result);
+    bool PrintDibBlocks(unsigned info, unsigned usage, unsigned bits, unsigned scans, PrintBlock &info_block,
+                        PrintBlock &bits_block);
+    int PrintStretchDib(PrintDc &, const Gdi::RECT &dest, int sx, int sy, int sw, int sh, const PrintBlock &info,
+                        const PrintBlock &bits, unsigned rop);
+    bool PrinterDibApi(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrinterBlitApi(PrintDc &, ApiName name, const unsigned *a, unsigned &result);
+    bool PrintMonoBlit(PrintDc &, bool stretch, const unsigned *a, unsigned bitmap, int width, int height);
+    bool PrintPatternFill(PrintDc &, unsigned brush, const Gdi::RECT &area);
     struct PrintEnumSink;
     PrintEnumSink *print_enum = nullptr;
     unsigned print_enum_gate = 0;
@@ -2756,6 +2853,11 @@ private:
     enum : unsigned { Win16SystemHandle = 0xff00 };
     unsigned Win16SystemModule(const char *name);
     const char *Win16SystemModuleName(unsigned handle) const;
+    unsigned Win16ForeignModule(const char *name, const char *path);
+    unsigned Win16UserDataPointer(unsigned pointer);
+    bool CurrentSentMessage(unsigned (&message)[4]);
+    void Win16UserHooks();
+    unsigned Win16UserHookModule(unsigned atom, unsigned buffer);
     bool Win16SystemModulePath(unsigned handle, char *path, unsigned capacity) const;
     const Win98Ne::Image *Win16SystemImage(unsigned handle);
     // Canonical system-VM bytes; flat windows and Win16 selectors share them.
@@ -2900,7 +3002,8 @@ private:
     unsigned ActivationApi(ApiName, const unsigned *);
     unsigned ActivateWindow(unsigned, bool mouse = false);
     bool ForegroundPermission();
-    unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags);
+    unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags, unsigned other = 0);
+    void DeactivateQueue(unsigned by, unsigned window);
     // carried: the number of a request another queue posted to this one,
     // which this call carries out; 0 for a new request.
     unsigned SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried = 0);
@@ -3203,10 +3306,25 @@ private:
         unsigned hwnd = 0, id = 0, thread = 0, procedure = 0, interval = 0;
         unsigned long long deadline = 0;
         User::Message message = {};
-    } timers[64];
+    };
+    // The timers of the process: Windows 98 SE gives a process 2509, on a
+    // window or without one (docs/USER-TIMERS.md). A loop over the table
+    // walks the places taken so far, up to `top`.
+    struct TimerTable
+    {
+        static constexpr unsigned Capacity = 2509;
+        Timer slots[Capacity];
+        unsigned top = 0;
+        Timer *begin() { return slots; }
+        Timer *end() { return slots + top; }
+        const Timer *begin() const { return slots; }
+        const Timer *end() const { return slots + top; }
+    } timers;
     // A slot SetTimer may take: unused, or left by a destroyed window or an
     // ended thread (src/x86_timers.cpp).
     bool TimerSlotFree(const Timer &) const;
+    // Such a slot, or a new one while the table has room; null when full.
+    Timer *TakeTimerSlot();
     unsigned next_timer = 0x1000;
     // A timer of this port's own (the DOS window's service timer while its
     // property sheet runs) keeps the period it asks for; the next SetTimer

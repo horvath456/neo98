@@ -324,7 +324,7 @@ unsigned requested_foreground=0,foreground_requests=0;
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
 Win98Activation::Globals activation_globals;
-struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;} thread_queues[256];
+struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;unsigned system=0;bool input=false;unsigned deactivate_by=0,deactivate_for=0;} thread_queues[256];
 unsigned active_process=0,active_thread=0;
 ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid==pid&&pid)return p;return nullptr;}
 
@@ -2296,6 +2296,7 @@ static HWND WheelWindow(const InputPacket &p)
     return under;
 }
 void* InputContext(const InputPacket&p){const HWND held=p.kind==2?CaptureFor(p):0;HWND h=p.kind==2?(held?held:InputWindow(p)):p.kind==3?WheelWindow(p):focus;auto*owner=Process(WindowProcess(h));return owner?owner->context:nullptr;}
+HWND PacketWindow(const InputPacket &p) { return InputWindow(p); }
 unsigned CurrentProcess(){return active_process;}unsigned CurrentThread(){return active_thread;}
 unsigned WindowProcess(HWND h){auto*w=Find(h);return w?w->process:0;}
 void* CurrentContext(void*fallback){auto*p=Process(active_process);if(p)return p->context;if(processes)return processes->context;return fallback;}
@@ -2624,6 +2625,19 @@ void DestroyLibraryClasses(unsigned instance){const unsigned owner=class_store.C
 void OwnClassMenu(HWND h,HMENU menu){if(auto*w=Find(h))w->class_menu_owned=menu;}
 unsigned NativeClassError(){return class_store.error;}
 unsigned ClassAtomName(unsigned atom,char*out,unsigned capacity){return Win98Atoms::Name(class_store.atoms,atom,(unsigned char*)out,capacity);}
+// TOOLHELP's ClassFirst and ClassNext: USER's list of the classes of the
+// system (the head at FAh of its data), the newest first. The record after
+// `after` (the first for zero), its name and the instance of its module
+// (FFFFFFFFh for USER's own).
+unsigned SystemClassNext(unsigned after,unsigned &instance,char *name,unsigned capacity){
+ using namespace Win98Classes;
+ const unsigned record=after?class_store.Read16(Local(class_store,Word(after+4))):class_store.Read16(Local(class_store,0xfa));
+ if(!record)return 0;
+ const unsigned module=class_store.Read16(Body(class_store,record)+10);
+ instance=module==0xfffe?0xffffffffu:class_store.ModuleValue(module);
+ if(!ClassAtomName(class_store.Read16(Local(class_store,record)+6),name,capacity)&&capacity)name[0]=0;
+ return record;
+}
 // The windows uncovered since the last call whose frame and erase are due
 // (SettleGeometry marks them), a parent before its children.
 unsigned TakeSyncPaints(unsigned *out, unsigned capacity)
@@ -3942,12 +3956,16 @@ void WriteActivationQueue(const Win98Activation::Queue &q)
     dirty = true;
 }
 unsigned ForegroundQueue() { return foreground_queue; }
+static unsigned foreground_requester = 0;
 unsigned BeginForegroundRequest(unsigned queue)
 {
     requested_foreground = queue;
+    foreground_requester = active_thread;
     return ++foreground_requests;
 }
 bool ForegroundRequestCurrent(unsigned request) { return request == foreground_requests; }
+// The thread that made the request, while it is the latest.
+unsigned ForegroundRequester(unsigned request) { return request == foreground_requests ? foreground_requester : 0; }
 void EndForegroundRequest(unsigned request)
 {
     if (request == foreground_requests) requested_foreground = 0;
@@ -4014,6 +4032,21 @@ bool TakeQueuePass(unsigned thread)
     return true;
 }
 void GrantQueuePass(unsigned thread) { if (auto *slot = QueueSlot(thread, true)) slot->pass = true; }
+// RegisterSystemThread marks the calling thread's queue: every call (with
+// the reserved argument zero) makes it a system queue, which
+// SetForegroundWindow lets into the foreground without the lock; flag 4
+// also lets the queue take the foreground with an activation of its own,
+// as the queue's pass does, but without using it up (measured in Windows 98
+// SE, tools/foreground_system_fixture.c). MPREXE registers its main thread
+// with flags 6 and the thread that serves a client with flags 2; Change
+// Windows Password, a dialog with DS_SETFOREGROUND on that thread, owned by
+// the Passwords sheet of RUNDLL32, comes to the front.
+void RegisterSystemQueue(unsigned thread, unsigned flags)
+{
+    if (auto *slot = QueueSlot(thread, true)) slot->system |= 1u | (flags & 4u ? 2u : 0u);
+}
+bool SystemQueue(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && (slot->system & 1u); }
+bool SystemQueueActivates(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && (slot->system & 2u); }
 bool QueuePass(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && slot->pass; }
 // The focus window a queue had when it lost the foreground. The queue itself
 // keeps no focus then (its window got WM_KILLFOCUS); the window gets it back
@@ -4031,7 +4064,25 @@ unsigned TakeQueueActivation(unsigned thread)
     slot->activation = 0;
     return hwnd;
 }
-bool HasQueueActivation(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && (slot->activation || slot->mouse_activation || slot->leave); }
+bool HasQueueActivation(unsigned thread) { auto *slot = QueueSlot(thread, false); return slot && (slot->activation || slot->mouse_activation || slot->leave || slot->deactivate_by); }
+// When another thread takes the foreground from a queue, USER posts the
+// queue an event (5) and the queue's own thread deactivates its active
+// window when it next reads its messages (GetMessage, PeekMessage); until
+// then the queue keeps its active window and its focus. `by` is the thread
+// of the new foreground, `window` its new active window; a later switch
+// of the same queue replaces the event, and by zero takes it back.
+void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window)
+{
+    if (auto *slot = QueueSlot(thread, by != 0)) { slot->deactivate_by = by; slot->deactivate_for = window; }
+}
+bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window)
+{
+    auto *slot = QueueSlot(thread, false);
+    if (!slot || !slot->deactivate_by) return false;
+    by = slot->deactivate_by; window = slot->deactivate_for;
+    slot->deactivate_by = slot->deactivate_for = 0;
+    return true;
+}
 // with no window: the foreground leaves the guest's queues. The old
 // foreground queue hears of it when its thread next reads its queue.
 void PostQueueLeave(unsigned thread, bool leave) { if (auto *slot = QueueSlot(thread, leave)) slot->leave = leave; }
@@ -4059,6 +4110,22 @@ bool TakeQueueMouseActivation(unsigned thread, unsigned &hwnd, bool &focus)
     return true;
 }
 bool StartPermission(unsigned pid) { auto *p = Process(pid); return p && (p->flags & 4); }
+// USER sets up the input of a thread when the thread first needs its queue
+// (InitThreadInput): the record of its process gets the one-time start
+// permission (bit 4) again, also when the process has other threads that
+// used theirs: a process behind the one in front that starts a thread for
+// a window brings that window to the front. A thread that never uses USER
+// renews nothing
+// (measured in Windows 98 SE, tools/foreground_system_fixture.c). A key or
+// button press takes the permission from every process again
+// (NoteInputPress).
+void InitThreadInput(unsigned thread, unsigned pid)
+{
+    auto *slot = QueueSlot(thread, true);
+    if (!slot || slot->input) return;
+    slot->input = true;
+    if (auto *p = Process(pid)) p->flags |= 4;
+}
 bool TakeStartPermission(unsigned pid)
 {
     auto *p = Process(pid);
@@ -5382,6 +5449,21 @@ bool PaintInProgress()
 void SetMetadataProvider(void*p,MetadataCurrent task,MetadataClock clock,MetadataClock timer_clock){metadata_context=p;metadata_current=task;metadata_clock=clock;mouse_timer_clock=timer_clock;}
 static MetadataTask& CurrentMetadata(){auto*p=metadata_current?metadata_current(CurrentContext(metadata_context)):nullptr;return p?*p:standalone_metadata;}
 unsigned MessageClock(){return metadata_clock?metadata_clock(CurrentContext(metadata_context)):0;}
+static bool journal_playback = false, journal_playback_went = false;
+static unsigned journal_playback_gone = 0;
+void SetJournalPlayback(bool installed)
+{
+    if (journal_playback && !installed)
+    {
+        journal_playback_gone = MessageClock();
+        journal_playback_went = true;
+    }
+    journal_playback = installed;
+}
+bool JournalPlaybackQuiet()
+{
+    return journal_playback || (journal_playback_went && MessageClock() - journal_playback_gone <= 0x800);
+}
 static unsigned MouseTimerClock(){return mouse_timer_clock?mouse_timer_clock(CurrentContext(metadata_context)):MessageClock();}
 static void AcceptInputMetadata(const InputPacket&p){
     const auto position=Win98MessageMetadata::Pack(p.x,p.y);

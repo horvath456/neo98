@@ -5,6 +5,7 @@
 typedef unsigned U;
 #define API __declspec(dllimport) __stdcall
 API U SystemParametersInfoA(U, U, void *, U);
+API U GetVersion(void);
 API void SetLastError(U);
 API U GetLastError(void);
 API void ExitProcess(U);
@@ -44,13 +45,34 @@ static U value(const unsigned char *p) { return p[0] | (U)p[1] << 8 | (U)p[2] <<
 static void font_smoothing(void)
 {
     unsigned char data[16];
-    /* The installation names cool.dll under
-       HKLM\Software\Microsoft\Plus!\Setup, so USER keeps the Plus
-       module and SPI_GETDRAGFULLWINDOWS answers with the switch,
-       which is 0 here. */
+    /* Windows 98 names cool.dll under HKLM\Software\Microsoft\Plus!\Setup,
+       so USER keeps the Plus module and SPI_GETDRAGFULLWINDOWS answers with
+       the switch, which is 0 here. Windows 95 has the action with Plus! for
+       Windows 95 only, which the drive of Windows 95 OSR2 does not have: it
+       answers FALSE. GetVersion says which: minor version 0 in its second
+       byte for Windows 95, 10 for Windows 98. */
+    const int windows95 = ((GetVersion() >> 8) & 0xff) == 0;
     fill(data, sizeof data);
-    check(SystemParametersInfoA(38, 0, data + 4, 0) == 1, 100);
-    check(value(data) == 0xcdcdcdcd && value(data + 4) == 0 && value(data + 8) == 0xcdcdcdcd, 101);
+    if (windows95)
+        check(SystemParametersInfoA(38, 0, data + 4, 0) == 0 && value(data) == 0xcdcdcdcd &&
+                  value(data + 8) == 0xcdcdcdcd, 100);
+    else
+    {
+        check(SystemParametersInfoA(38, 0, data + 4, 0) == 1, 100);
+        check(value(data) == 0xcdcdcdcd && value(data + 4) == 0 && value(data + 8) == 0xcdcdcdcd, 101);
+    }
+    /* The USER of Windows 95 OSR2 answers FALSE to 4Ah and 4Bh, which came
+       with Windows 98 (and Plus!), writes 0 into the BOOL of 4Ah first and
+       leaves the last error (measured, tools/test_spi_answers_host.py). */
+    if (windows95)
+    {
+        fill(data, sizeof data);
+        SetLastError(9898);
+        check(SystemParametersInfoA(0x4a, 0, data + 4, 0) == 0 && value(data + 4) == 0 &&
+                  value(data + 8) == 0xcdcdcdcd && GetLastError() == 9898, 102);
+        check(SystemParametersInfoA(0x4b, 1, 0, 0) == 0, 104);
+        return;
+    }
     /* USER hands 4Ah and 4Bh to GDI.528. WIN.INI has no
        [TrueType] FontSmoothing, so bit 10h of GDI DS:34h starts clear. */
     fill(data, sizeof data);
@@ -126,22 +148,27 @@ static void swap_buttons(void)
 /* LoadImageA with IMAGE_BITMAP and a size. */
 static void sized_bitmap(void)
 {
-    const U desk = LoadLibraryA("DESK.CPL");
+    /* Windows 98's DESK.CPL asks for its monitor picture 1251 at 355 by 161.
+       The DESK.CPL of Windows 95 has no bitmaps (its pictures are in the
+       16-bit DESKCP16.DLL); there the checks take the toolbar picture 120
+       of COMCTL32, 240 by 16. */
+    const int windows95 = ((GetVersion() >> 8) & 0xff) == 0;
+    const U desk = LoadLibraryA(windows95 ? "COMCTL32.DLL" : "DESK.CPL");
+    const char *picture = (const char *)(windows95 ? 120 : 1251);
     check(desk != 0, 300);
-    /* DESK.CPL asks for its monitor picture 1251 at 355 by 161. */
     U info[6] = {0};
-    const U asked = LoadImageA(desk, (const char *)1251, 0, 355, 161, 0);
+    const U asked = LoadImageA(desk, picture, 0, 355, 161, 0);
     check(asked != 0, 301);
     check(GetObjectA(asked, 24, info) == 24 && info[1] == 355 && info[2] == 161, 302);
     DeleteObject(asked);
     /* Twice the size keeps every source pixel in the matching 2x2 cell. */
-    const U native = LoadImageA(desk, (const char *)1251, 0, 0, 0, 0);
+    const U native = LoadImageA(desk, picture, 0, 0, 0, 0);
     check(native != 0 && GetObjectA(native, 24, info) == 24, 303);
     const int w = (int)info[1], h = (int)info[2];
-    const U doubled = LoadImageA(desk, (const char *)1251, 0, 2 * w, 0, 0);
+    const U doubled = LoadImageA(desk, picture, 0, 2 * w, 0, 0);
     check(doubled != 0 && GetObjectA(doubled, 24, info) == 24 && (int)info[1] == 2 * w && (int)info[2] == h, 304);
     DeleteObject(doubled);
-    const U both = LoadImageA(desk, (const char *)1251, 0, 2 * w, 2 * h, 0);
+    const U both = LoadImageA(desk, picture, 0, 2 * w, 2 * h, 0);
     check(both != 0, 305);
     const U a = CreateCompatibleDC(0), b = CreateCompatibleDC(0);
     const U old_a = SelectObject(a, native), old_b = SelectObject(b, both);
@@ -152,7 +179,7 @@ static void sized_bitmap(void)
     check(differing == 0, 306);
     /* LR_CREATEDIBSECTION with a size: patches the header,
        stretches the DIB into the section. */
-    const U section = LoadImageA(desk, (const char *)1251, 0, 2 * w, 2 * h, 0x2000);
+    const U section = LoadImageA(desk, picture, 0, 2 * w, 2 * h, 0x2000);
     check(section != 0, 307);
     check(GetObjectA(section, 24, info) == 24 && (int)info[1] == 2 * w && (int)info[2] == 2 * h, 309);
     check(info[5] != 0, 310);

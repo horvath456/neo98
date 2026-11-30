@@ -117,7 +117,10 @@ unsigned ArcApi(ApiName name, const unsigned *a, BitmapIO &io) {
     return 0;
   }
   ShapeSink sink{*dc, io};
-  if (!sink.Prepare(flags != 1))
+  // A wide pen draws the curve's outline wide (DrawPenPolyline) around the
+  // brush's interior. GDI.EXE widens the curve's path instead; the outline
+  // is near, not the same (docs/GDI-COMPARE.md).
+  if (!sink.Prepare(flags != 1, true))
     return 0;
   DibTemporary memory;
   if (!memory.Allocate((capacity + 1) * sizeof(Point))) {

@@ -15,6 +15,8 @@
 //
 // FAULTN.EXE asks for an NT service through int 2Eh that the port does
 // not carry: the stop of the port ends in the same box
+// FAULTH.EXE does the same inside its window procedure while a CBT hook of
+// its thread is set, the way MFC keeps one: the hook calls USER for the box
 //
 //
 // Each start first appends its letter to C:\FAULTBOX.TXT; a line "survived"
@@ -43,6 +45,28 @@ static U __stdcall faulting(U h,U m,U w,U l){
  if(m==0xf)armed=1;
  if(armed)zero=*(volatile U*)(U)zero;
  return DefWindowProcA(h,m,w,l);
+}
+API U SetWindowsHookExA(U,void*,U,U);API U CallNextHookEx(U,int,U,U);API U GetCurrentThreadId(void);
+API U GetClassNameA(U,char*,int);
+static U cbt,cbt_calls;
+static U __stdcall cbt_hook(int code,U w,U l){
+ char name[32];
+ if(code==3){GetClassNameA(w,name,sizeof name);++cbt_calls;}
+ return CallNextHookEx(cbt,code,w,l);
+}
+static U __stdcall stopping(U h,U m,U w,U l){
+ if(m==0xf){
+  note(cbt_calls?"hooked window painted\r\n":"no hook call\r\n");
+  __asm__ volatile("int $0x2e"::"a"(0xffffu),"d"(0u):"memory");note("survived\r\n");
+ }
+ return DefWindowProcA(h,m,w,l);
+}
+static void hooked(void){
+ U wc[10]={0},message[8];
+ cbt=SetWindowsHookExA(5,(void*)cbt_hook,0,GetCurrentThreadId());
+ wc[1]=(U)stopping;wc[4]=GetModuleHandleA(0);wc[7]=6;wc[9]=(U)"HookedWindow";RegisterClassA(wc);
+ CreateWindowExA(0,"HookedWindow","Hooked window",0x10cf0000,40,40,300,200,0,0,wc[4],0);
+ while(GetMessageA(message,0,0,0))DispatchMessageA(message);
 }
 static void window(void){
  U wc[10]={0},message[8];
@@ -76,6 +100,7 @@ void mainCRTStartup(void){
  if(mode[0]=='q')SetErrorMode(2);
  if(mode[0]=='f')SetUnhandledExceptionFilter((U)filter);
  if(mode[0]=='w')window();
+ if(mode[0]=='h')hooked();
  if(mode[0]=='t'){U id;CreateThread(0,0,worker,0,0,&id);while(!worker_ready)Sleep(1);Sleep(80);}
  if(mode[0]=='e')__asm__ volatile("pushl %0; pushl %%fs:0; movl %%esp, %%fs:0" : : "r"(handler) : "memory");
  if(mode[0]=='n'){__asm__ volatile("int $0x2e"::"a"(0xffffu),"d"(0u):"memory");note("survived\r\n");ExitProcess(0);}

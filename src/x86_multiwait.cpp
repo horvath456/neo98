@@ -146,7 +146,9 @@ struct Application::MultiwaitEnvironment {
    if(app.state==Failed||app.state==Exited)break;
    if(t.alertable&&t.apc_count){result=0xc0;break;}
    unsigned status=message?app.WaitQueueStatus(app.current_thread):0;
-   bool queue=message&&((status|((flags&4)?status>>16:0))&mask&65535),ready=true;
+   // A journal hook of the thread has work: it is done when the thread reads
+   // its messages (src/x86_hooks.cpp), so the wait ends as for input.
+   bool queue=message&&(((status|((flags&4)?status>>16:0))&mask&65535)||app.JournalReady(app.current_thread)),ready=true;
    unsigned first=~0u;
    for(unsigned i=0;i<count;++i){
     unsigned key=objects[i],k=key>>16,o=(key&65535)-1;
@@ -183,6 +185,8 @@ struct Application::MultiwaitEnvironment {
 };
 unsigned Application::MultiwaitApi(ApiName name,const unsigned*a){
  MultiwaitEnvironment e(*this);
+ // A wait for messages needs the thread's queue (User::InitThreadInput).
+ if(!strncmp(name,"Msg",3)||API_IS(name,"WaitMessage"))User::InitThreadInput(ThreadId(),process_id);
  if(API_IS(name,"WaitMessage")){
   unsigned result=Win98Multiwait::MessageOnly(e);return state==Failed||state==Exited?0:result;
  }

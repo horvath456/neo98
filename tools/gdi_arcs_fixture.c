@@ -109,14 +109,23 @@ void run_gdi_arcs_test(void) {
       }
     clear(dc);
     SelectObject(dc, wide);
-    check(!Pie(dc, 2, 3, 22, 19, 40, 9, 10, -30) && GetLastError() == 50,
-          17116);
+    /* ArcTo and AngleArc are not Windows 98's and draw nothing; a Pie with
+       a wide pen draws (Windows 98 SE does, tools/gdi_compare_fixture.c). */
     check(!ArcTo(dc, 2, 3, 22, 19, 40, 9, 10, -30) && GetLastError() == 120,
           17117);
     check(!AngleArc(dc, 12, 10, 8, 0, 0x42b40000) && GetLastError() == 120, 17118);
     for (U y = 0; y < 24; ++y)
       for (U x = 0; x < 32; ++x)
         check(pixel(raw, depth, x, y) != 0, 17119);
+    check(Pie(dc, 2, 3, 22, 19, 40, 9, 10, -30) != 0, 17116);
+    {
+      U drawn = 0;
+      for (U y = 0; y < 24; ++y)
+        for (U x = 0; x < 32; ++x)
+          drawn += pixel(raw, depth, x, y) == 0;
+      check(drawn > 20, 17116);
+    }
+    clear(dc);
     SelectObject(dc, nullpen);
     check(RoundRect(dc, 2, 3, 22, 19, 0, 6), 17120);
     for (U y = 0; y < 24; ++y)

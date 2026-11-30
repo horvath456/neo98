@@ -229,22 +229,17 @@ unsigned Application::Gdi32GateApi(ApiName name, const unsigned *a)
         return 1;
     }
     // CL 0, over : the normal gate, then a device
-    // without RC_PALETTE leaves at once with a nonzero register. The display
-    // of this port has 32 bits per pixel.
+    // without RC_PALETTE leaves at once with a nonzero register. A bad DC
+    // answers 0 and sets no error, a memory DC something nonzero (measured).
+    // On a display with a palette GDI rewrites the entries 8, 9 and 246 of
+    // the system palette (Gdi::SetMagicColor).
     API_CASE("SetMagicColors")
     {
         if (!Gdi::ValidDC(a[0]))
-        {
-            last_error = 6;
             return 0;
-        }
-        if (Gdi::DeviceCaps(a[0], 38) & 0x100)
-        {
-            Fail("SetMagicColors on a palette device is not ported: GDI rewrites the system "
-                 "palette entries 8, 9 and 246");
-            return 0;
-        }
-        return 1;
+        if (!(Gdi::DeviceCaps(a[0], 38) & 0x100) || Gdi::GetObjectType(a[0]) == 10)
+            return 1;
+        return Gdi::SetMagicColor(a[1], a[2]);
     }
     // CL 86h, over : the exact gate, EMR_SETMETARGN on
     // an EMF DC, then the application clip moves into the meta region.

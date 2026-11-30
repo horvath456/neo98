@@ -238,7 +238,10 @@ void Application::ProcessSentMessages(bool activations){
    // window procedure hooks of this thread stay out, as for a dispatched one.
    const bool outer=dispatching_posted;
    dispatching_posted=true;
-   result=Send(r->hwnd,r->message,r->wp,r->lp);
+   // A drop of a 16-bit program of another process to a 32-bit window
+   // (CarryDrop); a 16-bit window takes it where it is delivered.
+   const unsigned wp=r->message==0x233&&!Win16IsMark(User::Procedure(r->hwnd))?Win32CarriedDrop(r->wp):r->wp;
+   result=Send(r->hwnd,r->message,wp,r->lp);
    dispatching_posted=outer;
   }
   GiveTail(TailNone);
@@ -321,6 +324,8 @@ unsigned Application::SendFromNative(unsigned hwnd,unsigned message,unsigned wp,
 }
 unsigned Application::SendCrossProcess(unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout,unsigned flags,bool*completed){
  const unsigned tail=TakeTail();
+ // A drop to a 16-bit window travels as a copy (src/win16_windows_entries.inc).
+ if(message==0x233)wp=CarryDrop(hwnd,wp);
  auto*other=static_cast<Application*>(User::ProcessContextOf(User::WindowProcess(hwnd)));
  if(!other||other==this){last_error=50;return 0;}
  const unsigned receiver_process=other->process_id;
@@ -581,6 +586,13 @@ unsigned Application::SentMessageApi(ApiName name,const unsigned*a){auto*s=SendS
  if(API_IS(name,"InSendMessage"))return Win98SendMessage::InSend(r);
  if(API_IS(name,"InSendMessageEx"))return Win98SendMessage::InSendEx(r);
  if(!r)return 0;SendState::Completion e{*r};return Win98SendMessage::Reply(e,r,a[0]);
+}
+// QuerySendMessage of USER (16-bit): the message the thread carries out for
+// a sender of another thread, which InSendMessage tells of.
+bool Application::CurrentSentMessage(unsigned (&message)[4]){
+ auto*s=SendState::Find(*this,false);auto*r=s?s->active[current_thread]:nullptr;
+ if(!r||!Win98SendMessage::InSend(r))return false;
+ message[0]=r->hwnd;message[1]=r->message;message[2]=r->wp;message[3]=r->lp;return true;
 }
 // Diagnostics for the crash report: what the blocked sender is waiting for.
 void Application::SentWaitText(unsigned index,char*out,unsigned capacity){

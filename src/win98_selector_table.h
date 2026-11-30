@@ -17,7 +17,7 @@ struct Table {
     // descriptor of a zero-length moveable block with "and al,7Fh",
     // and the block lookup reads exactly that bit back to tell a
     // discarded block from a live one.
-    struct Entry { unsigned base=0, next=0, limit=65535; unsigned char locks=0; bool used=false, arena=false, code=false, big=false, present=true; } entries[Capacity];
+    struct Entry { unsigned base=0, next=0, limit=65535; unsigned char locks=0; bool used=false, arena=false, code=false, big=false, present=true, readonly=false; } entries[Capacity];
     // The first descriptors stay unused, so every selector the table hands
     // out is at least 27h. A Win16 handle below 32 is an error code by
     // contract (LoadLibrary, WinExec, LoadModule answer 0 to 31 for a
@@ -121,7 +121,7 @@ struct Table {
         // Present, ring three, accessed; execute/read for code, read/write
         // for data. The granularity byte carries the top limit bits and the
         // default operand size.
-        out[5]=e->code?0xfb:0xf3;
+        out[5]=(e->code?0xfb:0xf3)&(e->readonly?0xfd:0xff);
         out[6]=(unsigned char)((limit>>16)&15)|(e->big?0x40:0)|(pages?0x80:0);
         out[7]=base>>24;return true;
     }

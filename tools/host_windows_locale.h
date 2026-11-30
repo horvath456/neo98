@@ -193,6 +193,15 @@ template <class Page> inline bool loadLocale(const Bytes &data, const Bytes &crt
     for (unsigned i = 0; i < count && r.ok; ++i) {
         unsigned lcid = r.get(12 + i * 8, 4), base = r.get(16 + i * 8, 4) * 2;
         OriginalLocaleIds.push_back(lcid);
+        // The signature, where the record has one: Windows 95's LOCALE.NLS has
+        // records of an older shape, whose word 72 does not leave the 16
+        // units after word 71.
+        if (r.get(base + 71 * 2, 2) + 16 <= r.get(base + 72 * 2, 2)) {
+            LocaleSignature signature{lcid, {}};
+            const unsigned at = base + r.get(base + 71 * 2, 2) * 2;
+            for (unsigned k = 0; k < 8; ++k) signature.signature[k] = r.get(at + k * 4, 4);
+            OriginalLocaleSignatures.push_back(signature);
+        }
         localePage = nullptr;
         std::string standard = localeText(r, field(r, base, 0x1009));
         unsigned number = 0;

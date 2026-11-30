@@ -44,14 +44,31 @@ struct Application::UpDownEnvironment {
   if(buddy&&(Read32(t+8)&0x20)){unsigned existing=Property(buddy,"GetPropA");if(existing&&existing!=t){app.Fail("Multiple UpDown buddy subclass chains are not ported");return old;}}
   Detach(t);Write32(t+0x24,buddy);Write32(t+0x3c,0);if(!buddy)return old;
   char klass[32]{};User::GetClassName(buddy,klass,sizeof klass);if(!strcmp(klass,"EDIT")||!strcmp(klass,"Edit"))Write32(t+0x3c,1);else if(!strcmp(klass,"LISTBOX")||!strcmp(klass,"ListBox"))Write32(t+0x3c,2);
-  if(Read32(t+8)&0x20){if(!Property(buddy,"SetPropA",t)){Write32(t+0x24,0);return old;}Write32(t+OldProc,User::SetProcedure(buddy,BuddyProcedure));Write32(t+Hook,buddy);}return old;
+  if(Read32(t+8)&0x20){if(!Property(buddy,"SetPropA",t)){Write32(t+0x24,0);return old;}Write32(t+OldProc,User::SetProcedure(buddy,BuddyProcedure));Write32(t+Hook,buddy);}
+  Align(t,buddy);return old;
+ }
+ // UDS_ALIGNRIGHT (4) and UDS_ALIGNLEFT (8): the buddy gives up 15 pixels on
+ // that side and the up-down, 17 pixels wide and as tall as the buddy, lies
+ // over the 2 of them next to it, whatever the buddy's border (measured in
+ // Windows 98 SE with COMCTL32, tools/windows_entries3_fixture.c).
+ void Align(unsigned t,unsigned buddy){
+  const unsigned style=Read32(t+8);if(!buddy||!(style&0xc))return;
+  const unsigned parent=User::Parent(buddy);Gdi::RECT b{};User::GetWindowRect(buddy,&b);
+  Gdi::POINT corners[2]={{b.left,b.top},{b.right,b.bottom}};
+  if(parent){User::ScreenToClient(parent,&corners[0]);User::ScreenToClient(parent,&corners[1]);}
+  int left=corners[0].x,top=corners[0].y,right=corners[1].x,bottom=corners[1].y,x=0;
+  if(style&8){x=left;left+=15;}else{right-=15;x=right-2;}
+  const unsigned move_buddy[]={buddy,0,unsigned(left),unsigned(top),unsigned(right-left),unsigned(bottom-top),0x14};
+  app.Api("SetWindowPos",move_buddy);if(!Alive(t))return;
+  const unsigned move_self[]={hwnd,0,unsigned(x),unsigned(top),17,unsigned(bottom-top),0x34};
+  app.Api("SetWindowPos",move_self);
  }
 };
 unsigned Application::UpDownMessage(unsigned hwnd,unsigned message,unsigned wp,unsigned lp){
  // -> : NCCALCSIZE reaches DefWindowProc before state exists.
  if(message==0x83)return DefaultWindowMessage(hwnd,message,wp,lp);
  unsigned t=0;User::WindowLong(hwnd,0,t,false);UpDownEnvironment e{*this,hwnd};
- if(message==1){unsigned style=User::Style(hwnd);if((style&0xff0c)||(User::ExtendedStyle(hwnd)&0x406000)){Fail("UpDown alignment/unsupported style provider is not ported");return ~0u;}t=e.Allocate(Bytes);if(!t)return ~0u;unsigned v=t;User::WindowLong(hwnd,0,v,true);Write32(t,hwnd);Write32(t+4,User::Parent(hwnd));Write32(t+8,style);Write32(t+0x2c,10);Write32(t+0x34,100);Write32(t+0x48,3);Write32(t+0x50,1);Write32(t+0x54,2);Write32(t+0x58,5);Write32(t+0x5c,5);Write32(t+0x60,20);UpDownEnvironment::Guard guard(e,t);e.SetBuddy(t,0);e.WriteBuddy(t);return 0;}
+ if(message==1){unsigned style=User::Style(hwnd);t=e.Allocate(Bytes);if(!t)return ~0u;unsigned v=t;User::WindowLong(hwnd,0,v,true);Write32(t,hwnd);Write32(t+4,User::Parent(hwnd));Write32(t+8,style);Write32(t+0x2c,10);Write32(t+0x34,100);Write32(t+0x48,3);Write32(t+0x50,1);Write32(t+0x54,2);Write32(t+0x58,5);Write32(t+0x5c,5);Write32(t+0x60,20);UpDownEnvironment::Guard guard(e,t);e.SetBuddy(t,0);e.WriteBuddy(t);return 0;}
  if(!t)return User::DefaultMessage(hwnd,message,wp,lp);UpDownEnvironment::Guard guard(e,t);
  if(message==2){Write32(t+Dead,1);unsigned timer[]={hwnd,1};Api("KillTimer",timer);if(Api("GetCapture",nullptr)==hwnd)Api("ReleaseCapture",nullptr);Write32(t+0x28,Read32(t+0x28)|0x20);unsigned zero=0;User::WindowLong(hwnd,0,zero,true);return 0;}
  if(message==0xc||message==0xd||message==0xe)return WindowTextDefault(hwnd,message,wp,lp);
@@ -76,7 +93,9 @@ unsigned Application::UpDownMessage(unsigned hwnd,unsigned message,unsigned wp,u
  if(message==0x201){if(!User::IsEnabled(hwnd)||(e.ValidBuddy(t)&&!User::IsEnabled(Read32(t+0x24))))return 0;Api("SetCapture",&hwnd);Win98UpDown::GetPosition(e,t,0);if(!e.Alive(t))return 0;if(Read32(t+0x3c))SetFocus(Read32(t+0x24));if(!e.Alive(t))return 0;Gdi::RECT r{};User::GetClientRect(hwnd,&r);unsigned half=Win98UpDown::Hit(Read32(t+8),r.right,r.bottom,short(lp),short(lp>>16));if(half){Write32(t+0x40,half==1);Win98UpDown::Press(e,t,half==2,half==1);unsigned timer[]={hwnd,1,530,0};Api("SetTimer",timer);Win98UpDown::Step(e,t);}return 0;}
  if(message==0x113&&wp==1){if(Api("GetCapture",nullptr)!=hwnd){UpDownMessage(hwnd,0x202,0,0);return 0;}unsigned timer[]={hwnd,1,100,0};Api("SetTimer",timer);Gdi::RECT r{};User::GetWindowRect(hwnd,&r);unsigned direction=Read32(t+0x40);int middle=Read32(t+8)&0x40?(r.left+r.right)/2:(r.top+r.bottom)/2;bool inside=mouse_x>=r.left&&mouse_x<r.right&&mouse_y>=r.top&&mouse_y<r.bottom;if(Read32(t+8)&0x40)inside=inside&&(direction?mouse_x<middle:mouse_x>middle);else inside=inside&&(direction?mouse_y>middle:mouse_y<middle);Win98UpDown::Press(e,t,inside&&!direction,inside&&direction);if(inside)Win98UpDown::Step(e,t);return 0;}
  if(message==0x202||message==0x1f||message==0x215){if(Read32(t+Dead))return 0;if((Api("GetCapture",nullptr)==hwnd||message==0x215)&&!Read32(t+0x818)){Write32(t+0x818,1);Win98UpDown::Press(e,t,false,false);unsigned timer[]={hwnd,1};Api("KillTimer",timer);if(Api("GetCapture",nullptr)==hwnd)Api("ReleaseCapture",nullptr);if(e.Alive(t)){if(Read32(t+0x3c)==1)Send(Read32(t+0x24),0xb1,0,~0u);if(e.Alive(t))e.Scroll(t,8);}Write32(t+0x818,0);}return 0;}
- if(message>=0x400&&message<0x500){Fail("UpDown message is not ported");return 0;}
+ // Any other message of the control's range answers 0, as COMCTL32's
+ // default does (measured: WM_USER, WM_USER+64h, +73h, +7Fh).
+ if(message>=0x400&&message<0x500)return 0;
  return User::DefaultMessage(hwnd,message,wp,lp);
 }
 unsigned Application::UpDownBuddyMessage(unsigned buddy,unsigned message,unsigned wp,unsigned lp){

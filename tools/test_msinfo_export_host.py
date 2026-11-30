@@ -43,7 +43,18 @@ def main():
         'the export includes native hardware and codec versions': all(s in report for s in
             ['NEO98 Sound Card', 'NEO98 Ethernet Adapter', '[IRQs]', '[Memory]', '4.3.0.1998', 'Cinepak']),
         'the original control reaches GetNextDriver': 'WIN16 USER.257' in text,
-        'the original control reaches UserSeeUserDo version request': 'WIN16 USER.216' in text,
+        # Request 16 of UserSeeUserDo is USER's table of hook chains, which
+        # the "System Hooks" page reads.
+        'the original control reaches UserSeeUserDo for the hook table': 'WIN16 USER.216' in text,
+        # MSISYS lists a module when GetCodeInfo of its first segment has a
+        # handle (docs/WIN16-TOOLHELP.md); Windows 98 SE lists KERNEL, USER,
+        # GDI and the drivers with the versions of their files.
+        'the export lists the 16-bit modules with their versions': all(s in report for s in
+            ['KERNEL\t4.10.1998\tMicrosoft Corporation\tWindows Kernel core component\t'
+             'C:\\WINDOWS\\SYSTEM\\KRNL386.EXE\t4.3',
+             'USER\t4.10.2222\tMicrosoft Corporation\tWindows User-interface core component\t'
+             'C:\\WINDOWS\\SYSTEM\\user.exe\t4.0',
+             'GDI\t4.10.2222\t']),
         'no fatal call or crash': code == 0 and not failures(text) and 'CRASHREPORT' not in text,
     }
     for name, yes in checks.items(): print(('ok  ' if yes else 'FAIL'), name, flush=True)

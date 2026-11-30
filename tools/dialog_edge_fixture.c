@@ -19,6 +19,11 @@
  *              WS_EX_STATICEDGE, pop-ups with a caption (with and without
  *              WS_EX_STATICEDGE), a dialog frame, a border, no style
  *   reset=     GWL_EXSTYLE set to 0 on an overlapped window of each module
+ *   N.restyle.KIND=BEFORE,AFTER,changing=E,changed=E
+ *              a window made with one style and given another by
+ *              SetWindowLong(GWL_STYLE): the extended style before and
+ *              after, and what GetWindowLong(GWL_EXSTYLE) answered while
+ *              WM_STYLECHANGING and WM_STYLECHANGED were sent (- when not)
  *
  * Every line goes into C:\DLGEDGE\RESULT.TXT and to COM1, the last
  * "MEASURE_DONE": the same program measures the real Windows under QEMU.
@@ -76,8 +81,14 @@ static BOOL CALLBACK dialog_procedure(HWND h, UINT m, WPARAM wp, LPARAM lp)
     (void)h, (void)m, (void)wp, (void)lp;
     return FALSE;
 }
+static DWORD changing_ex, changed_ex;
+static int changing_seen, changed_seen;
 static LRESULT CALLBACK procedure(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    if (m == WM_STYLECHANGING && w == (WPARAM)GWL_STYLE)
+        changing_ex = (DWORD)GetWindowLongA(h, GWL_EXSTYLE), changing_seen = 1;
+    if (m == WM_STYLECHANGED && w == (WPARAM)GWL_STYLE)
+        changed_ex = (DWORD)GetWindowLongA(h, GWL_EXSTYLE), changed_seen = 1;
     return DefWindowProcA(h, m, w, l);
 }
 
@@ -144,6 +155,46 @@ static void window(const char *name, const char *what, HINSTANCE module, DWORD e
         DestroyWindow(h);
 }
 
+static void restyle(const char *name, const char *what, HINSTANCE module, DWORD ex, DWORD style, DWORD changed)
+{
+    HWND h = CreateWindowExA(ex, "DlgEdge", "w", style, 10, 10, 200, 100, 0, 0, module, 0);
+    addf("%s.restyle.%s=", name, what);
+    if (!h)
+        addf("failed,%lu", GetLastError());
+    else
+    {
+        addf("%08lx", (unsigned long)GetWindowLongA(h, GWL_EXSTYLE));
+        changing_seen = changed_seen = 0;
+        SetWindowLongA(h, GWL_STYLE, changed);
+        addf(",%08lx", (unsigned long)GetWindowLongA(h, GWL_EXSTYLE));
+        if (changing_seen)
+            addf(",changing=%08lx", (unsigned long)changing_ex);
+        else
+            addf(",changing=-");
+        if (changed_seen)
+            addf(",changed=%08lx", (unsigned long)changed_ex);
+        else
+            addf(",changed=-");
+        DestroyWindow(h);
+    }
+    flush();
+}
+
+static void restyle_cases(const char *name, HINSTANCE module)
+{
+    restyle(name, "overlapped-popup", module, 0, WS_OVERLAPPEDWINDOW, WS_POPUP);
+    restyle(name, "popup-caption", module, 0, WS_POPUP, WS_POPUP | WS_CAPTION);
+    restyle(name, "popup-thick", module, 0, WS_POPUP, WS_POPUP | WS_THICKFRAME);
+    restyle(name, "popup-frame", module, 0, WS_POPUP, WS_POPUP | WS_DLGFRAME);
+    restyle(name, "popup-border", module, 0, WS_POPUP, WS_POPUP | WS_BORDER);
+    restyle(name, "caption-popup", module, 0, WS_POPUP | WS_CAPTION, WS_POPUP);
+    restyle(name, "thick-border", module, 0, WS_POPUP | WS_THICKFRAME, WS_POPUP | WS_BORDER);
+    restyle(name, "frame-caption", module, 0, WS_POPUP | WS_DLGFRAME, WS_POPUP | WS_CAPTION);
+    restyle(name, "static-thick", module, WS_EX_STATICEDGE, WS_POPUP, WS_POPUP | WS_THICKFRAME);
+    restyle(name, "modal-popup", module, WS_EX_DLGMODALFRAME, WS_POPUP | WS_CAPTION, WS_POPUP);
+    restyle(name, "overlapped-same", module, 0, WS_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW);
+}
+
 static void module_cases(const char *name, HINSTANCE module)
 {
     dialog(name, "box", module, WS_POPUP | WS_CAPTION | DS_MODALFRAME | DS_CONTEXTHELP | DS_SETFONT | DS_3DLOOK, 0);
@@ -205,6 +256,9 @@ void WINAPI mainCRTStartup(void)
         }
         flush();
     }
+    restyle_cases("new", own);
+    if (old)
+        restyle_cases("old", old);
     put("done\r\n");
     if (serial != INVALID_HANDLE_VALUE)
     {

@@ -26,6 +26,71 @@ bool RegionRange(BitmapIO &io, unsigned p, unsigned bytes, bool write) {
   return io.Probe(p + bytes - 1, write);
 }
 } // namespace
+// The region of closed polygons the way GDI.EXE builds it for
+// CreatePolygonRgn, CreatePolyPolygonRgn, CreateEllipticRgn,
+// CreateRoundRectRgn and PathToRegion: the same edge walk as the Polygon
+// fill (win98_gdi_shapes.h), its spans OR-ed into the region. Every contour
+// is closed already. The bounding box stays that of the vertices, as in
+// Windows 98: a pointed top vertex leaves an empty first scan line inside
+// it (measured, tools/gdi_compare_fixture.c).
+unsigned EdgeRegion(const Win98GdiShapes::Point *closed, const unsigned *sizes,
+                    unsigned contours, unsigned mode) {
+  auto &e = region_store;
+  auto &s = e.state;
+  unsigned total = 0;
+  for (unsigned i = 0; i < contours; ++i)
+    total += sizes[i];
+  if (!total)
+    return Win98RegionApi::Create(e, s, 0, 0, 0, 0);
+  auto *edges = new (std::nothrow) Win98GdiShapes::Edge[total];
+  if (!edges)
+    return 0;
+  unsigned count = 0, base = 0;
+  int left = closed[0].x, top = closed[0].y, right = left, bottom = top;
+  for (unsigned i = 0; i < total; ++i) {
+    const auto p = closed[i];
+    if (p.x < left) left = p.x;
+    if (p.x > right) right = p.x;
+    if (p.y < top) top = p.y;
+    if (p.y > bottom) bottom = p.y;
+  }
+  for (unsigned i = 0; i < contours; ++i) {
+    count += Win98GdiShapes::BuildEdges(edges + count, closed, base, sizes[i]);
+    base += sizes[i];
+  }
+  unsigned region = Win98RegionApi::Create(e, s, 0, 0, 0, 0);
+  struct Sink {
+    RegionStore &e;
+    unsigned region;
+    bool any = false;
+    bool Span(int y, int l, int r) {
+      const unsigned span = Win98RegionApi::Create(e, e.state, unsigned(l), unsigned(y),
+                                                   unsigned(r), unsigned(y + 1));
+      if (!span)
+        return false;
+      const unsigned combined = Win98RegionApi::Combine(e, e.state, region, region, span, 2);
+      e.Destroy(span);
+      any = true;
+      return combined != 0;
+    }
+  } sink{e, region};
+  const bool ok = region && (!count || Win98GdiShapes::PolygonSpans(sink, edges, count, closed,
+                                                                    bottom, mode));
+  delete[] edges;
+  if (!ok) {
+    if (region)
+      e.Destroy(region);
+    return 0;
+  }
+  if (sink.any) {
+    const unsigned p = e.Pointer(region);
+    e.Write16(p + 22, unsigned(left));
+    e.Write16(p + 24, unsigned(top));
+    e.Write16(p + 26, unsigned(right));
+    e.Write16(p + 28, unsigned(bottom));
+  }
+  return region;
+}
 constexpr ApiIdTable RegionIds(RegionNames);
 bool IsRegionApi(ApiName name) { return RegionIds.Has(name.id); }
 unsigned RegionApi(ApiName name, const unsigned *a, BitmapIO &io) {
@@ -165,30 +230,22 @@ unsigned RegionApi(ApiName name, const unsigned *a, BitmapIO &io) {
     return PublishRegion(result);
   }
   if (op == 15) {
-    // CreatePolygonRgn(points, count, mode): the polygon scan-converted into
-    // horizontal spans by win98_gdi_region_shape.h, each span OR-ed into the
-    // region.
+    // CreatePolygonRgn(points, count, mode): the polygon closed with its
+    // first point and walked by GDI's own edge code (EdgeRegion).
     const unsigned count = a[1];
     if (count < 2 || count > 1024 || (a[2] != 1 && a[2] != 2) || !RegionRange(io, a[0], count * 8, false))
       return 0;
-    Win98GdiRegionShape::Point points[1024];
-    if (!io.Read(a[0], points, count * 8))
+    Win98GdiShapes::Point points[1025];
+    int xy[1024 * 2];
+    if (!io.Read(a[0], xy, count * 8))
       return 0;
-    unsigned region = Win98RegionApi::Create(e, s, 0, 0, 0, 0);
-    if (!region)
-      return 0;
-    if (!Win98GdiRegionShape::Spans(points, count, a[2], [&](int y, int left, int right) {
-          const unsigned span = Win98RegionApi::Create(e, s, left, y, right, y + 1);
-          if (!span)
-            return false;
-          Win98RegionApi::Combine(e, s, region, region, span, 2);
-          e.Destroy(span);
-          return true;
-        })) {
-      e.Destroy(region);
-      return 0;
-    }
-    return PublishRegion(region);
+    for (unsigned i = 0; i < count; ++i)
+      points[i] = {short(xy[i * 2]), short(xy[i * 2 + 1])};
+    unsigned size = count;
+    if (points[0].x != points[count - 1].x || points[0].y != points[count - 1].y)
+      points[size++] = points[0];
+    const unsigned region = EdgeRegion(points, &size, 1, a[2]);
+    return region ? PublishRegion(region) : 0;
   }
   if (op == 17) {
     // CreatePolyPolygonRgn(points, counts, polygons, mode), GDI32.
@@ -211,7 +268,7 @@ unsigned RegionApi(ApiName name, const unsigned *a, BitmapIO &io) {
         return 0;
       total += counts[k];
     }
-    Win98GdiRegionShape::Point *points = new Win98GdiRegionShape::Point[total + polygons + 1];
+    auto *points = new Win98GdiShapes::Point[total + polygons + 1];
     unsigned packed = 0, source = a[0];
     bool ok = true;
     for (unsigned k = 0; k < polygons && ok; ++k) {
@@ -226,30 +283,15 @@ unsigned RegionApi(ApiName name, const unsigned *a, BitmapIO &io) {
         ++counts[k];
       }
     }
+    for (unsigned k = 0; ok && k < polygons; ++k)
+      ok = counts[k] >= 2;
     if (!ok || packed > 0x3ffd || packed < 2) {
       delete[] points;
       return 0;
     }
-    unsigned region = Win98RegionApi::Create(e, s, 0, 0, 0, 0);
-    if (!region) {
-      delete[] points;
-      return 0;
-    }
-    const bool filled = Win98GdiRegionShape::PolySpans(points, counts, polygons, (a[3] & 1) != 0,
-        [&](int y, int left, int right) {
-          const unsigned span = Win98RegionApi::Create(e, s, left, y, right, y + 1);
-          if (!span)
-            return false;
-          Win98RegionApi::Combine(e, s, region, region, span, 2);
-          e.Destroy(span);
-          return true;
-        });
+    const unsigned region = EdgeRegion(points, counts, polygons, a[3]);
     delete[] points;
-    if (!filled) {
-      e.Destroy(region);
-      return 0;
-    }
-    return PublishRegion(region);
+    return region ? PublishRegion(region) : 0;
   }
   auto *dc = DC(a[0]);
   if (op == 16) {

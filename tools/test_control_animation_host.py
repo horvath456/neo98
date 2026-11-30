@@ -19,9 +19,10 @@ the box, down or up, and CB_SHOWDROPDOWN returns once it is down; a page
 and a line of the list box scroll in steps for about 200 ms (Neo98 opened
 and scrolled at once). Windows 98's sampler, a second thread of the same
 program, waits while USER animates and sees the list once, whole, about
-170 ms late; Neo98's sees the steps. Listed as known: the journal hooks,
-which Neo98 does not offer, so that USER's rule of skipping the animations
-after a playback hook never applies.
+170 ms late; Neo98's sees the steps. With the journal hooks: a record hook
+changes nothing, a playback hook makes the list open at once while it is
+set, right after it went and a second later; two and a half seconds later
+it slides again (Neo98 refused the journal hooks before).
 
     build/analysis-venv/bin/python tools/test_control_animation_host.py [--no-build]
 """
@@ -64,7 +65,7 @@ WINDOWS98 = {
     'journal record hook': '1',
     'journal playback hook': '1',
 }
-KNOWN = {'journal record hook', 'journal playback hook'}
+KNOWN = set()
 # Windows 95 OSR2, the same fixture: SystemParametersInfo answers neither
 # switch (the BOOLs keep what the fixture set), USER32 has no AnimateWindow,
 # and every case opens and scrolls in one step as in Windows 98.
@@ -99,6 +100,9 @@ def summary(lines):
         m = re.match(r'(journal record hook|journal playback hook)=(\d)', line)
         if m:
             got[m.group(1)] = m.group(2)
+        m = re.match(r'case (journal-[a-z0-9.-]+) took=(\d+)', line)
+        if m:
+            got[f'{m.group(1)} took'] = int(m.group(2))
     return got
 
 
@@ -169,6 +173,14 @@ def main():
         for name in ('list-page', 'list-line'):
             took, frames = got.get(f'on {name} took', 0), got.get(f'on {name} frames', 0)
             checks[f'on {name}: {frames} steps in {took} ms'] = 150 <= took <= 300 and frames >= 3
+        # USER skips its animations while a playback hook is set and for
+        # 2048 ms after it went; a record hook changes nothing.
+        for name, slides in (('journal-record', True), ('journal-record-after', True), ('journal-playback', False),
+                             ('journal-playback-after', False), ('journal-playback-1s', False),
+                             ('journal-playback-2.5s', True)):
+            took = got.get(f'{name} took')
+            checks[f'{name}: {"slides" if slides else "at once"}, took {took} ms'] = took is not None and (
+                took >= 120 if slides else took < 60)
     failed = [name for name, passed in checks.items() if not passed]
     for name, passed in checks.items():
         print(('ok  ' if passed else 'FAIL'), name, flush=True)

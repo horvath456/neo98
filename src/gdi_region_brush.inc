@@ -20,39 +20,6 @@ bool InclusiveBox(ShapeBox &r) {
          r.left + r.right >= -32768 && r.left + r.right <= 32767 &&
          r.top + r.bottom >= -32768 && r.top + r.bottom <= 32767;
 }
-// Turns the closed vertex ring of a shape kernel into a region, one scan line
-// at a time. The rings are convex and already name the outline pixels.
-unsigned RegionFromVertices(const Win98GdiShapes::Point *points, unsigned count) {
-  RegionSerial serial;
-  auto &e = region_store;
-  auto &s = e.state;
-  const auto *ring = reinterpret_cast<const Win98GdiRegionShape::Point *>(points);
-  int top = ring[0].y, bottom = ring[0].y;
-  for (unsigned i = 1; i < count; ++i) {
-    if (ring[i].y < top) top = ring[i].y;
-    if (ring[i].y > bottom) bottom = ring[i].y;
-  }
-  const unsigned rows = unsigned(bottom - top) + 1;
-  auto *extents = new int[rows * 2];
-  Win98GdiRegionShape::ConvexRows(ring, count, top, bottom, extents, extents + rows);
-  unsigned region = Win98RegionApi::Create(e, s, 0, 0, 0, 0);
-  for (unsigned i = 0; region && i < rows; ++i) {
-    if (extents[i] > extents[rows + i])
-      continue;
-    const unsigned span =
-        Win98RegionApi::Create(e, s, unsigned(extents[i]), unsigned(top + int(i)),
-                               unsigned(extents[rows + i] + 1), unsigned(top + int(i) + 1));
-    if (!span) {
-      e.Destroy(region);
-      region = 0;
-      break;
-    }
-    Win98RegionApi::Combine(e, s, region, region, span, 2);
-    e.Destroy(span);
-  }
-  delete[] extents;
-  return region;
-}
 unsigned RectangleRegion(int left, int top, int right, int bottom) {
   RegionSerial serial;
   return Win98RegionApi::Create(region_store, region_store.state, unsigned(left),
@@ -61,7 +28,13 @@ unsigned RectangleRegion(int left, int top, int right, int bottom) {
 // GDI (ellipse, flags 88h) and (round rectangle, flags 90h).
 // Both reach the vertex kernels with a null device context, so no mapping
 // happens and the rectangle stays the caller's. A zero corner extent falls back
-// to the rectangle region, exactly as Windows 98 does.
+// to the rectangle region, exactly as Windows 98 does. The ring of vertices
+// goes through the edge walk of the Polygon fill (EdgeRegion), which leaves
+// out the right and bottom outline: the region of (0, 0, 300, 300) ends at
+// 299, one pixel inside what Ellipse draws. A rectangle with less than two
+// pixels either way has no region: Windows 98 answers NULL. A negative
+// corner extent stays negative: the corners stand outside the rectangle
+// (all measured, tools/gdi_compare_fixture.c).
 unsigned ShapeRegion(ShapeBox box, bool rounded, int corner_x, int corner_y,
                      BitmapIO &io) {
   RegionSerial outer;
@@ -70,33 +43,35 @@ unsigned ShapeRegion(ShapeBox box, bool rounded, int corner_x, int corner_y,
     return 0;
   }
   const ShapeBox plain = box;
-  if ((rounded && (!corner_x || !corner_y)) || !InclusiveBox(box))
+  if (rounded && (!corner_x || !corner_y))
     return RectangleRegion(plain.left, plain.top, plain.right, plain.bottom);
+  if (!InclusiveBox(box))
+    return 0;
   int width = box.right - box.left, height = box.bottom - box.top;
   int gap_x = 0, gap_y = 0;
   if (rounded) {
-    if (corner_x < 0) corner_x = -corner_x;
-    if (corner_y < 0) corner_y = -corner_y;
     if (corner_x > width) corner_x = width;
     if (corner_y > height) corner_y = height;
     gap_x = width - corner_x;
     gap_y = height - corner_y;
     box.right = box.left + corner_x;
     box.bottom = box.top + corner_y;
-    width = corner_x;
-    height = corner_y;
+    width = corner_x < 0 ? -corner_x : corner_x;
+    height = corner_y < 0 ? -corner_y : corner_y;
   }
   const unsigned capacity = unsigned(width + height + 32);
   if (capacity > 16383) {
     io.Error(8);
     return 0;
   }
-  auto *points = new Win98GdiShapes::Point[capacity + 1];
+  auto *points = new Win98GdiShapes::Point[capacity + 2];
   const Win98GdiShapes::Rect shape{box.left, box.top, box.right, box.bottom};
-  const unsigned count =
+  unsigned count =
       rounded ? Win98GdiArcs::RoundVertices(points, capacity, shape, gap_x, gap_y)
               : Win98GdiShapes::EllipseVertices(points, capacity, shape);
-  unsigned region = count >= 2 ? RegionFromVertices(points, count) : 0;
+  if (count >= 2 && (points[0].x != points[count - 1].x || points[0].y != points[count - 1].y))
+    points[count++] = points[0];
+  unsigned region = count >= 2 ? EdgeRegion(points, &count, 1, 1) : 0;
   delete[] points;
   if (!region)
     io.Error(8);

@@ -1,0 +1,126 @@
+# Printing
+
+A program prints through a DC of the printer. GDI.EXE loads the printer's
+16-bit driver (PSCRIPT.DRV, or a minidriver such as TTY.DRV over UNIDRV.DLL)
+into the program's process and hands it every drawing call; the driver writes
+its output through the job API of GDI.EXE (`src/x86_print_spool.cpp`), into a
+file the user names for `FILE:` ([PRINT-TO-FILE.md](PRINT-TO-FILE.md)), into a
+file the port names, or to the spooler. The drivers are the originals of the
+Windows 98 SE CD; Neo98 is GDI.EXE and GDI32 around them
+(`src/x86_print_driver.cpp`, `src/x86_print_document.cpp`,
+`src/x86_print_draw.cpp`, `src/x86_print_shapes.cpp`,
+`src/x86_print_bitmaps.cpp`). `tools/install_printer.py --model` installs
+Apple LaserWriter Plus, Apple LaserWriter II NT or Generic / Text Only the way
+the Add Printer wizard leaves them, into WIN.INI and the system folder in
+whatever case the drive has them (`tools/test_install_printer.py`).
+
+## Banding
+
+A driver whose GDIINFO has RC_BANDING (UNIDRV and its minidrivers) draws a
+page in bands. GDI.EXE (segment 8) does it so:
+
+- CreateDC saves the printer DC once (1216h) and notes whether the printer's
+  spool data type is EMF.
+- StartPage resets the DC to that saved state for a program of Windows 4.0
+  (RestoreDC to level 1, SaveDC) and records the page into an enhanced
+  metafile in a temporary file, on the printer DC itself (1336h).
+- EndPage plays the page back band by band (4E0h): Control(NEXTBAND) names a
+  band and the graphics shifts, the band becomes the visible region, the
+  metafile plays into (0, 0, dpHorzRes, dpVertRes), the DC is reset between
+  bands, an empty band ends the page; the metafile goes. A program of Windows
+  3.10 finds its DC reset after EndPage.
+
+The page records in Neo98's enhanced metafile recorder
+(`src/x86_gdi_metafile.cpp`, `EnhancedAttach`), which carries the records a
+page of a printer needs; the player plays a page on past a record the driver
+cannot draw.
+
+A printer whose data type is EMF on a port the spooler serves (LPT1:, COM1:)
+spools its pages as metafiles on Windows 98 (StartDoc of segment 8 from 23B8h,
+the conditions at 113Ah: data type EMF, the port, C1_EMF_COMPLIANT, fwType,
+the scaling of an old program), and SPOOL32 plays them into the printer.
+Neo98 does not build that: such a document bands in the program and the
+spooler gets what the driver writes, as Windows 98 does with the spool
+setting RAW. On `FILE:` and on a port that is a file name GDI never spools
+EMF, and the document bands in the program on Windows 98 as well.
+
+## Drawing on a printer
+
+Measured on Windows 98 SE with PSCRIPT.DRV and Generic / Text Only (the
+fixture `tools/print_draw_fixture.c`), GDI gives the driver:
+
+| Call | To the driver |
+| --- | --- |
+| Rectangle, Ellipse | Output styles 6 and 7; a curve's rectangle inclusive (right and bottom one less) |
+| RoundRect, Arc, Pie, Chord | Output styles 72, 3, 23, 39 when dpCurves has the curve; the arcs as five points (rectangle, start, end, (0, 0)) |
+| Polygon, PolyPolygon | the polygon closed with its first point; without PC_POLYGON or PC_POLYPOLYGON the interior in scan lines of GDI's own edge walk (OS_BEGINNSCAN, OS_SCANLINES, OS_ENDNSCAN), then the outline |
+| Polyline, PolylineTo, PolyPolyline, LineTo | OS_POLYLINE |
+| PolyBezier, PolyBezierTo | OS_POLYBEZIER (1) when dpCurves has 200h, dpClip CP_RECTANGLE and the pen fits the curve caps; otherwise flattened by GDI's segment 32 |
+| FillRgn, PaintRgn, FrameRgn, InvertRgn | the driver's BitBlt without a source, one call per rectangle of the region |
+| SetPixel, SetPixelV | Pixel |
+| FloodFill, ExtFloodFill | FALSE without RC_FLOODFILL |
+| StrokePath, FillPath, StrokeAndFillPath | the flattened path: the interior in scan lines, each figure a polyline; a wide pen's stroke as the widened path in scan lines of the pen's colour |
+| StretchDIBits, SetDIBitsToDevice | StretchDIB (28), the clip cut by the destination |
+| BitBlt, StretchBlt | a monochrome source as a GDI BITMAP to the driver's BitBlt and StretchBlt; another source as a DIB to StretchDIB |
+| a pattern brush | tiles of its bitmap, aligned to the brush origin |
+| text | ExtTextOut clipped to a box from one maximum character width before the string to (count + 1) of them after it, as tall as the font, or to the rectangle of ETO_CLIPPED |
+
+A shape that lies inside the clip goes to the driver once with no clip
+rectangle (GDI asks segment 1, 1821h); a Bezier always gets the clip.
+CreateCompatibleBitmap of a printer gives a bitmap of the driver's format
+(monochrome for PSCRIPT and the text-only printer). A driver without
+RC_BITBLT (the text-only printer) has no pixels, memory DCs or DIBs: GDI
+refuses SetPixel, SetPixelV, CreateCompatibleDC, StretchDIBits,
+SetDIBitsToDevice and a PatBlt with a pattern brush before a page records
+them. GetDeviceCaps(RASTERCAPS) of PSCRIPT's DC adds RC_GDI20_STATE (2A39h for
+2A19h), that of the text-only printer does not (0012h).
+
+USER's TabbedTextOut (Notepad prints with it) draws each piece with
+ExtTextOut and a rectangle from where the previous piece ended to where this
+one ends, opaque in the OPAQUE background mode (USER.EXE segment 13, 704h).
+
+## Measured
+
+Three runs of Windows 98 SE under QEMU (29 November 2026) printed to `FILE:`
+with Apple LaserWriter II NT and Generic / Text Only: Notepad and WordPad a
+text file of two lines, WordPad an RTF with a DIB and a metafile picture,
+Paint a bitmap, MSPRINT2's printer test page, WordPad a long text through its
+Print dialog, and the fixture in US Letter, in A4 landscape with two collated
+copies and in TrueType faces the printer has no font for. Neo98 writes the
+same bytes, but for the creation date of PostScript, for every job of
+Notepad, WordPad and the test page on both printers, for Paint and the
+fixture on the text-only printer (`tools/test_print_programs_host.py`, 16 of
+16; `tools/test_print_drawing_host.py`, 12 of 12). What differs:
+
+- The fixture on PSCRIPT, in a thing that is not the printer's: the outline
+  of WidenPath differs at the corners ([GDI-COMPARE.md](GDI-COMPARE.md)).
+  The regions of CreateEllipticRgn and CreateRoundRectRgn, a pixel larger
+  in Neo98 then (the box (150, 1350, 450, 1650) against (150, 1350, 449,
+  1649)), are Windows' own now.
+- Paint on PSCRIPT: the image goes out 201 device units high on Windows 98,
+  200 in Neo98; Paint calls StretchDIBits(159, 192, 300, 200) in MM_TEXT in
+  Neo98, so a value Paint reads before differs. The rest is the same.
+- TrueType text a PostScript printer gets as a downloaded Type 3 font: the
+  same glyph bitmaps, but Windows 98 gives PSCRIPT glyph indices (its dpCaps1
+  has C1_GLYPH_INDEX) and the font another name (`MSTT31c18c00` against
+  `MSTT31c437`).
+
+Windows 98's RUNDLL_PrintTestPage first shows "Printer Test Page" with a list
+of the printers ("Please indicate which printer you want to use to print your
+test page"), even with the printer's name on the command line; Continue
+prints the page. Neo98 prints at once. The Print dialog of WordPad, set by
+messages to pages 2 to 3 and two collated copies, printed page 1 once on
+Windows 98, and so it does in Neo98.
+
+## Not built
+
+- EMF spooling to the spooler (above).
+- DI_APPBANDING (a program that bands itself through NEXTBAND), ResetDC of a
+  printer DC, and the escapes of GDI32 whose data needs converting stop with a
+  diagnosis.
+- GDI.EXE's `dm` calls (201 to 220), WriteDialog (242), GetFontData (311)
+  and EngineExtTextOut (314), which PSCRIPT and UNIDRV import; none of the
+  printing above reaches them (docs/KNOWN-GAPS.md).
+
+`NEO98_TRACE_PRINT=1` logs the Output, ExtTextOut and StretchDIB calls of a
+printer DC and the mapping of a page's playback.

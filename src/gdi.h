@@ -133,6 +133,15 @@ struct BitmapIO {
 unsigned BitmapApi(ApiName name, const unsigned *arguments, BitmapIO &);
 bool FontInfo(HFONT, unsigned char (&logical)[60]);
 unsigned PatternBrushDib(HBRUSH, unsigned char *data, unsigned capacity);
+// The packed DIB and usage of a DIB pattern brush (CreateDIBPatternBrush),
+// its size in bytes; 0 for another brush.
+unsigned DibPatternBrushData(HBRUSH, unsigned char *data, unsigned capacity, unsigned &usage);
+// The last word of GDI's twelve-byte pen record: the end cap (round 2, square
+// 4, flat 1) and the join (round 20h, bevel 8, miter 10h); 22h for a pen of
+// CreatePen. A metafile's META_CREATEPENINDIRECT carries it.
+unsigned PenRecordWord(HGDIOBJ);
+// SetMagicColors on a palette display: the answer of Windows 98.
+unsigned SetMagicColor(unsigned color, unsigned index);
 unsigned ColorMode(HDC, unsigned mode);
 unsigned CreateColorSpace(const unsigned char *logical);
 bool DeleteColorSpace(unsigned);
@@ -194,6 +203,7 @@ unsigned RegionApi(ApiName name, const unsigned *arguments, BitmapIO &);
 bool IsPathApi(ApiName name);
 unsigned PathApi(ApiName name, const unsigned *arguments, BitmapIO &);
 bool PathRecording(HDC);
+bool PathClosed(HDC);
 // True when the call went into the open path of its device context; `result`
 // then carries what the export answers.
 bool PathRecord(ApiName name, const unsigned *arguments, BitmapIO &, unsigned &result);
@@ -242,6 +252,8 @@ void SetDefaultFont(const unsigned char *, unsigned length);
 HFONT CreateFontVariant(HFONT base, bool italic, bool underline, bool strikeout, bool bold = false);
 bool GetTextMetricsA(HDC, TEXTMETRICA *);
 DibText::Font SelectedFont(HDC);
+// The physical font of a font object.
+DibText::Font FontObjectFont(HGDIOBJ);
 // Outline glyph indices, sharing clipping, mapping and alignment with ANSI output.
 bool ExtTextOutGlyphs(HDC,int,int,unsigned,const RECT*,const unsigned short*,unsigned,const int*);
 bool GetTextExtentGlyphs(HDC,const unsigned short*,int,SIZE*);
@@ -261,6 +273,7 @@ HGDIOBJ SelectObject(HDC, HGDIOBJ);
 bool DeleteObject(HGDIOBJ);
 int SaveDC(HDC);
 bool RestoreDC(HDC, int saved);
+int SavedStates(HDC);
 bool SetViewportOrgEx(HDC, int x, int y, POINT *previous = nullptr);
 bool SetBrushOrgEx(HDC, int x, int y, POINT *previous = nullptr);
 bool GetBrushOrgEx(HDC, POINT *);

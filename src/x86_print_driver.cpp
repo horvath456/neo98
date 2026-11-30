@@ -362,6 +362,18 @@ unsigned Application::PrinterCreateDC(unsigned driver_text, unsigned device_text
         return fail(8);
     }
     print_host->dcs[slot] = dc;
+    // A printer DC, not an IC and not of the display's technology (segment 8,
+    // 1216h): the printer's spool data type ("DataType" of its key, EMF sets
+    // DC+100h bit 1000h), and one SaveDC, whose state StartPage and the bands
+    // of a banding driver go back to.
+    if (!information && word(2) != 1)
+    {
+        char key[160], type[16];
+        snprintf(key, sizeof key, "Printers\\%s", device);
+        dc->emf_datatype = PrintRegistryString(key, "DataType", type, sizeof type) && SameText(type, "EMF");
+        const unsigned save[] = {hdc};
+        GdiApi("SaveDC", save);
+    }
     // a printer DC, not an IC and not the display technology, tells
     // the driver its handle with Control(SETABORTPROC, &hDC, NULL).
     if (!information && word(2) != 0)
@@ -374,9 +386,9 @@ unsigned Application::PrinterCreateDC(unsigned driver_text, unsigned device_text
     {
         char text[320];
         snprintf(text, sizeof text, "PRINT dc %08x driver %s device \"%s\" port \"%s\" res %ux%u dpi %ux%u "
-                 "curves %04x lines %04x polygons %04x text %04x raster %04x", hdc,
-                 driver->name, device, port, word(8), word(10), word(0x58), word(0x5a), word(0x1c), word(0x1e),
-                 word(0x20), word(0x22), word(0x26));
+                 "size %dx%d curves %04x lines %04x polygons %04x text %04x raster %04x caps1 %04x version %04x", hdc,
+                 driver->name, device, port, word(8), word(10), word(0x58), word(0x5a), short(word(4)),
+                 short(word(6)), word(0x1c), word(0x1e), word(0x20), word(0x22), word(0x26), word(0x5e), word(0));
         log(text);
     }
     return hdc;
