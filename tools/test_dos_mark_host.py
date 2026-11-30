@@ -7,7 +7,9 @@ tools/dos_mark_fixture.c starts C:\\WINDOWS\\COMMAND.COM with WinExec, types
 "cls" and "echo mark test", and uses the window as a hand does, with
 keybd_event and mouse_event (WINOLDAP ignores posted mouse messages): Mark
 from the system menu, the arrows and Shift, Enter; Mark and a block dragged
-by the mouse, Enter; Mark and Escape; a drag without Mark; Scroll and
+by the mouse, Enter; Mark and Escape; Mark and a drag of posted messages to
+the text area (ttyGrab), which marks as the mouse does (Windows 98 SE, 30
+November 2026); a drag without Mark; Scroll and
 Escape; the toolbar's Mark button, a drag, its Copy button; "exit".
 EXPECTED is what Windows 95 OSR2 and Windows 98 SE answer, measured with the
 same program in a virtual machine (docs/DOS-WINDOW-MENU.md); {title} is
@@ -62,6 +64,9 @@ EXPECTED = {
     'mouse.copied': '"{title}"',
     'mouse.clipboard': '"|/C:\\>echo m|/"',
     'escape': '"{title}"',
+    'posted.during': '"Select - {title}"',
+    'posted.after': '"Select - {title}"',
+    'posted.escape': '"{title}"',
     'plain.during': '"{title}"',
     'plain.after': '"{title}"',
     'plain.clipboard': '""',

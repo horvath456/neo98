@@ -13,17 +13,13 @@ window's system menu from its own process and sends the items' commands:
 Toolbar twice, Mark and Escape, Mark with a block and Enter, Scroll and
 Escape, Properties, and Paste of "exit" and Enter. EXPECTED is what Windows
 95 OSR2 and Windows 98 SE answer, measured with the same program in a virtual
-machine. Not compared:
+machine. The drag the program posts to the window itself marks nothing:
+WINOLDAP's text area is a window of its own (ttyGrab), so the title stays
+"Mark - " and Copy puts nothing on the clipboard; Neo98 marked a block with
+those clicks and copied the prompt. Not compared:
 
 - the states of USER's own items, which Windows sets when the menu opens and
   Neo98 keeps up to date all the time;
-- the title after the block is dragged, and the text Copy puts on the
-  clipboard: WINOLDAP marks with the mouse of the system and ignores the
-  posted clicks, so in Windows the title stays "Mark - " and the clipboard
-  empty; Neo98 takes the posted clicks, the title is "Select - " as for a
-  block of the real mouse (tools/test_dos_mark_host.py) and the block holds
-  the prompt of C:\\, the folder of the fixture, where COMMAND.COM started by
-  WinExec starts as in Windows;
 - what follows the "exit" pasted, other than that COMMAND.COM ended: Windows
   and Neo98 keep the window as it is, since COMMAND.COM ends at the last key
   of the paste (docs/DOS-WINDOW-PASTE.md); before, Neo98 closed it;
@@ -88,7 +84,7 @@ EXPECTED = {
 }
 
 
-NOT_COMPARED = {'selected'}
+NOT_COMPARED = set()
 
 
 def compared(key, value):
@@ -141,8 +137,7 @@ def main():
     # Windows does with the key of the keyboard, so this is Neo98's own check.
     checks[f'Alt+Space opens the system menu ({got.get("altspace.menu")})'] = got.get('altspace.menu') == '1'
     clipboard = got.get('clipboard', '')
-    checks[f'Mark and Enter copy the block with the prompt: {clipboard}'] = clipboard.startswith('"C:\\>|/')
-    checks[f'the posted drag marks a block: {got.get("selected")}'] = got.get('selected') == f'"Select - {title}"'
+    checks[f'Mark and Enter copy nothing without a marked block, as in Windows: {clipboard}'] = clipboard in ('', '""')
     checks[f'the window is "MS-DOS Prompt", as in Windows: {got.get("title")}'] = title == 'MS-DOS Prompt'
     # COMMAND.COM ends at the last key of the paste: Windows and Neo98 keep
     # the window as it is (docs/DOS-WINDOW-PASTE.md); the machine's end in
