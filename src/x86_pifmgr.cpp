@@ -215,6 +215,12 @@ unsigned Application::PifMgrCall(unsigned ordinal, const unsigned *words)
                     result = Win98PifMgr::Get(*record, group, buffer, cb, flags);
                     if (result && !Store(a[2], buffer, result)) result = 0;
                 }
+                else if (group == Win98PifMgr::GroupWin)
+                    // The WIN group is WINOLDAP's: PIFMGR of Windows 98 and 95
+                    // answered its size to a program that wrote it and kept
+                    // nothing of it, not even a new PIF (measured with
+                    // tools/dos_window_fixture.c, "more": WSET.PIF).
+                    result = cb >= 38 ? 38 : 0;
                 else if (Fetch(a[2], buffer, cb))
                     result = Win98PifMgr::Set(*record, environment, group, buffer, cb, flags);
                 delete[] buffer;
