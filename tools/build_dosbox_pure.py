@@ -1691,6 +1691,58 @@ def patch_adc(text):
 
 PATCHES['src/hardware/sblaster.cpp'] = patch_adc
 
+
+def patch_ems(text):
+    """The EMS of a DOS box of Windows 98 (docs/DOS-WINDOW-MEMORY.md): as
+    much as the PIF's EMS size (Neo98DbpState::ems_kb, pages of 16 KB), and
+    for Auto at most 16 MB free, as Windows 98 with EMM386 answered (1024 KB
+    in the PIF: 64 pages in all and free, 60 after 4 were taken; Auto: 1024
+    pages free before and after)."""
+    text = replace_once(text, '''static Bit16u EMM_GetFreePages(void) {
+	Bitu count=MEM_FreeTotal()/4;
+''', '''#include "neo98_dbp.h" // NEO98
+static Bitu EMM_Neo98Used(void);
+// NEO98: the pages the PIF grants, ~0 where nothing limits them.
+static Bitu EMM_Neo98Limit(void) {
+	if (!DBP_Neo98Active() || DBP_Neo98State()->ems_kb == ~0u) return ~(Bitu)0;
+	return DBP_Neo98State()->ems_kb / 16;
+}
+static Bit16u EMM_GetFreePages(void) {
+	Bitu count=MEM_FreeTotal()/4;
+	const Bitu limit = EMM_Neo98Limit(), used = EMM_Neo98Used();
+	if (limit != ~(Bitu)0) { const Bitu left = limit > used ? limit - used : 0; if (count > left) count = left; }
+	else if (DBP_Neo98Active() && count > 0x400) count = 0x400; // Auto: at most 16 MB free
+''')
+    text = replace_once(text, '''static bool INLINE ValidHandle(Bit16u handle) {''', '''static Bitu EMM_Neo98Used(void) {
+	Bitu used = 0;
+	for (Bitu i = 1; i < EMM_MAX_HANDLES; i++) if (emm_handles[i].pages != NULL_HANDLE) used += emm_handles[i].pages;
+	return used;
+}
+// NEO98: the pages in all, the PIF's size where it sets one.
+static Bit16u EMM_Neo98Total(void) {
+	if (DBP_Neo98Active() && DBP_Neo98State()->ems_kb != ~0u) return (Bit16u)(DBP_Neo98State()->ems_kb / 16);
+	return (Bit16u)(MEM_TotalPages()/4);
+}
+
+static bool INLINE ValidHandle(Bit16u handle) {''')
+    text = replace_once(text, '''	if ((MEM_FreeTotal()/ 4) < pages) { return EMM_OUT_OF_LOG;}
+	Bit16u handle = 1;''',
+                        '''	if (EMM_GetFreePages() < pages) { return EMM_OUT_OF_LOG;} // NEO98: within the PIF's size
+	Bit16u handle = 1;''')
+    text = replace_once(text, '''	if (emm_handles[handle].pages != 0) {
+		/* Check for enough pages */''', '''	if (pages > emm_handles[handle].pages && pages - emm_handles[handle].pages > EMM_GetFreePages()) return EMM_OUT_OF_LOG; // NEO98
+	if (emm_handles[handle].pages != 0) {
+		/* Check for enough pages */''')
+    text = replace_once(text, '''	case 0x42:		/* Get number of pages */
+		reg_dx=(Bit16u)(MEM_TotalPages()/4);		//Not entirely correct but okay''', '''	case 0x42:		/* Get number of pages */
+		reg_dx=EMM_Neo98Total(); // NEO98: the PIF's size''')
+    return replace_once(text, '''		case 0x01:	// get unallocated raw page count
+			reg_dx=(Bit16u)(MEM_TotalPages()/4);		//Not entirely correct but okay''', '''		case 0x01:	// get unallocated raw page count
+			reg_dx=EMM_Neo98Total(); // NEO98: the PIF's size''')
+
+
+PATCHES['src/ints/ems.cpp'] = patch_ems
+
 def patched_sources():
     return {name: function((SOURCE / name).read_text()) for name, function in PATCHES.items()}
 

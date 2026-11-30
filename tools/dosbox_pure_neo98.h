@@ -118,6 +118,9 @@ struct Neo98DbpState
     // MS-DOS and the COMMAND.COM it may run a program by lie below it.
     unsigned conventional_start = 0;
     unsigned xms_kb = ~0u;
+    // The expanded memory the PIF grants, in KB (~0 for Auto: at most 16 MB
+    // free, as Windows 98 gave with EMM386).
+    unsigned ems_kb = ~0u;
     bool dpmi = true;
     unsigned dpmi_kb = 0;
     // Written by the core whenever DOS starts or ends a program: the name of

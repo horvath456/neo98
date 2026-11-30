@@ -475,6 +475,7 @@ class Machine
         state->conventional_top = launch.conventional_top;
         state->conventional_start = launch.conventional_start;
         state->xms_kb = launch.xms_kb;
+        state->ems_kb = launch.ems_kb;
         state->dpmi = launch.dpmi;
         state->dpmi_kb = launch.dpmi_kb;
         snprintf(state->working_directory, sizeof state->working_directory, "%s", launch.directory);
