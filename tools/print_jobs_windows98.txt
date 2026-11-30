@@ -1,0 +1,672 @@
+== capsP
+CreateDC PSCRIPT Apple LaserWriter II NT = 1
+cap 0 = 1024
+cap 1 = 516
+cap 2 = 2
+cap 3 = -13056
+cap 4 = 205
+cap 5 = 4352
+cap 6 = 273
+cap 7 = 29953
+cap 8 = 2421
+cap 9 = -25335
+cap 10 = 3229
+cap 11 = 268
+cap 12 = 1
+cap 13 = 256
+cap 14 = 1
+cap 15 = 4352
+cap 16 = 17
+cap 17 = 512
+cap 18 = 2
+cap 19 = 0
+cap 20 = 0
+cap 21 = 1024
+cap 22 = 4
+cap 23 = 512
+cap 24 = 2
+cap 25 = 17152
+cap 26 = 4931
+cap 27 = -237
+cap 28 = 1023
+cap 29 = -3581
+cap 30 = 242
+cap 31 = -256
+cap 32 = 255
+cap 33 = -256
+cap 34 = 8191
+cap 35 = 287
+cap 36 = 1
+cap 37 = 14592
+cap 38 = 10809
+cap 39 = 25642
+cap 40 = 100
+cap 41 = 25600
+cap 42 = 100
+cap 43 = -29440
+cap 44 = 141
+cap 45 = 6656
+cap 46 = 282
+cap 47 = -511
+cap 48 = 254
+cap 49 = -512
+cap 50 = 254
+cap 51 = 11264
+cap 52 = 300
+cap 53 = -11263
+cap 54 = -300
+cap 55 = -4866
+cap 56 = 2540
+cap 57 = -5111
+cap 58 = 2540
+cap 59 = 11273
+cap 60 = 300
+cap 61 = -11263
+cap 62 = -300
+cap 63 = 25854
+cap 64 = 100
+cap 65 = 25600
+cap 66 = 100
+cap 67 = 11264
+cap 68 = 300
+cap 69 = -11263
+cap 70 = -300
+cap 71 = -5890
+cap 72 = 1000
+cap 73 = -6141
+cap 74 = 1000
+cap 75 = 11267
+cap 76 = 300
+cap 77 = -11263
+cap 78 = -300
+cap 79 = -24322
+cap 80 = 1440
+cap 81 = -24571
+cap 82 = 1440
+cap 83 = 11269
+cap 84 = 300
+cap 85 = -11263
+cap 86 = -300
+cap 87 = 11518
+cap 88 = 300
+cap 89 = 11265
+cap 90 = 300
+cap 91 = 257
+cap 92 = 1
+cap 93 = 17408
+cap 94 = 324
+cap 95 = 1281
+cap 96 = -19195
+cap 97 = 181
+cap 98 = 0
+cap 99 = 1280
+cap 100 = -19195
+cap 101 = 181
+cap 102 = 0
+cap 103 = 0
+cap 104 = 0
+cap 105 = 0
+cap 106 = 0
+cap 107 = 0
+cap 108 = 0
+cap 109 = 0
+cap 110 = 2550
+cap 111 = 3300
+cap 112 = 66
+cap 113 = 33
+cap 114 = 0
+cap 115 = 0
+cap 116 = 0
+cap 117 = 0
+cap 118 = 0
+cap 119 = 0
+cap 120 = 0
+cap 121 = 0
+cap 122 = 0
+Escape 12 = 4 point=2550,3300
+ExtEscape 12 = 4 point=2550,3300
+Escape 13 = 4 point=66,33
+ExtEscape 13 = 4 point=66,33
+Escape 14 = 4 point=0,0
+ExtEscape 14 = 4 point=0,0
+font 'Courier New' h=50 avg=28
+done
+== capsT
+CreateDC TTY Generic / Text Only = 1
+cap 0 = 1024
+cap 1 = 1028
+cap 2 = 4
+cap 3 = -10240
+cap 4 = 216
+cap 5 = 5888
+cap 6 = 279
+cap 7 = -1023
+cap 8 = 1020
+cap 9 = 16899
+cap 10 = 66
+cap 11 = 256
+cap 12 = 1
+cap 13 = 256
+cap 14 = 1
+cap 15 = 0
+cap 16 = 0
+cap 17 = 0
+cap 18 = 0
+cap 19 = 0
+cap 20 = 0
+cap 21 = 1536
+cap 22 = 6
+cap 23 = 512
+cap 24 = 2
+cap 25 = 8192
+cap 26 = 5152
+cap 27 = 20
+cap 28 = 0
+cap 29 = 0
+cap 30 = 0
+cap 31 = 0
+cap 32 = 0
+cap 33 = 256
+cap 34 = 7681
+cap 35 = 30
+cap 36 = 0
+cap 37 = 4608
+cap 38 = 18
+cap 39 = 1536
+cap 40 = 6
+cap 41 = 30720
+cap 42 = 120
+cap 43 = 30976
+cap 44 = 121
+cap 45 = -3584
+cap 46 = 242
+cap 47 = -512
+cap 48 = 254
+cap 49 = -512
+cap 50 = 254
+cap 51 = 30720
+cap 52 = 120
+cap 53 = -1536
+cap 54 = -6
+cap 55 = -4865
+cap 56 = 2540
+cap 57 = -5111
+cap 58 = 2540
+cap 59 = 30729
+cap 60 = 120
+cap 61 = -1536
+cap 62 = -6
+cap 63 = 25855
+cap 64 = 100
+cap 65 = 25600
+cap 66 = 100
+cap 67 = 30720
+cap 68 = 120
+cap 69 = -1536
+cap 70 = -6
+cap 71 = -5889
+cap 72 = 1000
+cap 73 = -6141
+cap 74 = 1000
+cap 75 = 30723
+cap 76 = 120
+cap 77 = -1536
+cap 78 = -6
+cap 79 = -24321
+cap 80 = 1440
+cap 81 = -24571
+cap 82 = 1440
+cap 83 = 30725
+cap 84 = 120
+cap 85 = -1536
+cap 86 = -6
+cap 87 = 30975
+cap 88 = 120
+cap 89 = 1536
+cap 90 = 6
+cap 91 = 256
+cap 92 = 1
+cap 93 = 2048
+cap 94 = 264
+cap 95 = 1281
+cap 96 = -19195
+cap 97 = 181
+cap 98 = 0
+cap 99 = 1280
+cap 100 = -19195
+cap 101 = 181
+cap 102 = 0
+cap 103 = 0
+cap 104 = 0
+cap 105 = 0
+cap 106 = 0
+cap 107 = 0
+cap 108 = 0
+cap 109 = 0
+cap 110 = 1020
+cap 111 = 66
+cap 112 = 0
+cap 113 = 0
+cap 114 = 0
+cap 115 = 0
+cap 116 = 0
+cap 117 = 0
+cap 118 = 0
+cap 119 = 0
+cap 120 = 0
+cap 121 = 0
+cap 122 = 0
+Escape 12 = 1 point=1020,66
+ExtEscape 12 = 1 point=1020,66
+Escape 13 = 1 point=0,0
+ExtEscape 13 = 1 point=0,0
+Escape 14 = 1 point=0,0
+ExtEscape 14 = 1 point=0,0
+font 'Roman 10cpi' h=1 avg=12
+done
+== escP
+CreateDC PSCRIPT Apple LaserWriter II NT = 1
+query 1 = 0 ext 1
+query 2 = 0 ext 1
+query 3 = 1 ext 1
+query 4 = 0 ext 0
+query 5 = 0 ext 0
+query 6 = 0 ext 1
+query 7 = 0 ext 0
+query 8 = 1 ext 1
+query 9 = 0 ext 1
+query 10 = 0 ext 1
+query 11 = 0 ext 1
+query 12 = 1 ext 1
+query 13 = 1 ext 1
+query 14 = 1 ext 1
+query 15 = 0 ext 0
+query 16 = 0 ext 0
+query 17 = 0 ext 1
+query 18 = 0 ext 0
+query 19 = 1 ext 1
+query 20 = 0 ext 1
+query 21 = 0 ext 1
+query 22 = 0 ext 1
+query 23 = 0 ext 1
+query 24 = 0 ext 0
+query 25 = 0 ext 0
+query 26 = 0 ext 0
+query 27 = 0 ext 0
+query 28 = 0 ext 1
+query 29 = 0 ext 1
+query 30 = 0 ext 1
+query 31 = 0 ext 1
+query 32 = 0 ext 1
+query 33 = 0 ext 1
+query 34 = 0 ext 1
+query 35 = 0 ext 0
+query 36 = 0 ext 0
+query 37 = 1 ext 1
+query 38 = 1 ext 1
+query 39 = 0 ext 0
+query 40 = 0 ext 0
+query 41 = 0 ext 0
+query 42 = 0 ext 0
+query 43 = 0 ext 0
+query 44 = 0 ext 0
+query 45 = 0 ext 0
+query 46 = 0 ext 0
+query 47 = 0 ext 0
+query 48 = 0 ext 0
+query 49 = 0 ext 0
+query 50 = 0 ext 0
+query 51 = 0 ext 0
+query 52 = 0 ext 0
+query 100 = 0 ext 0
+query 101 = 0 ext 0
+query 102 = 0 ext 0
+query 103 = 0 ext 0
+query 256 = 0 ext 1
+query 257 = 0 ext 0
+query 258 = 0 ext 1
+query 259 = 0 ext 0
+query 512 = 0 ext 0
+query 513 = 0 ext 1
+query 514 = 1 ext 1
+query 515 = 0 ext 0
+query 516 = 0 ext 0
+query 517 = 0 ext 0
+query 518 = 0 ext 0
+query 519 = 0 ext 0
+query 520 = 0 ext 1
+query 521 = 0 ext 0
+query 522 = 0 ext 0
+query 523 = 0 ext 0
+query 524 = 0 ext 0
+query 2048 = 0 ext 0
+query 2049 = 0 ext 0
+query 3073 = 1 ext 1
+query 3076 = 0 ext 0
+query 4096 = 1 ext 1
+query 4097 = 1 ext 1
+query 4098 = 1 ext 1
+query 4099 = 0 ext 1
+query 4100 = 0 ext 1
+query 4101 = 0 ext 1
+query 4102 = 0 ext 1
+query 4103 = 0 ext 0
+query 4104 = 0 ext 1
+query 4105 = 0 ext 1
+query 4106 = 0 ext 1
+query 4107 = 0 ext 1
+query 4108 = 0 ext 1
+query 4109 = 0 ext 1
+query 4110 = 1 ext 1
+query 4111 = 1 ext 1
+query 4112 = 1 ext 1
+query 4113 = 0 ext 1
+query 4114 = 0 ext 1
+query 4115 = 1 ext 1
+query 4116 = 0 ext 0
+query 4117 = 0 ext 0
+query 4118 = 0 ext 0
+query 4119 = 0 ext 0
+query 4120 = 0 ext 0
+query 4121 = 0 ext 0
+query 4122 = 0 ext 0
+query 4123 = 0 ext 0
+query 4124 = 0 ext 0
+query 4125 = 0 ext 0
+query 4126 = 0 ext 0
+query 4127 = 0 ext 0
+query 4128 = 0 ext 0
+query 4129 = 0 ext 0
+query 4130 = 0 ext 0
+query 4131 = 0 ext 0
+query 4132 = 0 ext 0
+query 4133 = 0 ext 0
+query 4134 = 0 ext 0
+query 4135 = 0 ext 0
+query 4136 = 0 ext 0
+query 4137 = 0 ext 0
+query 4138 = 0 ext 0
+query 4139 = 0 ext 0
+query 4140 = 0 ext 0
+StartDoc ESC type=0 = 1 err=0
+StartPage = 1
+TextOut 300 'Before the escapes' = 1
+ExtEscape GETTECHNOLOGY 20 in=0 = 1 err=0
+ out 506f73745363726970740000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+Escape GETTECHNOLOGY 20 in=0 = -1 err=0
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape SETCOPYCOUNT 17 in=4 = -1 err=0
+ out cdcdcdcd
+Escape SETCOPYCOUNT 17 in=4 = -1 err=0
+ out cdcdcdcd
+ExtEscape GETCOLORTABLE 5 in=4 = 0 err=0
+ out cdcdcdcd
+ExtEscape DRAFTMODE 7 in=2 = 0 err=0
+ExtEscape FLUSHOUTPUT 6 in=0 = 0 err=0
+ExtEscape GETPENWIDTH 16 in=0 = -1 err=87
+ out cdcdcdcd
+ExtEscape SELECTPAPERSOURCE 18 in=2 = -1 err=87
+ExtEscape GETDEVICEUNITS 42 in=0 = 0 err=87
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape GETEXTENDEDTEXTMETRICS 256 in=2 = 52 err=87
+ out 3400dc0000000008090000400008e7040002e7048201000061031d013305330523fe540011ff23fe2a002a001202660000000000
+ExtEscape GETPAIRKERNTABLE 258 in=0 = 0 err=87
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape GETSETPRINTORIENT 30 in=0 = -1 err=87
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape ENUMPAPERBINS 31 in=2 = 1 err=87
+ out 07004175746f53656c6563742054726179000000000000000000cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape GETSETPAPERBINS 29 in=0 = -1 err=87
+ out cdcdcdcdcdcdcdcd
+ExtEscape EPSPRINTING 33 in=2 = 0 err=87
+ExtEscape POSTSCRIPT_DATA 37 in=42 = 26 err=87
+Escape POSTSCRIPT_DATA 37 in=42 = 26 err=87
+ExtEscape POSTSCRIPT_IGNORE 38 in=2 = 0 err=87
+ExtEscape PASSTHROUGH 19 in=42 = 26 err=87
+ExtEscape POSTSCRIPT_PASSTHROUGH 4115 in=42 = 26 err=87
+ExtEscape MFCOMMENT 15 in=6 = 0 err=87
+TextOut 600 'After the escapes' = 1
+EndPage = 1
+EndDoc = 1
+done
+== escT
+CreateDC TTY Generic / Text Only = 1
+query 1 = 0 ext 1
+query 2 = 0 ext 1
+query 3 = 1 ext 1
+query 4 = 0 ext 0
+query 5 = 0 ext 0
+query 6 = 0 ext 0
+query 7 = 0 ext 1
+query 8 = 1 ext 1
+query 9 = 0 ext 1
+query 10 = 0 ext 1
+query 11 = 0 ext 1
+query 12 = 1 ext 1
+query 13 = 1 ext 1
+query 14 = 1 ext 1
+query 15 = 0 ext 0
+query 16 = 0 ext 0
+query 17 = 0 ext 0
+query 18 = 0 ext 0
+query 19 = 1 ext 1
+query 20 = 0 ext 0
+query 21 = 0 ext 0
+query 22 = 0 ext 0
+query 23 = 0 ext 0
+query 24 = 0 ext 1
+query 25 = 0 ext 0
+query 26 = 0 ext 0
+query 27 = 0 ext 0
+query 28 = 0 ext 0
+query 29 = 0 ext 1
+query 30 = 0 ext 0
+query 31 = 0 ext 1
+query 32 = 0 ext 0
+query 33 = 0 ext 0
+query 34 = 0 ext 1
+query 35 = 0 ext 0
+query 36 = 0 ext 0
+query 37 = 0 ext 0
+query 38 = 0 ext 0
+query 39 = 0 ext 0
+query 40 = 0 ext 0
+query 41 = 0 ext 0
+query 42 = 0 ext 0
+query 43 = 0 ext 0
+query 44 = 0 ext 0
+query 45 = 0 ext 0
+query 46 = 0 ext 0
+query 47 = 0 ext 0
+query 48 = 0 ext 0
+query 49 = 0 ext 0
+query 50 = 0 ext 0
+query 51 = 0 ext 0
+query 52 = 0 ext 0
+query 100 = 0 ext 0
+query 101 = 0 ext 0
+query 102 = 0 ext 0
+query 103 = 0 ext 0
+query 256 = 0 ext 1
+query 257 = 0 ext 0
+query 258 = 0 ext 1
+query 259 = 0 ext 1
+query 512 = 0 ext 0
+query 513 = 0 ext 0
+query 514 = 0 ext 0
+query 515 = 0 ext 0
+query 516 = 0 ext 0
+query 517 = 0 ext 0
+query 518 = 0 ext 0
+query 519 = 0 ext 0
+query 520 = 0 ext 0
+query 521 = 0 ext 0
+query 522 = 0 ext 0
+query 523 = 0 ext 0
+query 524 = 0 ext 0
+query 2048 = 0 ext 0
+query 2049 = 0 ext 0
+query 3073 = 0 ext 0
+query 3076 = 0 ext 0
+query 4096 = 0 ext 0
+query 4097 = 0 ext 0
+query 4098 = 0 ext 0
+query 4099 = 0 ext 0
+query 4100 = 0 ext 0
+query 4101 = 0 ext 0
+query 4102 = 0 ext 0
+query 4103 = 0 ext 0
+query 4104 = 0 ext 0
+query 4105 = 0 ext 0
+query 4106 = 0 ext 0
+query 4107 = 0 ext 0
+query 4108 = 0 ext 0
+query 4109 = 0 ext 0
+query 4110 = 0 ext 0
+query 4111 = 0 ext 0
+query 4112 = 0 ext 0
+query 4113 = 0 ext 0
+query 4114 = 0 ext 0
+query 4115 = 0 ext 0
+query 4116 = 0 ext 0
+query 4117 = 0 ext 0
+query 4118 = 0 ext 0
+query 4119 = 0 ext 0
+query 4120 = 0 ext 0
+query 4121 = 0 ext 0
+query 4122 = 0 ext 0
+query 4123 = 0 ext 0
+query 4124 = 0 ext 0
+query 4125 = 0 ext 0
+query 4126 = 0 ext 0
+query 4127 = 0 ext 0
+query 4128 = 0 ext 0
+query 4129 = 0 ext 0
+query 4130 = 0 ext 0
+query 4131 = 0 ext 0
+query 4132 = 0 ext 0
+query 4133 = 0 ext 0
+query 4134 = 0 ext 0
+query 4135 = 0 ext 0
+query 4136 = 0 ext 0
+query 4137 = 0 ext 0
+query 4138 = 0 ext 0
+query 4139 = 0 ext 0
+query 4140 = 0 ext 0
+StartDoc ESC type=0 = 1 err=0
+StartPage = 1
+TextOut 300 'Before the escapes' = 1
+ExtEscape GETTECHNOLOGY 20 in=0 = 0 err=0
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+Escape GETTECHNOLOGY 20 in=0 = -1 err=0
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape SETCOPYCOUNT 17 in=4 = -1 err=0
+ out cdcdcdcd
+Escape SETCOPYCOUNT 17 in=4 = -1 err=0
+ out cdcdcdcd
+ExtEscape GETCOLORTABLE 5 in=4 = 0 err=0
+ out cdcdcdcd
+ExtEscape DRAFTMODE 7 in=2 = 1 err=0
+ExtEscape FLUSHOUTPUT 6 in=0 = 0 err=0
+ExtEscape GETPENWIDTH 16 in=0 = -1 err=87
+ out cdcdcdcd
+ExtEscape SELECTPAPERSOURCE 18 in=2 = -1 err=87
+ExtEscape GETDEVICEUNITS 42 in=0 = 0 err=87
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape GETEXTENDEDTEXTMETRICS 256 in=2 = 0 err=87
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape GETPAIRKERNTABLE 258 in=0 = 0 err=87
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape GETSETPRINTORIENT 30 in=0 = -1 err=87
+ out cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape ENUMPAPERBINS 31 in=2 = 1 err=87
+ out 0000436f6e74696e756f7573202d205061676520427265616b00cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+ExtEscape GETSETPAPERBINS 29 in=0 = -1 err=87
+ out cdcdcdcdcdcdcdcd
+ExtEscape EPSPRINTING 33 in=2 = 0 err=87
+ExtEscape POSTSCRIPT_DATA 37 in=42 = 0 err=87
+Escape POSTSCRIPT_DATA 37 in=42 = 0 err=87
+ExtEscape POSTSCRIPT_IGNORE 38 in=2 = 0 err=87
+ExtEscape PASSTHROUGH 19 in=42 = 1 err=87
+ExtEscape POSTSCRIPT_PASSTHROUGH 4115 in=42 = 0 err=87
+ExtEscape MFCOMMENT 15 in=6 = 0 err=87
+TextOut 600 'After the escapes' = 1
+EndPage = 2
+EndDoc = 1
+done
+== resetP
+CreateDC PSCRIPT Apple LaserWriter II NT = 1
+created horz=2421 vert=3229 physw=2550 physh=3300 offx=66 offy=33
+ResetDC outside = 1 same=1 err=0 map=1 font=0
+outside horz=3229 vert=2421 physw=3300 physh=2550 offx=37 offy=66
+ResetDC back = 1
+StartDoc RES type=0 = 1 err=0
+StartPage = 1
+TextOut 300 'Page 1, portrait' = 1
+ResetDC in page = 0 err=0
+in page horz=2421 vert=3229 physw=2550 physh=3300 offx=66 offy=33
+EndPage = 1
+ResetDC between = 1 err=0
+between horz=3229 vert=2421 physw=3300 physh=2550 offx=37 offy=66
+StartPage = 1
+page 2 horz=3229 vert=2421 physw=3300 physh=2550 offx=37 offy=66
+TextOut 300 'Page 2, landscape' = 1
+EndPage = 1
+ResetDC before 3 = 1
+StartPage = 1
+TextOut 300 'Page 3, portrait again' = 1
+EndPage = 1
+EndDoc = 1
+done
+== resetT
+CreateDC TTY Generic / Text Only = 1
+created horz=1020 vert=66 physw=1020 physh=66 offx=0 offy=0
+ResetDC outside = 1 same=1 err=0 map=1 font=0
+outside horz=1020 vert=66 physw=1020 physh=66 offx=0 offy=0
+ResetDC back = 1
+StartDoc RES type=0 = 1 err=0
+StartPage = 1
+TextOut 300 'Page 1, portrait' = 1
+ResetDC in page = 0 err=0
+in page horz=1020 vert=66 physw=1020 physh=66 offx=0 offy=0
+EndPage = 2
+ResetDC between = 1 err=0
+between horz=1020 vert=66 physw=1020 physh=66 offx=0 offy=0
+StartPage = 1
+page 2 horz=1020 vert=66 physw=1020 physh=66 offx=0 offy=0
+TextOut 300 'Page 2, landscape' = 1
+EndPage = 2
+ResetDC before 3 = 1
+StartPage = 1
+TextOut 300 'Page 3, portrait again' = 1
+EndPage = 2
+EndDoc = 1
+done
+== bandP
+CreateDC PSCRIPT Apple LaserWriter II NT = 1
+SetAbortProc = 1
+StartDoc BND type=1 = 1 err=0
+StartPage = 1 aborts=0
+NEXTBAND 0 = 1 band=0,0,2550,3300 aborts=1
+TextOut 300 'Banded by the program' = 1
+NEXTBAND 1 = 1 band=0,0,0,0 aborts=1
+EndPage = 1 aborts=1
+EndDoc = 1 aborts=2
+done
+== bandT
+CreateDC TTY Generic / Text Only = 1
+SetAbortProc = 1
+StartDoc BND type=1 = 1 err=0
+StartPage = 1 aborts=0
+NEXTBAND 0 = 1 band=0,0,1020,66 aborts=0
+TextOut 300 'Banded by the program' = 1
+NEXTBAND 1 = 2 band=0,0,0,0 aborts=2
+EndPage = 1 aborts=2
+EndDoc = 1 aborts=2
+done
+== job PESC 27097 35cdefce94cdc2de0b8120c1b5fde273e4aa031badf23003e717846963c946cf
+== job TESC 2 b669f1eb3408b4c95222011b39c647d66cca62304c8b6819f165a56310cf152c
+== job PRES 32752 1268bf871aa4f20b882be17e423f90abad8a04e4d580ed24075b970d475339bb
+== job TRES 6 2d5af78e6c99cdfa0e021f91a113de7382278c29aefa2b42db05e7764088cadd
+== job PBND 15787 f2b170dd7983e6ecf47943f5a9380a823f91ff40f4ace28d29cc6943ca8183a6
+== job TBND 2 b669f1eb3408b4c95222011b39c647d66cca62304c8b6819f165a56310cf152c

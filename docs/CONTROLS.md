@@ -259,6 +259,29 @@ nothing), and ended the program on a pointer it could not read ("Guest read
 violates page protection"). The items and the table of list boxes now grow
 as the list does (`src/x86_listbox.cpp`).
 
+## An owner-drawn list's item height, and the bar of WS_HSCROLL
+
+Measured in Windows 98 SE with `tools/program_walk_fixture.c`
+(`tools/test_program_walk_host.py`), in a dialog of MS Sans Serif 8:
+
+- A list box drawn by its owner with items of one height
+  (`LBS_OWNERDRAWFIXED`) offers the height of the System font, 16 pixels,
+  in `WM_MEASUREITEM`, and keeps it when the owner leaves the message alone,
+  also after `WM_SETFONT` (`LB_GETITEMHEIGHT` 16). Disk Cleanup does so:
+  its rows of check box, icon and name are 16 pixels high. Neo98 offered 13
+  and drew the rows over each other's icons.
+- A list box with `WS_HSCROLL` and no horizontal extent has no horizontal
+  bar after its creation, also after `LB_ADDSTRING` (the style bit is
+  cleared, the client area is the bar's height higher); with
+  `LBS_DISABLENOSCROLL` the bar stays, disabled. Neo98 showed the bar under
+  every such list (Disk Cleanup's).
+- The same list made with `CreateWindow` in a window of the program offers
+  16 as well.
+
+`GetScrollInfo` of the hidden bar answers the range 0 to 0 and the page 1
+in Windows, 0 to 100 and 0 in Neo98 (the bar's records go and come back
+with their defaults, `Win98Scroll::Set`); nothing seen depends on it.
+
 ## A list box under the wheel
 
 USER's list box takes `WM_MOUSEWHEEL` itself. It adds the delta to what is

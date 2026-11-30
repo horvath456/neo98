@@ -839,6 +839,11 @@ def complete(folder=None, iso=None):
         print(f"setup: time zone {win98_time_zone.ZONE!r} added ({journal})")
     if win98_glide_driver.apply(folder, journal):
         print(f"setup: Glide driver registered ({journal})")
+    # The wallpaper RUNONCE.EXE puts back at the end of the first boot
+    # (tools/win98_first_boot.py), unless one has been chosen since.
+    import win98_first_boot
+    if win98_first_boot.apply_wallpaper(folder, journal):
+        print(f"setup: the wallpaper before setup's own picture restored ({journal})")
     # The cabinets need the ISO; `neo98.py setup --iso ISO` on a folder that is
     # set up already brings them in.
     if iso:

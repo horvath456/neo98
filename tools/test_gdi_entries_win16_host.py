@@ -14,9 +14,8 @@ stack). In Windows the program ended with a fault after its last line
 ("emf end", on the way back from that part, twice); Neo98 writes DONE16.
 
 The visible region, the state and the hook of a context (GDI.73, 98, 102,
-105, 129 to 131, 179, 180, 190 to 192) run only in Windows: Neo98 has no
-entries for them (docs/KNOWN-GAPS.md); their lines are kept here as
-measured. GAPS lists where Neo98 is not Windows 98 SE, with the reason.
+105, 129 to 131, 179, 180, 190 to 192) are compared too. GAPS lists where
+Neo98 is not Windows 98 SE, with the reason.
 
     build/analysis-venv/bin/python tools/test_gdi_entries_win16_host.py [--no-build]
 """
@@ -119,9 +118,8 @@ emf delete again=0
 emf end
 '''
 
-# The part of the visible region and the hook, which the fixture runs only
-# where it starts from C:\MEAS.
-VISIBLE = {line for line in EXPECTED.split('\n') if line.startswith(('vis ', 'dcstate ', 'dchook ', 'hookflags '))}
+# No lines run only in Windows any more.
+VISIBLE = set()
 
 GAPS = {
     # EnumObjects enumerates the colours of the display device, also for a
@@ -138,10 +136,14 @@ GAPS = {
     # PolyBezier does not need after it in Windows 98.
     'emf records=1,43,85,27,88,70,14,': 'emf records=1,43,27,85,88,70,14,',
     # PlayEnhMetaFileRecord outside an enumeration of the metafile fails in
-    # Windows 98 and draws in Neo98; the pixels after it differ also because
-    # the part of the visible region did not run.
+    # Windows 98 and draws in Neo98 (the pixels after it are the same: the
+    # visible region of the part before keeps the drawing off them).
     'emf play=0': 'emf play=1',
-    'emf pixels=ffffffff,ffffffff,ffffffff': 'emf pixels=0,ffffff,ffffff',
+    # GetDCHook after SetDCHook answers another procedure and data than the
+    # program's in Windows (a far pointer into another segment, its
+    # wrapper); Neo98 the program's own (the fixture prints them relative
+    # to its procedure).
+    'dchook get=da91,fe24,256f1410': 'dchook get=0,0,1234',
 }
 
 

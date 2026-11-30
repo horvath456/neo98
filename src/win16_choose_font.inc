@@ -458,10 +458,11 @@ struct Application::Win16FontDialog
         Send(combo, CbSetItemData, unsigned(index), (type & 0xffff) << 16 | (slot + 1));
         return true;
     }
-    // a script once, with its character set.
+    // a script once, with its character set; a set without a script name
+    // is left out (COMDLG32 lists Tahoma's eight of nine so).
     int AddScript(unsigned combo, const char *name, unsigned charset)
     {
-        if (!User::IsWindow(combo) || !User::IsEnabled(combo) || FindExact(combo, name) >= 0)
+        if (!name[0] || !User::IsWindow(combo) || !User::IsEnabled(combo) || FindExact(combo, name) >= 0)
             return -1;
         Put(TextA(), name);
         const int index = int(Send(combo, CbAddString, 0, TextA()));
@@ -1882,8 +1883,8 @@ unsigned Application::Win16FontEnumCallback(unsigned record, unsigned type)
 }
 
 // ENUMLOGFONTEX.elfScript of GDI: string 1000 plus the character set of
-// GDI.EXE ("Western", "Symbol", "Central European",...), string 1256
-// ("Unknown") for a set without its own.
+// GDI.EXE ("Western", "Symbol", "Central European",...); a set without a
+// string of its own has an empty script (Thai, measured).
 void Application::GdiScriptName(unsigned charset, char *out, unsigned capacity)
 {
     static unsigned char *gdi = nullptr;
@@ -1900,5 +1901,5 @@ void Application::GdiScriptName(unsigned charset, char *out, unsigned capacity)
             gdi = nullptr, gdi_length = 0;
     }
     if (gdi && !NeString(gdi, gdi_length, 1000 + (charset & 0xff), out, capacity))
-        NeString(gdi, gdi_length, 1256, out, capacity);
+        out[0] = 0;
 }

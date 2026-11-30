@@ -41,7 +41,9 @@ template<class E> U Caps16(E &e, U signature, U index) {
     if (index == 38) value |= 32;
     else if (index == 2) { if (value == 11) value = 2; }
     else if (e.Word(12) > 8 && index >= 16 && index <= 24 && !(index & 4)) value = 0x800;
-    return value;
+    // GDI32 sign-extends the WORD of GDI.EXE's answer (measured: 0FED4h of
+    // an undefined index answers -300).
+    return U(SignedWord(value & 65535));
 }
 // Original GDI32 public GetDeviceCaps Windows 98 sends printer
 // physical size/offset/scaling pairs through Escape 12, 13 and 14.

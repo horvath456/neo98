@@ -5966,16 +5966,19 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
     case 484: // SetProcessDword(dwProcessID, nIndex, dwValue)
     {
         words = 5;
+        // KERNEL32 exports it by ordinal only (19), so does this port.
         const unsigned a[] = {frame.Long(3), (unsigned)(int)(short)frame.Word(2), frame.Long(0)};
-        Api("SetProcessDword", a);
+        Api("ordinal_19", a);
         result = 0;
         return true;
     }
     case 485: // GetProcessDword(dwProcessID, nIndex)
     {
         words = 3;
+        // KERNEL32's ordinal 18 (PSCRIPT asks for the flags, -4, at
+        // EPSPRINTING).
         const unsigned a[] = {frame.Long(1), (unsigned)(int)(short)frame.Word(0)};
-        result = Api("GetProcessDword", a);
+        result = Api("ordinal_18", a);
         return true;
     }
     case 488: // GetModuleHandle32(lpszModule): the module of the 32-bit side.
