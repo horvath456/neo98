@@ -3883,10 +3883,20 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
             result = Win16Import(system, symbol, ordinal_asked, error);
             return state != Failed;
         }
+        // KRNL386 turns the handle into the module with GetExePtr first, so
+        // an instance or a segment names its module as well: the Wise
+        // installers' WISE0001.DLL looks its own functions up by its
+        // instance.
         Win16Module *found = nullptr;
-        for (unsigned i = 0; i < machine.module_count; ++i)
-            if (machine.modules[i].handle == handle)
-                found = &machine.modules[i];
+        for (unsigned i = 0; i < machine.module_count && !found; ++i)
+        {
+            Win16Module &candidate = machine.modules[i];
+            bool match = candidate.handle && (candidate.handle == handle || candidate.instance == handle);
+            for (unsigned k = 1; !match && candidate.handle && k <= candidate.segments; ++k)
+                match = candidate.selector[k] == handle;
+            if (match)
+                found = &candidate;
+        }
         if (!found)
         {
             result = 0;
@@ -4408,6 +4418,17 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         char name[260];
         snprintf(name, sizeof name, "%s", ReadString(at));
         result = Win16LoadNamedLibrary(name);
+        // KRNL386 answers the instance of the library, the selector of its
+        // automatic data segment, and the module only for a library without
+        // one; GetModuleHandle gives the module (measured in Windows 98 SE,
+        // tools/installer_entries_win16_fixture.asm). The calls that take a
+        // module take either.
+        for (unsigned i = 0; result >= 32 && i < machine.module_count; ++i)
+            if (machine.modules[i].handle == result && machine.modules[i].instance)
+            {
+                result = machine.modules[i].instance;
+                break;
+            }
         if (log && result < 32)
         {
             char text[300];
