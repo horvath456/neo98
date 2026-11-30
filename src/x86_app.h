@@ -1367,7 +1367,7 @@ private:
     // active is bit 8000h, origin bit 1000h, running bit 4000h, and flags the
     // stored low bits 000Bh. count is the high word.
     struct FlashState { unsigned hwnd = 0; bool active = false, origin = false, running = false;
-                        unsigned flags = 0, count = 0; };
+                        unsigned flags = 0, count = 0; bool refused = false; };
     // FLASHW_CAPTION, FLASHW_TRAY, FLASHW_TIMER and FLASHW_TIMERNOFG, the bits
     // Windows 98 keeps, and the ones Windows 98 writes back into the property.
     static constexpr unsigned FlashCaption = 1, FlashTray = 2, FlashTimer = 4;
@@ -1386,6 +1386,10 @@ private:
     void FlashStop(FlashState &);
     unsigned FlashWindowEx(unsigned info);
     void FlashTick(unsigned hwnd);
+    void FlashRefusedForeground(unsigned hwnd);
+    void FlashRefusedWait();
+    // Buttons lit for a refused SetForegroundWindow whose timer waits.
+    unsigned flash_waiting = 0;
     unsigned ArrangeApi(ApiName, const unsigned *);
     // src/x86_window_exports.cpp: the USER32 window exports the import rounds
     // left out, from AnimateWindow to the MDI, dialog and property thunks.
@@ -1607,10 +1611,12 @@ private:
     // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
     // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
     bool injected_move = false;
-    // The thread of the parent that started this process, and until when
-    // the parent's thread goes first (HeldByStarter).
+    // The thread of the parent that started this process, until when the
+    // parent's thread goes first at most, and the parent's count of calls
+    // at the start (HeldByStarter).
     unsigned starter_thread = 0;
     unsigned long long starter_until = 0;
+    unsigned starter_calls = 0;
     bool HeldByStarter();
     bool SendsWithinProcess(unsigned index);
     // NEO98_TEST_HOLD_STARTER: the thread that started a program, the new
@@ -2226,8 +2232,8 @@ private:
     // structure on the caller's stack knows that stack is segmented.
     bool InWin16Gate() const { return win16_gate_depth != 0; }
     unsigned win16_gate_depth = 0;
-    // A gate of KERNEL that answers in the high word of EAX as well
-    // (KERNEL.613): the high word Win16GateReturn leaves there.
+    // A gate that answers in the high word of EAX as well (KERNEL.613, the
+    // SHELL VxD's function 107h): the high word Win16GateReturn leaves there.
     bool win16_eax_high = false;
     unsigned win16_eax_high_word = 0;
     // The SHELL, KEYBOARD and WIN87EM gates, src/win16_shell.cpp.
@@ -2967,6 +2973,8 @@ private:
     bool ValidCodePage(unsigned page);
     const char *LocaleValue(unsigned,unsigned);
     const char *LocaleOverride(unsigned,unsigned);
+    void LoadLocaleOverrides();
+    void NoteLocaleOverride(const char *name,const char *text);
     unsigned DateTimeFormatApi(ApiName, const unsigned *);
     unsigned NumberFormatApi(ApiName,const unsigned *);
     void FreeLocale();
@@ -3289,6 +3297,7 @@ private:
     // at the time it was saved at (src/x86_state_machine.cpp).
     static void SetNow(unsigned long long machine_microseconds);
     static unsigned long long HostNow();
+    void TestTurnPause() const;
     static void PauseMachine(bool pause);
     static bool MachinePaused();
     static unsigned long long PausedMicroseconds();

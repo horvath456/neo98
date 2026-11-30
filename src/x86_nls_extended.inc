@@ -72,16 +72,56 @@ void DateWithSeparator(const char *picture,const char *separator,char *out,unsig
     out[used]=0;
 }
 }
-// What the user has set for a value of the user's locale, or null: the
-// string under HKCU\Control Panel\International.
+// KERNEL32 keeps the values the user set for the user's locale in its
+// shared data, read once, and only SetLocaleInfoA changes them there: a
+// value a program writes under HKCU\Control Panel\International itself is
+// not answered in that session, by no process, also not after
+// WM_SETTINGCHANGE or WM_WININICHANGE (measured in Windows 98 SE,
+// tools/locale_cache_fixture.c: sDecimal and sList written into the
+// registry leave GetLocaleInfoA and GetNumberFormatA at the old values in
+// the writer, in a process it starts afterwards and after both broadcasts;
+// SetLocaleInfoA of sThousand is answered at once everywhere). The session
+// reads all of them at the first question.
+namespace {
+constexpr unsigned LocaleOverrideFields[]={0x0c,0x0d,0x0e,0x0f,0x10,0x11,0x12,0x13,0x14,0x16,0x17,0x18,0x19,0x1b,0x1c,
+    0x1d,0x1e,0x1f,0x20,0x23,0x28,0x29,0x50,0x51,0x1010,0x1006,0x1009,0x100c,0x100d,0x1003,0x21,0x25,0x1005};
+constexpr unsigned LocaleOverrideCount=sizeof LocaleOverrideFields/sizeof LocaleOverrideFields[0];
+struct LocaleOverrideCache{bool loaded;bool present[LocaleOverrideCount];char value[LocaleOverrideCount][128];};
+LocaleOverrideCache locale_overrides;
+unsigned LocaleOverrideIndex(const char *name){
+    for(unsigned i=0;i<LocaleOverrideCount;++i)if(!strcmp(LocaleOverrideName(LocaleOverrideFields[i]),name))return i;
+    return LocaleOverrideCount;
+}
+}
+void Application::LoadLocaleOverrides(){
+    auto &cache=locale_overrides;
+    if(cache.loaded)return;
+    cache.loaded=true;
+    unsigned node;bool created=false;
+    if(registry.store.Open(registry.store.roots[1],"Control Panel\\International",false,node,created))return;
+    for(unsigned i=0;i<LocaleOverrideCount;++i){
+        const Registry::Value *value=nullptr;
+        if(!registry.store.Query(node,LocaleOverrideName(LocaleOverrideFields[i]),value)&&value->type==1&&value->size&&
+           value->size<=sizeof cache.value[i]&&value->data[value->size-1]==0){
+            memcpy(cache.value[i],value->data,value->size);cache.present[i]=true;
+        }
+    }
+}
+// SetLocaleInfoA stored (text) or removed (null) the value `name`.
+void Application::NoteLocaleOverride(const char *name,const char *text){
+    LoadLocaleOverrides();
+    const unsigned i=LocaleOverrideIndex(name);if(i==LocaleOverrideCount)return;
+    auto &cache=locale_overrides;
+    cache.present[i]=text&&strlen(text)<sizeof cache.value[i];
+    if(cache.present[i])strcpy(cache.value[i],text);
+}
+// What the user has set for a value of the user's locale, or null.
 const char *Application::LocaleOverride(unsigned locale,unsigned field){
     if(locale!=UserDefaultLocale()||(field&0x80000000u))return nullptr;
     const char *name=LocaleOverrideName(field&0xffff);if(!name)return nullptr;
-    unsigned node;bool created=false;const Registry::Value *value=nullptr;
-    if(!registry.store.Open(registry.store.roots[1],"Control Panel\\International",false,node,created)&&
-       !registry.store.Query(node,name,value)&&value->type==1&&value->size&&value->data[value->size-1]==0)
-        return reinterpret_cast<const char*>(value->data);
-    return nullptr;
+    LoadLocaleOverrides();
+    const unsigned i=LocaleOverrideIndex(name);
+    return i<LocaleOverrideCount&&locale_overrides.present[i]?locale_overrides.value[i]:nullptr;
 }
 const char *Application::LocaleValue(unsigned locale,unsigned field){
     // LOCALE_SLANGUAGE and LOCALE_SCOUNTRY: KERNEL32 takes the names out of
@@ -260,10 +300,11 @@ unsigned Application::NlsExtendedApi(ApiName name,const unsigned *a){
                     Store(mine,own,unsigned(strlen(own))+1);Store(mine+unsigned(strlen(own))+1,text,length+1);
                     const unsigned compare[]={lcid,0,mine,~0u,mine+unsigned(strlen(own))+1,~0u};
                     const bool same=CompareStringApi(compare)==2;Free(mine);
-                    if(same){registry.store.DeleteValue(node,name);return;}
+                    if(same){registry.store.DeleteValue(node,name);NoteLocaleOverride(name,nullptr);return;}
                 }
             }
             error=registry.store.Set(node,name,1,text,length+1);
+            if(!error)NoteLocaleOverride(name,text);
         };
         // KERNEL32: LOCALE_ITIME rewrites the time format, every H to h for
         // 0 and every h to H for 1, and keeps the number itself.

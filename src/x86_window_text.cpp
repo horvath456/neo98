@@ -45,7 +45,11 @@ unsigned Application::WindowTextDefault(unsigned hwnd,unsigned message,unsigned 
   User::PaintThreadCaption(hwnd);
   // EVENT_OBJECT_NAMECHANGE after the caption has its text.
   if(User::WinEventListening())WinEventNotify(0x800c,hwnd,0,0,false);
-  return 1;
+  // DefWindowProc of Windows 98 answers 0 for the text it set, and so do
+  // STATIC, BUTTON and LISTBOX, which hand it on (measured in Windows 98 SE,
+  // tools/window_text_fixture.c, in the window's process and from
+  // another); SetWindowText answers TRUE for it all the same (Set).
+  return 0;
  }
  return 0;
 }
