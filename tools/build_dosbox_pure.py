@@ -132,16 +132,18 @@ struct DBP_Neo98EndProgramImpl : Program
 static void DBP_Neo98EndProgram(Program** make) { *make = new DBP_Neo98EndProgramImpl; }
 
 // NEO98: Z:NEO98LIN.COM, the Initial size of the PIF's Screen page. What
-// MODE CON LINES= does on a VGA: 350 scan lines for 43 rows or 400 for 50
-// (INT 10h AH=12h BL=30h), text mode 3, then the 8x8 font of the video BIOS
-// with the rows recomputed (INT 10h AX=1112h).
+// Windows 98 SE's DOS box does on a VGA for 43 and for 50 lines alike: 400
+// scan lines (INT 10h AH=12h BL=30h), text mode 3, then the 8x8 font of the
+// video BIOS with the rows recomputed (INT 10h AX=1112h), which makes 50
+// rows: a program of a PIF of 43 lines found 50 rows of 8-pixel characters
+// (tools/dos_probe_fixture.asm, R; tools/dos_window_fixture.c, rows).
 struct DBP_Neo98LinesImpl : Program
 {
 	virtual void Run() override
 	{
 		const unsigned rows = DBP_Neo98.lines;
 		if (rows != 43 && rows != 50) return;
-		reg_ax = (rows == 43 ? 0x1201 : 0x1202); reg_bl = 0x30; CALLBACK_RunRealInt(0x10);
+		reg_ax = 0x1202; reg_bl = 0x30; CALLBACK_RunRealInt(0x10);
 		reg_ax = 0x0003; CALLBACK_RunRealInt(0x10);
 		reg_ax = 0x1112; reg_bl = 0; CALLBACK_RunRealInt(0x10);
 	}

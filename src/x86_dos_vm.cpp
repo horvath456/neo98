@@ -242,6 +242,12 @@ struct Application::DosVmState
     bool paste_unended = false;
     // The cell Auto chose last, as it is and maximized (DosVmAutoChoice).
     unsigned auto_kept[2][3] = {};
+    // The rows of the PIF's Screen page (43, 50) the window opens for: Auto
+    // is chosen for them until a size is asked of the window, whatever rows
+    // the screen then has (DosVmAutoChoice).
+    unsigned auto_rows = 0;
+    // The rows of the text picture last built (DosVmTextPicture).
+    unsigned picture_rows = 0;
     // The text area and picture the scroll bars were last decided for
     // (DosVmLayout): WINOLDAP decides them again only for a new size.
     int bars_for[5] = {};
@@ -1240,6 +1246,7 @@ bool Application::DosVmCreateWindow()
         if (d.asked_width < 492) d.asked_width = 492;
         d.asked_height = (work.bottom - work.top) * 3 / 4 - 18 + d.Strip();
         d.resized = false;
+        d.auto_rows = d.launch.lines;
     }
     Gdi::RECT frame = {0, 0, d.asked_width, d.asked_height};
     const unsigned klass = String("tty"), title = String(d.title);
@@ -1480,6 +1487,7 @@ bool Application::DosVmTextPicture()
     static unsigned short cells[80 * 60];
     unsigned columns = 0, rows = 0;
     if (!provider->ScreenText(provider->owner, d.session, columns, rows, cells, 80 * 60) || !columns || !rows) return false;
+    d.picture_rows = rows;
     // The face: the size of the FNT group, the nearest raster height for a
     // TrueType size, or for Auto PIFMGR's choice (DosVmAutoChoice).
     // A TrueType size (FNT 0x800 without Auto): the cell size of the group,
@@ -1646,6 +1654,13 @@ bool Application::DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, 
     auto &d = *dos_vm;
     unsigned cells[48][3];
     const unsigned count = DosVmAutoCells(cells, 48, d.fnt_flags);
+    // A window that opened for the PIF's lines keeps the cell Auto chose for
+    // them when the screen has other rows: in Windows 98 SE a PIF of 43
+    // lines opened 7 x 11 for 43 rows (572 x 532), and when its program had
+    // 50 rows (the 8x8 font on 400 scan lines) WINOLDAP made the window as
+    // large as 50 rows of that cell, 572 x 609 at 1024 x 768, where a PIF of
+    // 50 lines opened 8 x 8 (tools/dos_window_fixture.c, "lines", "rows").
+    if (!zoomed && !d.resized && d.auto_rows) rows = d.auto_rows;
     int area_width = 0, area_height = 0;
     DosVmAutoArea(d.Strip(), zoomed, area_width, area_height, rows);
     // An area with nothing in one direction keeps the cell chosen before:
@@ -1883,6 +1898,25 @@ void Application::DosVmScale()
         }
         else DosVmZoomedSize(width, height, window_width, window_height);
         User::GetWindowRect(d.window, &window);
+        // A window of Auto that opened for the PIF's lines and finds the
+        // screen with other rows: WINOLDAP makes it as large as the text in
+        // the cell it holds, no larger than the work area with six pixels
+        // more on each side, and moves it into that area (Windows 98 SE, a
+        // PIF of 43 lines with 50 rows at 1024 x 768: 572 x 532 became 572 x
+        // 609, moved from 176,176 to 176,137; a fixed 8 x 12 kept its size
+        // with a scroll bar; tools/dos_window_fixture.c, "rows").
+        if (!DosVmZoomed() && !d.resized && d.auto_rows && (d.fnt_flags & 0x10) && d.text_picture &&
+            d.picture_rows && d.picture_rows != d.auto_rows)
+        {
+            Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
+            User::WorkArea(&work);
+            window_width = frame_rect.right - frame_rect.left;
+            window_height = frame_rect.bottom - frame_rect.top;
+            if (window_width > work.right - work.left + 12) window_width = work.right - work.left + 12;
+            if (window_height > work.bottom - work.top + 12) window_height = work.bottom - work.top + 12;
+            if (window.left + window_width > work.right + 6) window.left = work.right + 6 - window_width;
+            if (window.top + window_height > work.bottom + 6) window.top = work.bottom + 6 - window_height;
+        }
         const bool self = d.sizing_self;
         d.sizing_self = true;
         User::MoveWindow(d.window, window.left, window.top, window_width, window_height);

@@ -231,12 +231,30 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   12 in 652 x 359; a PIF of 50 lines opened 8 x 8 in 652 x 459, past 348
   (Neo98 takes rows x 12 + 4 + 16 + 28 now, `DosVmAutoArea`; before, 348
   for every number of lines, and a first picture of 640 x 400 left the
-  window at the size it opened with). A PIF of 43 lines opened 7 x 12 in
-  572 x 609 in Windows 98, its text area 34 pixels higher than the text:
-  the hooks saw WINOLDAP limit the window USER made (768 x 565) to 668 x
-  565, then to 572 x 532, and a SetWindowPos of its own make it 572 x 609
-  later, as for 50 lines 652 x 459 (the text's size there); where the 609
-  comes from is not explained, and it is not modelled. The PIFs of the first measurement
+  window at the size it opened with). A PIF of 43 lines opened 572 x 609
+  in Windows 98: its program has 50 rows, not 43 (the "rows" part of
+  `tools/dos_window_fixture.c` with the probe's "R", 30 November 2026: the
+  BIOS said 50 rows of 8-pixel characters, INT 10h AX=1130h 50 x 8, for 43
+  lines as for 50, with Auto and with the raster sizes 8 x 12 and 6 x 8;
+  the VGA's 8x8 font on 400 scan lines makes 50). WINOLDAP opens the window
+  for the PIF's 43 rows: the hooks saw it limit the window USER made (768 x
+  565) to 668 x 565, then Auto chose TrueType 7 x 11 for 43 rows (the cell
+  of 560 wide and 43 x 11 high, as the WIN group confirms) and the window
+  became 572 x 532 (43 x 11 + 59); when the screen had 50 rows, a
+  SetWindowPos of its own made it as large as 50 rows of the cell it held,
+  572 x 609 (the text area 560 x 550, kept in the PIF as 80, 50, 560, 550),
+  moved up into the work area with six pixels more (176,176 became
+  176,137). A fixed 8 x 12 kept the size it opened with, 668 x 565 with a
+  vertical bar; 6 x 8 492 x 459; 50 lines with Auto 8 x 8 in 652 x 459.
+  Neo98 does the same now: its machine gives 43 lines 50 rows
+  (`Z:NEO98LIN`), Auto is chosen for the PIF's rows until a size is asked
+  of the window (`auto_rows` in `DosVmAutoChoice`), and such a window of
+  Auto grows to the text (`DosVmScale`); before, the machine had 43 rows on
+  350 scan lines and the window stayed 572 x 532. At 640 x 480 Windows 98
+  opened the windows of 43 and of 50 lines with Auto 492 x 459 (6 x 8, the
+  50 rows' full size, larger than the window USER makes), which the scores
+  above do not give for the area of an opening window (3 x 5 there); that
+  is not modelled. The PIFs of the first measurement
   "opened at the size WINOLDAP had written into their WIN group when the
   window closed before": that is the place a window keeps in its PIF
   (below). Then the window shrinks to the
@@ -324,6 +342,7 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
 `tools/test_dos_settings_effect_host.py` and `tools/test_dos_resize_host.py`
 the search, the font, the settings, and the sizes, titles and size lists;
 `tools/test_dos_window_host.py` the places, the box, the place a PIF keeps
-(also of a window closed maximized), the opening limit, the keys of Size and
-USER's frame tracking (59 lines of Windows 98); `tools/test_dos_mode_host.py`
-Restart in MS-DOS mode (68 lines of Windows 98).
+(also of a window closed maximized), the opening limit, the keys of Size,
+USER's frame tracking and the PIFs of 25, 43 and 50 lines (88 lines of
+Windows 98); `tools/test_dos_mode_host.py` Restart in MS-DOS mode (68 lines
+of Windows 98).
