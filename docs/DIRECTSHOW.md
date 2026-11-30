@@ -78,11 +78,17 @@ a multiple of the allocation granularity, 64 KiB (it checks the size with
 and one of a page under every processor the host has and checks that a
 write through either half shows in the other.
 
+A saved state writes the block of a ring once, as an object of the state,
+and the load maps the new block into both halves again: the ring is one
+memory afterwards and code 2 frees it. Before, a machine with a ring could
+not be saved at all (the block was nobody's object).
+
 Measured in Windows 98 SE under QEMU with `tools/quartz_vxd_fixture.c`:
 rings of one and of four pages below 80000000h, zeroed, a byte written into
 either half seen in the other, freed (the address then free), the answers
 for an unknown code and a short output as in the table. Test:
-`tools/test_quartz_vxd_host.py`.
+`tools/test_quartz_vxd_host.py`, which also saves a machine with a ring of
+sixteen pages, loads it in a new host and checks the ring there.
 
 ## What was gone through
 
