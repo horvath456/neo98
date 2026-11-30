@@ -58,15 +58,17 @@ static unsigned pixel(int x, int y)
 struct Scene
 {
     unsigned root, parent, child;
-    Scene(bool clip = false)
+    Scene(bool clip = false, bool redraw = false)
     {
         require(User::Initialize());
         require(User::SetScreenMode(800, 600, 32));
         unsigned plain[12] = {48, 0, 1, 0, 0, 1};
         unsigned saved[12] = {48, 0x800, 1, 0, 0, 1};
+        unsigned redrawn[12] = {48, 3, 1, 0, 0, 1}; // CS_HREDRAW | CS_VREDRAW
         require(User::RegisterNativeClass(plain, "Exposure"));
         require(User::RegisterNativeClass(saved, "ExposureSaved"));
-        root = window(0, 50, 50, 260, 220);
+        require(User::RegisterNativeClass(redrawn, "ExposureRedraw"));
+        root = window(0, 50, 50, 260, 220, 0, false, redraw);
         parent = window(root, 20, 20, 180, 150, clip ? 0x02000000u : 0);
         child = window(parent, 20, 20, 100, 50);
         User::Render();
@@ -76,9 +78,9 @@ struct Scene
         clear();
     }
     unsigned window(unsigned owner, int x, int y, int w, int h,
-                    unsigned extra = 0, bool saved = false)
+                    unsigned extra = 0, bool saved = false, bool redraw = false)
     {
-        const auto result = User::CreateWindow(saved ? "ExposureSaved" : "Exposure", "",
+        const auto result = User::CreateWindow(redraw ? "ExposureRedraw" : saved ? "ExposureSaved" : "Exposure", "",
             (owner ? 0x54000000u : 0x90000000u) | extra, x, y, w, h, owner, 0, 0);
         require(result != 0);
         User::CompleteCreation(result);
@@ -166,7 +168,11 @@ int main()
         // Explorer resizes WorkerA after its rebar's toolbars have
         // painted synchronously. The rebar clips its children; WorkerA does
         // not. Geometry invalidation must pass that intermediate boundary.
-        Scene s(true);
+        // It does so for a class with CS_HREDRAW and CS_VREDRAW; a window of
+        // a class without them keeps its client pixels and its children
+        // (below, measured in Windows 98 SE, tools/frame_region_fixture.c,
+        // kids.redraw and kids.plain).
+        Scene s(true, true);
         paint(s.child, 0xff0000);
         s.clear();
         User::MoveWindow(s.root, 50, 50, 240, 220);
@@ -178,6 +184,15 @@ int main()
         s.clear();
         User::InvalidateRect(s.root, nullptr, true);
         check(!debt(s.child, 110, 110), "ordinary InvalidateRect still stops at WS_CLIPCHILDREN");
+    }
+    {
+        Scene s(true);
+        const auto before = pixel(110, 110);
+        User::MoveWindow(s.root, 50, 50, 240, 220);
+        User::Render();
+        check(!debt(s.parent, 110, 110) && !debt(s.child, 110, 110),
+              "a narrower window of a class without CS_HREDRAW leaves its children valid");
+        check(pixel(110, 110) == before, "and the grandchild keeps its pixels");
     }
     std::printf("EXPOSED CHILD: %u/%u checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
