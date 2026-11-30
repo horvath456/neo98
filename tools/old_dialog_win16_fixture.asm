@@ -7,8 +7,9 @@
 ;   LoadResource answers the same handle and the block still has the 'X'
 ; b FreeResource twice, the last load given back; the next LoadResource
 ;   has the bytes of the file again
-; c INT 21h AH=32h of drive C: (DL 3): AL 0, DS:BX on a drive parameter
-;   block of drive 2 with 512 bytes a sector and at least one FAT
+; c INT 21h AH=32h of drive C: (DL 3), a FAT32 drive: AL FFh, as Windows
+;   98 SE answers it (measured with tools/dos_interrupts_win16_fixture.asm;
+;   FAT32 has no drive parameter block of this call)
 ; d INT 21h AH=32h of drive Y:, which is not there: AL FFh
 ; e GetClassLong(GCL_WNDPROC) of a list box: CallWindowProc of that
 ;   procedure adds a string to the list (LB_ADDSTRING answers 0, then
@@ -145,23 +146,14 @@ code_start:
         mov ax, si
         MARK 'b'
 
-        ; c: the drive parameter block of C:
+        ; c: C: is FAT32, which has no drive parameter block of this call
         push ds
         mov dl, 3
         mov ah, 32h
         DOS
-        xor si, si
-        or al, al
-        jnz .c_end
-        cmp byte [bx], 2                ; the drive, 0 for A
-        jne .c_end
-        cmp word [bx + 2], 512          ; bytes a sector
-        jne .c_end
-        cmp byte [bx + 8], 0            ; the number of FATs
-        je .c_end
-        inc si
-.c_end: pop ds
-        mov ax, si
+        pop ds
+        cmp al, 0ffh
+        sete al
         MARK 'c'
 
         ; d: a drive that is not there

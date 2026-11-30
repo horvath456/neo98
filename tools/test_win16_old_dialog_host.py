@@ -33,7 +33,7 @@ import win98_c  # noqa: E402
 CHECKS = [
     'a LoadResource again while loaded: the same handle, the changed byte',
     'b LoadResource after the last FreeResource: the bytes of the file again',
-    'c INT 21h AH=32h of C: answers its drive parameter block',
+    'c INT 21h AH=32h of C:, a FAT32 drive, answers AL FFh as Windows 98 SE does',
     'd INT 21h AH=32h of a drive that is not there answers AL FFh',
     'e GetClassLong(GCL_WNDPROC) of a list box: CallWindowProc of it adds a string',
     'f SetClassLong(GCL_WNDPROC) answers the far pointer registered, GetClassLong the new one',
