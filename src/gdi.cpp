@@ -1328,6 +1328,13 @@ HDC CreateDeviceDC(const unsigned char *gdiinfo,unsigned bytes,bool information)
     }
     return handle;
 }
+bool SwapDeviceContexts(HDC a,HDC b)
+{
+    Object *x=Find(a,DCObject),*y=Find(b,DCObject);
+    if(!x||!y||!x->context||!y->context)return false;
+    Context *t=x->context;x->context=y->context;y->context=t;
+    return true;
+}
 bool DeviceInfo(HDC handle,const unsigned char *&gdiinfo,unsigned &bytes)
 {
     auto *c=DC(handle);if(!c||!c->device_info)return false;

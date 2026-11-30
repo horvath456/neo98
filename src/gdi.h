@@ -49,6 +49,8 @@ HDC CreateDisplayDC(HDC screen, bool information);
 // no surface; drawing goes to the driver (src/x86_print_driver.cpp).
 HDC CreateDeviceDC(const unsigned char *gdiinfo, unsigned bytes, bool information);
 bool DeviceInfo(HDC, const unsigned char *&gdiinfo, unsigned &bytes);
+// ResetDC of a printer: the two DCs' states trade places behind their handles.
+bool SwapDeviceContexts(HDC, HDC);
 void SetDeviceEscape(HDC, void *context, int (*escape)(void *, unsigned, unsigned (&)[2]));
 // The drawing half of a DC over a device driver (a printer): text, the text
 // queries and pattern fills go to the driver instead of a bitmap, whoever

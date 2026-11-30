@@ -61,7 +61,7 @@ struct Application::PrintDc
     // type is EMF (DC+100h bit 1000h), the temporary file the page records
     // into between StartPage and EndPage, and the band of NEXTBAND while the
     // page plays back, which GDI makes the visible region of the DC.
-    bool emf_datatype = false, band_active = false;
+    bool emf_datatype = false, band_active = false, band_reset = false;
     char page_file[260] = {};
     int band[4] = {};
 };

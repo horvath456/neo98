@@ -112,12 +112,47 @@ prints the page. Neo98 prints at once. The Print dialog of WordPad, set by
 messages to pages 2 to 3 and two collated copies, printed page 1 once on
 Windows 98, and so it does in Neo98.
 
+## Escapes, ResetDC and a program that bands
+
+Measured on Windows 98 SE with both printers (`tools/print_jobs_fixture.c`,
+`tools/test_print_jobs_host.py`: every answer and the bytes of every job are
+Windows'):
+
+- `Escape(QUERYESCSUPPORT)` asks the driver only about a number GDI32 lets
+  through itself for the program's version, and answers 0 for the others
+  (NEWFRAME, STARTDOC, GETTECHNOLOGY); `ExtEscape(QUERYESCSUPPORT)` asks
+  about any.
+- Every other escape goes to the driver's Control with the program's buffers
+  as they are. The escapes of fonts (100h to BFFh) get a block of GDI's as
+  lpInData: its size 12h, the program's lpInData, the realized font, the
+  DRAWMODE and the TEXTXFORM; without a realized font GDI answers 0. GDI32
+  hands `ExtEscape(GETEXTENDEDTEXTMETRICS)` the address of cbOutput as
+  lpInData. GETPENWIDTH, SELECTPAPERSOURCE, GETSETPAPERBINS and
+  GETSETPRINTORIENT through ExtEscape answer -1 with error 87.
+- While the page of a banding printer records, PASSTHROUGH with data goes
+  into the page's metafile and answers 1; its bytes do not reach the job.
+- `ResetDC` fails inside a page and for a driver without RESETDEVICE;
+  otherwise a new DC is made with the new DEVMODE, Control(RESETDEVICE)
+  hands it the job, the program's handle takes it over with its defaults
+  (MM_TEXT, the default font) and the new page size (landscape: 3229 by 2421
+  on the LaserWriter), and the old one goes. Between pages the next page
+  comes in the new orientation.
+- `DI_APPBANDING`: the program asks for the bands itself with NEXTBAND inside
+  a page; the band, shifted by the driver's scaling, becomes the visible
+  region, an empty band ends the page, and EndPage answers 1 without
+  NEWFRAME. PSCRIPT gives the whole sheet as one band, the text-only printer
+  its page, then an empty band with the answer 2.
+- GetDeviceCaps sign-extends GDI's WORD; after Enable GDI fixes the
+  GDIINFO up: RC_DIBTODEV as the driver answers QUERYDIBSUPPORT, the words
+  at 60h and 64h 0B505h when both are empty (the undefined indices 95 to
+  101 read them).
+
+Not the same: `GETEXTENDEDTEXTMETRICS` of a TrueType font, which GDI.EXE
+answers itself from the font's outline metrics; Neo98 answers 0.
+
 ## Not built
 
 - EMF spooling to the spooler (above).
-- DI_APPBANDING (a program that bands itself through NEXTBAND), ResetDC of a
-  printer DC, and the escapes of GDI32 whose data needs converting stop with a
-  diagnosis.
 - GDI.EXE's `dm` calls (201 to 220), WriteDialog (242), GetFontData (311)
   and EngineExtTextOut (314), which PSCRIPT and UNIDRV import; none of the
   printing above reaches them (docs/KNOWN-GAPS.md).

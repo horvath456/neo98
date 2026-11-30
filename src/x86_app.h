@@ -2713,6 +2713,7 @@ private:
     bool PrinterDC(unsigned hdc);
     unsigned PrinterCreateDC(unsigned driver, unsigned device, unsigned output, unsigned mode, bool information);
     bool PrinterDeleteDC(unsigned hdc);
+    unsigned PrinterResetDc(PrintDc &dc, unsigned devmode);
     int PrintControlPair(PrintDc &, unsigned function, unsigned (&pair)[2]);
     static int PrintEscapePair(void *context, unsigned number, unsigned (&pair)[2]);
     void FreePrintHost();
