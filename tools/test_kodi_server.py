@@ -510,7 +510,10 @@ def main():
     window = None
     if '--windowing=wayland' in sys.argv[1:] and os.environ.get('NEO98_TEST_WAYLAND_CLIENT'):
         import subprocess
-        window = subprocess.Popen([os.environ['NEO98_TEST_WAYLAND_CLIENT'], '--colour', os.environ.get('NEO98_TEST_WAYLAND_COLOUR', 'd01010')],
+        # NEO98_TEST_WAYLAND_SIZE=WxH: a picture of that size, whatever the
+        # size of the screen the compositor configures.
+        size = ['--size', os.environ['NEO98_TEST_WAYLAND_SIZE']] if os.environ.get('NEO98_TEST_WAYLAND_SIZE') else []
+        window = subprocess.Popen([os.environ['NEO98_TEST_WAYLAND_CLIENT'], '--colour', os.environ.get('NEO98_TEST_WAYLAND_COLOUR', 'd01010'), *size],
                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
     time.sleep(float(os.environ.get('NEO98_TEST_KODI_DELAY', '0')))
     server = Server(os.environ.get('NEO98_TEST_KODI_LOG'), os.environ.get('NEO98_TEST_KODI_NETFLIX', '1') == '1',

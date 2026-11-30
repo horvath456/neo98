@@ -803,23 +803,29 @@ def wayland_protocols():
     """The server side of xdg-shell and linux-dmabuf for the compositor of
     the KMS host (tools/host_wayland), and the client side for the test
     client: (include folder, server objects, client objects)."""
+    from native_build import compile_objects
     out = ROOT / 'build/generated/wayland'
     out.mkdir(parents=True, exist_ok=True)
     env = neo98.tool_environment()
-    server, client = [], []
+    codes = []
     for xml in sorted((ROOT / 'tools/host_wayland/protocols').glob('*.xml')):
         stem = xml.stem
         for kind, header in (('server', f'{stem}-server-protocol.h'), ('client', f'{stem}-client-protocol.h')):
             target = out / header
             if not target.exists() or target.stat().st_mtime < xml.stat().st_mtime:
                 subprocess.run(['wayland-scanner', f'{kind}-header', str(xml), str(target)], check=True)
-        code, obj = out / f'{stem}-protocol.c', out / f'{stem}-protocol.o'
-        if not obj.exists() or obj.stat().st_mtime < xml.stat().st_mtime:
+        code = out / f'{stem}-protocol.c'
+        if not code.exists() or code.stat().st_mtime < xml.stat().st_mtime:
             subprocess.run(['wayland-scanner', 'private-code', str(xml), str(code)], check=True)
-            subprocess.run(['clang', '-O2', '-fPIC', '-c', str(code), '-o', str(obj)], env=env, check=True)
-        server.append(obj)
-        client.append(obj)
-    return out, server, client
+        codes.append(code)
+    # Compiled as C by the clang of every other object of the host, in its
+    # cache: an object of another compiler (one left from before the
+    # compiler changed) would name a second clang in the program, and the
+    # guard of the saved states could no longer tell which of the reviewed
+    # counts of tools/state_frames.py apply.
+    objects = [Path(o) for o in compile_objects(ROOT, codes, ['-x', 'c', '-O2', '-fPIC'], env,
+                                                ROOT / 'build/native-app/object-cache-fast')]
+    return out, objects, list(objects)
 
 
 def build_kms_host(*, vulkan=None, host_media=None):
