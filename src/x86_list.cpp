@@ -23,6 +23,8 @@ struct Application::List
     unsigned hwnd = 0, active = 0, array = 0, count = 0, column_count = 0, font = 0, images[3] = {},
              extended = 0, version = 0, deleting = 0, background = 0xffffff, text_background = 0xffffff,
              foreground = 0, first = 0, row_height = 18;
+    // LVM_SETCALLBACKMASK: the states the owner keeps itself.
+    unsigned callback_mask = 0;
     // The search by typing (IncrementSearchString of COMCTL32): the letters
     // typed so far, the time of the last one's message, and whether the
     // search has beeped since it began.
@@ -185,6 +187,124 @@ void Application::ListText(List &list, unsigned index, unsigned column, char *ou
     memcpy(out, text, n);
     out[n] = 0;
 }
+// The messages of the list view besides the ones of ListMessage, in the
+// layout this list view has for every view, the rows of a report: an item's
+// position is the corner of its row, the view the rows together, the origin
+// none (a report is not scrolled by an origin).
+unsigned Application::ListMoreMessage(List &list, unsigned message, unsigned wp, unsigned lp)
+{
+    const unsigned hwnd = list.hwnd;
+    const int width = [&] {
+        int right = 2;
+        for (unsigned c = 0; c < list.column_count; ++c)
+            right += list.columns[c].width;
+        return right;
+    }();
+    switch (message)
+    {
+    case 0x100a: // LVM_GETCALLBACKMASK
+        return list.callback_mask;
+    case 0x100b: // LVM_SETCALLBACKMASK
+        list.callback_mask = wp;
+        return 1;
+    case 0x100f: // LVM_SETITEMPOSITION: only the icon views place items
+        return 0;
+    case 0x1010: // LVM_GETITEMPOSITION(item, POINT)
+    {
+        if (!lp || wp >= list.count)
+            return 0;
+        const int top = ListHeader(hwnd) + ((int)wp - (int)list.first) * (int)list.row_height;
+        Write32(lp, 2);
+        Write32(lp + 4, unsigned(top));
+        return 1;
+    }
+    case 0x1011: // LVM_GETSTRINGWIDTH(0, psz): the text in the list's font
+    {
+        if (!lp)
+            return 0;
+        const char *text = ReadString(lp);
+        // Without a font of its own the list view has the icon title font,
+        // MS Sans Serif of 8 points (measured: "abc" 18 pixels wide).
+        auto dc = Gdi::CreateCompatibleDC(0);
+        Gdi::HGDIOBJ title = 0;
+        if (!list.font)
+        {
+            const unsigned block = Allocate(60);
+            const unsigned query[] = {0x1f, 60, block, 0}; // SPI_GETICONTITLELOGFONT
+            if (block && Api("SystemParametersInfoA", query))
+            {
+                const unsigned create[] = {block};
+                title = Api("CreateFontIndirectA", create);
+            }
+            if (block)
+                Free(block);
+        }
+        Gdi::SelectObject(dc, list.font ? list.font : title ? title : system);
+        Gdi::SIZE size{};
+        Gdi::GetTextExtentPoint32A(dc, text, (int)strlen(text), &size);
+        Gdi::DeleteDC(dc);
+        if (title)
+            Gdi::DeleteObject(title);
+        return unsigned(size.cx);
+    }
+    case 0x1014: // LVM_SCROLL(dx, dy): dy in rows of the report
+    {
+        const int rows = list.row_height ? int(lp) / int(list.row_height) : 0;
+        long first = (long)list.first + rows;
+        if (first < 0)
+            first = 0;
+        if (first > (long)list.count)
+            first = (long)list.count;
+        list.first = (unsigned)first;
+        User::InvalidateRect(hwnd, nullptr, true);
+        return 1;
+    }
+    case 0x1015: // LVM_REDRAWITEMS(first, last)
+    case 0x102a: // LVM_UPDATE(item)
+    case 0x1016: // LVM_ARRANGE: a report is not arranged
+        if (message == 0x1016)
+            return 0;
+        User::InvalidateRect(hwnd, nullptr, true);
+        return 1;
+    case 0x1017: // LVM_EDITLABEL: no label is edited in place here
+    case 0x1018: // LVM_GETEDITCONTROL
+    case 0x1021: // LVM_CREATEDRAGIMAGE: no drag image is made
+        return 0;
+    case 0x1034: // LVM_GETISEARCHSTRING(0, psz): the letters of the search
+                 // by typing so far, none outside one (measured: 0)
+        if (!list.search.length)
+            return 0;
+        if (lp)
+            Store(lp, list.search.text, list.search.length + 1);
+        return list.search.length;
+    case 0x1022: // LVM_GETVIEWRECT(0, RECT): the rows together
+    {
+        if (!lp)
+            return 0;
+        const int top = ListHeader(hwnd) - (int)list.first * (int)list.row_height;
+        const int rect[4] = {0, top, width, top + (int)list.count * (int)list.row_height};
+        Store(lp, rect, sizeof rect);
+        return 1;
+    }
+    case 0x1029: // LVM_GETORIGIN(0, POINT): none in a report
+        if (lp)
+        {
+            Write32(lp, 0);
+            Write32(lp + 4, 0);
+        }
+        return 0;
+    case 0x102f: // LVM_SETITEMCOUNT: room for the items, which the list makes
+                 // as it goes; the answer is zero (measured with the 16-bit
+                 // COMMCTRL)
+        return 0;
+    case 0x1033: // LVM_GETITEMSPACING(fSmall): the cell of a large or small icon
+        return wp ? (unsigned(width) & 0xffff) | (list.row_height << 16) : 75u | 75u << 16;
+    default:
+        break;
+    }
+    return 0;
+}
+
 unsigned Application::ListMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
 {
     auto *list = FindList(hwnd, message == 0x81 || message == 1);
@@ -1075,6 +1195,10 @@ unsigned Application::ListMessage(unsigned hwnd, unsigned message, unsigned wp, 
     case 0x20a: // WM_MOUSEWHEEL: three rows a notch, a row for a third of it
         scroll_to((long)list->first - WheelLines(hwnd, (int)(short)(wp >> 16)));
         return 0;
+    case 0x100a: case 0x100b: case 0x100f: case 0x1010: case 0x1011: case 0x1014: case 0x1015: case 0x1016:
+    case 0x1017: case 0x1018: case 0x1021: case 0x1022: case 0x1029: case 0x102a: case 0x102f: case 0x1033:
+    case 0x1034:
+        return ListMoreMessage(*list, message, wp, lp);
     default:
         if (message >= 0x400)
         {
