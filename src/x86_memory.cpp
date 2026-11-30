@@ -303,6 +303,140 @@ unsigned Application::CommitMappingPages(unsigned page, unsigned pages, unsigned
     MemoryBackend e(*this);
     return virtual_memory.CommitMapping(e, page, pages, flags);
 }
+// \\.\QUARTZ.VXD of DirectX. QUARTZ.DLL opens it on Windows 95 and 98 for
+// its ring buffers (the MPEG splitters read their stream through one): code 1
+// takes a page count N and answers a private reservation of 2N pages whose
+// first N pages are committed and whose second N pages are the same
+// physical pages again (_PageReserve with PR_PRIVATE, _PageCommit, and
+// _PageAttach of the first half to the second); code 2 frees it
+// (_PageFree); code 0 answers the version 100h. Every other code answers
+// error 1. Read out of the VxD of DirectX 9.0c. Without the device QUARTZ
+// maps two views of one paging-file mapping side by side, the way of Windows
+// NT, which Windows 98 refuses (MapViewOfFileEx at an address of the
+// private arena answers ERROR_INVALID_ADDRESS); the graph could not run.
+//
+// The second half has to be the same memory as the first, so the device
+// exists where the host can map one block twice: the processor of Linux,
+// where the bytes are a memory file (LinuxSharedMemory).
+bool Application::QuartzVxdOpen()
+{
+#if defined(__linux__) && defined(__x86_64__)
+    return ProcessCpuBackend() == CpuBackend::Native;
+#else
+    return false;
+#endif
+}
+unsigned Application::QuartzVxdControl(const unsigned *a)
+{
+    // a: handle, code, in, in bytes, out, out bytes, returned, overlapped
+    switch (a[1])
+    {
+    case 0:
+        if (a[5] >= 4)
+        {
+            Write32(a[4], 0x100);
+            if (a[6]) Write32(a[6], 4);
+        }
+        return 0;
+    case 1:
+        // The VxD checks only the size of the output.
+        if (a[5] < 4) return 0;
+        if (a[6]) Write32(a[6], 4);
+        Write32(a[4], QuartzRingAllocate(Read32(a[2])));
+        return 0;
+    case 2:
+        if (a[3] < 4) return 0;
+        if (a[6]) Write32(a[6], 0);
+        QuartzRingFree(Read32(a[2]));
+        return 0;
+    default:
+        return 1;
+    }
+}
+unsigned Application::QuartzRingAllocate(unsigned pages)
+{
+#if defined(__linux__) && defined(__x86_64__)
+    // _PageReserve answers -1 for what it cannot reserve.
+    if (!pages || pages > 0x4000) return ~0u;
+    QuartzRing *ring = nullptr;
+    for (auto &r : quartz_rings)
+        if (!r.base && !ring) ring = &r;
+    if (!ring) return ~0u;
+    const unsigned bytes = pages * 4096;
+    auto *host = static_cast<unsigned char *>(LinuxSharedMemory::Allocate(bytes));
+    if (!host) return ~0u;
+    memset(host, 0, bytes); // PD_ZEROINIT
+    struct Backend final : VirtualMemory::Backend
+    {
+        Application &app;
+        unsigned char *host;
+        unsigned origin = 0, bytes;
+        Backend(Application &a, unsigned char *h, unsigned n) : app(a), host(h), bytes(n) {}
+        bool Available(unsigned p, unsigned n) override { return app.AvailableImageAddress(p, n); }
+        // Both halves map the one block, page by page from where they lie in it.
+        bool Map(unsigned p, unsigned n, unsigned permissions) override
+        {
+            const unsigned rights = app.HostProtection(p, n, permissions & ~(unsigned)Prot::Exec);
+            while (n)
+            {
+                const unsigned at = (p - origin) % bytes, run = n < bytes - at ? n : bytes - at;
+                if (app.cpu->MapHost(p, run, rights, host + at) != CpuError::Ok) return false;
+                p += run;
+                n -= run;
+            }
+            return true;
+        }
+        bool Unmap(unsigned p, unsigned n) override
+        {
+            app.execute_pages.Remove(p, n);
+            return app.cpu->Unmap(p, n) == CpuError::Ok;
+        }
+        bool Protect(unsigned p, unsigned n, unsigned permissions) override
+        {
+            return app.cpu->Protect(p, n, app.HostProtection(p, n, permissions & ~(unsigned)Prot::Exec)) ==
+                   CpuError::Ok;
+        }
+    } e(*this, host, bytes);
+    const unsigned base = virtual_memory.ReserveMapping(e, 0x80000400, pages * 2, 0);
+    if (base == ~0u)
+    {
+        LinuxSharedMemory::Free(host);
+        return ~0u;
+    }
+    e.origin = base;
+    if (!virtual_memory.CommitMapping(e, base >> 12, pages * 2, 0x60000))
+    {
+        ReleaseMappingPages(base);
+        LinuxSharedMemory::Free(host);
+        return ~0u;
+    }
+    *ring = {base, pages, host};
+    return base;
+#else
+    (void)pages;
+    return ~0u;
+#endif
+}
+bool Application::QuartzRingFree(unsigned base)
+{
+    for (auto &ring : quartz_rings)
+        if (ring.base && ring.base == base)
+        {
+            ReleaseMappingPages(base);
+#if defined(__linux__) && defined(__x86_64__)
+            if (ring.host) LinuxSharedMemory::Free(ring.host);
+#endif
+            ring = {};
+            return true;
+        }
+    return false;
+}
+// The reservations go with the process, as the private arena does.
+void Application::FreeQuartzRings()
+{
+    for (auto &ring : quartz_rings)
+        if (ring.base) QuartzRingFree(ring.base);
+}
 unsigned Application::ReleaseMappingPages(unsigned base)
 {
     MemoryBackend e(*this);
