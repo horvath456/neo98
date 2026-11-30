@@ -404,6 +404,7 @@ unsigned Application::PrinterCreateDC(unsigned driver_text, unsigned device_text
         char key[160], type[16];
         snprintf(key, sizeof key, "Printers\\%s", device);
         dc->emf_datatype = PrintRegistryString(key, "DataType", type, sizeof type) && SameText(type, "EMF");
+        PrintFullDevmode(*dc, device_far, port_far);
         const unsigned save[] = {hdc};
         GdiApi("SaveDC", save);
     }
@@ -425,6 +426,35 @@ unsigned Application::PrinterCreateDC(unsigned driver_text, unsigned device_text
         log(text);
     }
     return hdc;
+}
+
+// GDI.EXE's CreateDC keeps the whole DEVMODE of the printer (segment 8,
+// 1216h): for a driver of Windows 4.0 or later, or one of a printer that
+// spools EMF and is C1_EMF_COMPLIANT, it asks ExtDeviceMode for the size,
+// allocates a block (DC+DAh) and has the driver fill it from the program's
+// DEVMODE with DM_COPY | DM_MODIFY. An EMF journal carries that block.
+void Application::PrintFullDevmode(PrintDc &dc, unsigned device_far, unsigned port_far)
+{
+    unsigned char info[0x60] = {};
+    Read(dc.gdiinfo.memory, info, sizeof info);
+    const unsigned version = info[0] | info[1] << 8;
+    if (!dc.driver->extended_mode || !dc.device[0] || (version < 0x400 && !(dc.emf_datatype && (info[0x5e] & 8))))
+        return;
+    bool ok = false;
+    const unsigned in = dc.devmode.Far();
+    const unsigned size_query[] = {0, dc.driver->module & 0xffff, 0, 0, device_far >> 16, device_far & 0xffff,
+                                   port_far >> 16, port_far & 0xffff, 0, 0, 0, 0, 0};
+    const unsigned bytes = PrintCall(*dc.driver, DdiExtDeviceMode, size_query, 13, ok) & 0xffff;
+    if (!ok || short(bytes) <= 0)
+        return;
+    dc.full_devmode = PrintAllocate(bytes);
+    if (!dc.full_devmode.selector)
+        return;
+    const unsigned out = dc.full_devmode.Far();
+    const unsigned fill[] = {0, dc.driver->module & 0xffff, out >> 16, out & 0xffff, device_far >> 16,
+                             device_far & 0xffff, port_far >> 16, port_far & 0xffff, in >> 16, in & 0xffff, 0, 0,
+                             0x0a};
+    PrintCall(*dc.driver, DdiExtDeviceMode, fill, 13, ok);
 }
 
 // DeleteDC of a printer DC: Disable, then the blocks.
@@ -452,6 +482,7 @@ bool Application::PrinterDeleteDC(unsigned hdc)
     PrintRelease(dc->pdevice);
     PrintRelease(dc->strings);
     PrintRelease(dc->devmode);
+    PrintRelease(dc->full_devmode);
     PrintRelease(dc->scratch);
     if (dc->driver->references)
         --dc->driver->references;

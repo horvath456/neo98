@@ -664,9 +664,134 @@ NEXTBAND 1 = 2 band=0,0,0,0 aborts=2
 EndPage = 1 aborts=2
 EndDoc = 1 aborts=2
 done
+== spoolT
+OpenPrinter = 1
+pause = 1 err=0
+CreateDC TTY Generic / Text Only = 1
+SetAbortProc = 1
+StartDoc (port) type=0 = 1 err=0
+StartPage = 1 aborts=2
+TextOut 300 'A page through the spooler' = 1
+Rectangle = 1
+Ellipse = 1
+TextOut 1500 'Fixed font line' = 1
+EndPage = 1 aborts=5
+StartPage = 1 aborts=7
+TextOut 300 'A page through the spooler' = 1
+Rectangle = 1
+Ellipse = 1
+TextOut 1500 'Fixed font line' = 1
+EndPage = 1 aborts=10
+EndDoc = 1 aborts=11
+T0 took 22 ms
+T0 job 1 doc='Measured job' type='EMF' processor='WinPrint' status=0 pages=2 size=387
+T0 spool file 00001.SPL 387 bytes copy=1
+T0 spool file 00001.SHD 162 bytes copy=1
+T0 delete job 1 = 0
+CreateDC TTY Generic / Text Only = 1
+SetAbortProc = 1
+StartDoc (port) type=0 = 1 err=0
+StartPage = 1 aborts=0
+TextOut 300 'A page through the spooler' = 1
+Rectangle = 1
+Ellipse = 1
+TextOut 1500 'Fixed font line' = 1
+EndPage = 2 aborts=2
+StartPage = 1 aborts=2
+TextOut 300 'A page through the spooler' = 1
+Rectangle = 1
+Ellipse = 1
+TextOut 1500 'Fixed font line' = 1
+EndPage = 2 aborts=4
+EndDoc = 1 aborts=4
+T1 took 19 ms
+T1 job 1 doc='Measured job' type='EMF' processor='WinPrint' status=0 pages=2 size=387
+T1 job 2 doc='Measured job' type='RAW' processor='WinPrint' status=0 pages=0 size=4
+T1 spool file 00001.SPL 387 bytes copy=1
+T1 spool file 00001.SHD 162 bytes copy=1
+T1 spool file 00002.SPL 4 bytes copy=1
+T1 spool file 00002.SHD 162 bytes copy=1
+T1 delete job 1 = 0
+T1 delete job 2 = 0
+CreateDC TTY Generic / Text Only = 1
+SetAbortProc = 1
+StartDoc (port) type=0 = 1 err=0
+StartPage = 1 aborts=2
+TextOut 300 'A page through the spooler' = 1
+Rectangle = 1
+Ellipse = 1
+TextOut 1500 'Fixed font line' = 1
+EndPage = 1 aborts=5
+ResetDC landscape = 1 same=1
+StartPage = 1 aborts=5
+TextOut 300 'A page through the spooler' = 1
+Rectangle = 1
+Ellipse = 1
+TextOut 1500 'Fixed font line' = 1
+EndPage = 1 aborts=5
+EndDoc = 1 aborts=5
+T2 took 18 ms
+T2 job 1 doc='Measured job' type='EMF' processor='WinPrint' status=0 pages=2 size=387
+T2 job 2 doc='Measured job' type='RAW' processor='WinPrint' status=0 pages=0 size=4
+T2 job 3 doc='Measured job' type='EMF' processor='WinPrint' status=0 pages=2 size=607
+T2 spool file 00001.SPL 387 bytes copy=1
+T2 spool file 00001.SHD 162 bytes copy=1
+T2 spool file 00002.SPL 4 bytes copy=1
+T2 spool file 00002.SHD 162 bytes copy=1
+T2 spool file 00003.SPL 607 bytes copy=1
+T2 spool file 00003.SHD 162 bytes copy=1
+T2 delete job 1 = 0
+T2 delete job 2 = 0
+T2 delete job 3 = 0
+resume = 1
+done
+== despoolT
+OpenPrinter = 1
+before temporary metafiles 0
+CreateDC TTY Generic / Text Only = 1
+SetAbortProc = 1
+StartDoc (port) type=0 = 1 err=0
+StartPage = 1 aborts=2
+device font 'Roman 10cpi' = 1
+TextOut 6 'Page 1 through the spooler' = 1
+TextOut 12 'A second line, further down' = 1
+Rectangle = 1
+EndPage = 1 aborts=5
+StartPage = 1 aborts=7
+device font 'Roman 10cpi' = 1
+TextOut 6 'Page 2 through the spooler' = 1
+TextOut 12 'A second line, further down' = 1
+Rectangle = 1
+EndPage = 1 aborts=10
+EndDoc = 1 aborts=11
+T0 queue [type='EMF' status=10 pages=2 printed=0 size=387] 
+T0 queue empty
+T0 temporary metafiles 0
+CreateDC TTY Generic / Text Only = 1
+SetAbortProc = 1
+StartDoc (port) type=0 = 1 err=0
+StartPage = 1 aborts=0
+device font 'Roman 10cpi' = 1
+TextOut 6 'Page 1 through the spooler' = 1
+TextOut 12 'A second line, further down' = 1
+Rectangle = 1
+EndPage = 89 aborts=2
+StartPage = 1 aborts=2
+device font 'Roman 10cpi' = 1
+TextOut 6 'Page 2 through the spooler' = 1
+TextOut 12 'A second line, further down' = 1
+Rectangle = 1
+EndPage = 89 aborts=4
+EndDoc = 1 aborts=4
+T1 queue [type='RAW' status=10 pages=0 printed=0 size=178] 
+T1 queue empty
+T1 temporary metafiles 0
+done
 == job PESC 27097 35cdefce94cdc2de0b8120c1b5fde273e4aa031badf23003e717846963c946cf
 == job TESC 2 b669f1eb3408b4c95222011b39c647d66cca62304c8b6819f165a56310cf152c
 == job PRES 32752 1268bf871aa4f20b882be17e423f90abad8a04e4d580ed24075b970d475339bb
 == job TRES 6 2d5af78e6c99cdfa0e021f91a113de7382278c29aefa2b42db05e7764088cadd
 == job PBND 15787 f2b170dd7983e6ecf47943f5a9380a823f91ff40f4ace28d29cc6943ca8183a6
 == job TBND 2 b669f1eb3408b4c95222011b39c647d66cca62304c8b6819f165a56310cf152c
+== journal T0 387 e867718a7cf14ea18a5519a178430bdf536d4ea98307553eccc9c48ee914fc4e
+== lpt1 despoolT 356 5fa54734bd8e4b0609a78ad8719d3ebfb7b82e1fd82797b6cd8a1febc7749a50
