@@ -6,8 +6,11 @@ functions of files and directories, compared with Windows 98 SE.
 tools/dos_dpmi_api_fixture.c starts tools/dos_dpmi_api_fixture.asm in MS-DOS
 windows: the EMS driver, a 16-bit and a 32-bit client (virtual memory, DPMI
 1.0, INT 21h, INT 10h and INT 33h with pointers in protected mode, a mouse
-event handler of protected mode), and clients that end in other ways than
-INT 21h AH=4Ch in protected mode (docs/DOS-WINDOW-MEMORY.md).
+event handler of protected mode), DOS's own answers and the mouse's
+alternate handlers in real mode, the long file names on C: and on D: (a
+plain host directory), and clients that end in other ways than INT 21h
+AH=4Ch in protected mode, with the box Windows shows when it ends one
+(docs/DOS-WINDOW-MEMORY.md).
 
     build/analysis-venv/bin/python tools/test_dos_dpmi_api_host.py [--no-build] [--dump] [--keep] [--only=CASE]
 """
@@ -20,6 +23,7 @@ if __name__ == '__main__':
         _sys.exit(77)
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -87,6 +91,8 @@ WINDOWS98 = {
     'm0009': '0009',
     'm000c': '000c',
     'm0016': '01a3,0400000000000000,0017',
+    'm0024': '0024,0830,0400',
+    'm0018': '0018,0019,0022,00bf:2126',
 }
 FIELDS = {
     'f050a': (0,),
@@ -100,7 +106,98 @@ FIELDS = {
     'v1130': (1,),
     'v1c00': (0, 2, 3, 4),
     'm0016': (2,),
+    'm0018': (0, 1, 2),
 }
+
+# Windows 98 SE in real mode (the case "dosrm"), measured on its own disk:
+# the volume's serial number and label, its size and the segment of the
+# program are the machine's and are left out (DOSRM_PARTS).
+DOSRM = {
+    'r6501': '01b5,0029,0126000100b501000024000000002c002e002d003a000002006b0dc9002c0000000000000000000000',
+    'r65xx': '01b5,!0001,01b5,01b5,01b5,01b5,01b5,6541,41,0001,',
+    'r6601': '6601,01b5,01b5',
+    'r5e00': '0000,0000,20202020202020202020202020202000',
+    'r4408': '0001,0000,0840',
+    'r440d66': '440d,00004cb8a5604e454f39382020202020204641543332202020,440d,00004cb8a5604e454f39382020202020204641543332202020',
+    'r440d60': '0000,0005010008020000020820000200020000f8f70f3f0080000008000000f83f00' + '23' * 48 +
+               ',0000,0105010008020000020820000200020000f8f70f3f0080000008000000f83f00' + '23' * 48,
+    'r440d4860': '0000,0105010008020000020820000200000000f800003f0080000008000000f83f00f70f0000000000000200000001000600'
+                 '0000000000000000000000002323232323232323232323232323232323232323',
+    'r7303': '7303,2c0000000800000000020000fc240700fefa0700e0273900f0d73f00fc240700fefa07000000000000000000',
+    'r71a0': '0200,4006,00ff,0104,FAT32',
+    'r3000': '!0a07,ff00,0000,!3306,0a07,1000',
+}
+
+
+def bytes_of(hex_text, keep):
+    """The bytes of a dump at the offsets `keep` (ranges), as hex."""
+    return ''.join(hex_text[2 * a:2 * b] for a, b in keep)
+
+
+def dosrm_part(key, value):
+    """What of a line of "dosrm" is compared."""
+    if value is None:
+        return None
+    fields = value.split(',')
+    if key == 'r6501' and len(fields) > 2:
+        # The pointer of the table of capitals (at 25) is the machine's.
+        fields[2] = bytes_of(fields[2], [(0, 25), (29, 41)])
+    if key == 'r440d66':
+        # The serial number is the volume's.
+        fields = [f if i % 2 == 0 else f[:4] + f[12:] for i, f in enumerate(fields)]
+    if key in ('r440d60', 'r440d4860'):
+        # The cylinders, the sectors of a FAT and of the volume are its size.
+        keep = [(0, 4), (6, 18), (20, 28)] + ([(36, 60)] if key == 'r440d4860' else [(32, 0x50)])
+        fields = [f if i % 2 == 0 else bytes_of(f, keep) for i, f in enumerate(fields)]
+    if key == 'r7303' and len(fields) > 1:
+        fields[1] = bytes_of(fields[1], [(0, 12), (36, 44)])
+    return ','.join(fields)
+
+
+def handlers(value, program):
+    """A line of the mouse with every far pointer of the program named by its
+    handler: h the one of 0014h, a1 to a8 the alternate ones (one RETF each,
+    in a row after h), 0000:0000 as it is."""
+    base = program.find(b'\xcb' * 9) + 0x100
+
+    def name(m):
+        if m.group(0) == '0000:0000':
+            return m.group(0)
+        at = int(m.group(2), 16) - base
+        return 'h' if at == 0 else f'a{at}' if 0 < at < 9 else 'SEG:' + m.group(2)
+    return re.sub(r'([0-9a-f]{4}):([0-9a-f]{4})', name, value or '')
+
+
+# The long file names in real mode on C: and on D:, as Windows 98 answered
+# them on its drive (in protected mode, l7139 to l7156 above, and in real
+# mode for the case "lfnC"): DRIVE is the letter.
+LFN_DRIVE = {
+    'ld71a0': '0200,4006,00ff,0104,FAT32',
+    'ld7139': '3900,',
+    'ld716c': '0006,0002',
+    'ld714e': 'h,00000020,00000005,A Long File Name.text,ALONGF~1.TEX,',
+    'ld7160': '6000,DRIVE:\\LONGFO~1\\ALONGF~1.TEX,6000,DRIVE:\\Long Folder Name\\A Long File Name.text,',
+    'ld7143': '0020,0020',
+    'ld7156': '5600,h,00000020,00000005,Another Long Name.text,ANOTHE~1.TEX,4100,3a00,',
+}
+
+# The box Windows 98 showed for a client it ended (endZ, endF), in the
+# DOS window at 22,22 or 44,44: its place 52 and 75 from the window's,
+# its size, styles and owner; after Details>> 256 high, the button kept.
+# The mouse in real mode (dosrm): 0014h exchanged twice after a reset; the
+# alternate handlers (r3318, filled in below). SEG is the program's segment.
+DOSRM_MOUSE = {
+    'r3314': 'ffff,0000:0000,0000,h,001f,',
+    'r3318': '0018,0019/0022/a1,ffff/0000/0000:0000,0018,0018,0018,ffff,0018,0019/0022/a4,0018,0018,ffff,0018,'
+             '0019/0030/a8,0019/0084/a6,0019/0030/a8,0019/0030/a8,',
+}
+
+BOX_TEXTS = ('|This program has performed an illegal operation and will be terminated.  Quit all programs, and then '
+             'restart your computer.|If the program consistently encounters problems, click the Start button, then '
+             "select Help, Troubleshooting, and 'If you have trouble running MS-DOS programs'.|OK|&Details>>|")
+BOX_REASONS = {'endZ': 'The program encountered a general protection exception.',
+               'endF': 'The program encountered a general protection exception.',
+               'endU': 'The program tried to execute an invalid instruction.'}
 
 
 def part(key, value):
@@ -137,12 +234,14 @@ def run(out, binary, only=None):
     # C: as Neo98 gives it: the Windows 98 tree with a folder of its own
     # above it that takes the writes (the provider's drive, which has the
     # long file names).
-    tree, drive = out / 'tree', out / 'c'
-    for folder in (tree, drive):
+    tree, drive, other = out / 'tree', out / 'c', out / 'd'
+    for folder in (tree, drive, other):
         shutil.rmtree(folder, ignore_errors=True)
     subprocess.run(['cp', '-a', '--reflink=auto', f'{win98_c.use_pristine()}/.', str(tree)], check=True)
     drive.mkdir()
-    if tree.is_symlink() or drive.is_symlink():
+    # D: a plain host directory, which DOSBox's drive keeps (long names too).
+    other.mkdir()
+    if tree.is_symlink() or drive.is_symlink() or other.is_symlink():
         raise SystemExit(f'{tree} or {drive} is a link')
     for name in ('DOSAPI.EXE', 'DPMIAPI.COM'):
         shutil.copy(out / name, drive / name)
@@ -156,6 +255,7 @@ def run(out, binary, only=None):
     with log_path.open('wb') as log:
         subprocess.run([str(binary), '-', 'C:\\WINDOWS\\FONTS\\VGAFIX.FON', '--exe', 'C:\\DOSAPI.EXE', '--quiet',
                         '--desktop', '800x600', '--system-tree', str(tree), '--drive-c', str(drive),
+                        '--drive', f'D={other}',
                         '--registry', str(out / 'c.registry'), '--crash-report-dir', str(out / 'reports')],
                        cwd=out, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=1500)
     written = win98_c.path('C:\\DOSAPI.TXT', drive)
@@ -231,6 +331,11 @@ def main():
             check(f'{case}: the handler returns far to the host (003Bh)', events[12 if case == 'api16' else 13], '003b')
         else:
             check(f'{case}: mouse events', events, '14 values')
+        # 0018h keeps the client's selector and offset as they are; 0019h
+        # gives them back (Windows 98: those of 0014h).
+        alternate = (got.get(f'{case}.m0018') or ',,,').split(',')[3:4]
+        check(f'{case}: 0019h gives back the selector and offset of 0018h',
+              alternate, (got.get(f'{case}.m0014') or ',,,').split(',')[3:4])
         d32 = (got.get(f'{case}.d32') or ',:').split(',')[1].split(':')[0]
         check(f'{case}: 32h gives DS a selector of its own', d32 not in (sel_ds, ''), True)
     # EXEC in protected mode (a 16-bit client; Windows 98's DOSMGR faulted
@@ -266,14 +371,61 @@ def main():
               ['0097', '008f', '00b7', '00bf', '00c7'])
         check(f'{case}: no descriptor is left of it', got.get(f'{case}.parent_lar'),
               '0000f200,' * 5 + '00000000,' * 4)
-    for case in ('endZ', 'endT', 'endF'):
+    program = (out / 'DPMIAPI.COM').read_bytes()
+    # DOS's own answers in real mode.
+    if not only or only == 'dosrm':
+        for key, value in DOSRM.items():
+            check(f'dosrm.{key}: as in Windows 98', dosrm_part(key, got.get(f'dosrm.{key}')), dosrm_part(key, value))
+        # Windows 98 gave 029Ah, 029Bh, 029Ch, 029Dh, 029Eh in one boot and
+        # 02FDh, 02FEh, 0206h, 0208h, 021Ch in another: large numbers, none
+        # used again after 71A1h ended it.
+        handles = [v for v in (got.get('dosrm.r714e') or '').split(',') if v]
+        numbers = [int(v.lstrip('!'), 16) for v in handles if v != '71a1']
+        check('dosrm.r714e: search handles are large numbers, none used again',
+              (len(numbers) == 5 and min(numbers) >= 0x200 and len(set(numbers)) == 5, handles[3:4]), (True, ['71a1']))
+        for key, value in DOSRM_MOUSE.items():
+            mine = got.get(f'dosrm.{key}')
+            check(f'dosrm.{key}: as in Windows 98', handlers(mine, program), value)
+    # The long file names on C: and on D:.
+    for letter in 'CD':
+        case = f'lfn{letter}'
+        if only and only != case:
+            continue
+        for key, value in LFN_DRIVE.items():
+            check(f'{case}.{key}: as in Windows 98', got.get(f'{case}.{key}'), value.replace('DRIVE', letter))
+    # The box of a client Windows ends: its texts, the reason and the place,
+    # where it stands, its owner, Details>>.
+    places = {'endZ': program.find(b'\xb4\x00\xcd\x21') + 0x104,   # after INT 21h AH=00h
+              'endF': program.find(b'\xb8\xff\x0f\x8e\xc0') + 0x103,  # MOV ES,AX
+              'endU': program.find(b'\x0f\x0b\xb8\x25\x4c') + 0x100}  # UD2
+    for case, reason in BOX_REASONS.items():
+        if only and only != case:
+            continue
+        box = got.get(f'{case}.box') or ''
+        check(f'{case}: the box of Windows 98', box,
+              f'DPMIAPI{BOX_TEXTS}{reason}|Fault location:|Interrupts in service:|0097:{places[case]:04X}|None')
+        geometry = got.get(f'{case}.box_rect') or ''
+        tty = got.get(f'{case}.box_tty') or ''
+        at = [int(v) for v in re.findall(r'-?\d+', geometry.split(' ')[0])[:2]]
+        tty_at = [int(v) for v in re.findall(r'-?\d+', tty.split(' ')[0])[:2]]
+        check(f'{case}: the box stands at 52,75 from the window, 366 x 171',
+              ([a - b for a, b in zip(at, tty_at)] if len(at) == 2 and len(tty_at) == 2 else None,
+               geometry.split(' ')[0].split(',')[-1] if geometry else None), ([52, 75], '366x171'))
+        check(f'{case}: its styles, owned by the window',
+              ' '.join(geometry.split(' ')[1:11]), 'style 94c800c4 ex 10101 owned 1 by_tty 1 parent 1')
+        check(f'{case}: the window stays, disabled', tty.split(' title')[0].split(' ', 1)[-1], 'visible 1 iconic 0 enabled 0')
+        details = got.get(f'{case}.box_details') or ''
+        check(f'{case}: Details>> makes it 256 high, the button stays',
+              (details.split(' ')[0].split(',')[-1] if details else None, details.endswith('button &Details>>')),
+              ('366x256', True))
+    for case in ('endZ', 'endT', 'endF', 'endU'):
         if only and only != case:
             continue
         # Windows ended the DOS box ("This program has performed an illegal
         # operation"): the parent never went on.
         check(f'{case}: the DOS box ends with the child', (got.get(f'{case}.complete'), got.get(f'{case}.child')), ('0', None))
     log_text = log.read_text(errors='replace')
-    for what in ('INT 21h AH=00h', 'INT 20h', 'exception 0d'):
+    for what in ('INT 21h AH=00h', 'INT 20h', 'exception 0d', 'exception 06'):
         if not only:
             check(f'the machine ended for {what} in protected mode', f'dpmi {what}' in log_text, True)
     for label, passed in checks.items():

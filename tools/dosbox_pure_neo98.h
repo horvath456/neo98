@@ -63,6 +63,10 @@ struct Neo98DbpDrive
     // keeps them: the same directory the Windows side writes its C: to, so
     // DOS and Windows programs see each other's files.
     char overlay_directory[1024] = {};
+    // The volume's label and serial number as the Windows side has them, for
+    // INT 21h AX=440Dh CX=0866h (empty and 0 without a volume).
+    char label[12] = {};
+    unsigned serial = 0;
 };
 
 struct Neo98DbpState
@@ -136,6 +140,14 @@ struct Neo98DbpState
     bool crashed = false;
     unsigned exit_code = 0;
     char crash_message[256] = {};
+    // Written by the core with a crash: a program Windows ends with WINOLDAP's
+    // "This program has performed an illegal operation" (the DPMI host,
+    // tools/dosbox_pure_dpmi.inc): its reason as a string of WINOA386.MOD
+    // (306 an invalid instruction, 307 an invalid page, 308 a general
+    // protection fault, 309 another), 0 for any other crash, and the place
+    // the box names, "0097:2821".
+    unsigned illegal = 0;
+    char illegal_at[24] = {};
     // Written by the core when DOS is asked to run a program with a PE or NE
     // image behind its stub. Win98 hands such a program to WINOLDAP and runs
     // it as a Windows process while the DOS side carries on. The host reads
