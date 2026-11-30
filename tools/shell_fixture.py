@@ -73,3 +73,26 @@ def run(out: Path, binary: Path, source: str, exe: str, folder: str, seconds: in
     lines = written.read_text(errors='replace').splitlines() if written else []
     (out / 'result.txt').write_text('\n'.join(lines) + '\n')
     return lines, (out / 'host.log').read_text(errors='replace')
+
+
+def run_alone(out: Path, binary: Path, source: str, exe: str, folder: str, libraries) -> list[str]:
+    """Lines of C:\\FOLDER\\RESULT.TXT of a fixture started alone, without
+    Explorer: from a read-only E: drive, on an empty drive C: over the
+    pristine Windows folder."""
+    out.mkdir(parents=True, exist_ok=True)
+    build(source, out / exe, libraries)
+    drive = out / 'fixture-c'
+    drive.mkdir(exist_ok=True)
+    if drive.is_symlink():
+        raise SystemExit(f'{drive} is a link')
+    env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT='',
+               NEO98_HOST_DEADLINE='30', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
+    env.pop('NEO98_HOST_MENU', None)
+    result = subprocess.run([str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
+                             '--system-tree', str(win98_c.use_pristine()), '--exe', f'E:\\{exe}',
+                             '--drive-readonly', f'E={out}', '--drive-c', str(drive),
+                             '--no-registry-file', '--quiet'], cwd=ROOT, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    (out / 'host.log').write_text(result.stdout)
+    written = win98_c.path(f'C:\\{folder}\\RESULT.TXT', drive)
+    return written.read_text(errors='replace').splitlines() if written else []

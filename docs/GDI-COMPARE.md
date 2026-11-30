@@ -127,6 +127,33 @@ answers them, all 11 cases of `EnumFontsA` the same:
 `EnumFontFamiliesExA` with `DEFAULT_CHARSET` lists a face once per character
 set it covers in Windows; Neo98 once (KNOWN-GAPS.md).
 
+A name of WIN.INI's `[FontSubstitutes]` that no installed face has
+(`tools/program_walk_fixture.c`, measured in Windows 98 SE): "MS Shell Dlg"
+and "Helv" enumerate MS Sans Serif, "Tms Rmn" MS Serif, under the name
+asked for, every size in `EnumFontsA` and `EnumFontFamiliesA` (6 and 8
+calls) and once in `EnumFontFamiliesExA`; "Helvetica" and "Times" enumerate
+Arial and Times New Roman under their own names (4 calls each) and nothing
+in `EnumFontFamiliesExA`. A raster face named in `EnumFontFamiliesExA`
+comes once (MS Sans Serif: one call), not once per size. Neo98 enumerated
+nothing for such a name, and Internet Explorer's HTML dialogs (Organize
+Favorites, which asks for "MS Shell Dlg" through SHLWAPI's
+`EnumFontFamiliesA`) wrote their text in Times New Roman.
+`GetTextFaceA` of a font made as "Helv" or "Tms Rmn" answers that name in
+Windows, whose GDI.EXE keeps its own table of such aliases; Neo98 answers
+MS Sans Serif and MS Serif (KNOWN-GAPS.md).
+
+## Headers of version 4 and 5
+
+A BITMAPINFO whose header is a `BITMAPV4HEADER` (108 bytes) or a
+`BITMAPV5HEADER` (124 bytes) has its colour table after the whole header,
+at `biSize`; the three masks of `BI_BITFIELDS` are the header's bytes 40 to
+51. `StretchDIBits`, `SetDIBitsToDevice`, `SetDIBits` and
+`CreateDIBSection` take the table there, and `GetDIBits` writes it there
+(`tools/program_walk_fixture.c`, measured in Windows 98 SE). Neo98 read it
+at 40, among the header's colour space fields: Kodak Imaging, which draws
+its pictures with a `BITMAPV5HEADER`, showed SETUP.BMP in orange and pink
+(`ReadDibFormat` and `WriteDibInfo`, `src/gdi_dib_api.inc`).
+
 ## GrayString and DrawState with an output procedure
 
 The 16-bit `GrayString` (USER.185) and `DrawState` with `DST_COMPLEX` or

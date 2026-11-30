@@ -587,9 +587,11 @@ static bool ShellFullscreen(HWND h)
     }
     return false;
 }
-static void NotifyShellActivation(HWND h)
+// `active` is the window USER activated: the full-screen state is counted
+// from it and its owners, while `h` is the window the shell is told of.
+static void NotifyShellActivation(HWND h, HWND active)
 {
-    const bool fullscreen = ShellFullscreen(h);
+    const bool fullscreen = ShellFullscreen(active);
     shell_fullscreen = fullscreen;
     NotifyShell(4, h, fullscreen ? 1 : 0);
 }
@@ -3909,7 +3911,7 @@ HWND SetFocus(HWND h)
         if (auto *root_window = Find(owner))
             root_window->popup = root;
         OrderWindow(root, 0);
-        NotifyShellActivation(root);
+        NotifyActivation(root);
     }
     dirty = true;
     return old;
@@ -4209,10 +4211,13 @@ static void NoteInputPress(HWND h, unsigned time)
 // keeps that program unlocked, and it takes the foreground back from the
 // program just started (Moorhuhn over MJWIN).
 void NoteHostPress(HWND h) { NoteInputPress(h, MessageClock()); }
-void NotifyActivation(HWND h)
+// Which window USER names to the shell for the activation of `h`: false
+// when it tells nothing, else `target` (0 lifts the pressed button).
+static bool ShellActivationTarget(HWND h, HWND &target)
 {
+    target = 0;
     auto *w = Find(h);
-    if (!w || !w->ready || !w->visible || w->parent) return;
+    if (!w || !w->ready || !w->visible || w->parent) return false;
     // An owned window: USER lets the shell hear of it only when the
     // top owner of the window is a visible window of the top level. A top
     // owner without a button of the taskbar tells nothing, or, as a tool
@@ -4247,35 +4252,34 @@ void NotifyActivation(HWND h)
         root = o->owner;
     }
     const auto *r = Find(root);
-    if (!r || !r->visible || r->parent) return;
-    const auto modern = [&](HWND top, const Window &t) {
-        if ((w->nonclient_flags & 0x00400000u) && TaskbarButton(*w)) NotifyShellActivation(h);
-        else NotifyShellActivation(TaskbarButton(t) ? top : 0);
-    };
+    if (!r || !r->visible || r->parent) return false;
     HWND candidate = root;
     const Window *c = r;
     for (unsigned round = 0; round < 2; ++round)
     {
         if (c->nonclient_flags & 0x00400000u)
         {
-            modern(candidate, *c);
-            return;
+            if ((w->nonclient_flags & 0x00400000u) && TaskbarButton(*w)) target = h;
+            else target = TaskbarButton(*c) ? candidate : 0;
+            return true;
         }
-        if (c->extended & 0x80u)
-        {
-            NotifyShellActivation(0);
-            return;
-        }
+        if (c->extended & 0x80u) return true;
         if (OldButtonLook(*c))
         {
-            NotifyShellActivation(OwnerLeavesButton(*c) ? candidate : 0);
-            return;
+            target = OwnerLeavesButton(*c) ? candidate : 0;
+            return true;
         }
-        if (round) return;
+        if (round) return false;
         candidate = r->popup;
         c = candidate ? Find(candidate) : nullptr;
-        if (!c) return;
+        if (!c) return false;
     }
+    return false;
+}
+void NotifyActivation(HWND h)
+{
+    HWND target = 0;
+    if (ShellActivationTarget(h, target)) NotifyShellActivation(target, h);
 }
 void RefreshShellActivation()
 {
@@ -4290,7 +4294,22 @@ void RefreshShellActivation()
     const bool fullscreen = ShellFullscreen(active);
     if (fullscreen == shell_fullscreen) return;
     shell_fullscreen = fullscreen;
-    NotifyShell(4, active, fullscreen ? 1 : 0);
+    // The shell is told of the window USER names for the activation
+    // (ShellActivationTarget), not of the active window itself: a
+    // full-screen window owned by a program's window is told as the owner.
+    // DxDiag's DirectDraw test window (no style, owned by its dialog) was
+    // told as itself, and Explorer added a button for it that stayed after
+    // the window was gone. Where USER would tell nothing, a visible active
+    // window of the top level is named, so the taskbar still makes room for
+    // it, and none when the active window is hidden: the change that ends
+    // the full screen is often that window hiding on its way out.
+    HWND target = 0;
+    if (!ShellActivationTarget(active, target))
+    {
+        const auto *a = Find(active);
+        target = a && a->visible && !a->parent ? active : 0;
+    }
+    NotifyShell(4, target, fullscreen ? 1 : 0);
 }
 
 // A taskbar button that flashes: USER tells the shell HSHELL_REDRAW with the

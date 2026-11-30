@@ -14,6 +14,12 @@ struct Application::MappingSystem
     using Object = Win98Mapping::Object;
     using View = Win98Mapping::View;
     using File = Win98Mapping::File;
+    // The mapping objects of one process and the names of the session.
+    // Windows 98 has no such number; each object is memory of the VMM's.
+    // Outlook Express alone holds two named mappings for every store of an
+    // identity and OLE32, SHELL32 and the common controls a few more
+    // (tools/program_walk_fixture.c makes 150 named mappings at once).
+    static constexpr U Capacity = 512;
     struct Record
     {
         Object data{};
@@ -65,7 +71,7 @@ struct Application::MappingSystem
         // finds it, and it leaves every process with the last object record
         // that uses it.
         bool anonymous = false;
-    } objects[64];
+    } objects[Capacity];
     static U anonymous_serial;
     static void AnonymousSession(Record &record)
     {
@@ -73,17 +79,25 @@ struct Application::MappingSystem
         snprintf(record.name, sizeof record.name, "\x01mapping %u", ++anonymous_serial);
         record.session = record.anonymous = true;
     }
-    // Whether another process still has an object record on this block.
-    bool AnonymousInUse(const Record &record) const
+    // Whether another process still has an object record on the session
+    // block at `base`, which lies at the same address in every process: a
+    // handle or a view of the same name, or of the same object without a
+    // name. (A record that is going away has given its name up already.)
+    bool SessionInUse(U base, const char *name) const
     {
         for (auto *other = systems; other; other = other->next_system)
         {
             if (other == this) continue;
             for (const auto &peer : other->objects)
-                if (peer.used && peer.anonymous && !strcmp(peer.name, record.name)) return true;
+                if (peer.used && peer.session &&
+                    (peer.data.base == base || (!peer.data.base && name && *name && !strcmp(peer.name, name))))
+                    return true;
         }
         return false;
     }
+    // The name ReleaseName gave up last: Destroy releases the name before
+    // the pages.
+    char released[Application::KernelObjectNameBytes]{};
     static void ReleaseSection(Record &record)
     {
         if (record.section && !--record.section->references) { free(record.section->bytes); delete record.section; }
@@ -160,7 +174,7 @@ struct Application::MappingSystem
         bool session = false;
         Record::Section *section = nullptr;
     };
-    static Named named[64];
+    static Named named[Capacity];
     // Every live mapping system of the session, so a write-back can reach the
     // views the other processes hold on the same section.
     static MappingSystem *systems;
@@ -207,7 +221,7 @@ struct Application::MappingSystem
     }
     Record *Find(Object &object)
     {
-        if (!object.id || object.id > 64)
+        if (!object.id || object.id > Capacity)
             return nullptr;
         auto &record = objects[object.id - 1];
         return record.used && &record.data == &object ? &record : nullptr;
@@ -266,7 +280,7 @@ struct Application::MappingSystem
         if (!handle)
             return 0;
         auto *slot = app.FindKernelHandle(handle);
-        if (!slot || slot->kind != 5 || slot->object >= 64)
+        if (!slot || slot->kind != 5 || slot->object >= Capacity)
             return 0;
         auto &record = objects[slot->object];
         free(record.snapshot);
@@ -293,7 +307,7 @@ struct Application::MappingSystem
         // MapViewOfFile only reserves, and VirtualAlloc(MEM_COMMIT) on the
         // view commits (Application::MappedViewCommit). QUARTZ.DLL builds
         // the shared data of its filter graphs this way.
-        for (U i = 0; i < 64; ++i)
+        for (U i = 0; i < Capacity; ++i)
             if (!objects[i].used)
             {
                 auto &record = objects[i];
@@ -324,9 +338,10 @@ struct Application::MappingSystem
     }
     void ReleaseName(U id)
     {
-        if (id && id <= 64)
+        if (id && id <= Capacity)
         {
             auto &record = objects[id - 1];
+            strcpy(released, record.name);
             if (record.named)
                 ReleaseNamed(record.name, record.section);
             record.named = false;
@@ -338,7 +353,7 @@ struct Application::MappingSystem
     bool PublishNamed(U handle, U protection)
     {
         auto *slot = app.FindKernelHandle(handle);
-        if (!slot || slot->kind != 5 || slot->object >= 64)
+        if (!slot || slot->kind != 5 || slot->object >= Capacity)
             return true;
         auto &record = objects[slot->object];
         // Either flag says the record already holds a reference on the name. A
@@ -411,7 +426,7 @@ struct Application::MappingSystem
     {
         active = nullptr;
         const auto *entry = app.FindKernelHandle(handle);
-        if (!entry || entry->kind != 5 || entry->object >= 64 || !objects[entry->object].used)
+        if (!entry || entry->kind != 5 || entry->object >= Capacity || !objects[entry->object].used)
         {
             Error(6);
             return nullptr;
@@ -587,16 +602,23 @@ struct Application::MappingSystem
                 session = session || record.session;
             }
         // The pages of a session block belong to the session. This process
-        // only gives up its reference; the block lives until the last process
-        // of the session lets go.
+        // gives up its reference.
+        char name[Application::KernelObjectNameBytes];
+        strcpy(name, released);
+        released[0] = 0;
         if (session)
         {
-            // The block of an object without a name goes with the last
-            // record of any process on it: the other processes only saw it.
-            const Record *anonymous = nullptr;
+            // The block goes with the last record of any process on it, also
+            // that of a named object: the other processes of the session only
+            // saw it (Win98 frees an object's pages with the object). Kept
+            // until every process of the session let go, a named block
+            // outlived its name while Explorer ran, and the next object of
+            // that name found it too small: Outlook Express maps a store
+            // under the same name again after it has grown, and its first
+            // start read through the null view DIRECTDB.DLL got back.
             for (auto &record : objects)
-                if (record.used && record.data.base == base && record.anonymous) anonymous = &record;
-            app.ReleaseSessionView(base, anonymous && !AnonymousInUse(*anonymous));
+                if (record.used && record.data.base == base && record.name[0]) strcpy(name, record.name);
+            app.ReleaseSessionView(base, !SessionInUse(base, name));
             return;
         }
         if (flags != 0x10 || !app.ReleaseMappingPages(base))
@@ -658,7 +680,7 @@ struct Application::MappingSystem
 // the other reads (SHLWAPI's SHAllocShared/SHLockShared).
 unsigned Application::DuplicateMappingFrom(Application &source, unsigned object)
 {
-    if (!source.mapping_system || object >= 64 || !source.mapping_system->objects[object].used) return 0;
+    if (!source.mapping_system || object >= MappingSystem::Capacity || !source.mapping_system->objects[object].used) return 0;
     auto &record = source.mapping_system->objects[object];
     const unsigned size = record.data.size;
     if (!size) return 0;
@@ -676,7 +698,7 @@ unsigned Application::DuplicateMappingFrom(Application &source, unsigned object)
         e.create_protection = record.data.protection ? record.data.protection : 4;
         const unsigned handle = Win98Mapping::Create(e, e.state, ~0u, 0, e.create_protection, 0, size, 0);
         if (!handle) return 0;
-        if (auto *entry = FindKernelHandle(handle); entry && entry->kind == 5 && entry->object < 64)
+        if (auto *entry = FindKernelHandle(handle); entry && entry->kind == 5 && entry->object < MappingSystem::Capacity)
         {
             auto &mine = e.objects[entry->object];
             MappingSystem::ReleaseSection(mine);
@@ -709,7 +731,7 @@ unsigned Application::DuplicateMappingFrom(Application &source, unsigned object)
     e.create_protection = 4;
     const unsigned handle = Win98Mapping::Create(e, e.state, ~0u, 0, 4, 0, size, 0);
     if (!handle) return 0;
-    if (auto *entry = FindKernelHandle(handle); entry && entry->kind == 5 && entry->object < 64)
+    if (auto *entry = FindKernelHandle(handle); entry && entry->kind == 5 && entry->object < MappingSystem::Capacity)
     {
         auto &mine = e.objects[entry->object];
         MappingSystem::ReleaseSection(mine);
@@ -719,7 +741,7 @@ unsigned Application::DuplicateMappingFrom(Application &source, unsigned object)
     if (log) { char line[160]; snprintf(line, sizeof line, "Mapping shared with process %u: size=%u", source.ProcessId(), size); log(line); }
     return handle;
 }
-Application::MappingSystem::Named Application::MappingSystem::named[64];
+Application::MappingSystem::Named Application::MappingSystem::named[Application::MappingSystem::Capacity];
 unsigned Application::MappingSystem::anonymous_serial = 0;
 Application::MappingSystem *Application::MappingSystem::systems = nullptr;
 bool Application::MappingNameTaken(const char *name)
@@ -728,7 +750,7 @@ bool Application::MappingNameTaken(const char *name)
 }
 void Application::ReferenceMapping(unsigned index)
 {
-    if (!mapping_system || index >= 64 || !mapping_system->objects[index].used)
+    if (!mapping_system || index >= MappingSystem::Capacity || !mapping_system->objects[index].used)
     {
         Fail("Invalid native mapping reference");
         return;
@@ -737,7 +759,7 @@ void Application::ReferenceMapping(unsigned index)
 }
 void Application::ReleaseMappingReference(unsigned index)
 {
-    if (!mapping_system || index >= 64 || !mapping_system->objects[index].used ||
+    if (!mapping_system || index >= MappingSystem::Capacity || !mapping_system->objects[index].used ||
         !mapping_system->objects[index].references)
     {
         Fail("Invalid native mapping release");
@@ -825,7 +847,7 @@ unsigned Application::MappingApi(ApiName name, const unsigned *a)
             e.create_protection = a[2];
             const unsigned handle = Win98Mapping::Create(e, e.state, ~0u, a[1], a[2], 0, wanted, a[5]);
             if (!handle) { free(snapshot); if (file) files.Close(file); return 0; }
-            if (auto *entry = FindKernelHandle(handle); entry && entry->kind == 5 && entry->object < 64)
+            if (auto *entry = FindKernelHandle(handle); entry && entry->kind == 5 && entry->object < MappingSystem::Capacity)
             {
                 auto &record = e.objects[entry->object];
                 if (record.file_handle && files.Owns(record.file_handle)) files.Close(record.file_handle);
@@ -887,6 +909,15 @@ unsigned Application::MappingApi(ApiName name, const unsigned *a)
 unsigned Application::MappedViewBytes(unsigned address)
 {
     return mapping_system ? mapping_system->ViewBytes(address) : 0;
+}
+unsigned Application::MappingViewContaining(unsigned address)
+{
+    if (!mapping_system) return 0;
+    for (auto *view = mapping_system->state.views; view; view = view->next)
+        if (view->object && address >= view->address &&
+            (unsigned long long)address < (unsigned long long)view->object->base + view->object->size)
+            return view->address;
+    return 0;
 }
 unsigned Application::MappedViewCommit(unsigned address, unsigned bytes)
 {

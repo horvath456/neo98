@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // DirectDraw HEL blits through the DIB engine, catalog entry 41. Each
-// source/destination argument block contains width, height, x, y, depth,
-// stride and a linear pixel address. Rectangles supply the clipping bounds.
+// source/destination argument block contains, from its lowest word, height,
+// width, y, x, depth, stride and a linear pixel address: the 16-bit routine
+// (DDRAW16 entry 41) is a Pascal function, so its last argument lies lowest,
+// and it hands the words on to DIBENG's BitBlt as xExt = width, yExt =
+// height, SrcX = x, SrcY = y. Rectangles supply the clipping bounds.
 // Use BitBlt when dimensions match and StretchBlt otherwise, both with
 // SRCCOPY. Equal pixel addresses identify a blit within one surface.
 // Windows 98 uses a flat selector to address these buffers. Neo98 already
