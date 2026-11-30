@@ -38,7 +38,9 @@ void mainCRTStartup(void)
 {
     MOUSEKEYS keys = {sizeof keys};
     SystemParametersInfoA(SPI_GETMOUSEKEYS, sizeof keys, &keys, 0);
-    keys.dwFlags |= MKF_MOUSEKEYSON | MKF_REPLACENUMBERS;
+    // Without its status indicator: ACCSTAT.EXE, which the indicator
+    // starts, would outlive this program and keep the session running.
+    keys.dwFlags = (keys.dwFlags | MKF_MOUSEKEYSON | MKF_REPLACENUMBERS) & ~MKF_INDICATOR;
     SystemParametersInfoA(SPI_SETMOUSEKEYS, sizeof keys, &keys, 0);
     WNDCLASSA wc = {0};
     wc.style = CS_DBLCLKS;

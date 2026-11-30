@@ -1363,6 +1363,9 @@ private:
     void StickyRelease(bool all);
     bool MouseKey(unsigned key, bool extended, bool down, bool repeat);
     bool FilterKey(User::InputPacket &packet, bool down, bool repeat);
+    // \\.\enable, the device the status indicators (ACCSTAT.EXE) read.
+    unsigned EnableVxdControl(const unsigned *);
+    void ServeAccessibilityStart();
     bool ApplyAppearanceScheme(const char *name);
     void HighContrastScheme(bool on);
     bool WriteSystemProfile(const char *section, const char *key, const char *value);
@@ -1632,7 +1635,6 @@ private:
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
     struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
     QuartzRing quartz_rings[8];
-    static bool QuartzVxdOpen();
     unsigned QuartzVxdControl(const unsigned *);
     unsigned QuartzRingAllocate(unsigned pages);
     bool QuartzRingFree(unsigned base);

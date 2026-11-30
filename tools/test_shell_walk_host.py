@@ -146,12 +146,15 @@ KNOWN = {
     # (docs/DRAG-AND-DROP.md).
     'lock.image=0,begin:1,enter:1;at50:0000ff00,00ffffff,move:1;at80:00ffffff,0000ff00;screen:0000ff00,leave:1;after:00ffffff':
         'lock.image=0,begin:1,enter:1;at50:00007f00,00ffffff,move:1;at80:00ffffff,0000b000;screen:0000b000,leave:1;after:00ffffff',
+    # ACCSTAT.EXE starts and ends as in Windows. In this run of Windows it had
+    # only just started when StickyKeys went off, and was still there three
+    # seconds after that and after MouseKeys lost its indicator; on the real
+    # clock (tools/enable_vxd_fixture.c, tools/test_enable_vxd_host.py) it
+    # was gone within three seconds both times, as in Neo98.
     'access.sticky=1,flags:1fa,accstat:1,after_off:1':
-        'access.sticky=1,flags:1fa,accstat:0,after_off:0',
+        'access.sticky=1,flags:1fa,accstat:1,after_off:0',
     'access.mouse=1,flags:3a,accstat:1,no_indicator:1,after_off:0':
-        'access.mouse=1,flags:3a,accstat:0,no_indicator:0,after_off:0',
-    'access.filter=1,flags:7a,accstat:1,after_off:0':
-        'access.filter=1,flags:7a,accstat:0,after_off:0',
+        'access.mouse=1,flags:3a,accstat:1,no_indicator:0,after_off:0',
     'events.create_child=2: 800e/E/-4/0 8000/E/0/0':
         'events.create_child=0:',
     'events.caret_move=3: 8003/E/-8/0 800b/E/-8/0 8002/E/-8/0':

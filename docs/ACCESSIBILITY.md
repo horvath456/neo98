@@ -12,9 +12,9 @@ the keyboard preference and the screen reader, actions 32h to 47h
 and per number, as Setup leaves them, and `SPIF_SENDCHANGE` sends
 `WM_SETTINGCHANGE` with the action. A structure of another `cbSize` is
 refused, and whether a feature is available belongs to the machine, not
-to the caller. StickyKeys, FilterKeys and MouseKeys act on the keys,
-ToggleKeys sounds a tone for the lock keys, ShowSounds is the metric
-`SM_SHOWSOUNDS`.
+to the caller. StickyKeys, FilterKeys and MouseKeys act on the keys and
+show their status indicators (below), ToggleKeys sounds a tone for the lock
+keys, ShowSounds is the metric `SM_SHOWSOUNDS`.
 
 ## High Contrast and the appearance schemes
 
@@ -88,3 +88,66 @@ port with what they wrote, by the Windows on the drive. Not followed:
 Options; the fixture also writes a scheme of version 1 with its own window
 colours, caption height and icon title font, names it as "High Contrast
 Scheme", turns High Contrast on and off, and the test checks each of them.
+
+## The status indicators and `\\.\enable`
+
+With its `ShowStatusIndicator` flag (`SKF_INDICATOR`, `MKF_INDICATOR`,
+`FKF_INDICATOR`, 20h each), StickyKeys, MouseKeys and FilterKeys show an
+indicator in the tray. The indicators are `ACCSTAT.EXE`, a program of the
+Windows folder, and it lives on the device `\\.\enable` of Windows'
+accessibility VxD (ENABLE, extended by `ENABLE2.VXD`). Neo98 had no such
+device: nothing started ACCSTAT, and ACCSTAT started by hand showed its
+"Enable.vxd could not be found" box. The device now lives in
+`src/x86_accessibility.inc` (`Application::EnableVxdControl`), built on the
+state the keys already keep, measured in Windows 98 SE under QEMU with
+`tools/enable_vxd_fixture.c` and read out of `ENABLE2.VXD` and `ACCSTAT.EXE`.
+
+The device opens as `\\.\enable` in any case of letters, not as
+`ENABLE.VXD` or `ENABLE2`. Its control codes write no count of bytes:
+
+| Code | Input | Output |
+| --- | --- | --- |
+| 100h | — | 400h |
+| 102h | — | the features (below) |
+| 103h | — | the modifiers and the features, eight bytes whatever the output's size |
+| 104h | {1, window, message} registers, {0, window, message} lets go | — |
+| other | — | nothing, success |
+
+A registered window gets the message it named (ACCSTAT's is
+`RegisterWindowMessage("AccessStatusChange")`), posted:
+
+| wParam | When | lParam |
+| --- | --- | --- |
+| 0 | at every `SPI_SET` of StickyKeys, MouseKeys or FilterKeys; in Neo98 also when a hot key turns one on or off (in Windows the confirmation box stood before that, below) | the features: 1 StickyKeys, 40h MouseKeys, 100h FilterKeys on; with the other bits as they were before |
+| 1 | when the modifiers StickyKeys holds change | Shift 1, Ctrl 2, Alt 4; beside each its side: Shift 8 (left) or 40h (right), Ctrl 10h or 80h, Alt 20h or 100h, six bits higher when locked; a right Ctrl or Alt stands six bits higher latched too (2002h, 4004h) |
+| 2 | when the button MouseKeys clicks or holds changes, after the first feature goes on, at each Num Lock | the button (1 left, 2 right, 3 both), 8 when it holds the left one, 4 the right one, 10h while MouseKeys is off by Num Lock |
+
+The other bits of the features: 4000h while a feature is on, 8000h once one
+was set since Windows started, 10000h once ACCSTAT was started, until none is
+on. When a feature goes on with its indicator and ACCSTAT was not started,
+Windows starts it; Neo98 does so at the next message request of a program
+(`Application::ServeAccessibilityStart`), with `WinExec`. ACCSTAT reads the
+three structures at each message of wParam 0 and ends itself when no feature
+with its indicator is left. In the tray it shows its small pictures: the
+three keys of StickyKeys with the held ones hatched (latched and locked
+alike), the mouse of MouseKeys with the chosen button hatched and a held one
+black, a crossed-out mouse while Num Lock keeps the keypad digits, the
+stopwatch of FilterKeys.
+
+Turning StickyKeys off through `SystemParametersInfo` lets the modifiers it
+holds go at once; before, they stayed until the next key.
+
+Not followed (docs/KNOWN-GAPS.md):
+
+- 103h is all the indicators need; 101h answers four numbers in Windows
+  (30h, 2, 2, 1F4h) whose meaning was not found, and nothing here;
+- when Num Lock makes MouseKeys inactive, Windows posts its state a second
+  time, a second or more later; Neo98 once. At each Num Lock, Windows posts
+  MouseKeys as it was before the press (on, on, off over two presses from
+  Num Lock off), and so does Neo98;
+- the hot keys show no confirmation box (the `CONFIRMHOTKEY` flags): Windows
+  asks "StickyKeys" with OK and Cancel and turns the feature on only then.
+
+`tools/test_enable_vxd_host.py` runs the fixture on the desktop of the first
+logon, presses the keys it asks for, compares its lines with those of
+Windows 98 SE and finds ACCSTAT's small picture of each moment in the tray.
