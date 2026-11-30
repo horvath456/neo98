@@ -17,6 +17,7 @@ window.
 from __future__ import annotations
 
 import argparse
+import re
 import struct
 import sys
 from pathlib import Path
@@ -79,19 +80,24 @@ def main():
 
     # HELP_CONTEXTMENU: a right click on Cancel of Notepad's Find dialog asks
     # "What's This?"; W chooses it, and the WINDOWS.HLP popup of
-    # the control ID 2 (6F1Ch) appears in a window of MS_POPUPHELP.
+    # the control ID 2 (6F1Ch) appears in a window of MS_POPUPHELP. The
+    # click is at 313,71 of the dialog, on Cancel: the dialog's place follows
+    # Notepad's, which USER's cascade of default windows gives
+    # (WINDOW-CREATION.md).
     steps = Steps('Notepad', 3.0)
-    steps.add('key=72', 1.0).add('wait=#32770|Find', 1.0).add('rclick=426,287', 1.0).add('tops=3', 0.5)
+    steps.add('key=72', 1.0).add('wait=#32770|Find', 1.0).add('rclick=313,71@#32770|Find', 1.0).add('tops=3', 0.5)
     steps.add('key=57', 1.0).add('wait=MS_WINNOTE', 2.0).add('tops=4')
     code, text, run = host(binary, out, 'whats-this', 'C:\\WINDOWS\\NOTEPAD.EXE', 'NOTEPAD.EXE',
                            steps.steps, int(steps.time) + 25, pristine, journal, environment={'NEO98_TRACE_TEXT': '1'})
     # Measured in Windows 98 SE and Windows 95 OSR2 under QEMU, the menu of
     # WINHLP32 at the pointer: 110 by 23, items of 104 by 17 in a frame of
     # three (docs/POPUP-MENUS.md). Windows gives the window WS_BORDER and
-    # WS_CLIPSIBLINGS (94800000h) and the extended styles 189h; Neo98's
-    # window has WS_CLIPSIBLINGS without WS_BORDER, its frame drawn inside.
-    check('a right click in a dialog shows the menu "What\'s This?" at the pointer',
-          'visible=1 frame=426,287,536,310 style=94000000 process=1 props=0 class=#32768' in text)
+    # WS_CLIPSIBLINGS (94800000h) and the extended styles 189h; so does
+    # Neo98, whose menu frame is the non-client area.
+    found = re.search(r'visible=1 frame=(-?\d+),(-?\d+),\d+,\d+ style=\w+ process=1 props=1 class=#32770 title=Find', text)
+    x, y = (int(found.group(1)) + 313, int(found.group(2)) + 71) if found else (0, 0)
+    check(f'a right click in a dialog shows the menu "What\'s This?" at the pointer, {x},{y}',
+          found and f'visible=1 frame={x},{y},{x + 110},{y + 23} style=94800000 process=1 props=0 class=#32768' in text)
     check('What\'s This? shows the popup of Cancel from WINDOWS.HLP',
           'wait=MS_WINNOTE reached' in text and cancel in text)
     check('What\'s This?: no crash or call the host does not carry',

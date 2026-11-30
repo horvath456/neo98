@@ -398,10 +398,13 @@ What Windows 98 does and Neo98 does the same way
   USER posts `WM_SYSCOMMAND` with `SC_SCREENSAVE` to the active window (the
   desktop window when there is none); `DefWindowProc` starts the saver
   with `/s`. A program that answers the message itself keeps the saver
-  away. The saver says it runs with `SPI_SETSCREENSAVERRUNNING`. (Neo98's
-  `SPI_GETSCREENSAVERRUNNING` answers 1 then; Windows 98 SE answered 0
-  while Flying Windows ran, started with `/s`,
-  `tools/saver_password_fixture.c`.)
+  away. The saver says it runs with `SPI_SETSCREENSAVERRUNNING` (61h),
+  which answers the flag's previous state. `SPI_GETSCREENSAVERRUNNING`
+  (72h) does not read that flag: Windows 98 SE answers TRUE and 0 before
+  and after 61h set it and while Flying Windows runs, started by
+  `DefWindowProc` for `SC_SCREENSAVE`, with `/s` or by USER after the wait
+  (`tools/saver_running_fixture.c`, `tools/test_saver_running_host.py`).
+  Neo98 answers the same; it answered 1 once 61h had set the flag.
 - The preview of the page starts the saver with `/p` and the handle of the
   little screen; the saver draws into it as a child window. "Settings"
   starts it with `/c` and the page's handle, "Preview" with `/s`.

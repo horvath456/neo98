@@ -40,8 +40,15 @@ its window extent and origin, selects and realises a palette, and holds the
 picture as one `META_DIBSTRETCHBLT` of 24 bits. Neo98 draws it as Windows at
 every step.
 
-A metafile handle in Neo98 is valid only in the process that made it; in
-Windows 9x, GDI's handles serve every process. The handle
-`IDataObject::GetData` answers for the presentation of a running Paint is
-Paint's, and `GetMetaFileBitsEx` refuses it (error 6) where Windows answers
-the 7408 bytes ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+In Windows 9x GDI's handles serve every process, metafiles too: the handle
+`IDataObject::GetData` answers for the presentation of a running Paint was
+made by Paint, and the client reads its 7408 bytes with
+`GetMetaFileBitsEx`. Neo98 keeps the metafiles of each process in a table of
+the process, and a handle carries the table's number in its low twelve bits
+(`MetafileState::owner`); a handle of another process is found in that
+process's table, as long as the process lives. Neo98 refused such a handle
+(error 6) before.
+
+Paint selects and realises a palette in its presentation only on a display
+with a palette (`RASTERCAPS` has `RC_PALETTE`); Windows 98 SE under QEMU was
+measured at 256 colours, and the fixture sets 8 bits per pixel for its run.

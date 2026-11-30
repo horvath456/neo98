@@ -128,6 +128,7 @@ static void records(IOleObject *object)
     IDataObject_Release(data);
 }
 
+static int changed_depth;
 static void draw(HWND window, IOleObject *object, const char *step)
 {
     HDC dc = GetDC(window);
@@ -155,6 +156,24 @@ void mainCRTStartup(void)
     out = CreateFileA("C:\\OLEPIC\\OUT.TXT", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
     com = CreateFileA("COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
     write_picture();
+    /* Windows 98 SE under QEMU was measured at 256 colours, where Paint gives
+       its presentation a palette (RASTERCAPS has RC_PALETTE): the display
+       goes to 8 bits per pixel for the run and back at the end. */
+    {
+        HDC screen = GetDC(0);
+        const int depth = GetDeviceCaps(screen, BITSPIXEL) * GetDeviceCaps(screen, PLANES);
+        ReleaseDC(0, screen);
+        if (depth != 8)
+        {
+            DEVMODEA mode;
+            memset(&mode, 0, sizeof mode);
+            mode.dmSize = sizeof mode;
+            mode.dmBitsPerPel = 8;
+            mode.dmFields = DM_BITSPERPEL;
+            changed_depth = ChangeDisplaySettingsA(&mode, 0) == DISP_CHANGE_SUCCESSFUL;
+            rest(1500);
+        }
+    }
     memset(&c, 0, sizeof c);
     c.hInstance = GetModuleHandleA(0);
     c.lpfnWndProc = DefWindowProcA;
@@ -188,6 +207,8 @@ void mainCRTStartup(void)
         IStorage_Release(storage);
     OleUninitialize();
     DestroyWindow(window);
+    if (changed_depth)
+        ChangeDisplaySettingsA(0, 0);
     say("done");
     if (com != INVALID_HANDLE_VALUE)
         say("MEASURE_DONE");

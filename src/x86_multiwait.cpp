@@ -148,7 +148,14 @@ struct Application::MultiwaitEnvironment {
    unsigned status=message?app.WaitQueueStatus(app.current_thread):0;
    // A journal hook of the thread has work: it is done when the thread reads
    // its messages (src/x86_hooks.cpp), so the wait ends as for input.
-   bool queue=message&&(((status|((flags&4)?status>>16:0))&mask&65535)||app.JournalReady(app.current_thread)),ready=true;
+   // An event USER posted into the queue for a foreground change from
+   // another thread (a deactivation, an activation, the foreground leaving,
+   // a press's activation) is carried out when the thread next reads its
+   // messages (GetMessageA): a message wait ends for it as for input. It
+   // made the thread runnable (Application::Runnable) without ending the
+   // wait, and the thread ran in its wait without end.
+   bool queue=message&&(((status|((flags&4)?status>>16:0))&mask&65535)||app.JournalReady(app.current_thread)||
+                        User::HasQueueActivation(t.id)),ready=true;
    unsigned first=~0u;
    for(unsigned i=0;i<count;++i){
     unsigned key=objects[i],k=key>>16,o=(key&65535)-1;

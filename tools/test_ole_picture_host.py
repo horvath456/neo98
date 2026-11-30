@@ -7,18 +7,19 @@ OleCreateFromFile, Paint its server, and draws the object with OleDraw at
 twice its size before it runs, while it runs and after it closed, as WordPad
 draws an object that is not active; while Paint runs it asks for the
 presentation (IDataObject::GetData, CF_METAFILEPICT) and lists the records.
-Measured with the same program in Windows 98 SE under QEMU:
+Measured with the same program in Windows 98 SE under QEMU, at 256 colours
+(the fixture sets 8 bits per pixel, where Paint uses a palette):
 
   - the picture shows at every step, red over blue;
   - Paint's presentation is a metafile of MM_ANISOTROPIC: its window extent
     and origin, a palette selected and realised, and the bitmap as one
     META_DIBSTRETCHBLT (0b41) of a DIB of 24 bits.
 
-Neo98 draws the picture as Windows does, before this round's metafile work
-as after. KNOWN: the handle of the metafile GetData answers belongs to
-Paint's process in Neo98 (a metafile handle is valid only in the process
-that made it; in Windows 9x, GDI's handles serve every process), so
-GetMetaFileBitsEx fails with error 6 and no record is listed.
+Neo98 draws the picture as Windows does. The handle of the metafile GetData
+answers was made by Paint's process; in Windows 9x GDI's handles serve
+every process, and GetMetaFileBitsEx of the client reads Paint's metafile.
+Neo98 refused it (error 6, a metafile handle was valid only in the process
+that made it) and listed no record.
 
 WINDOWS98 holds Windows' lines.
 
@@ -60,8 +61,6 @@ WINDOWS98 = [
     'draw running 00000000 top=ff0000 bottom=0000ff',
     'draw closed 00000000 top=ff0000 bottom=0000ff',
 ]
-# Lines that differ for the reason in the docstring.
-KNOWN = 'a metafile handle of another process'
 
 
 def main():
@@ -71,12 +70,13 @@ def main():
     have = [line for line in lines if line and line not in ('done', 'MEASURE_DONE')]
     checks = {}
     for want in WINDOWS98:
-        if want.startswith(('picture', 'record')):
-            print(f'known {want} ({KNOWN})', flush=True)
-            continue
         got = want if want in have else next((line for line in have if line.split()[:2] == want.split()[:2]),
                                              'nothing')
         checks[want + ('' if got == want else f' (Neo98: {got})')] = got == want
+    records = [line for line in have if line.startswith('record')]
+    want = [line for line in WINDOWS98 if line.startswith('record')]
+    checks['the records in the order of Windows' + ('' if records == want else f' (Neo98: {records})')] = \
+        records == want
     return fixture_lines.report('ole picture host', checks, out)
 
 

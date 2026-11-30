@@ -108,6 +108,35 @@ bool Application::DispatchGuestException(unsigned code, unsigned trap, unsigned 
     Free(lease);
     return state != Failed && state != Exited;
 }
+// Windows' KERNEL32 writes the result of LCMapStringA itself, in the
+// program's ring; a page of the destination that is only reserved raises an
+// access violation there, and a handler that commits the page and continues
+// makes the store run again. FTSRCH.DLL builds the word list of Windows
+// Help's Find tab so, in memory it reserves and commits on demand. Here the
+// call is made by the host: the exception goes down the chain with the
+// registers of the gate, and when a handler continues, the thread takes up
+// the call again at the gate (Thread::context_redirect), as the store would
+// run again.
+bool Application::GateAccessViolation(unsigned address, bool write)
+{
+    auto &thread = threads[current_thread];
+    if (pending < Gates || in_fast_gate || thread.context_redirect || !thread.fiber || !thread.fiber->Active())
+        return false;
+    char described[64];
+    snprintf(described, sizeof described, "%s %08x in a call", write ? "write" : "read", address);
+    const unsigned before = ExceptionState().abandoned_callbacks;
+    const bool continued = DispatchGuestException(0xc0000005u, 0xe, 2, write ? 1 : 0, address, described);
+    // Ended, or left through a handler's jump: the gate stays unfinished
+    // (Application::Dispatch) and nothing is to be taken up again.
+    if (!continued || state == Failed || state == Exited || ExceptionState().abandoned_callbacks != before)
+        return true;
+    auto &resumed = threads[current_thread];
+    resumed.context_redirect = 3;
+    resumed.redirect_eip = Register(Reg::Eip);
+    resumed.redirect_esp = Register(Reg::Esp);
+    resumed.redirect_eax = Register(Reg::Eax);
+    return true;
+}
 // Called by Application::Step with the result of uc_emu_start. Answers true
 // when the stop was a guest exception that has been delivered, so the thread
 // keeps running; false leaves the stop to Check.

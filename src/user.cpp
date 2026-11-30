@@ -177,6 +177,9 @@ struct Window {
     // clock of the session (paint_clock): the order of paints among siblings
     // that overlap without WS_CLIPSIBLINGS (PaintWindow).
     unsigned invalid_mark = 0, paint_mark = 0, drawn_mark = 0;
+    // paint_mark of the paint before the last one: what became invalid since
+    // was part of the round the last paint served (EndPaint).
+    unsigned previous_paint_mark = 0;
     // A part of the window came into view (SettleGeometry): a control's
     // frame owed for it needs a paint of its own (PaintWindow).
     bool native_exposed = false;
@@ -4216,9 +4219,10 @@ bool StartPermission(unsigned pid) { auto *p = Process(pid); return p && (p->fla
 // used theirs: a process behind the one in front that starts a thread for
 // a window brings that window to the front. A thread that never uses USER
 // renews nothing
-// (measured in Windows 98 SE, tools/foreground_system_fixture.c). A key or
-// button press takes the permission from every process again
-// (NoteInputPress).
+// (measured in Windows 98 SE, tools/foreground_system_fixture.c). The first
+// thread of a process has its queue from the start (Application's start
+// marks it), so its first read renews nothing. A key or button press takes
+// the permission from every process again (NoteInputPress).
 void InitThreadInput(unsigned thread, unsigned pid)
 {
     auto *slot = QueueSlot(thread, true);
@@ -5508,7 +5512,7 @@ Gdi::HDC BeginPaint(HWND h,Paint &paint)
     // window valid. Returning early with the region in place made the thread
     // receive the same WM_PAINT forever; Dev-C++'s tab control then drew with
     // a DC of zero in an endless loop (comctl32.dll+0x586ED).
-    w->paint_mark=++paint_clock;
+    w->previous_paint_mark=w->paint_mark;w->paint_mark=++paint_clock;
     const auto consume=[&]{w->update.Clear();w->erase_pending=false;w->frame_update_pending=false;w->frame_update.Clear();w->internal_paint=false;};
     const auto dc=Acquire(h,*w,true);if(!dc){consume();return 0;}
     if(!Gdi::IntersectClipRegion(dc,w->update.rectangles,w->update.count))
@@ -5559,6 +5563,33 @@ bool EndPaint(HWND h,const Paint &paint)
         w->native_invalid = false;
         w->native_signature = NativeSignature(h, *w);
         w->painted_generation = dirty.generation;
+    }
+    // USER hands WM_PAINT to the children of a parent front to back, so a
+    // control below this window that overlaps it without WS_CLIPSIBLINGS and
+    // became invalid since this window's paint before (in the round this
+    // paint serves) paints after it and ends on top. A button, static or edit
+    // that Neo98 draws itself was drawn at once, before this paint: it owes
+    // that drawing again. Windows Help's Search page: the tab control paints
+    // its body after the Index list went, and the page's edit and button below
+    // it stay. A control invalid from before (this window invalidated alone)
+    // stays under this window's paint, as in Windows
+    // (tools/sibling_paint_fixture.c, s3.invd).
+    if (Custom(*w) && (w->style & 0xc0000000u) == 0x40000000u)
+    {
+        const auto r = WindowScreenRect(*w);
+        for (HWND s = w->next; s;)
+        {
+            auto *o = Find(s);
+            if (!o) break;
+            if ((ControlContent(*o) || o->edit) && !GroupBox(*o) && !(o->style & 0x04000000u) && Shows(*o) &&
+                o->invalid_mark > w->previous_paint_mark)
+            {
+                const auto q = WindowScreenRect(*o);
+                if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom)
+                { o->native_invalid = true; dirty = true; }
+            }
+            s = o->next;
+        }
     }
     return true;
 }

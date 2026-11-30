@@ -1,10 +1,5 @@
-// This fixture uses raster fonts only. An unexpected TrueType request must fail.
-#include "../src/gdi_truetype.h"
-#include <cstdlib>
-namespace GdiTrueType {
-bool AbcWidths(const Font &, unsigned, unsigned, int *) { std::abort(); }
-}
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "runner_windows_fonts.h"
 #include "user.h"
 #include "gdi.h"
 #include <cassert>
@@ -35,6 +30,10 @@ static unsigned Pixel(int x, int y)
 }
 int main()
 {
+#ifdef NEO98_RUNTIME_CONTENT
+    // The tables and fonts of setup's drive C: (tools/runner_windows_fonts.h).
+    if (!RunnerWindowsData::LoadWithFonts()) return 1;
+#endif
     assert(User::Initialize());
     int parent_context, child_context;
     assert(User::AttachProcess(1, &parent_context));

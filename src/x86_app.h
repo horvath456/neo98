@@ -755,6 +755,13 @@ private:
     bool Arm64GuestFault(unsigned code);
     bool DispatchGuestException(unsigned code, unsigned trap, unsigned parameters, unsigned first,
                                 unsigned second, const char *described);
+    // A call whose code runs in the program's ring in Windows (KERNEL32's
+    // string functions) and reaches a page that is not there or not
+    // writable: the access violation goes down the thread's chain, and a
+    // handler that continues makes the call start again where its context
+    // stands (src/x86_fault_exceptions.inc). False when no exception can be
+    // raised here; the caller then fails as before.
+    bool GateAccessViolation(unsigned address, bool write);
     struct FaultRepeat
     {
         unsigned address = 0, fault = 0, count = 0;
@@ -1912,6 +1919,8 @@ private:
     struct MetafileSlot; struct MetafileState;
     MetafileState *metafiles = nullptr;
     MetafileState &Metafiles();
+    // The table of the process whose handles carry this owner number.
+    static MetafileState *MetafileTableOf(unsigned owner, const Application *except);
     MetafileSlot *MetafileEntry(unsigned handle); MetafileSlot *RecordingMetafile(unsigned dc);
     unsigned MetafileHandleOf(const MetafileSlot *) const;
     unsigned MetafileApi(ApiName, const unsigned *);

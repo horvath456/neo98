@@ -47,9 +47,20 @@ unsigned Application::LcMapStringApi(const unsigned *a)
             return t ? t->Half(t->Offset(lower ? 7 : 6) + index * 2) : 0;
         }
         bool Lead(unsigned descriptor, unsigned c) { return LocaleLead(descriptor, c); }
+        // A page of the destination that is not there raises an access
+        // violation in the program, as the store of Windows' KERNEL32 does
+        // (GateAccessViolation); the call writes nothing more then.
+        bool faulted = false;
         void Write8(unsigned address, unsigned value)
         {
             const unsigned char byte = (unsigned char)value;
+            if (faulted)
+                return;
+            if (!app.virtual_memory.Access(address, 1, true) && app.GateAccessViolation(address, true))
+            {
+                faulted = true;
+                return;
+            }
             app.Store(address, &byte, 1);
         }
     } e(*this);
