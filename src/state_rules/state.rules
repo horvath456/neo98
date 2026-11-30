@@ -36,6 +36,7 @@ var MachineState::(anonymous namespace)::sink_stream host        # the file a st
 var MachineState::(anonymous namespace)::source_stream host      # the file a state is read from
 var X86::Application::state_point_wanted host                    # a wish of the saving host; saved set, every thread would stop for ever
 field X86::Application::Thread::CallMark::host_frame host       # a host frame pointer for the blocked-frame measurement; the loaded fiber has a new stack
+field X86::Application::QuartzRing::host host                  # the memory file of a ring of QUARTZ.VXD; a loaded ring has the bytes the state wrote, its halves no longer one memory
 field X86::Application::Import::tail_gate skip                    # derived callback classification of this host; legacy states must recalculate it after loading
 var MachineState::ScanPointers()::test_leak auto                 # the test's leak: must refuse the save
 var MachineState::Machine::last_save host                        # numbers of the last save of this process

@@ -305,6 +305,7 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             if (h && SameText(h->name, "VIP")) return app.VipVxdControl(a);
             if (h && SameText(h->name, "DINPUT.VXD")) return app.DinputVxdControl(a);
             if (h && SameText(h->name, "DSOUND.VXD")) return app.DsoundVxdControl(a);
+            if (h && SameText(h->name, "QUARTZ.VXD")) return app.QuartzVxdControl(a);
             // The kernel's own lists (processes, VxDs) are not handed out.
             if (h && SameText(h->name, "MSISYS.VXD")) return 50;
             if (h && SameText(h->name, "HWINFOD.VXD"))
@@ -465,6 +466,17 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
         if (SameText(path, "DSOUND.VXD") && DsoundVxdOpen())
         {
             const unsigned handle = a[5] & 0x00800000u ? S::AddGlobal(S::Device, "DSOUND.VXD") : ps.Add(S::Device, 0, "DSOUND.VXD", false);
+            if (!handle) { last_error = 4; return ~0u; }
+            ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
+            return handle;
+        }
+        // \\.\QUARTZ.VXD, opened by DirectShow's QUARTZ.DLL for its ring
+        // buffers (src/x86_memory.cpp, QuartzVxdControl). Without it QUARTZ
+        // takes the way of Windows NT, two views of one mapping side by side,
+        // which Windows 98 refuses: MPEG files did not play.
+        if (SameText(path, "QUARTZ.VXD") && QuartzVxdOpen())
+        {
+            const unsigned handle = a[5] & 0x00800000u ? S::AddGlobal(S::Device, "QUARTZ.VXD") : ps.Add(S::Device, 0, "QUARTZ.VXD", false);
             if (!handle) { last_error = 4; return ~0u; }
             ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
             return handle;

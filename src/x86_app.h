@@ -1598,6 +1598,14 @@ private:
     void DsoundVxdTrace(unsigned code, unsigned in, unsigned bytes, unsigned result);
     bool DsoundVxdFormat(unsigned address, Sound::Format &format);
     void FreeDsoundVxd();
+    // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
+    struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
+    QuartzRing quartz_rings[8];
+    static bool QuartzVxdOpen();
+    unsigned QuartzVxdControl(const unsigned *);
+    unsigned QuartzRingAllocate(unsigned pages);
+    bool QuartzRingFree(unsigned base);
+    void FreeQuartzRings();
     static bool DsoundVxdClocked();
     void DsoundVxdServe();
     void DsoundVxdNotify(void *source, unsigned position, bool stopped);

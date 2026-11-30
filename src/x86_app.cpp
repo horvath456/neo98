@@ -2338,6 +2338,7 @@ Application::~Application()
     FreeCommonDialog();
     FreeCritical();
     FreeMappings();
+    FreeQuartzRings();
     // Every block of the session arena this process still holds. The host
     // bytes stay alive as long as another process holds them; see
     //
