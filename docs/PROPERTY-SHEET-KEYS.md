@@ -61,3 +61,29 @@ default for itself, the sheet answered IDOK and Enter on the check box
 pressed OK; and Enter sent nothing for a missing or a hidden control
 (`Application::DialogProcedure`, `DialogMessage`). Test:
 `tools/test_dialog_enter_host.py`.
+
+## The default button when the pages change
+
+When a page becomes the current one and the focus is not on the tab,
+COMCTL32 (and the 16-bit COMMCTRL, whose sheet Neo98 makes for 16-bit
+programs) looks at the page's first tab stop: the text of an edit is
+selected, the control gets the focus (the tab does when it is hidden,
+disabled or no tab stop), and then, if it is a push button, the page gets
+`DM_SETDEFID` with its ID, otherwise the sheet gets `DM_SETDEFID` with its
+own default, IDOK. COMCTL32 asks `PSN_QUERYINITIALFOCUS` before it sets the
+focus. A change with the focus on the tab (CTRL+TAB) does none of this; a
+click on a tab changes the page before the tab takes the focus, so it does.
+
+A page has no default of its own: a dialog that is a control of another
+(`WS_CHILD` and `DS_CONTROL`) passes `DM_SETDEFID` on to that dialog and
+answers `DM_GETDEFID` with that dialog's default, so all pages answer the
+sheet's, also one that never set any. Measured in Windows 98 SE under QEMU
+with `tools/sheet_default_fixture.c` (`tools/test_sheet_default_host.py`).
+
+The Network applet's Configuration page makes Add... its default while it
+is made. Neo98's sheet (`src/x86_property_sheet.cpp`, `FocusPage`) only
+set the focus when a page became the current one, so the sheet kept Add...
+as its default: Enter on the Identification page sent `WM_COMMAND` with
+Add...'s ID and no window, nothing was applied and no restart was asked
+(`tools/test_network_identification_host.py`). Neo98's page also kept the
+default it had set for `DM_GETDEFID` (`Application::DialogDefault`).

@@ -79,6 +79,8 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | CreateRoundRectRgn with a negative corner width and a corner higher than the rectangle | `src/gdi_region_brush.inc` | makes the corner lower (measured with -6, 6 at heights 2 to 5) | none found | 3 |
 | A journal record hook also hears the move USER makes at the pointer when a window of the top level appears elsewhere | `src/x86_app.cpp` (`PointerMoveInPlace`) | records the move after a window goes, not this one (HOOK-TYPES.md) | NetMeeting's whiteboard | 3 |
 | An NT system call through INT 2Eh, other interrupts from 32-bit code | `src/x86_interrupts.cpp` | the fault or the VxD's answer | none found | 3 |
+| ALT+V on Display Properties' page Settings, with the focus on the box Colors, beeps instead of pressing Advanced... (the mnemonic of a button of a property sheet's page) | `src/x86_dialog.cpp` (`DialogMessage`) | (not measured; presses the button) | every property sheet page with a combo box | 2 |
+| The sheet a 16-bit program gets from COMMCTRL, and the MS-DOS program pages, do not send `PSN_QUERYINITIALFOCUS` when a page becomes the current one | `src/x86_property_sheet.cpp` (`FocusPage`) | COMCTL32 sends it (PROPERTY-SHEET-KEYS.md); the 16-bit COMMCTRL does not | none found | 3 |
 
 ## Behaviour the pages name
 

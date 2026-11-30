@@ -660,14 +660,18 @@ bool Application::JournalHostKey(unsigned key, bool down)
     return JournalPlaybackOn();
 }
 // WH_KEYBOARD and WH_MOUSE run while GetMessage or PeekMessage hands an
-// input message to the thread: HC_ACTION for a removed message, HC_NOREMOVE
-// otherwise. A non-zero answer discards the message. WH_KEYBOARD carries the
-// virtual key and the key data, WH_MOUSE the message number and a
-// MOUSEHOOKSTRUCT (point, window, hit-test code, extra information). The
-// emulation layer of the original DINPUT reads the keyboard this way when
-// DINPUT.VXD is absent.
+// input message of the devices to the thread: HC_ACTION for a removed
+// message, HC_NOREMOVE otherwise. A non-zero answer discards the message.
+// WH_KEYBOARD carries the virtual key and the key data, WH_MOUSE the message
+// number and a MOUSEHOOKSTRUCT (point, window, hit-test code, extra
+// information). The emulation layer of the original DINPUT reads the
+// keyboard this way when DINPUT.VXD is absent. A key or mouse message posted
+// to a window, by its own thread, another thread or another process, passes
+// neither hook; keybd_event, mouse_event and SendInput are input of the
+// devices (measured in Windows 98 SE under QEMU, tools/hook_types_fixture.c,
+// docs/HOOK-TYPES.md).
 bool Application::cursor_event_pending = false;
-bool Application::InputHook(const User::Message &message, bool removed)
+bool Application::InputHook(const User::Message &message, bool removed, bool hardware)
 {
     const bool key = message.message >= 0x100 && message.message <= 0x108;
     const bool mouse = (message.message >= 0x200 && message.message <= 0x209) ||
@@ -678,6 +682,7 @@ bool Application::InputHook(const User::Message &message, bool removed)
         WinEventNotify(0x800b, 0, 0xfffffff7u, 0, false);
         if (state == Failed || state == Exited) return false;
     }
+    if (!hardware) return false;
     HookEnvironment e(*this);
     if (key && Win98Hooks::First(e, 2))
         return MessageHook(2, removed ? 0 : 3, message.wparam, message.lparam) != 0;

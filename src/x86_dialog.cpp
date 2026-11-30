@@ -1683,8 +1683,28 @@ unsigned Application::DialogDefault(unsigned hwnd, unsigned message, unsigned wp
         return 0;
     }
     if (message == 0x400)
+    {
+        // A dialog that is a control of another dialog (WS_CHILD and
+        // DS_CONTROL, the page of a property sheet) has no default of its
+        // own: it answers that dialog's. Measured in Windows 98 SE with
+        // tools/sheet_default_fixture.c: every page of a sheet answers the
+        // sheet's default, also a page that never got DM_SETDEFID, and once
+        // COMCTL32 gave the sheet IDOK the page that had set its own button
+        // answers IDOK as well; a DM_SETDEFID to the outer one of two
+        // nested dialogs shows in the inner one. The default is read from
+        // the outer dialog's record; no message goes to it.
+        const Dialog *answer = dialog;
+        for (unsigned h = hwnd, depth = 0u; depth < 16 && (User::Style(h) & 0x40000400u) == 0x40000400u; ++depth)
+        {
+            const unsigned parent = User::Parent(h);
+            const Dialog *outer = parent && parent != User::GetDesktopWindow() ? FindDialog(parent) : nullptr;
+            if (!outer) break;
+            answer = outer;
+            h = parent;
+        }
         // USER rejects the saved ID once EndDialog set bit 1.
-        return !dialog->ended && dialog->default_id ? 0x534b0000 | dialog->default_id : 0;
+        return !answer->ended && answer->default_id ? 0x534b0000 | answer->default_id : 0;
+    }
     if (message == 0x401)
     {
         // USER takes the successful no-op path for an ended dialog.
@@ -1705,11 +1725,11 @@ unsigned Application::DialogDefault(unsigned hwnd, unsigned message, unsigned wp
         // A dialog that is a control of another dialog (WS_CHILD and
         // DS_CONTROL, the page of a property sheet) passes its new default
         // on to that dialog. Measured in Windows 98 SE with
-        // tools/dialog_enter_fixture.c: once the page's push button has the
-        // focus (COMCTL32 then sends the page DM_SETDEFID with its ID) and
-        // after a DM_SETDEFID to the page, the sheet answers the page's
-        // button as its default too, and Enter on the page's check box
-        // presses that button again; Neo98's sheet kept IDOK.
+        // tools/dialog_enter_fixture.c and tools/sheet_default_fixture.c: a
+        // DM_SETDEFID to the page, also COMCTL32's when a page whose first
+        // control is a push button becomes the current one, makes the sheet
+        // answer the page's button, and Enter on the page's check box
+        // presses that button; Neo98's sheet kept IDOK.
         if ((User::Style(hwnd) & 0x40000400u) == 0x40000400u)
         {
             const unsigned parent = User::Parent(hwnd);

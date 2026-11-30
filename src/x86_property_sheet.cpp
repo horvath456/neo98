@@ -107,7 +107,26 @@ struct Application::PropertySheetEnvironment {
  void SetChanged(unsigned index,bool changed){unsigned p=Allocate(32);if(!p)return;Write(p,8);if(app.Send(f->tab,0x133c,index,p)){unsigned value=Read(p+28);Write(p+28,changed?value|1:value&~1u);app.Send(f->tab,0x133d,index,p);}Free(p);}
  void EnableHelp(bool enabled){unsigned h=User::GetDlgItem(f->hwnd,9);if(h)User::EnableWindow(h,enabled);}
  void ShowPage(unsigned hwnd,bool visible){if(User::IsWindow(hwnd))User::ShowWindow(hwnd,visible?5:0);}
- void FocusPage(unsigned hwnd){if(!Alive())return;if(User::GetFocus()==f->tab)return;unsigned first=User::NextDialogItem(hwnd,0,false);app.SetFocus(first?first:f->tab);}
+ // The page that became the current one, with the focus not on the tab:
+ // its first tab stop (the text of an edit selected) gets the focus, or the
+ // tab when that control is hidden, disabled or no tab stop (a wizard: its
+ // default button); then a push button there becomes the page's default
+ // (DM_SETDEFID to the page), anything else gives the sheet its own default
+ // back (DM_SETDEFID with +44h, IDOK). COMCTL32 and the 16-bit COMMCTRL do
+ // the same (COMCTL32 asks PSN_QUERYINITIALFOCUS first, which this sheet
+ // does not send). Without it a page that made one of its buttons the
+ // default while it was being made (the Network applet's Configuration page,
+ // whose Add... it is) kept that button for Enter on every page.
+ void FocusPage(unsigned hwnd){if(!Alive())return;if(User::GetFocus()==f->tab)return;unsigned first=User::NextDialogItem(hwnd,0,false);
+  if(!first){app.SetFocus(f->tab);return;}
+  if(app.Send(first,0x87,0,0)&8)app.Send(first,0xb1,0,~0u);if(!Alive()||!User::IsWindow(hwnd))return;
+  const unsigned id=User::ControlID(first);unsigned target=f->tab;
+  if(User::IsWindow(first)&&(User::Style(first)&0x18010000u)==0x10010000u)target=first;else if(Wizard())target=User::GetDlgItem(f->hwnd,Read(f->state+0x44));
+  app.SetFocus(target?target:f->tab);if(!Alive()||!User::IsWindow(hwnd))return;
+  if(Wizard())PlainButtons();
+  const unsigned control=User::GetDlgItem(hwnd,id);
+  if(control&&(app.Send(control,0x87,0,0)&0x20)){if(Alive()&&User::IsWindow(hwnd))app.Send(hwnd,0x401,id,0);}
+  else if(Alive())app.Send(f->hwnd,0x401,Read(f->state+0x44),0);}
  bool Wizard(){return (Read(f->state+8)&0x1402020)!=0;}
  // USER32 EnableWindow, as COMCTL32 calls it: WM_ENABLE repaints the button.
  void Enable(unsigned h,bool on){if(!h)return;unsigned a[]={h,on?1u:0u};app.Api("EnableWindow",a);}

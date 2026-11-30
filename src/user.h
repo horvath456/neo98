@@ -592,6 +592,10 @@ void UnobserveQueue();
 // for a mouse press it has not seen.
 unsigned FilterWakeMask(unsigned minimum,unsigned maximum);
 bool PeekMessage(Message *, HWND filter, unsigned minimum, unsigned maximum, bool remove, bool paint = true);
+// Whether the last message PeekMessage found came from the input of the
+// devices (keybd_event, mouse_event, SendInput, a journal's playback), not
+// from the posted queue: USER calls WH_KEYBOARD and WH_MOUSE only for those.
+bool LastMessageHardware();
 unsigned DefaultMessage(HWND, unsigned message, unsigned wparam, unsigned lparam);
 void SetRedrawVisible(HWND, bool on);
 void SetControlRedraw(HWND, bool on);
