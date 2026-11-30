@@ -390,6 +390,25 @@ that runs for the old foreground's own request (`SetForegroundWindow` on a
 window of another thread) deactivates that queue's window from the switch,
 as before. Test: `tools/test_foreground_deferred_host.py`.
 
+A message posted to the old foreground's window before the switch comes
+first. Measured in Windows 98 SE and 95 OSR2 with
+`tools/paint_deactivation_fixture.c`: A in front, with the focus in an edit
+field and an owner-drawn menu bar, invalidates the field and reads its
+messages; while the field paints (its `WM_CTLCOLOREDIT` to A's window) B
+posts `WM_APP` to A's window and shows its own window, which takes the
+foreground. A's next read hands out `WM_APP`, and only after it A's window
+hears `WM_NCACTIVATE(FALSE)` and `WM_ACTIVATE(WA_INACTIVE)`. Neo98 paints its
+controls inside `GetMessage` and `PeekMessage` (`ServeControlPaints`): when
+the read painted something (a menu bar drawn by its owner among them) it
+looks for a posted message again, which here gives Windows' order. A read
+that starts with both waiting takes the deactivation first
+([KNOWN-GAPS.md](KNOWN-GAPS.md)). A program closed with a posted `WM_CLOSE`
+just before another takes the foreground therefore destroys a window that
+is still the active one of its queue: `DestroyWindow` hands the activation
+on and sets the queue's focus to NULL, with `HCBT_SETFOCUS` for no window,
+in the program's thread although another thread is in front. Test:
+`tools/test_paint_deactivation_host.py`.
+
 ## Hot keys and a program that does not read its messages
 
 USER hands its list of hot keys to the keyboard's VxD, which looks at every
