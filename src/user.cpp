@@ -204,7 +204,7 @@ struct Window {
     RectRegion frame_update;
     bool internal_paint = false;
     unsigned leases = 0, lease_capacity = 0, class_style = 0;
-    struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; };
+    struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; bool through_lock = false; bool flags_clip = false; };
     Lease *lease = nullptr;
 };
 using MenuItem=Win98Menu::Item;
@@ -387,8 +387,9 @@ unsigned locked_process = 0, locked_thread = 0;
 // Track attempted drawing into locked windows in screen coordinates. Windows
 // 98 LockWindowUpdate creates a saved-pixel record and collects drawing
 // bounds per DCE. On DCE release/reuse or unlock, intersect those bounds with
-// the window and remove the affected area from the saved record. Ignore
-// DCX_LOCKWINDOWUPDATE DCs. Unlock invalidates the accumulated area with
+// the window and remove the affected area from the saved record, also what a
+// DCX_LOCKWINDOWUPDATE DC drew (measured: COMCTL32's drag image is gone
+// after the unlock, tools/shell_walk_fixture.c). Unlock invalidates the accumulated area with
 // RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN. If the rectangle list fills, use
 // its bounding rectangle.
 constexpr unsigned LockSumCapacity = 32;
@@ -438,7 +439,11 @@ Window *Find(HWND);
 // clipboard itself; a buffer shared by the session would come back holding
 // the bytes of that inner call. Each call therefore carries its own.
 bool CopyClipboard(HWND hwnd, TextEdit &e, unsigned *copied = nullptr) { if(copied)*copied=0;auto*w=Find(hwnd);if(w&&w->edit&&w->edit->PasswordCharacter())return false;if(e.SelectionStart()==e.SelectionEnd())return false; char text[TextEdit::Capacity]={}; const unsigned length=e.Copy(text); if(!length)return false; if(clipboard_text && clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,true,text,length)!=length)return false; if(copied)*copied=length; return IsWindow(hwnd); }
-bool ReadClipboard(HWND hwnd, char *text, unsigned size, unsigned &length) { length=0; if(clipboard_text)length=clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,false,text,size); return !hwnd || IsWindow(hwnd); }
+// The provider answers ~0u when the clipboard holds no CF_TEXT. Windows 98's
+// single-line EDIT deletes the selection all the same, a multiline one leaves
+// it (measured with files on the clipboard, as Explorer's Copy leaves them,
+// and with an empty clipboard, tools/shell_walk_fixture.c).
+bool ReadClipboard(HWND hwnd, char *text, unsigned size, unsigned &length, bool *present = nullptr) { length=0; bool any=false; if(clipboard_text){const unsigned got=clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,false,text,size); any=got!=~0u; length=any?got:0;} if(!any&&size)text[0]=0; if(present)*present=any; return !hwnd || IsWindow(hwnd); }
 
 unsigned Length(const char *s) { unsigned n = 0; if (s) while (s[n]) ++n; return n; }
 void Copy(char *d, const char *s, unsigned n) { unsigned i = 0; if (s) for (; i + 1 < n && s[i]; ++i) d[i] = s[i]; if (n) d[i] = 0; }
@@ -2299,6 +2304,7 @@ void PaintWindow(HWND h, Window &w)
     if (!Find(h)) return;
     PaintSiblings(h);
 }
+unsigned edit_message_depth=0;HWND value_event_window=0;
 void Changed(HWND h, Window &w, bool modified = true)
 {
     w.modified = modified; dirty = true;
@@ -2318,7 +2324,10 @@ void Changed(HWND h, Window &w, bool modified = true)
         if(parent){if(edit_notify)edit_notify(CallbackContext(edit_notify_context,parent),parent,command,h);
             else PostMessage(parent,0x111,command,h);} // Standalone native USER provider.
     }
-
+    // EVENT_OBJECT_VALUECHANGE of the control's client, after the caret's
+    // events of a typed character (measured): EditMessage raises it once it
+    // has moved the caret.
+    if(Find(h)){if(edit_message_depth)value_event_window=h;else RaiseWinEvent(0x800e,h,0xfffffffcu,0,true);}
 }
 }
 
@@ -4710,7 +4719,10 @@ Gdi::HDC GetDCEx(HWND h,unsigned flags)
             else return 0;
         }
     }
-    return Acquire(h,*w,false,selection,(flags&1)!=0);
+    // DCX_LOCKWINDOWUPDATE: the DC draws into a window LockWindowUpdate
+    // holds, as COMCTL32's drag image does over the window the shell locked.
+    // Without DCX_USESTYLE the window's WS_CLIPCHILDREN does not clip.
+    return Acquire(h,*w,false,selection,(flags&1)!=0,(flags&0x400u)!=0,!(flags&0x10000u));
 }
 // USER with DCX_WINDOW: the origin on the window corner, the clip the
 // visible region of the whole window.
@@ -5952,9 +5964,16 @@ namespace { unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned
 // asks GetCaretPos right after WM_CHAR gets the new place.
 unsigned EditMessage(HWND h, unsigned msg, unsigned wp, unsigned lp)
 {
+    ++edit_message_depth;
     const unsigned result = EditMessageBody(h, msg, wp, lp);
+    --edit_message_depth;
     if (auto *w=Find(h)) EditVerticalBar(*w);
     if (focus == h && caret_draw && IsEdit(h)) caret_draw(CallbackContext(caret_context, h), h, 0);
+    if (!edit_message_depth && value_event_window) {
+        const HWND changed = value_event_window;
+        value_event_window = 0;
+        if (Find(changed)) RaiseWinEvent(0x800e, changed, 0xfffffffcu, 0, true);
+    }
     return result;
 }
 namespace {
@@ -6092,7 +6111,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
     case 0xcd:e.ClearUndo();return 0;
     case 0x301:{unsigned copied=0;return CopyClipboard(h,e,&copied)?copied:0;}
     case 0x300:if(!readonly&&e.SelectionStart()!=e.SelectionEnd()){if(!CopyClipboard(h,e))return 0;changed=e.Erase(false);}break;
-    case 0x302:{if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;changed=input(text,length);}break;
+    case 0x302:{if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;bool present=false;if(!ReadClipboard(h,text,sizeof text,length,&present)||(!present&&(w->style&4)))return 0;changed=input(text,length);}break;
 
     case 0x303:if(!readonly&&e.SelectionStart()!=e.SelectionEnd())changed=e.Erase(true);break;
     case 0x304: case 0xc7:if(!readonly)changed=e.Undo();break;
@@ -6121,7 +6140,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         if(wp==1)e.SelectAll();
         else if(wp==3){CopyClipboard(h,e);}
         else if(wp==24){if(!readonly&&e.SelectionStart()!=e.SelectionEnd()&&CopyClipboard(h,e))changed=e.Erase(false);}
-        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;EditCaseFold(h,*w,text,length);changed=input(text,length);}
+        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;bool present=false;if(!ReadClipboard(h,text,sizeof text,length,&present)||(!present&&(w->style&4)))return 0;EditCaseFold(h,*w,text,length);changed=input(text,length);}
 
         else if(wp==26){if(!readonly)changed=e.Undo();}
         else if(wp==8){if(!readonly)changed=e.Erase(false);}

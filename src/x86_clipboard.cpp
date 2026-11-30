@@ -273,7 +273,8 @@ unsigned Application::EditClipboard(unsigned hwnd,bool write,char*text,unsigned 
     } else {
         RenderHostClipboard(1);
         const Word h=Win98Clipboard::Get(e,s,1,0);auto*d=e.Data(h);
-        if(d && length){while(result+1<length && result<d->size && d->bytes[result]){text[result]=d->bytes[result];++result;}text[result]=0;}
+        if(!d)result=~0u;
+        else if(length){while(result+1<length && result<d->size && d->bytes[result]){text[result]=d->bytes[result];++result;}text[result]=0;}
     }
     Win98Clipboard::Close(e,s);
     if(changed)PublishClipboard();

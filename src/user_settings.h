@@ -88,6 +88,10 @@ struct Settings final : Win98Parameters::Environment, Win98Metrics::Environment
         metrics[56] = 8;
         metrics[71] = metrics[72] = 13;
         metrics[75] = 1; // Native input delivers mouse-wheel messages.
+        // SM_NETWORK: Windows 98 SE answers 2 (measured,
+        // tools/shell_walk_fixture.c); Explorer shows "Log Off <user>..." in
+        // the Start menu only with that bit.
+        metrics[63] = 2;
         DefaultFonts();
         // The sizes of Windows 98 at 96 dots per inch, as its Setup writes
         // them under WindowMetrics (Application::LoadWindowMetrics): border

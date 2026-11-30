@@ -137,7 +137,12 @@ bool Application::Win16DropCall(unsigned ordinal, const Win16Frame &frame, unsig
 // DROPFILES of a 32-bit program arrives whole (pFiles 14h, the point, fNC,
 // fWide) in a block of its size rounded up to 32 bytes, wide names as they
 // are, and the 32-bit handle is gone after PostMessage or SendMessage
-// (measured, tools/windows_entries3_fixture.c). Here every program is a
+// (measured, tools/windows_entries3_fixture.c). A 32-bit window gets a copy
+// too, of the size rounded up to 32 bytes: a posted drop always, also to a
+// window of the sender's own thread, after which the sender's handle is
+// gone; a drop sent to a window of another process, the sender keeping its
+// handle; a drop sent within the process is the sender's own block
+// (measured, tools/shell_walk_fixture.c). Here every program is a
 // process of its own, also a 16-bit one, so a drop of a 16-bit program to
 // another one travels the same way. The bytes wait in the session under a
 // token that stands in wParam until the receiving task reads or is sent the
@@ -153,17 +158,20 @@ CarriedDrop carried_drops[16];
 unsigned carried_drop_serial = 0, carried_drop_next = 0;
 constexpr unsigned CarriedDropMark = 0xd2000000u;
 } // namespace
-unsigned Application::CarryDrop(unsigned hwnd, unsigned drop)
+unsigned Application::CarryDrop(unsigned hwnd, unsigned drop, bool sent)
 {
     const unsigned process = User::WindowProcess(hwnd);
-    // To a 16-bit window of another process, and the block of a 16-bit
-    // program to a 32-bit window of another process: Windows 98 copies the
-    // block, whatever it holds, into a global block of the receiving side of
-    // its size and frees the sender's handle (measured: a DROPFILESTRUCT of
-    // 16-bit and a DROPFILES of 32-bit layout arrive byte for byte in a
-    // block of 128 bytes, and SHELL32's DragQueryFile reads both).
+    // Windows 98 copies the block, whatever it holds, into a global block of
+    // the receiving side (measured: a DROPFILESTRUCT of 16-bit and a
+    // DROPFILES of 32-bit layout arrive byte for byte in a block of 128
+    // bytes, and SHELL32's DragQueryFile reads both). A global block of a
+    // 32-bit process is its own: the drop Explorer posts to Notepad, which
+    // read it at address 0 and ended with an invalid page fault.
     const bool sixteen_bit_drop = win16.state && drop < 0x10000;
-    if (!drop || !process || process == process_id || (!Win16IsMark(User::Procedure(hwnd)) && !sixteen_bit_drop))
+    const bool win16_window = Win16IsMark(User::Procedure(hwnd));
+    if (!drop || !process)
+        return drop;
+    if (process == process_id && (sent || sixteen_bit_drop || win16_window))
         return drop;
     unsigned char *bytes = nullptr;
     unsigned size = 0;
@@ -195,7 +203,10 @@ unsigned Application::CarryDrop(unsigned hwnd, unsigned drop)
             free(bytes);
             return drop;
         }
-        Api("GlobalFree", &drop);
+        // A sent drop stays the sender's to free, unless it went to a 16-bit
+        // window.
+        if (!sent || win16_window)
+            Api("GlobalFree", &drop);
     }
     auto &slot = carried_drops[carried_drop_next++ % 16];
     free(slot.bytes);
@@ -219,7 +230,7 @@ unsigned Application::Win32CarriedDrop(unsigned token)
             continue;
         if (slot.handle || slot.process != process_id || !slot.bytes)
             return slot.handle;
-        const unsigned a[] = {0x2002, slot.size}; // GMEM_MOVEABLE | GMEM_DDESHARE
+        const unsigned a[] = {0x2042, (slot.size + 31) & ~31u}; // GMEM_MOVEABLE | GMEM_DDESHARE | GMEM_ZEROINIT
         const unsigned handle = Api("GlobalAlloc", a);
         const unsigned at = handle ? Api("GlobalLock", &handle) : 0;
         if (!at)
