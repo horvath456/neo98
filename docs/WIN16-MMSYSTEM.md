@@ -69,7 +69,7 @@ VxD (VTD) with the function in AX; Neo98's VTD is the multimedia timer of
 - The timers run on the multimedia thread of the process. A 16-bit task
   starts that thread from one of its gates; it begins in the flat segments
   and calls the 16-bit callbacks on a 16-bit stack of its own
-  (`src/x86_threads.cpp`); before, it inherited the task's segments and
+  (`src/x86_mm_timer.cpp`); before, it inherited the task's segments and
   built the callback's frame in the program's data segment.
 
 ## Wave, aux, MIDI, joystick, mixer
