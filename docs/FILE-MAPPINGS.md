@@ -25,3 +25,7 @@ Measured in Windows 98 SE and 95 OSR2 under QEMU with
 file, a named mapping of a file and 4 KB at 64 KB into a mapping of 128 KB,
 read by a second process first through the addresses alone and then through
 views of its own. Test: `tools/test_shared_view_host.py`.
+
+A DIB section on a mapping (`CreateDIBSection` with `hSection`) has its bits
+in a view of the mapping that GDI maps, and so in the same block of the
+session; [DIRECTSHOW.md](DIRECTSHOW.md) says more.

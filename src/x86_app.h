@@ -1267,6 +1267,16 @@ private:
     void DropSessionDibs(bool all, bool unmap);
     static void ReleaseDibLease(void *,const Gdi::DibLease &);
     static void ReleaseDibView(void *,const Gdi::DibLease &);
+    // The bits of a DIB section in a view of a file mapping
+    // (CreateDIBSection with hSection, src/x86_gdi.cpp).
+    bool SectionDibLease(unsigned bits, unsigned bytes, unsigned view, Gdi::DibLease &);
+    static void ReleaseSectionDib(void *,const Gdi::DibLease &);
+    // The host bytes behind [address, address + bytes) when that range lies
+    // in one block of the session arena, the same in every process.
+    static unsigned char *SessionHostBytes(unsigned address, unsigned bytes);
+    // The address of this process's view of a file mapping that holds
+    // `address`, or 0.
+    unsigned MappingViewContaining(unsigned address);
     unsigned PublicGdiObject(unsigned) const;
     unsigned GdiApi(ApiName, const unsigned *);
     unsigned SelectMappedTextFont(unsigned dc, unsigned &temporary);
@@ -1593,6 +1603,14 @@ private:
     void DsoundVxdTrace(unsigned code, unsigned in, unsigned bytes, unsigned result);
     bool DsoundVxdFormat(unsigned address, Sound::Format &format);
     void FreeDsoundVxd();
+    // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
+    struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
+    QuartzRing quartz_rings[8];
+    static bool QuartzVxdOpen();
+    unsigned QuartzVxdControl(const unsigned *);
+    unsigned QuartzRingAllocate(unsigned pages);
+    bool QuartzRingFree(unsigned base);
+    void FreeQuartzRings();
     static bool DsoundVxdClocked();
     void DsoundVxdServe();
     void DsoundVxdNotify(void *source, unsigned position, bool stopped);
