@@ -11,14 +11,21 @@ session. Measured with the same program in Windows 98 SE under QEMU.
 
 The pictures are compared pixel for pixel in the 5, 6 and 5 bits a display of
 16 bits per pixel keeps of a colour, each channel rounded to its nearest
-step: Windows stores 128 as 127 and 192 as 191 there, the port keeps 128 and
-192. WINDOWS98 holds what Windows drew as a digest of those steps, per
+step. WINDOWS98 holds what Windows drew as a digest of those steps, per
 scheme: the size of the preview and the SHA-256 of its rows. A scheme with
-colours that display cannot show Windows dithers, two neighbouring colours
-in a pattern, where Neo98 draws the nearest (DITHERED): those are compared
-only with --reference, averaged over 3 by 3 pixels. 36 of the 66 previews
-are the same to the pixel, the 25 dithered ones the same when averaged;
-KNOWN lists the six that are not.
+colours that display cannot show is dithered, two neighbouring levels in a
+pattern (tools/test_brush_dither_host.py): the page makes the brushes it
+hands SetSysColorsTemp of the nearest colours the display shows, all but
+seven, and passes its colours as they are, so its faces are flat and its
+gradients and borders dithered. Neo98 drew every colour flat, and those 25
+previews were the same only when averaged over 3 by 3 pixels; now 62 of the
+66 previews are the same to the pixel, and KNOWN lists the four that are
+not.
+
+In High Contrast White the items Disabled and Selected of the bar stood one
+and two pixels left of Windows': its menu font is MS Sans Serif made bold by
+GDI, and the extent of such a text has the overhang of one pixel more than
+its characters (tools/test_menu_temp_host.py).
 
 Neo98 drew the menu bar of the preview in one row where the items do not
 fit: Windows wraps them into rows below, fills and draws every row and
@@ -131,20 +138,12 @@ WINDOWS98 = {
     ('120', '31'): ('Windows Standard (extra large)', '476x240', '1c1ebb0a6f1de54a5f8dd0384f46d5f188f4ff6282a9bfb0d6cdb9c4a827cd90'),
     ('120', '32'): ('Windows Standard (large)', '476x240', '9e2698c037133fc5aba9c66266b2c9f358407eafd551df00cb3d22d53e91907d'),
 }
-# Schemes with colours a display of 16 bits per pixel cannot show: Windows
-# dithers them, two neighbouring colours in a pattern, where Neo98 draws the
-# nearest. Their digests are not compared; with --reference the pictures are,
-# averaged over 3 by 3 pixels, every channel within 16.
-DITHERED = {('96', n) for n in ('00', '01', '15', '16', '17', '18', '20', '21', '23', '24', '25', '26', '29')} | \
-    {('120', n) for n in ('00', '01', '15', '16', '17', '18', '20', '21', '23', '25', '26', '29')}
 # Not yet as in Windows: (dots per inch, scheme number) -> what differs.
 KNOWN = {
     ('96', '04'): 'the client edge of the window shows under the wrapped menu bar in Neo98, a few rows higher than Windows covers it',
     ('96', '07'): 'the client edge of the window shows under the wrapped menu bar in Neo98, a few rows higher than Windows covers it',
     ('96', '10'): 'the client edge of the window shows under the wrapped menu bar in Neo98, a few rows higher than Windows covers it',
     ('96', '13'): 'the client edge of the window shows under the wrapped menu bar in Neo98, a few rows higher than Windows covers it',
-    ('96', '12'): 'the items Disabled and Selected of the bar stand two pixels further right in Windows',
-    ('120', '12'): 'the items Disabled and Selected of the bar stand two pixels further right in Windows',
 }
 
 
@@ -164,17 +163,6 @@ def steps(path: Path):
 def digest(path: Path):
     data, width, height = steps(path)
     return f'{width}x{height}', hashlib.sha256(data).hexdigest()
-
-
-def averaged(port: Path, windows: Path):
-    """Pixels whose 3 by 3 averages differ by more than 16 in a channel."""
-    from PIL import Image, ImageFilter
-    a = Image.open(windows).convert('RGB').filter(ImageFilter.BoxBlur(1))
-    b = Image.open(port).convert('RGB').filter(ImageFilter.BoxBlur(1))
-    if a.size != b.size:
-        return -1
-    x, y = a.tobytes(), b.tobytes()
-    return sum(1 for i in range(0, len(x), 3) if max(abs(x[i + k] - y[i + k]) for k in range(3)) > 16)
 
 
 def compare(port: Path, windows: Path, diff: Path):
@@ -274,13 +262,6 @@ def main():
             label += f', {compare(picture, windows, out / "diff" / f"{key[0]}-{key[1]}.png")} pixels differ'
         if key in KNOWN:
             print(f'known {label} ({KNOWN[key]})', flush=True)
-            continue
-        if key in DITHERED:
-            if windows and picture and windows.is_file():
-                apart = averaged(picture, windows)
-                checks[f'{key[0]} dpi {name}: dithered by Windows, {apart} pixels apart when averaged'] = apart == 0
-            else:
-                print(f'not compared {label} (Windows dithers its colours at 16 bits per pixel)', flush=True)
             continue
         checks[label] = same
     for name, passed in checks.items():

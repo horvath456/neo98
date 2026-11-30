@@ -1447,7 +1447,7 @@ unsigned Application::DefaultWindowMessage(unsigned hwnd, unsigned message, unsi
     if (message == 0x88)
     {
         User::SetSyncPaintPosted(hwnd, false);
-        RedrawImmediate(hwnd, 2, 8);
+        RedrawImmediate(hwnd, 2, 4);
         return 0;
     }
     if (message == 0x83 && lp) // WM_NCCALCSIZE: first RECT in either form

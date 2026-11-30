@@ -21,12 +21,12 @@ are drawn at once where they change, without WM_NCPAINT, and the combo box
 and the scroll bar control validate their client area alone on WM_PAINT. The
 combo box takes its client edge into its client area, as Windows does, so
 its own paint covers the red border; it still gets WM_NCPAINT, also for a
-part that comes into view with no frame to show. Left as known: the scroll
-bar's border after SetScrollPos. USER of Windows 98 and 95 draws the track
-and thumb it redraws there in the control's window DC at the coordinates of
-its client area, one border width up and left, over the top row of the
-border (tools/frame_direct_fixture.c, sbctl.set); Neo98 draws them in
-place, and the red row stays. The list box gets its
+part that comes into view with no frame to show. The scroll bar's border
+after SetScrollPos: USER of Windows 98 and 95 draws the track and thumb it
+redraws there in the control's window DC at the coordinates of its client
+area, one border width up and left, over the top row of the border
+(tools/frame_direct_fixture.c, sbctl.set); Neo98 drew them in place, and
+the red row stayed. The list box gets its
 WM_NCPAINT for RDW_FRAME now: its WM_PAINT validated the frame as well, so
 the message never went out. The button and the statics keep the border at a
 change of their text now: DefWindowProc of WM_SETTEXT redraws a caption,
@@ -95,7 +95,7 @@ EXPECTED = {
     'memo.focus': '1,1,0',
 }
 # Not as in Windows (see above).
-KNOWN = {'scrollbar.content', 'scrollbar.focus'}
+KNOWN: set[str] = set()
 
 
 def main():

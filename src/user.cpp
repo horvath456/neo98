@@ -336,6 +336,7 @@ ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid
 Win98Activation::Queue activation_queue;
 void *edit_notify_context = nullptr;EditNotify edit_notify = nullptr;
 void *edit_word_context = nullptr;EditWordBreak edit_word_break = nullptr;
+void *edit_case_context = nullptr;EditCase edit_case = nullptr;
 void *shell_context = nullptr, *shell_hook_context = nullptr;
 ShellEvent shell_event = nullptr;
 Win98ShellRegistration::State shell_registration;
@@ -1150,6 +1151,7 @@ void HitWindowRecord(HWND h, const Window &w, Win98FrameHit::Window &out)
     out.system_icon = (w.style & 0xc00000) != 0x400000 && CaptionIconEligible(h, w);
     out.grip_sizes = GripSizes(h, w);
 }
+unsigned NativeSignature(HWND h, const Window &w);
 #include "user_scroll_family_draw.inc"
 #include "user_caption_draw.inc"
 unsigned ClassBackground(const Window &w)
@@ -2595,6 +2597,7 @@ void Shutdown()
     host_hidden_window = 0;
     SetCaptureNotify(nullptr,nullptr);
     edit_notify=nullptr;edit_notify_context=nullptr;
+    edit_case=nullptr;edit_case_context=nullptr;
     ResetPopupMenus();
     shell_event = nullptr; shell_context = nullptr; shell_hook_context = nullptr; foreground = 0; activation_queue = {};
     foreground_queue = last_input_queue = last_input_process = last_input_time = 0; for (auto &slot : thread_queues) slot = {};
@@ -2730,6 +2733,7 @@ unsigned SetWindowInstance(HWND hwnd, unsigned instance)
 }
 // The edit procedure also initializes windows created from a superclass.
 // Their class name and guest procedure need not be the built-in EDIT class.
+static void EditCaseFold(HWND h,const Window &w,char *text,unsigned count);
 bool AdoptEdit(HWND h,const char *title)
 {
     auto *window=Find(h);if(!window)return false;
@@ -2746,7 +2750,7 @@ bool AdoptEdit(HWND h,const char *title)
     w.edit = new TextEdit;
     const unsigned n=Length(title?title:"");auto *initial=new char[n+1];unsigned kept=0;
     for(unsigned k=0;k<n;++k)if(title[k]!='\r'||title[k+1]!='\n')initial[kept++]=title[k];
-    initial[kept]=0;w.edit->Reset(initial);delete[] initial;Metrics(w);
+    initial[kept]=0;EditCaseFold(h,w,initial,kept);w.edit->Reset(initial);delete[] initial;Metrics(w);
     if ((style & 0x24u) == 0x20u) w.edit->SetPasswordCharacter('*');
     // ES_CENTER 1, ES_RIGHT 2; with both, a single line control keeps
     // ES_RIGHT, as USER does when it creates the edit.
@@ -3831,7 +3835,14 @@ void CursorPosition(Gdi::POINT *p) { if (p) *p = {mouse_x, mouse_y}; }
 bool SetWindowText(HWND h, const char *text)
 {
     auto *w = Find(h); if (!w || !text) return false;
-    if (w->edit) { if (Length(text) >= TextEdit::Capacity) return false; w->edit->Reset(text); Metrics(*w); w->modified = false; }
+    if (w->edit)
+    {
+        const unsigned n = Length(text);
+        if (n >= TextEdit::Capacity) return false;
+        char *folded = (w->style & 0x18u) && n ? new char[n + 1] : nullptr;
+        if (folded) { __builtin_memcpy(folded, text, n + 1); EditCaseFold(h, *w, folded, n); w = Find(h); if (!w || !w->edit) { delete[] folded; return false; } }
+        w->edit->Reset(folded ? folded : text); delete[] folded; Metrics(*w); w->modified = false;
+    }
     else Copy(w->title, text, sizeof w->title);
     if (w->shell_announced) NotifyShell(6, h);
     dirty = true; return true;
@@ -5802,6 +5813,17 @@ int BreakEditWord(void *context, const char *text, unsigned current, unsigned le
 }
 }
 void SetEditWordBreak(void *p,EditWordBreak callback){edit_word_context=p;edit_word_break=callback;}
+void SetEditCase(void *p,EditCase callback){edit_case_context=p;edit_case=callback;}
+// USER's ECInsertText: an EDIT with ES_LOWERCASE (10h) or ES_UPPERCASE (8)
+// turns every text it takes in to that case before it inserts it, typed,
+// pasted, from EM_REPLACESEL or from WM_SETTEXT alike (AnsiLowerBuff,
+// AnsiUpperBuff). The password box of a screen saver has ES_UPPERCASE: the
+// password is stored in capitals and what is typed must match it.
+static void EditCaseFold(HWND h,const Window &w,char *text,unsigned count)
+{
+    if(!(w.style&0x18u)||!count||!edit_case)return;
+    edit_case(CallbackContext(edit_case_context,h),text,count,(w.style&0x10u)!=0);
+}
 bool ReplaceEditSelection(HWND h,const char *text,unsigned length,bool undo)
 {
     auto *w=Find(h);if(!w||!w->edit)return false;
@@ -5813,7 +5835,10 @@ bool ReplaceEditSelection(HWND h,const char *text,unsigned length,bool undo)
     while(count<length){const unsigned bytes=text[count]=='\n'?2:1;if(bytes>available)break;available-=bytes;++count;}
     count=e.FitInsertion(text,count,(w->style&4u)!=0,(w->style&0x80u)||(w->style&0x100000u),(w->style&0x40u)||(w->style&0x200000u));
     const bool truncated=count<length;
-    const bool changed=e.Insert(text,count);
+    char *folded=(w->style&0x18u)&&count?new char[count]:nullptr;
+    if(folded){__builtin_memcpy(folded,text,count);EditCaseFold(h,*w,folded,count);w=Find(h);if(!w||!w->edit){delete[] folded;return false;}}
+    const bool changed=w->edit->Insert(folded?folded:text,count);
+    delete[] folded;
     if(!undo)e.ClearUndo();
     if(truncated){
         const auto parent=w->parent?w->parent:w->owner;
@@ -6025,7 +6050,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         if(wp==1)e.SelectAll();
         else if(wp==3){CopyClipboard(h,e);}
         else if(wp==24){if(!readonly&&e.SelectionStart()!=e.SelectionEnd()&&CopyClipboard(h,e))changed=e.Erase(false);}
-        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;changed=input(text,length);}
+        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;EditCaseFold(h,*w,text,length);changed=input(text,length);}
 
         else if(wp==26){if(!readonly)changed=e.Undo();}
         else if(wp==8){if(!readonly)changed=e.Erase(false);}
@@ -6033,7 +6058,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         // inserts it like any other); the single-line body has no case for it
         // and beeps like for every control character it does not name, which Application::Edit does.
         else if(wp==9){if(w->style&4u){const char tab='\t';changed=input(&tab,1);}}
-        else if(wp>=32 || ((w->style&4u)&&(wp==13 || wp==10))){char ch=wp==13?'\n':(char)wp;changed=input(&ch,1);}
+        else if(wp>=32 || ((w->style&4u)&&(wp==13 || wp==10))){char ch=wp==13?'\n':(char)wp;EditCaseFold(h,*w,&ch,1);changed=input(&ch,1);}
         dirty=true;break;
     default:return 0;
     }
@@ -7750,7 +7775,8 @@ void HandFallbacksOn(void *gone, void *heir)
 {
     if (!gone) return;
     void **fallbacks[] = {&metadata_context, &default_icon_context, &icon_size_context, &scroll_brush_context,
-                          &edit_notify_context, &edit_word_context, &property_context, &control_context,
+                          &edit_notify_context, &edit_word_context, &edit_case_context, &property_context,
+                          &control_context,
                           &guest_paint_context, &guest_frame_context, &common_context, &caret_context, &caret_bracket_context,
                           &clipboard_context, &menu_context, &menu_owner_context, &frame_context, &cursor_context,
                           &capture_context, &win_event_context};

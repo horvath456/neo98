@@ -803,6 +803,17 @@ void Fetch(const Font &font, U index, Glyph &g)
 
 namespace
 {
+// The face's gasp table: whether a size of `ppem` pixels is grid-fitted
+// (GASP_GRIDFIT). Without a table every size is.
+bool GaspGridFit(const Face &face, int ppem)
+{
+    if (!face.gasp_count)
+        return true;
+    for (U i = 0; i < face.gasp_count; ++i)
+        if (ppem <= face.gasp[i][0])
+            return (face.gasp[i][1] & 1) != 0;
+    return (face.gasp[face.gasp_count - 1][1] & 1) != 0;
+}
 // The grey levels of one glyph by index (GGO_GRAY4_BITMAP with 30h and the
 // index bit, 0 to 16 a byte, rows of whole DWORDs), each rounded to the
 // nearest of the five levels of the display, 0 to 4: from 18 pixels on the
@@ -821,7 +832,14 @@ void FetchGray(const Font &font, U index, Glyph &g)
         buffer = static_cast<unsigned char *>(calloc(size, 1));
         if (!buffer)
             break;
-        bytes = DriverGlyph(font, nullptr, 0x80000035u, index, buffer, size, gm);
+        // The smoothed text of a size whose gasp entry asks for grey
+        // without GASP_GRIDFIT (Arial and Times New Roman at 8 pixels) is
+        // drawn from the outline as it is, its stems spread over two columns
+        // of grey (measured in Windows 98 SE, tools/smooth_glyph_fixture.c):
+        // bit 1000h of the driver's flags makes the transformation without
+        // the font's own program (2A13E).
+        const U unhinted = font.face && !GaspGridFit(*font.face, font.ppem) ? 0x1000u : 0u;
+        bytes = DriverGlyph(font, nullptr, 0x80000035u | unhinted, index, buffer, size, gm);
         if (bytes == ~0u || bytes <= size)
             break;
         size = bytes + 0xff;
@@ -1254,6 +1272,7 @@ bool Draw(DibEng::Bitmap &bitmap, int x, int y, const Win98::Rect &clip, const u
                     mix(back & 255, fore & 255);
         DibEng::WritePixel(bitmap, px, py, value);
     };
+    const bool grid_fit = !font.face || GaspGridFit(*font.face, font.ppem);
     for (int i = 0, pen = x; i < count; ++i)
     {
         const bool indexed=(options&0x10)!=0;
@@ -1311,7 +1330,10 @@ bool Draw(DibEng::Bitmap &bitmap, int x, int y, const Win98::Rect &clip, const u
             }
         }
         // character extra, then the justification of a break.
-        const unsigned width = indexed?unsigned(g.advance):view.Width(view.Index(code));
+        unsigned width = indexed?unsigned(g.advance):view.Width(view.Index(code));
+        // Glyphs drawn from the outline as it is advance by its own width.
+        if (smooth && !grid_fit && GrayGlyph(font, indexed, glyph, code, gray))
+            width = unsigned(gray.advance);
         int extra = dm.char_extra;
         if ((indexed?glyph==font.index[(view.data[0x5f]+view.data[0x62])&255]:view.Index(code)==view.data[0x62]) && justify)
         {

@@ -328,6 +328,8 @@ bool RealizeDeviceColor(const Object &, COLORREF, unsigned &, const State* = nul
 // A surface of the display device (the screen or a bitmap in its format),
 // not a DIB section; defined with the DIB records.
 bool DeviceSurface(const Object &);
+// A surface of 16 bits per pixel in the 5-6-5 layout; defined there too.
+bool Surface565(const Object &);
 #include "gdi_palette_store.inc"
 #include "gdi_dib_brush.inc"
 bool RealizeBrush(const Object &brush, const State &state, unsigned (&pixels)[64], DibEng::Brush &out)
@@ -396,6 +398,28 @@ bool RealizeBrush(const Object &brush, const State &state, unsigned (&pixels)[64
         if(Win98DibDither::StaticSlot(color,slot)){out.color=slot;return true;}
         unsigned char tile[64];
         Win98DibDither::Pattern(color,tile);
+        const unsigned ox = unsigned(state.brush_origin.x) + unsigned(state.mapping.device_origin.x) - unsigned(state.surface_origin.x);
+        const unsigned oy = unsigned(state.brush_origin.y) + unsigned(state.mapping.device_origin.y) - unsigned(state.surface_origin.y);
+        for (unsigned y = 0; y < 8; ++y)
+            for (unsigned x = 0; x < 8; ++x)
+                pixels[y * 8 + x] = tile[((y - oy) & 7) * 8 + ((x - ox) & 7)];
+        out.pattern=pixels;
+    } else if(bitmap->bitmap.depth==16){
+        // DIBENG on 16 bits per pixel, the display, its bitmaps and DIB
+        // sections alike: a solid colour the layout cannot show is a 4x4
+        // pattern of the two neighbouring levels of each channel
+        // (Win98DibDither::Pattern16), turned to the brush origin.
+        unsigned color=0;
+        const bool six=Surface565(*bitmap);
+        if(!ResolveLogicalColor(state,brush.logical_brush_color,color))return false;
+        // The check of 0270/02C4 answers the nearest pixel for a colour it
+        // cannot show and nothing for an exact one, and the caller takes
+        // nothing as exact: a colour whose nearest pixel is 0, black, is
+        // filled black, not dithered.
+        if((color&0xff000000)||Win98DibColor::Exact16(color,six)||!Win98DibColor::FromColor16(color,six))
+            return RealizeDeviceColor(*bitmap,color,out.color,nullptr);
+        unsigned tile[64];
+        Win98DibDither::Pattern16(color,six,tile);
         const unsigned ox = unsigned(state.brush_origin.x) + unsigned(state.mapping.device_origin.x) - unsigned(state.surface_origin.x);
         const unsigned oy = unsigned(state.brush_origin.y) + unsigned(state.mapping.device_origin.y) - unsigned(state.surface_origin.y);
         for (unsigned y = 0; y < 8; ++y)
@@ -1358,6 +1382,17 @@ bool SetSolidBrushColour(HBRUSH handle, COLORREF color)
     return true;
 }
 
+// The colour a solid brush fills with (its logical colour), or fallback for
+// a brush of another kind or no brush.
+COLORREF SolidBrushColour(HBRUSH handle, COLORREF fallback)
+{
+    const auto *object = Find(handle, BrushObject);
+    if (!object || object->hollow_brush || object->dib_brush || object->original_brush ||
+        object->monochrome_pattern || object->hatch_style < Win98GdiHatch::Styles)
+        return fallback;
+    return object->logical_brush_color;
+}
+
 HBRUSH CreateNullBrush()
 {
     auto handle=Allocate(BrushObject);
@@ -2178,6 +2213,11 @@ static bool TextExtent(HDC handle, const char *text, int length, SIZE *size,unsi
                                                -length, font, c->current.text_mode,nullptr,nullptr,options);
     if (extent == 0x80000000) return false;
     *size = {(int)(extent & 65535), (int)(extent >> 16)};
+    // GDI adds the overhang of a simulated bold raster font to the extent
+    // (measured in Windows 98 SE: "Normal" in MS Sans Serif of 11 pixels,
+    // bold, is 40 pixels wide, its characters 39); USER's DrawText takes it
+    // off again, and a menu item is that much wider.
+    size->cx += Win98TextSimulation::BoldOverhang(font);
     if (!(c->current.mapping.transform_flags&1))
     {
         const auto &m=c->current.mapping;
