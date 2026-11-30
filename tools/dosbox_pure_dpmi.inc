@@ -24,16 +24,19 @@
 //   and 1Ch, 23h, 24h of real mode go to the client's handler when it set
 //   one; INT 21h with pointers is translated for the functions of files,
 //   directories and the DTA, as Windows' host does (it created a file named
-//   in protected mode, and answered 35h and 62h with selectors);
+//   in protected mode, and answered 35h and 62h with selectors), and for
+//   the others Windows 98 translated (DpmiXlatInt21: IOCTL, country, EXEC,
+//   the FCB search, the long file names), INT 10h for the palette and the
+//   DAC, INT 33h for its buffers (tools/dos_dpmi_api_fixture.asm);
 // - memory: DOS memory with selectors (0100h-0102h), blocks of extended
 //   memory (0501h-0503h) up to the PIF's DPMI size, linear addresses equal
-//   to physical ones (no paging).
+//   to physical ones (no paging), 0500h counted as Windows counts with
+//   virtual memory (the pages its clients locked).
 //
-// Not served: the functions of DPMI 1.0 beyond 0604h, 0E00h and 0E01h;
-// virtual memory (0600h-0603h answer as Windows does without doing
-// anything); debug watchpoints are accepted and never fire; INT 21h
-// functions with pointers beyond those named in DpmiInt21 go to DOS
-// untranslated, and so do INT 10h and INT 33h.
+// Not served: debug watchpoints are accepted and never fire; 0E01h keeps
+// the coprocessor bits without emulating; INT 20h, INT 21h AH=00h and a
+// fault without a handler end the machine, as Windows ends the DOS box,
+// without its dialog.
 #include "include/mem.h"
 #include "include/regs.h"
 #include "include/cpu.h"
@@ -43,6 +46,7 @@
 
 extern Bitu neo98_last_int_type; // NEO98: src/cpu/cpu.cpp, the type of the last CPU_Interrupt
 extern Bit16u dos_memseg;        // src/dos/dos_tables.cpp
+void DBP_Crash(const char *msg);  // dosbox_pure_libretro.cpp: the machine ends as crashed
 
 namespace {
 
@@ -59,7 +63,8 @@ enum : Bit32u {
     DpmiCbReturn = 0x088c,   // callback: the procedure of a real-mode callback returns (IRET)
     DpmiIrqReturn = 0x0890,  // callback: a handler called from real mode returns (IRET)
     DpmiRawPm = 0x0894,      // callback: the raw switch to real mode (0306h)
-    DpmiCodeEnd = 0x0898,
+    DpmiMouseReturn = 0x0898, // callback: the client's mouse event handler returns (RETF)
+    DpmiCodeEnd = 0x089c,
     DpmiGdt = 0x1000,        // 16 descriptors
     DpmiIdt = 0x1100,        // 256 gates
     DpmiLocked = 0x2000,     // the locked stack, to 4000h
@@ -79,6 +84,7 @@ enum : Bit16u {
 // The entries of real mode: four bytes each at the host's segment.
 enum : Bit16u {
     RmSwitch = 0, RmReflect = 1, RmTranslate = 2, RmRaw = 3, RmSave = 4, RmIret = 5, RmInt21 = 6,
+    RmXlat = 7, RmMouse = 43,
     RmCallbacks = 8, RmCallbackCount = 16, RmHooks = 24, RmStubCount = 48,
 };
 // The vectors of real mode a client's handler takes when it set one: the
@@ -87,7 +93,18 @@ const Bit8u dpmi_hooked[] = {0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x7
                              0x74, 0x75, 0x76, 0x77, 0x1c, 0x23, 0x24};
 const unsigned DpmiHookedCount = sizeof dpmi_hooked;
 
-enum : Bit8u { FrReflect = 1, FrTranslate, FrInt21, FrRmIrq, FrRmCallback, FrException };
+enum : Bit8u { FrReflect = 1, FrTranslate, FrInt21, FrRmIrq, FrRmCallback, FrException, FrXlat, FrRmMouse };
+
+// One pointer of a translated call: where the client's data is, where its
+// copy lies in the transfer buffer, and which way it is copied.
+enum : Bit8u { XIn = 1, XOut = 2, XString = 4, XDollar = 8, XAnswer = 16 }; // XAnswer: the register is an answer too
+enum : Bit8u { XDx, XSi, XDi, XBx, XBp };
+struct DpmiXArg
+{
+    Bit32u off;
+    Bit16u sel, xoff, size;
+    Bit8u reg, flags;
+};
 
 // What the host undoes when the code of the other mode comes back.
 struct DpmiFrame
@@ -108,6 +125,11 @@ struct DpmiFrame
     // before, how much of a read or write is done.
     Bit32u x_edx, x_esi, x_edi, done;
     Bit32u dta;
+    // A translated call (FrXlat): its pointers, the registers as the client
+    // gave them.
+    DpmiXArg args[4];
+    Bit8u nargs, pad5[3];
+    Bit32u x_ebx, x_ebp, x_eax;
 };
 
 struct DpmiCallback
@@ -133,6 +155,15 @@ struct DpmiClient
     Bit8u rm_hooked[DpmiHookedCount];
     Bit8u pad3[1];
     DpmiCallback callbacks[RmCallbackCount];
+    // INT 33h: the event handler of protected mode the driver calls through
+    // the host's entry of real mode (000Ch, 0014h).
+    Bit16u mouse_sel, mouse_mask;
+    Bit32u mouse_off;
+    // 0600h-0601h: the pages this client keeps locked; 0E01h: its
+    // coprocessor bits (MP, EM).
+    Bit32u locked_pages;
+    Bit8u copro, pad4;
+    Bit16u sel_flat;         // base 0, 4 GB: pointers of real mode given to a 32-bit client
 };
 
 struct DpmiState
@@ -445,6 +476,18 @@ Bit16u DpmiSegmentSelector(Bit16u seg, Bit8u access, Bit8u flags, Bit32u limit, 
     return sel;
 }
 
+// 0002h: the one selector of a segment of real mode.
+Bit16u DpmiSegmentAlias(Bit16u seg)
+{
+    for (const auto &s : dpmi.segments)
+        if (s.sel && s.seg == seg) return s.sel;
+    const Bit16u sel = DpmiSegmentSelector(seg, 0xf2, 0, 0xffff, dpmi.current);
+    if (!sel) return 0;
+    for (auto &s : dpmi.segments)
+        if (!s.sel) { s.sel = sel; s.seg = seg; break; }
+    return sel;
+}
+
 // INT 2Fh AX=1687h: the entry of real mode switches the program.
 void DpmiSwitch()
 {
@@ -683,12 +726,8 @@ void DpmiInt31()
         return;
     case 0x0002: // segment to descriptor: one selector per segment
     {
-        for (const auto &s : dpmi.segments)
-            if (s.sel && s.seg == reg_bx) { reg_ax = s.sel; DpmiDone(); return; }
-        const Bit16u sel = DpmiSegmentSelector(reg_bx, 0xf2, 0, 0xffff, owner);
+        const Bit16u sel = DpmiSegmentAlias(reg_bx);
         if (!sel) { DpmiFail(); return; }
-        for (auto &s : dpmi.segments)
-            if (!s.sel) { s.sel = sel; s.seg = reg_bx; break; }
         reg_ax = sel;
         DpmiDone();
         return;
@@ -941,15 +980,26 @@ void DpmiInt31()
         return;
     case 0x0500: // free memory: twelve doublewords
     {
+        // As Windows counts: a block takes linear space (the largest
+        // block, the free linear pages) but no memory until it is locked;
+        // locked pages are gone from the free, the unlocked and the
+        // lockable pages. 0500h before and after a block of 4 MB, written
+        // and locked, in Windows 98 (docs/DOS-WINDOW-MEMORY.md).
         const PhysPt to = DpmiPointer(SegValue(es), reg_edi);
         const Bit32u largest = DpmiFreeBytes(), pages = largest / 4096;
         const Bit32u total = (Bit32u)MEM_TotalPages();
+        Bit32u blocks = 0, locked = 0;
+        for (const auto &b : dpmi.blocks) if (b.owner) blocks += b.bytes / 4096;
+        for (const auto &k : dpmi.clients) if (k.used) locked += k.locked_pages;
+        Bit32u physical = (Bit32u)MEM_FreeTotal() + blocks;
+        if (physical > total) physical = total;
+        physical = physical > locked ? physical - locked : 0;
         mem_writed(to + 0x00, largest);
         mem_writed(to + 0x04, pages);
-        mem_writed(to + 0x08, pages);
-        mem_writed(to + 0x0c, total);
-        mem_writed(to + 0x10, pages);
-        mem_writed(to + 0x14, pages);
+        mem_writed(to + 0x08, physical);
+        mem_writed(to + 0x0c, dpmi.limit_kb ? dpmi.limit_kb / 4 : total);
+        mem_writed(to + 0x10, physical);
+        mem_writed(to + 0x14, physical);
         mem_writed(to + 0x18, total);
         mem_writed(to + 0x1c, pages);
         mem_writed(to + 0x20, total);
@@ -1004,10 +1054,25 @@ void DpmiInt31()
         DpmiFail();
         return;
     }
-    case 0x0600: case 0x0601: DpmiDone(); return;  // lock, unlock: memory is always there
+    case 0x0600: case 0x0601: // lock, unlock SI:DI bytes at BX:CX: memory is always there, the count is kept
+    {
+        const Bit32u start = (Bit32u)reg_bx << 16 | reg_cx, bytes = (Bit32u)reg_si << 16 | reg_di;
+        const Bit32u count = bytes ? ((start + bytes - 1) >> 12) - (start >> 12) + 1 : 0;
+        if (reg_ax == 0x0600) c.locked_pages += count;
+        else c.locked_pages = c.locked_pages > count ? c.locked_pages - count : 0;
+        DpmiDone();
+        return;
+    }
+    case 0x0702: case 0x0703: // paging candidates, discarded pages: within a block of the client
+    {
+        const Bit32u start = (Bit32u)reg_bx << 16 | reg_cx, bytes = (Bit32u)reg_si << 16 | reg_di;
+        for (const auto &b : dpmi.blocks)
+            if (b.owner == owner && start >= b.linear && start - b.linear + bytes <= b.bytes) { DpmiDone(); return; }
+        DpmiFail();
+        return;
+    }
     case 0x0604: reg_bx = 0; reg_cx = 0x1000; DpmiDone(); return; // the page size
     case 0x0800: DpmiDone(); return;               // physical addresses are linear ones here
-    case 0x0801: DpmiDone(); return;
     case 0x0900: case 0x0901: case 0x0902: // the virtual interrupt flag
     {
         const bool before = DpmiFrameIf();
@@ -1019,8 +1084,10 @@ void DpmiInt31()
     case 0x0b00: reg_bx = 0; DpmiDone(); return; // a watchpoint: accepted, never fires
     case 0x0b01: case 0x0b03: DpmiDone(); return;
     case 0x0b02: reg_ax = 0; DpmiDone(); return;
-    case 0x0e00: reg_ax = 0x0034; DpmiDone(); return; // the coprocessor: there, of the 387 kind, as Windows answers
-    case 0x0e01: DpmiDone(); return;
+    // The coprocessor: there, of the 387 kind, as Windows answers, with the
+    // client's MP and EM bits that 0E01h set (0034h, then 0037h after 3).
+    case 0x0e00: reg_ax = (Bit16u)(0x0034 | c.copro); DpmiDone(); return;
+    case 0x0e01: c.copro = (Bit8u)(reg_bx & 3); DpmiDone(); return;
     default:
         DpmiFail();
         return;
@@ -1028,6 +1095,7 @@ void DpmiInt31()
 }
 
 // ----------------------------------------------------------------- INT 21h
+bool DpmiXlatInt21();
 // Copies between the client's memory and the transfer buffer.
 PhysPt DpmiXfer(Bit16u off = 0) { return PhysMake(dpmi.xfer, off); }
 unsigned DpmiCopyString(PhysPt from, PhysPt to, unsigned capacity, Bit8u end = 0)
@@ -1112,6 +1180,7 @@ void DpmiInt21()
         break;
     default: break;
     }
+    if (DpmiXlatInt21()) return;
     // What goes into the transfer buffer: 1 a name at DS:DX, 2 also one at
     // ES:DI, 3 a text to "$" at DS:DX, 4 a read to DS:DX, 5 a write from it,
     // 6 a buffer at DS:SI filled by DOS, 7 a name at DS:SI, 8 the DTA only.
@@ -1233,6 +1302,464 @@ void DpmiInt21Done(DpmiFrame &f)
     --dpmi.depth;
 }
 
+// ------------------------------------------------- translated interrupts
+// INT 10h, 21h and 33h functions with pointers that DpmiInt21 does not
+// handle itself: each pointer (a segment register and an offset register)
+// is copied into the transfer buffer and out again, as the host of Windows
+// translates them; real mode gets the buffer's segment and offsets.
+struct DpmiXSpec
+{
+    Bit8u es, reg, flags;
+    Bit16u size;
+};
+Bit32u DpmiRegValue(Bit8u reg)
+{
+    switch (reg)
+    {
+    case XDx: return reg_edx;
+    case XSi: return reg_esi;
+    case XDi: return reg_edi;
+    case XBx: return reg_ebx;
+    default: return reg_ebp;
+    }
+}
+void DpmiSetReg(Bit8u reg, Bit32u value)
+{
+    switch (reg)
+    {
+    case XDx: reg_edx = value; break;
+    case XSi: reg_esi = value; break;
+    case XDi: reg_edi = value; break;
+    case XBx: reg_ebx = value; break;
+    default: reg_ebp = value; break;
+    }
+}
+// The offset of a pointer register as the client's size reads it.
+Bit32u DpmiRegOffset(Bit8u reg) { return DpmiWide() ? DpmiRegValue(reg) : DpmiRegValue(reg) & 0xffff; }
+
+void DpmiXCopyIn(const DpmiXArg &a)
+{
+    const PhysPt from = DpmiPointer(a.sel, a.off), to = DpmiXfer(a.xoff);
+    if (a.flags & (XString | XDollar))
+    {
+        DpmiCopyString(from, to, a.size, (a.flags & XDollar) ? '$' : 0);
+        return;
+    }
+    for (unsigned i = 0; i < a.size; ++i) mem_writeb(to + i, mem_readb(from + i));
+}
+void DpmiXCopyOut(const DpmiXArg &a)
+{
+    const PhysPt from = DpmiXfer(a.xoff), to = DpmiPointer(a.sel, a.off);
+    if (a.flags & XString)
+    {
+        DpmiCopyString(from, to, a.size);
+        return;
+    }
+    for (unsigned i = 0; i < a.size; ++i) mem_writeb(to + i, mem_readb(from + i));
+}
+
+// The interrupt goes to real mode with its pointers in the transfer buffer;
+// DpmiXlatDone copies back what real mode wrote. `prepare` may change the
+// registers of real mode before the call.
+void DpmiXlat(Bit8u vector, const DpmiXSpec *specs, unsigned count, void (*prepare)(DpmiFrame &) = nullptr)
+{
+    const bool wide = DpmiWide();
+    DpmiXArg args[4];
+    if (count > 4) count = 4;
+    Bit16u at = 0;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        DpmiXArg &a = args[i];
+        a.sel = specs[i].es ? SegValue(es) : SegValue(ds);
+        a.off = DpmiRegOffset(specs[i].reg);
+        a.reg = specs[i].reg;
+        a.flags = specs[i].flags;
+        a.size = specs[i].size;
+        if (at + a.size > 0x1000) a.size = (Bit16u)(0x1000 - at);
+        a.xoff = at;
+        at = (Bit16u)((at + a.size + 15) & ~15u);
+        if (a.flags & XIn) DpmiXCopyIn(a);
+        else if (!(a.flags & XString)) for (unsigned k = 0; k < a.size; ++k) mem_writeb(DpmiXfer((Bit16u)(a.xoff + k)), 0);
+    }
+    const Bit32u eip = DpmiPop(wide);
+    const Bit16u code = (Bit16u)DpmiPop(wide);
+    const Bit32u eflags = DpmiPop(wide);
+    DpmiFrame &f = DpmiPushFrame(FrXlat);
+    DpmiSavePm(f, eip, code, eflags);
+    f.function = reg_ah;
+    f.vector = vector;
+    f.x_edx = reg_edx; f.x_esi = reg_esi; f.x_edi = reg_edi; f.x_ebx = reg_ebx; f.x_ebp = reg_ebp; f.x_eax = reg_eax;
+    f.nargs = (Bit8u)count;
+    for (unsigned i = 0; i < count; ++i) f.args[i] = args[i];
+    const Bit32u eax = reg_eax;
+    DpmiEnterRm();
+    DpmiRmStack(f, 0, 0);
+    const Bit16u data = DpmiCurrent().psp;
+    DpmiRmSeg(ds, data); DpmiRmSeg(es, data); DpmiRmSeg(fs, 0); DpmiRmSeg(gs, 0);
+    for (unsigned i = 0; i < count; ++i)
+    {
+        DpmiRmSeg(specs[i].es ? es : ds, dpmi.xfer);
+        DpmiSetReg(args[i].reg, (DpmiRegValue(args[i].reg) & 0xffff0000) | args[i].xoff);
+    }
+    reg_eax = eax;
+    if (prepare) prepare(f);
+    DpmiRmPush((Bit16u)eflags);
+    DpmiRmPush(dpmi.rm_stubs);
+    DpmiRmPush(RmXlat * 4);
+    if (SegValue(ss) == DpmiCurrent().host_data) DpmiCurrent().rm_sp = reg_sp;
+    const RealPt target = RealGetVec(vector);
+    DpmiLoadCs(RealSeg(target));
+    reg_eip = RealOff(target);
+    SETFLAGBIT(IF, false);
+    SETFLAGBIT(TF, false);
+}
+
+// What real mode answered, for DpmiXlatFinish.
+struct DpmiRmResult
+{
+    Bit16u ds, es;
+    Bit32u regs[5]; // XDx, XSi, XDi, XBx, XBp
+};
+
+// A pointer of real mode given back to the client in a segment register
+// and BX, as Windows answers 34h, 52h and 32h: a 16-bit client gets the
+// segment's selector (0002h) and the offset, a 32-bit one a selector of
+// base 0 and the linear address.
+void DpmiReturnPointer(SegNames seg, Bit16u rm_seg, Bit16u off, Bit8u reg)
+{
+    DpmiClient &c = DpmiCurrent();
+    if (c.bits32)
+    {
+        if (!c.sel_flat)
+        {
+            c.sel_flat = DpmiAllocate(1, dpmi.current);
+            if (c.sel_flat) DpmiWriteDescriptor(c.sel_flat, 0, 0xffffffff, 0xf2, 0x40);
+        }
+        DpmiLoad(seg, c.sel_flat);
+        DpmiSetReg(reg, ((Bit32u)rm_seg << 4) + off);
+        return;
+    }
+    DpmiLoad(seg, DpmiSegmentAlias(rm_seg));
+    DpmiSetReg(reg, (DpmiRegValue(reg) & 0xffff0000) | off);
+}
+
+void DpmiXlatFinish(DpmiFrame &f, const DpmiRmResult &rm);
+
+void DpmiXlatDone(DpmiFrame &f)
+{
+    const Bit32u flags = reg_flags;
+    DpmiRmResult rm;
+    rm.ds = SegValue(ds); rm.es = SegValue(es);
+    for (Bit8u r = 0; r < 5; ++r) rm.regs[r] = DpmiRegValue(r);
+    // A call of DOS that failed (the carry) wrote nothing the client gets.
+    const bool failed = f.vector == 0x21 && (flags & FLAG_CF);
+    for (unsigned i = 0; i < f.nargs; ++i)
+        if ((f.args[i].flags & XOut) && !failed) DpmiXCopyOut(f.args[i]);
+    DpmiCurrent().rm_sp = f.rm_sp;
+    DpmiRestorePm(f, flags);
+    // The pointer registers come back as the client gave them.
+    const Bit32u given[5] = {f.x_edx, f.x_esi, f.x_edi, f.x_ebx, f.x_ebp};
+    for (unsigned i = 0; i < f.nargs; ++i)
+    {
+        const Bit8u r = f.args[i].reg;
+        if (f.args[i].flags & XAnswer) continue;
+        DpmiSetReg(r, DpmiWide() ? given[r] : (rm.regs[r] & 0xffff0000) | (given[r] & 0xffff));
+    }
+    DpmiXlatFinish(f, rm);
+    --dpmi.depth;
+}
+
+// EXEC (4Bh): the parameter block of protected mode becomes one of real
+// mode in the transfer buffer: the environment's selector its segment (0,
+// the parent's: Windows 98 gave the child the parent's environment, though
+// the PSP holds its selector), the command tail copied, the two FCBs blank
+// (Windows' child found blank FCBs where the client gave named ones). A
+// 16-bit client gives selectors and offsets of 16 bits, a 32-bit one
+// offsets of 32 bits before each selector. (Windows 98's DOSMGR faulted on
+// an EXEC of a 32-bit client in either layout; this host carries it out.)
+enum : Bit16u { XExecBlock = 0x200, XExecTail = 0x220, XExecFcb1 = 0x2a0, XExecFcb2 = 0x2d0 };
+Bit16u DpmiEnvSegment(Bit16u sel)
+{
+    if (!sel) return 0;
+    if (sel == DpmiCurrent().sel_env) return DpmiCurrent().env_seg;
+    if (!DpmiValid(sel)) return sel;
+    const Bit32u base = DpmiBase(sel);
+    return (base < 0x100000 && !(base & 15)) ? (Bit16u)(base >> 4) : 0;
+}
+void DpmiExecPrepare(DpmiFrame &f)
+{
+    const bool wide = DpmiCurrent().bits32 != 0;
+    const PhysPt block = DpmiBase(f.es) + (wide ? f.x_ebx : (f.x_ebx & 0xffff));
+    const PhysPt to = DpmiXfer(XExecBlock);
+    if (f.function == 0x4b && (reg_al == 0 || reg_al == 1))
+    {
+        const Bit16u env = mem_readw(block);
+        Bit32u off[3]; Bit16u sel[3];
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            if (wide) { off[i] = mem_readd(block + 2 + i * 6); sel[i] = mem_readw(block + 6 + i * 6); }
+            else { off[i] = mem_readw(block + 2 + i * 4); sel[i] = mem_readw(block + 4 + i * 4); }
+        }
+        mem_writew(to, env ? DpmiEnvSegment(env) : DpmiCurrent().env_seg);
+        const Bit16u where[3] = {XExecTail, XExecFcb1, XExecFcb2};
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            mem_writew(to + 2 + i * 4, where[i]);
+            mem_writew(to + 4 + i * 4, dpmi.xfer);
+            if (i)
+            {
+                // A blank FCB: no drive, eleven spaces.
+                for (unsigned k = 0; k < 0x25; ++k) mem_writeb(DpmiXfer((Bit16u)(where[i] + k)), (k >= 1 && k <= 11) ? ' ' : 0);
+                continue;
+            }
+            const PhysPt from = (sel[i] && DpmiValid(sel[i])) ? DpmiBase(sel[i]) + (wide ? off[i] : (off[i] & 0xffff)) : 0;
+            for (unsigned k = 0; k < 0x80; ++k) mem_writeb(DpmiXfer((Bit16u)(where[i] + k)), from ? mem_readb(from + k) : 0);
+        }
+        for (unsigned k = 0x0e; k < 0x16; ++k) mem_writeb(to + k, 0);
+    }
+    else // 03h: the overlay's load segment and relocation factor
+        for (unsigned k = 0; k < 4; ++k) mem_writeb(to + k, mem_readb(block + k));
+    DpmiRmSeg(es, dpmi.xfer);
+    reg_bx = XExecBlock;
+}
+// 4B01h: SS:SP and CS:IP of the loaded program come back into the block.
+void DpmiExecFinish(DpmiFrame &f)
+{
+    if (f.function != 0x4b || (reg_al != 1)) return;
+    const bool wide = DpmiCurrent().bits32 != 0;
+    const PhysPt block = DpmiBase(f.es) + (wide ? f.x_ebx : (f.x_ebx & 0xffff));
+    const unsigned at = wide ? 0x14 : 0x0e;
+    for (unsigned k = 0; k < 8; ++k) mem_writeb(block + at + k, mem_readb(DpmiXfer((Bit16u)(XExecBlock + 0x0e + k))));
+}
+
+// FCB find (11h, 12h): DOS writes the result into its DTA, the transfer
+// buffer's, and the client's DTA gets it; 12h starts from the client's.
+enum : Bit16u { XFcbDta = 0x800 };
+void DpmiFcbFindPrepare(DpmiFrame &f)
+{
+    f.dta = dos.dta();
+    if (f.function == 0x12)
+        for (unsigned i = 0; i < 0x2c; ++i) mem_writeb(DpmiXfer((Bit16u)(XFcbDta + i)), mem_readb(DpmiDta() + i));
+    dos.dta(RealMake(dpmi.xfer, XFcbDta));
+}
+
+// INT 33h 000Ch, 0014h: the host's entry of real mode in ES:DX.
+void DpmiMousePrepare(DpmiFrame &f)
+{
+    const DpmiClient &c = DpmiCurrent();
+    (void)f;
+    if (c.mouse_sel) { DpmiRmSeg(es, dpmi.rm_stubs); reg_dx = RmMouse * 4; }
+    else { DpmiRmSeg(es, 0); reg_dx = 0; }
+}
+
+void DpmiXlatFinish(DpmiFrame &f, const DpmiRmResult &rm)
+{
+    const bool failed = (reg_flags & FLAG_CF) != 0;
+    if (f.vector == 0x21)
+        switch (f.function)
+        {
+        case 0x34: case 0x52: DpmiReturnPointer(es, rm.es, (Bit16u)rm.regs[XBx], XBx); break;
+        case 0x1f: case 0x32: DpmiReturnPointer(ds, rm.ds, (Bit16u)rm.regs[XBx], XBx); break;
+        case 0x29: // SI moved past the name
+        {
+            const Bit32u moved = (rm.regs[XSi] & 0xffff) - f.args[0].xoff;
+            if (DpmiWide()) reg_esi = f.x_esi + moved; else reg_si = (Bit16u)(f.x_esi + moved);
+            break;
+        }
+        case 0x11: case 0x12:
+            for (unsigned i = 0; i < 0x2c; ++i) mem_writeb(DpmiDta() + i, mem_readb(DpmiXfer((Bit16u)(XFcbDta + i))));
+            dos.dta(f.dta);
+            break;
+        case 0x4b: DpmiExecFinish(f); break;
+        default: break;
+        }
+    if (f.vector == 0x33 && f.function == 0x14)
+    {
+        // 0014h: the handler before, the client's own where real mode had
+        // the host's entry; one of real mode through its segment's selector.
+        if (rm.es == dpmi.rm_stubs && (rm.regs[XDx] & 0xffff) == RmMouse * 4u)
+        {
+            DpmiLoad(es, f.data_sel);
+            if (DpmiWide()) reg_edx = f.data_off; else reg_dx = (Bit16u)f.data_off;
+        }
+        else if (!rm.es) { DpmiLoad(es, 0); if (DpmiWide()) reg_edx = rm.regs[XDx] & 0xffff; else reg_dx = (Bit16u)rm.regs[XDx]; }
+        else DpmiReturnPointer(es, rm.es, (Bit16u)rm.regs[XDx], XDx);
+    }
+}
+
+// The functions of INT 21h with pointers beyond DpmiInt21's own; false
+// leaves the call to it.
+bool DpmiXlatInt21()
+{
+    const Bit16u ax = reg_ax, cx = reg_cx;
+    DpmiXSpec x[3];
+    unsigned n = 0;
+    auto add = [&](Bit8u on_es, Bit8u reg, Bit8u flags, Bit16u size) { x[n].es = on_es; x[n].reg = reg; x[n].flags = flags; x[n].size = size; ++n; };
+    void (*prepare)(DpmiFrame &) = nullptr;
+    switch (reg_ah)
+    {
+    // FCBs: Windows 98 found a file by FCB in protected mode (11h) but did
+    // not open one (0Fh failed where real mode opened it); the others go
+    // to DOS untranslated.
+    case 0x11: case 0x12:
+        add(0, XDx, XIn | XOut, mem_readb(DpmiPointer(SegValue(ds), DpmiRegOffset(XDx))) == 0xff ? 0x2c : 0x25);
+        prepare = DpmiFcbFindPrepare;
+        break;
+    case 0x1f: case 0x32: case 0x34: case 0x52: break; // pointers back
+    case 0x60: add(0, XSi, XIn | XString, 0x80); add(1, XDi, XOut | XString, 0x80); break;
+    case 0x29: add(0, XSi, XIn | XString, 0x80); add(1, XDi, XIn | XOut, 0x25); break;
+    case 0x38: if (reg_dx != 0xffff) add(0, XDx, XOut, 0x22); break;
+    case 0x44:
+        switch (reg_al)
+        {
+        case 0x02: case 0x04: add(0, XDx, XOut, cx); break;
+        case 0x03: case 0x05: add(0, XDx, XIn, cx); break;
+        case 0x0c: case 0x0d: add(0, XDx, XIn | XOut, 0x100); break;
+        default: return false;
+        }
+        break;
+    case 0x4b:
+        if (reg_al != 0 && reg_al != 1 && reg_al != 3) return false;
+        add(0, XDx, XIn | XString, 0x80);
+        add(1, XBx, 0, 0);
+        prepare = DpmiExecPrepare;
+        break;
+    case 0x5e: if (reg_al != 0) return false; add(0, XDx, XOut, 0x10); break;
+    case 0x65:
+        if (reg_al >= 1 && reg_al <= 7) add(1, XDi, XOut, cx);
+        else if (reg_al == 0x21) add(0, XDx, XIn | XOut, cx);
+        else if (reg_al == 0x22) add(0, XDx, XIn | XOut | XString, 0x400);
+        else return false;
+        break;
+    case 0x71: // long file names
+        switch (reg_al)
+        {
+        case 0x39: case 0x3a: case 0x3b: case 0x41: case 0x43: add(0, XDx, XIn | XString, 0x104); break;
+        case 0x47: add(0, XSi, XOut | XString, 0x104); break;
+        case 0x4e: add(0, XDx, XIn | XString, 0x104); add(1, XDi, XOut, 0x13e); break;
+        case 0x4f: add(1, XDi, XOut, 0x13e); break;
+        case 0x56: add(0, XDx, XIn | XString, 0x104); add(1, XDi, XIn | XString, 0x104); break;
+        case 0x60: add(0, XSi, XIn | XString, 0x104); add(1, XDi, XOut | XString, 0x104); break;
+        case 0x6c: case 0xa9: add(0, XSi, XIn | XString, 0x104); break;
+        case 0xa0: add(0, XDx, XIn | XString | XAnswer, 0x104); add(1, XDi, XOut, cx > 0x100 ? 0x100 : cx); break; // DX: the longest path
+        case 0xa6: add(0, XDx, XOut, 0x34); break;
+        case 0xa7: if (reg_bl == 0) add(0, XSi, XIn, 8); else add(1, XDi, XOut, 8); break;
+        case 0xa8: add(0, XSi, XIn | XString, 0x104); add(1, XDi, XOut, 13); break;
+        default: return false;
+        }
+        break;
+    default: return false;
+    }
+    (void)ax;
+    DpmiXlat(0x21, x, n, prepare);
+    return true;
+}
+
+// INT 10h with pointers: Windows 98 translated the palette and DAC
+// blocks (1002h, 1009h, 1012h, 1017h); 13h, 1Bh, 1Ch and 4F00h-4F01h went
+// to real mode as they were (the BIOS wrote into the client's segment
+// numbers, not its buffer), and 1130h kept the client's ES.
+bool DpmiXlatInt10()
+{
+    if (reg_ah != 0x10) return false;
+    DpmiXSpec x[1];
+    x[0].es = 1; x[0].reg = XDx;
+    const unsigned dac = (unsigned)reg_cx * 3 > 0x300 ? 0x300 : (unsigned)reg_cx * 3;
+    switch (reg_al)
+    {
+    case 0x02: x[0].flags = XIn; x[0].size = 17; break;
+    case 0x09: x[0].flags = XOut; x[0].size = 17; break;
+    case 0x12: x[0].flags = XIn; x[0].size = (Bit16u)dac; break;
+    case 0x17: x[0].flags = XOut; x[0].size = (Bit16u)dac; break;
+    default: return false;
+    }
+    DpmiXlat(0x10, x, 1);
+    return true;
+}
+
+// INT 33h with pointers: the cursor's masks, the driver's state, and the
+// event handler, which real mode calls through the host (RmMouse).
+bool DpmiXlatInt33()
+{
+    DpmiClient &c = DpmiCurrent();
+    DpmiXSpec x[1];
+    unsigned n = 0;
+    auto add = [&](Bit8u flags, Bit16u size) { x[0].es = 1; x[0].reg = XDx; x[0].flags = flags; x[0].size = size; n = 1; };
+    switch (reg_ax)
+    {
+    case 0x09: add(XIn, 64); break;
+    case 0x16: add(XOut, reg_bx > 0x1000 ? 0x1000 : reg_bx); break;
+    case 0x17: add(XIn, reg_bx > 0x1000 ? 0x1000 : reg_bx); break;
+    case 0x0c: case 0x14:
+    {
+        const Bit16u sel = SegValue(es);
+        const Bit32u off = DpmiRegOffset(XDx);
+        // 0014h gives back the handler before: the client's own.
+        const Bit16u old_sel = c.mouse_sel;
+        const Bit32u old_off = c.mouse_off;
+        const Bit16u old_mask = c.mouse_mask;
+        c.mouse_sel = (reg_cx || sel || off) ? sel : 0;
+        c.mouse_off = off;
+        c.mouse_mask = reg_cx;
+        x[0].es = 1; x[0].reg = XDx; x[0].flags = 0; x[0].size = 0; n = 1;
+        DpmiXlat(0x33, x, n, DpmiMousePrepare);
+        DpmiFrame &f = dpmi.frames[dpmi.depth - 1];
+        f.data_sel = old_sel;
+        f.data_off = old_off;
+        f.count = old_mask;
+        f.function = (Bit8u)reg_al;
+        return true;
+    }
+    default: return false;
+    }
+    DpmiXlat(0x33, x, n);
+    return true;
+}
+
+// ----------------------------------------------------- the mouse handler
+// A handler of protected mode the client gave INT 33h (000Ch, 0014h): the
+// driver calls the host's entry of real mode, which calls the handler
+// with the driver's registers by a far call on the locked stack; its RETF
+// returns to the host (DpmiMouseReturn), which returns to the driver.
+void DpmiMouseCall()
+{
+    DpmiClient &c = DpmiCurrent();
+    const bool wide = c.bits32 != 0;
+    DpmiFrame &f = DpmiPushFrame(FrRmMouse);
+    f.r_ds = SegValue(ds); f.r_es = SegValue(es); f.r_fs = SegValue(fs); f.r_gs = SegValue(gs);
+    f.r_ss = SegValue(ss); f.r_sp = reg_sp; f.r_flags = (Bit16u)reg_flags;
+    f.rm_sp = c.rm_sp;
+    if (SegValue(ss) == c.host_data && reg_sp < c.rm_sp) c.rm_sp = (Bit16u)(reg_sp & ~1u);
+    DpmiEnterPm();
+    DpmiLoad(ss, wide ? DpmiSelData32 : DpmiSelData16);
+    Bit32u esp = DpmiLockedTop;
+    for (unsigned i = 0; i + 1 < dpmi.depth; ++i)
+        if (dpmi.frames[i].locked_esp && dpmi.frames[i].locked_esp < esp) esp = dpmi.frames[i].locked_esp;
+    reg_esp = esp - 0x20;
+    f.locked_esp = reg_esp;
+    DpmiLoad(ds, c.sel_ds); DpmiLoad(es, c.sel_ds); DpmiLoad(fs, 0); DpmiLoad(gs, 0);
+    DpmiPush(DpmiSelCode, wide);
+    DpmiPush(DpmiMouseReturn, wide);
+    DpmiLoadCs(c.mouse_sel);
+    reg_eip = c.mouse_off;
+    reg_flags &= ~(FLAG_IF | FLAG_TF);
+}
+void DpmiMouseDone()
+{
+    if (!dpmi.depth || dpmi.frames[dpmi.depth - 1].kind != FrRmMouse) return;
+    DpmiFrame &f = dpmi.frames[--dpmi.depth];
+    DpmiEnterRm();
+    DpmiCurrent().rm_sp = f.rm_sp;
+    DpmiRmSeg(ds, f.r_ds); DpmiRmSeg(es, f.r_es); DpmiRmSeg(fs, f.r_fs); DpmiRmSeg(gs, f.r_gs);
+    DpmiRmSeg(ss, f.r_ss);
+    reg_esp = f.r_sp;
+    reg_flags = (reg_flags & ~0xffffu) | f.r_flags;
+    // The driver called the handler with a far call: back to it.
+    const Bit16u ip = DpmiRmPop(), cs_value = DpmiRmPop();
+    DpmiLoadCs(cs_value);
+    reg_eip = ip;
+}
+
 // -------------------------------------------------------- the PM entries
 // An exception the client has a handler for: the frame of DPMI 0.9 on the
 // locked stack, the handler returns to the host with RETF.
@@ -1283,14 +1810,25 @@ void DpmiExceptionReturn()
     reg_flags = (eflags & 0xffff7fff) | DpmiFlagIopl;
 }
 
-// The end of a client that faulted and had no handler for it, as a DOS
-// program that ends: INT 21h AH=4Ch AL=FFh in real mode.
+// The end of a client that faulted and had no handler for it: Windows 98 ended the whole DOS box with "This program has performed an
+// illegal operation" for a general protection fault without a handler
+// (tools/dos_dpmi_api_fixture.asm, endF); the machine ends the same way.
+void DpmiIllegal(const char *what);
 void DpmiTerminateFault(Bit8u vector)
 {
-    if (DBP_Neo98.active) fprintf(stderr, "DOSVM dpmi exception %02x at %04x:%08x ends the program\n", vector,
-                                  (unsigned)SegValue(cs), (unsigned)reg_eip);
-    reg_eax = 0x4cff;
-    DpmiReflect(0x21);
+    char what[64];
+    snprintf(what, sizeof what, "exception %02x at %04x:%08x", vector, (unsigned)SegValue(cs), (unsigned)reg_eip);
+    DpmiIllegal(what);
+}
+
+// INT 20h and INT 21h AH=00h in protected mode end the program by the code
+// segment, which is no PSP there: Windows 98 ended the whole DOS box with
+// "This program has performed an illegal operation" (an invalid instruction
+// in real mode, a general protection fault). The machine ends the same way.
+void DpmiIllegal(const char *what)
+{
+    if (DBP_Neo98.active) fprintf(stderr, "DOSVM dpmi %s ends the DOS box\n", what);
+    DBP_Crash("This program has performed an illegal operation and will be terminated.");
 }
 
 // NEO98_DPMI_TRACE=1 writes every entry of the host to the log.
@@ -1350,8 +1888,12 @@ Bitu DpmiPmEntry()
         case 0x31: DpmiInt31(); return CBRET_NONE;
         case 0x21:
             if (reg_ah == 0x4c) { DpmiReflect(0x21); return CBRET_NONE; }
+            if (reg_ah == 0x00) { DpmiIllegal("INT 21h AH=00h in protected mode"); return CBRET_NONE; }
             DpmiInt21();
             return CBRET_NONE;
+        case 0x20: DpmiIllegal("INT 20h in protected mode"); return CBRET_NONE;
+        case 0x10: if (DpmiXlatInt10()) return CBRET_NONE; break;
+        case 0x33: if (DpmiXlatInt33()) return CBRET_NONE; break;
         case 0x2f:
             if (reg_ax == 0x1686) { reg_ax = 0; DpmiIretWith(false); return CBRET_NONE; } // protected mode
             break;
@@ -1389,6 +1931,7 @@ Bitu DpmiPmEntry()
     switch (at)
     {
     case DpmiExcReturn: DpmiExceptionReturn(); return CBRET_NONE;
+    case DpmiMouseReturn: DpmiMouseDone(); return CBRET_NONE;
     case DpmiCbReturn: // the procedure of a real-mode callback returned
     {
         if (!dpmi.depth) return CBRET_NONE;
@@ -1487,12 +2030,13 @@ Bitu DpmiRmEntry()
     switch (index)
     {
     case RmSwitch: DpmiSwitch(); return CBRET_NONE;
-    case RmReflect: case RmInt21: case RmTranslate:
+    case RmReflect: case RmInt21: case RmTranslate: case RmXlat:
     {
         if (!dpmi.depth) return CBRET_NONE;
         DpmiFrame &f = dpmi.frames[dpmi.depth - 1];
         if (f.kind == FrTranslate) { DpmiTranslated(f); return CBRET_NONE; }
         if (f.kind == FrInt21) { DpmiInt21Done(f); return CBRET_NONE; }
+        if (f.kind == FrXlat) { DpmiXlatDone(f); return CBRET_NONE; }
         if (f.kind != FrReflect) return CBRET_NONE;
         // A reflected interrupt is back: protected mode goes on after it.
         const Bit32u flags = reg_flags;
@@ -1512,6 +2056,16 @@ Bitu DpmiRmEntry()
         reg_esp = new_esp;
         DpmiLoadCs(new_cs);
         reg_eip = new_eip;
+        return CBRET_NONE;
+    }
+    case RmMouse:
+    {
+        // The mouse driver calls the client's event handler; with none
+        // (the client ended without taking it back) straight back.
+        if (dpmi.current && DpmiCurrent().mouse_sel) { DpmiMouseCall(); return CBRET_NONE; }
+        const Bit16u ip = DpmiRmPop(), cs_value = DpmiRmPop();
+        DpmiLoadCs(cs_value);
+        reg_eip = ip;
         return CBRET_NONE;
     }
     default: break;

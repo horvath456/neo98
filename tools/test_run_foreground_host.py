@@ -10,6 +10,12 @@ busy machine, and writes after three seconds whether its window is the
 foreground and the active window. Windows 95 OSR2 and Windows 98 SE: both
 copies in front and active (measured with the same program under QEMU).
 
+A second session runs with Explorer's threads pausing 150 ms after each of
+their turns (NEO98_TEST_TURN_PAUSE), as on a busy machine: the program that
+shows its window at once came up behind the desktop without an active
+window (0,0,Progman) while the new process waited for its starter half a
+second of the clock at most (docs/ACTIVATION-QUEUES.md).
+
     build/analysis-venv/bin/python tools/test_run_foreground_host.py [--no-build]
 """
 from __future__ import annotations
@@ -37,10 +43,12 @@ import win98_c  # noqa: E402
 EXPECTED = {'fast': '1,1,RunForeground', 'slow': '1,1,RunForeground', 'done': '1'}
 
 
-def main():
-    out = neo98.output_directory('run-foreground')
+def session(binary, out, busy):
+    """One session under Explorer. busy: Explorer's threads pause 150 ms after
+    each of their turns (NEO98_TEST_TURN_PAUSE), as on a machine where other
+    programs have the processor; the Run thread then needs more than a
+    second between CreateProcess and the end of its box."""
     out.mkdir(parents=True, exist_ok=True)
-    binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive, registry = first_logon.clone(out / 'session')
     subprocess.run(['i686-w64-mingw32-gcc', '-Os', str(ROOT / 'tools/run_foreground_fixture.c'), '-ffreestanding',
                     '-fno-builtin', '-nostartfiles', '-nostdlib', '-Wl,-e,_mainCRTStartup', '-mwindows',
@@ -62,8 +70,10 @@ def main():
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
                NEO98_HOST_DEADLINE='150', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
                NEO98_TEST_CAMERA='none')
-    for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU'):
+    for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_TEST_TURN_PAUSE'):
         env.pop(key, None)
+    if busy:
+        env['NEO98_TEST_TURN_PAUSE'] = '150000:EXPLORER.EXE'
     with (out / 'host.log').open('w') as log:
         subprocess.run([str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'), '--system-tree',
                         '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--drive-c', str(drive), '--registry', str(registry),
@@ -72,11 +82,22 @@ def main():
     written = win98_c.path('C:\\RUNFG\\RESULT.TXT', drive)
     got = dict(line.split('=', 1) for line in (written.read_text(errors='replace').splitlines() if written else [])
                if '=' in line)
-    checks = {f'{key}: {got.get(key)} (Windows: {value})': got.get(key) == value for key, value in EXPECTED.items()}
+    label = 'busy, ' if busy else ''
+    checks = {f'{label}{key}: {got.get(key)} (Windows: {value})': got.get(key) == value
+              for key, value in EXPECTED.items()}
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)
     if not all(checks.values()):
         print('    log:', out / 'host.log')
+    return checks
+
+
+def main():
+    out = neo98.output_directory('run-foreground')
+    out.mkdir(parents=True, exist_ok=True)
+    binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
+    checks = session(binary, out / 'normal', False)
+    checks.update(session(binary, out / 'busy', True))
     print(f'run foreground host: {sum(checks.values())} of {len(checks)} checks passed')
     return 0 if all(checks.values()) else 1
 

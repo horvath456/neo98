@@ -178,7 +178,15 @@ unsigned Application::ConsoleApi(ApiName name,const unsigned *a){
         {const short window[]={0,0,79,23};memcpy(console->screens[0].window,window,8);}
         console->screens[0].primary=true;
         for(auto &h:console->handles)h.generation=console_generation;
-        strcpy(console->title,program_name);
+        // The title is the program's name without its folder and its
+        // extension ("CONS" for C:\MEAS\CONS.EXE, measured in Windows 98 SE,
+        // tools/console_window_fixture.c); the window of the console has it.
+        {
+            const char *base=program_name;
+            for(const char *p=program_name;*p;++p)if(*p=='\\'||*p=='/'||*p==':')base=p+1;
+            snprintf(console->title,sizeof console->title,"%s",base);
+            if(char *dot=strrchr(console->title,'.'))*dot=0;
+        }
         standard_handles[0]=new_handle(1,0,0xc0000000);
         standard_handles[1]=new_handle(2,0,0xc0000000);
         standard_handles[2]=new_handle(2,0,0xc0000000);

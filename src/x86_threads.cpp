@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <strings.h>
 #include <new>
 #if defined(__APPLE__) || defined(__linux__)
 #include <time.h>
@@ -71,6 +73,23 @@ unsigned long long MachineStart(unsigned long long (*host)())
 // paused. GetTickCount, timeGetTime, the time of a message,
 // QueryPerformanceCounter, the timers, the timeouts of the waits, the
 // vertical blank and the clock of the mixer without a device all read it.
+// NEO98_TEST_TURN_PAUSE=microseconds[:PROGRAM.EXE], for the tests of an
+// order a busy machine brings about: after every turn of a thread (of the
+// program named, or of every process) the host sleeps that long, as when the
+// other programs of the machine have the processor, without loading it.
+void Application::TestTurnPause() const
+{
+    static const char *const value = getenv("NEO98_TEST_TURN_PAUSE");
+    if (!value) return;
+    char *end = nullptr;
+    const unsigned long pause = strtoul(value, &end, 10);
+    const char *name = program_name;
+    for (const char *p = program_name; *p; ++p)
+        if (*p == '\\' || *p == '/') name = p + 1;
+    if (!pause || (end && *end == ':' && strcasecmp(end + 1, name))) return;
+    struct timespec time = {long(pause / 1000000ul), long(pause % 1000000ul) * 1000l};
+    while (nanosleep(&time, &time) == -1 && errno == EINTR) {}
+}
 unsigned long long Application::Now()
 {
     // A host thread beside the main loop may read the clock as well.

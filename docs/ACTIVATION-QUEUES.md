@@ -112,6 +112,34 @@ the Passwords sheet, opened behind the sheet and took no keys
 `tools/test_foreground_system_host.py`, the fixture and Passwords under
 Explorer.
 
+## The lock's time-out and the flash
+
+The lock holds for `SPI_GETFOREGROUNDLOCKTIMEOUT` milliseconds after the last
+key or button press (15000 in Windows 98 SE unless the registry value
+`ForegroundLockTimeout` says otherwise; `User::ForegroundUnlocked`): with
+the time-out at 3000, a `SetForegroundWindow` of a process behind the one
+that took a key is refused 2.5 seconds after the key and let through 3.5
+seconds after it; with 0 it is let through at once.
+
+A refused call activates the window in the caller's own queue
+(`WM_NCACTIVATE(FALSE)`, `WM_ACTIVATE`), answers `FALSE` and lights the
+taskbar button of the window's top owner: USER tells the shell
+`HSHELL_REDRAW` with the high bit (8006h) at once, then on each tick of the
+caret blink time 6 (the plain button) and 8006h by turns,
+`SPI_GETFOREGROUNDFLASHCOUNT` times (3 unless set, so seven messages), and
+the button stays lit. The caption does not flash. Another refusal while the
+button flashes or stays lit starts nothing new, also for another window of
+the same top owner. When the window's program has the foreground, the next
+tick puts the button back (6) and sends the window `WM_NCACTIVATE` with the
+state it has. Measured in Windows 98 SE with
+`tools/foreground_flash_fixture.c` through `RegisterShellHook`: the ticks
+come every 550 ms there (the blink time of 500 ms in the 55 ms ticks of its
+timer), every 500 ms in Neo98, whose timer rests while the button waits lit
+and runs again when the program reads its messages with the foreground, so
+that a waiting button keeps no machine from going idle. Neo98 built no flash
+(`Application::FlashRefusedForeground`, `User::NotifyTaskbarFlash`); test:
+`tools/test_foreground_flash_host.py`.
+
 ## SetFocus and the order of the windows
 
 A window of a queue that is not the foreground takes the foreground through
@@ -293,10 +321,25 @@ showed the race without the other hook: the new program came in front while
 the starter waited for its second thread, and lost the foreground to the
 starter's window. A process another one has just started waits while the
 thread that started it goes on, until that thread waits for something other
-than the answer of a thread of its own process, half a second at most
-(`Application::HeldByStarter`); the program then comes in front under the
-hook too. `NEO98_TEST_HOLD_STARTER` holds the starter instead and still
-brings the old order about, as it is meant to.
+than the answer of a thread of its own process (`Application::HeldByStarter`);
+the program then comes in front under the hook too. `NEO98_TEST_HOLD_STARTER`
+holds the starter instead and still brings the old order about, as it is
+meant to.
+
+The hold ends by what the starter does, not by the clock: after 50000 calls
+of the starter's process (the Run thread makes some 200 between
+`CreateProcess` and its wait, the jobs of the first logon up to 40000), and
+after ten seconds only for a starter that computes without calling anything.
+It used to end after half a second of the clock, and a busy machine used
+that up before the Run thread had ended its box: the program came up behind
+the desktop without an active window in its thread (`GetActiveWindow` 0),
+and its Print To File dialog had no owner. `NEO98_TEST_TURN_PAUSE`, a hook
+for tests, brings that about without loading the machine: the host sleeps
+after every turn of a thread, of every process or of the one named
+(`150000:EXPLORER.EXE` pauses Explorer's threads 150 ms a turn, and the Run
+thread then needs over a second); `tools/test_run_foreground_host.py` runs a
+second session so, where the program that shows its window at once ended
+behind the desktop (`0,0,Progman`) before and comes in front now.
 
 That the time is what decides, and no rule of the foreground, was measured
 in Windows 98 SE with `tools/foreground_handoff_fixture.c`: a window in front

@@ -74,7 +74,13 @@ LibEntry needs two things of the port:
   property hooks of the VxDs; PIFMGR loads the library named at 14h of each
   answer (none has one) and stops when ECX comes back 0, refusing to load on
   a carry. `Application::Win16ShellVxdCall` (`src/ne_loader.cpp`) answers as
-  Windows does; any other function stops with its number.
+  Windows does; any other function stops with its number. PIFMGR's Screen
+  page of a program's Properties calls function 107h with AX 0Ch, the VDD,
+  and leaves options on only for an answer above 300h: function 107h answers
+  the version of the VxD with the ID in AX, the ID in the high word of EAX
+  (Windows 98 SE: 40Ah for the VDD, VKD, VCD, SHELL and VPOWERD, 400h for
+  VTD, the bare 400h for ID 0, 0 for VMM), carry clear and EDX still 107h.
+  It stopped the program until now.
 
 Measured in Windows 98 SE and 95 OSR2 under QEMU, which answer alike, with
 `tools/shell_vxd_win16_fixture.asm`: seven answers with the word 5, 3, 2, 4,
