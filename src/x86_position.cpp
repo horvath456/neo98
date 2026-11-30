@@ -349,18 +349,24 @@ unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],u
             {
                 // A recalculated frame with unchanged geometry does not make
                 // the client or its children invalid (native frame_paint).
-                if ((n.flags & 0x1803u) == 0x1803u) User::InvalidateFrame(n.hwnd);
+                if ((n.flags & 0x1803u) == 0x1803u) User::InvalidateFrame(n.hwnd, &n.old_window);
                 else
                 {
-                    User::InvalidateFrame(n.hwnd);
+                    User::InvalidateFrame(n.hwnd, &n.old_window);
                     User::InvalidateRect(n.hwnd, nullptr, true);
                 }
             }
-            if (!(n.flags & 9u)) User::InvalidateFrame(n.hwnd);
+            if (!(n.flags & 9u)) User::InvalidateFrame(n.hwnd, &n.old_window);
         }
         // USER copies valid pixels, restores SPBs and invalidates
         // exposed regions before activation and WINDOWPOSCHANGED callbacks.
         User::FinishWindowPositions();
+        // A window that this call brings to the top and activates owes its
+        // whole frame for the part it uncovered.
+        for (unsigned i = 0; result && i < count; ++i)
+            if (!entries[i].dropped && !(entries[i].flags & 0x14u) &&
+                (!entries[i].after || entries[i].after == 0xffffffffu) && User::IsWindow(entries[i].hwnd))
+                User::OweWholeFrameUncovered(entries[i].hwnd);
         // Send EVENT_OBJECT_SHOW, _HIDE and
         // _LOCATIONCHANGE, attributed to the window's queue. The hooks run
         // once the geometry of every entry stands.

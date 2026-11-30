@@ -192,6 +192,11 @@ struct Window {
     // painted for; frame_full marks the whole window as owed, which
     // WM_NCPAINT passes as 1.
     bool frame_full = false;
+    // The whole frame owed by SetWindowPos (a new size, SWP_FRAMECHANGED):
+    // Windows 98 passes the box of the window before and after the change,
+    // without the client area, as WM_NCPAINT's region (TakeFramePaint).
+    bool frame_boxed = false;
+    Gdi::RECT frame_box{};
     unsigned frame_signature = 0;
     bool frame_message_owed = true;
     // Uncovered by a change of the windows' places: its frame and erase are
@@ -677,7 +682,7 @@ Gdi::RECT Client(const Window &w)
 {
     return {0, 0, w.client.right - w.client.left, w.client.bottom - w.client.top};
 }
-void Layout(HWND h, bool keep_client = false);
+void Layout(HWND h, bool keep_client = false, bool invalidate = true);
 bool Custom(const Window &w) { return &w == &desktop || (w.procedure && !w.edit && !w.button && !w.label && !w.common); }
 // Controls USER draws through guest callbacks: buttons, labels and common
 // controls, except scrollbars. Draw them on their owning thread.
@@ -1041,7 +1046,7 @@ void CaptionButtons(Window &w, const NonclientEnvironment &e, unsigned units)
 }
 // keep_client: the window's size and frame stay, and so does the client
 // rectangle the window answered WM_NCCALCSIZE with.
-void Layout(HWND h, bool keep_client)
+void Layout(HWND h, bool keep_client, bool invalidate)
 {
     auto *w = Find(h);
     if (!w)
@@ -1068,7 +1073,7 @@ void Layout(HWND h, bool keep_client)
         w->caption = {bx, by, w->width - bx, by + height - e.Word(0x2ea)};
         CaptionButtons(*w, e, units);
     }
-    if ((w->ready || w->visible) &&
+    if (invalidate && (w->ready || w->visible) &&
         (previous_client.left != w->client.left || previous_client.top != w->client.top ||
          previous_client.right != w->client.right || previous_client.bottom != w->client.bottom))
     {
@@ -3823,7 +3828,24 @@ bool MoveWindow(HWND h, int x, int y, int width, int height, bool defer_geometry
 {
     auto *w = Find(h); if (!w || h == Desktop || width < 0 || height < 0 || width > 32767 || height > 32767) return false;
     const bool resized=w->width!=width||w->height!=height;
-    w->x = x; w->y = y; w->width = width; w->height = height; Layout(h); Metrics(*w);
+    const auto client_before = ClientScreenRect(*w);
+    const auto client_old = w->client;
+    w->x = x; w->y = y; w->width = width; w->height = height; Layout(h, false, false);
+    // A window of a program's class whose class asks for no redraw of what
+    // changed (CS_HREDRAW, CS_VREDRAW) keeps its client pixels, which the
+    // settle copies with the corner of the client area: it invalidates only
+    // what comes into view, and the children keep theirs (measured in Windows 98
+    // SE under QEMU, tools/frame_region_fixture.c, kids.*). Any other new
+    // client area is invalid as a whole, with the children of a window
+    // without WS_CLIPCHILDREN (InvalidateRect).
+    const bool keeps = Custom(*w) && KeepsClientBits(*w, client_before, ClientScreenRect(*w));
+    if (!keeps && (w->ready || w->visible) && memcmp(&client_old, &w->client, sizeof client_old))
+    {
+        w->update.Clear();
+        InvalidateRect(h, nullptr, true);
+        dirty = true;
+    }
+    Metrics(*w);
     if (w->style & 0x20000000u) w->minimum_position = {x, y};
     if (w->style & 0x01000000u)
     {
@@ -3843,7 +3865,7 @@ bool MoveWindow(HWND h, int x, int y, int width, int height, bool defer_geometry
                                    y - (top ? work ? settings.work[1] : settings.monitor[1] : 0)};
         }
     }
-    if(resized){
+    if(resized&&!keeps){
         w->update.Clear();
         // SetWindowPos invalidates exposed geometry with RDW_ALLCHILDREN
         // (USER). A resized ancestor without WS_CLIPCHILDREN
@@ -5433,7 +5455,40 @@ unsigned TakeFramePaint(HWND h)
 {
     auto *w=Find(h);if(!w || !w->frame_message_owed)return 0;
     unsigned parameter = 1;
-    if (!w->frame_full && w->frame_update.count)
+    if (w->frame_full && w->frame_boxed)
+    {
+        // The frame changed by SetWindowPos: the box of the window before
+        // and after the change on the screen, without the new client area,
+        // and what the client owes besides (measured in Windows 98 SE under
+        // QEMU, tools/frame_region_fixture.c, pos.*).
+        Gdi::RECT box{};
+        const Gdi::RECT screen_box{0, 0, desktop.width, desktop.height};
+        const auto client = ClientScreenRect(*w);
+        const auto region = Gdi::CreateRegionRect(0, 0, 0, 0);
+        if (region && Win98::IntersectRect(&box, &w->frame_box, &screen_box))
+        {
+            RectRegion all;
+            all.Append(box);
+            all.Subtract(client);
+            for (unsigned i = 0; i < w->update.count; ++i)
+            {
+                const auto &r = w->update.rectangles[i];
+                all.Add({r.left + client.left, r.top + client.top, r.right + client.left, r.bottom + client.top});
+            }
+            bool okay = true;
+            for (unsigned i = 0; i < all.count && okay; ++i)
+            {
+                const auto &r = all.rectangles[i];
+                const auto piece = Gdi::CreateRegionRect(r.left, r.top, r.right, r.bottom);
+                okay = piece && Gdi::CombineRegions(region, region, piece, 2) != 0;
+                if (piece) Gdi::DeleteObject(piece);
+            }
+            if (okay && all.count) parameter = region;
+            else Gdi::DeleteObject(region);
+        }
+        else if (region) Gdi::DeleteObject(region);
+    }
+    else if (!w->frame_full && w->frame_update.count)
     {
         RectRegion all = w->frame_update;
         for (unsigned i = 0; i < w->update.count; ++i) all.Add(w->update.rectangles[i]);
@@ -5459,7 +5514,7 @@ unsigned TakeFramePaint(HWND h)
             }
         }
     }
-    w->frame_message_owed=false;w->frame_full=false;w->frame_update_pending=false;w->frame_update.Clear();
+    w->frame_message_owed=false;w->frame_full=false;w->frame_boxed=false;w->frame_update_pending=false;w->frame_update.Clear();
     return parameter;
 }
 // After WM_NCPAINT: the region USER made for it goes, unless the window gave
@@ -5468,7 +5523,17 @@ void DropFramePaint(unsigned parameter)
 {
     if (parameter > 1 && Gdi::GetObjectType(parameter) == 8) Gdi::DeleteObject(parameter);
 }
-void InvalidateFrame(HWND h)
+// A window of the top level brought to the top by an activation owes its
+// whole frame when a part of it came into view: Windows 98 passes 1 as
+// WM_NCPAINT's wParam then, where SetWindowPos with SWP_NOACTIVATE passes
+// the uncovered region (tools/frame_region_fixture.c, fore.* and top.*).
+void OweWholeFrameUncovered(HWND h)
+{
+    auto *w = Find(h);
+    if (!w || (w->style & 0x40000000u) || !w->frame_message_owed || !ThreadFrame(h, *w)) return;
+    OweFrame(*w, true);
+}
+void InvalidateFrame(HWND h, const Gdi::RECT *before)
 {
     auto *w = Find(h);
     // Iconic windows are omitted from the host's ordinary paint tree, but
@@ -5479,6 +5544,14 @@ void InvalidateFrame(HWND h)
     const auto client = Client(*w);
     if (!ClientLeft(*w) && !ClientTop(*w) && client.right == w->width && client.bottom == w->height) return;
     OweFrame(*w, true);
+    if (before)
+    {
+        auto box = WindowScreenRect(*w);
+        if (w->frame_boxed) Win98::UnionRect(&box, &box, &w->frame_box);
+        Win98::UnionRect(&box, &box, before);
+        w->frame_box = box;
+        w->frame_boxed = true;
+    }
     if (ControlContent(*w)) { w->frame_owed = true; w->needs_paint = true; }
     dirty = true;
 }

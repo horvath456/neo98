@@ -85,9 +85,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Gap | Where | Windows 98 SE | Rank |
 | --- | --- | --- | --- |
 | Pointer trails in the seamless view, where the host's own pointer shows | CONTROL-PANEL.md | draws them | 2 |
-| A child of a window that `SetWindowPos` resizes hears `WM_NCPAINT` (the whole client of a window without `CS_HREDRAW`/`CS_VREDRAW` is invalidated with its children) | FRAME-PAINT.md | the subclassed edit field of `tools/owner_bar_fixture.c` hears none when its parent gets 40 pixels narrower or wider | 2 |
-| The `wParam` of the `WM_NCPAINT` of `SetWindowPos`: 1 for `SWP_FRAMECHANGED` (`DrawMenuBar`, a resize, `SetMenu`), the uncovered region for a window brought to the top | FRAME-PAINT.md | a region with the box of the window (of the old one after a resize) for the first; 1 for Notepad brought to the top over a part another window covered (`tools/owner_bar_fixture.c`) | 3 |
-| A window with the focus in an edit field reads no message while it waits: `tools/owner_bar_fixture.c` reads none in 2 s | FRAME-PAINT.md | reads 3 in 2 s, Notepad's hooks pass 6 in 3 s (not identified; the caret's blink is likely) | 3 |
+| The `WM_NCPAINT` of a window uncovered by a window that goes (`ShowWindow(SW_HIDE)`, `DestroyWindow`) passes the part of the window that came into view | FRAME-PAINT.md | the whole box of the window that went, also beyond the window uncovered (`tools/frame_region_fixture.c`, `pos.uncover`) | 3 |
 | `SPI_GETSCREENSAVERRUNNING` answers 1 while a saver started with `/s` runs | CONTROL-PANEL.md | answered 0 while Flying Windows ran (`tools/saver_password_fixture.c`) | 3 |
 | The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi (`DrawMenuBarTemp` already draws as Windows there) | CONTROL-PANEL.md | as measured | 3 |
 | A metafile handle is valid only in the process that made it: `GetMetaFileBitsEx` refuses the presentation `IDataObject::GetData` answers from a running OLE server (error 6) | METAFILES.md | GDI's handles serve every process | 2 |

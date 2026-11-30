@@ -449,6 +449,16 @@ void PaintWindow(HWND h, Window &w);
 unsigned NativeSignature(HWND h, const Window &w);
 // Compare old and new visible regions for every displayed window. This pass
 // makes no guest callbacks.
+// Whether a resized window keeps the pixels of its client area, which
+// SetWindowPos copies along with the client's corner: its class asks for no
+// redraw of the dimension that changed (CS_VREDRAW 1, CS_HREDRAW 2).
+static bool KeepsClientBits(const Window &w, const Gdi::RECT &before, const Gdi::RECT &now)
+{
+    if ((w.class_style & 2u) && before.right - before.left != now.right - now.left) return false;
+    if ((w.class_style & 1u) && before.bottom - before.top != now.bottom - now.top) return false;
+    return true;
+}
+
 void SettleGeometry()
 {
     if (settling || settled_serial == geometry_serial || !screen) return;
@@ -539,12 +549,21 @@ void SettleGeometry()
                              client.top - now.top != s->client.top - s->window.top ||
                              client.right - client.left != s->client.right - s->client.left ||
                              client.bottom - client.top != s->client.bottom - s->client.top;
-        if ((!dx && !dy) || resized) continue;
+        // A resized window of a program's class that keeps its client
+        // pixels has them copied with the corner of its client area, as
+        // SetWindowPos of Windows 98 does (tools/frame_region_fixture.c,
+        // narrowleft); its frame is painted anew.
+        const bool keeps = resized && i < MaxWindows && Custom(*w) && KeepsClientBits(*w, s->client, client);
+        int mx = dx, my = dy;
+        if (keeps) { mx = client.left - s->client.left; my = client.top - s->client.top; }
+        if ((resized && !keeps) || (!mx && !my)) continue;
         old->Clear();
         for (unsigned k = 0; k < s->count; ++k) old->Append(s->rects[k]);
-        old->Offset(dx, dy);
+        if (keeps) old->Clip(s->client);
+        old->Offset(mx, my);
+        if (keeps) old->Clip(client);
         valid->Intersect(*old, *fresh[i].list);
-        batch.Add(*valid, dx, dy);
+        batch.Add(*valid, mx, my);
     }
     batch.Run();
     // 4. Restore the exposed part of a hidden, destroyed or moved SPB.
@@ -633,6 +652,22 @@ void SettleGeometry()
                 old->Clear();
                 for (unsigned k = 0; k < s->count; ++k) old->Append(s->rects[k]);
                 old->Offset(dx, dy);
+                exposed->Subtract(*old);
+            }
+            else if (i < MaxWindows && Custom(*w) && KeepsClientBits(*w, s->client, client))
+            {
+                // A window of a program's class resized keeps the client
+                // pixels it had, copied with the corner of its client area
+                // (above), as SetWindowPos of Windows 98 does: only what
+                // comes into view is invalidated, and its children are not.
+                // CS_HREDRAW and CS_VREDRAW invalidate the whole client area
+                // and the children for a change of width or height
+                // (tools/frame_region_fixture.c).
+                old->Clear();
+                for (unsigned k = 0; k < s->count; ++k) old->Append(s->rects[k]);
+                old->Clip(s->client);
+                old->Offset(client.left - s->client.left, client.top - s->client.top);
+                old->Clip(client);
                 exposed->Subtract(*old);
             }
         }

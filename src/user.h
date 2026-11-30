@@ -456,7 +456,8 @@ void DropFramePaint(unsigned parameter);
 // paints is painted at once, as USER redraws the caption there.
 void PaintThreadFrame(HWND);
 void PaintThreadCaption(HWND);
-void InvalidateFrame(HWND);
+void InvalidateFrame(HWND, const Gdi::RECT *before = nullptr);
+void OweWholeFrameUncovered(HWND);
 bool TakeInternalPaint(HWND);
 bool NeedsErase(HWND);
 void RememberErase(HWND, bool handled);
