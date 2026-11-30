@@ -86,8 +86,14 @@ struct RegionEnvironment
     void Delete(unsigned region) { Gdi::DeleteObject(region); }
     unsigned ClassRegion(unsigned) { return 0; } // No original class-region record natively.
     unsigned BorrowedRegion(unsigned) { return 0; }
+    // OffsetRgn answers the region's kind (GetWindowRgn hands it on:
+    // COMPLEXREGION for a region of two rectangles, measured).
     unsigned Offset(unsigned region, unsigned dx, unsigned dy)
-    { return Gdi::OffsetRegionObject(region, short(dx), short(dy)) ? 1u : 0u; }
+    {
+        if (!Gdi::OffsetRegionObject(region, short(dx), short(dy))) return 0;
+        const unsigned count = Gdi::RegionRectangles(region, nullptr, 0, 0, 0);
+        return count == 0 ? 1u : count == 1 ? 2u : 3u;
+    }
     void SetOwner(unsigned, unsigned) {}      // Native GDI has no object owner.
     void MakePrivate(unsigned, unsigned) {}   // and no private-object flag.
     unsigned Combine(unsigned destination, unsigned first, unsigned second, unsigned mode)

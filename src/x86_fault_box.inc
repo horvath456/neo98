@@ -100,7 +100,10 @@ bool Application::FaultBox(unsigned record, unsigned context)
     const unsigned code = Read32(record), address = Read32(record + 12);
     char reason[128];
     snprintf(reason, sizeof reason, "Unhandled guest exception %08x at %08x", code, address);
-    return FaultBox(code, address, registers.d, reason);
+    fault_exception_record = record;
+    const bool shown = FaultBox(code, address, registers.d, reason);
+    fault_exception_record = 0;
+    return shown;
 }
 bool Application::FaultBox(unsigned code, unsigned address, const unsigned *d, const char *reason)
 {
@@ -240,6 +243,9 @@ bool Application::FaultBox(unsigned code, unsigned address, const unsigned *d, c
     char body[600];
     unsigned body_end = 0;
     FaultFormat(body, sizeof body, body_end, message, nullptr, 0);
+    // Dr. Watson, when it runs, shows its own box for the fault of a 32-bit
+    // program and writes its log (src/x86_drwatson.cpp).
+    if (!Win16Process() && DrWatsonFault(code, d, fault_exception_record, body)) return true;
     auto *held = new FaultBoxFrame{this};
     struct Holder { FaultBoxFrame *p; ~Holder() { delete p; } } holder{held};
     auto &frame = *held;

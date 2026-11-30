@@ -666,12 +666,19 @@ bool Application::JournalHostKey(unsigned key, bool down)
 // MOUSEHOOKSTRUCT (point, window, hit-test code, extra information). The
 // emulation layer of the original DINPUT reads the keyboard this way when
 // DINPUT.VXD is absent.
+bool Application::cursor_event_pending = false;
 bool Application::InputHook(const User::Message &message, bool removed)
 {
-    HookEnvironment e(*this);
     const bool key = message.message >= 0x100 && message.message <= 0x108;
     const bool mouse = (message.message >= 0x200 && message.message <= 0x209) ||
                        (message.message >= 0xa0 && message.message <= 0xa9);
+    if ((message.message == 0x200 || message.message == 0xa0) && cursor_event_pending)
+    {
+        cursor_event_pending = false;
+        WinEventNotify(0x800b, 0, 0xfffffff7u, 0, false);
+        if (state == Failed || state == Exited) return false;
+    }
+    HookEnvironment e(*this);
     if (key && Win98Hooks::First(e, 2))
         return MessageHook(2, removed ? 0 : 3, message.wparam, message.lparam) != 0;
     if (!mouse || !Win98Hooks::First(e, 7)) return false;

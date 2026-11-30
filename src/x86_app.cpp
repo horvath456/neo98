@@ -5982,6 +5982,16 @@ void Application::MouseButtons(int x, int y, unsigned buttons, const Gdi::POINT 
     // USER: the position the mouse driver reports stays inside the
     // ClipCursor rectangle.
     User::ConfinePointer(x, y);
+    // USER raises EVENT_OBJECT_LOCATIONCHANGE of the pointer (OBJID_CURSOR,
+    // no window) when the mouse moves it, also by mouse_event, not when a
+    // program places it (measured, tools/shell_walk_fixture.c). It is raised
+    // in the thread that takes the move (InputHook).
+    // mouse_event raises it in its caller.
+    if (!dinput_warping && (x != mouse_x || y != mouse_y) && User::WinEventListening())
+    {
+        if (injected_input && HasProcessor()) WinEventNotify(0x800b, 0, 0xfffffff7u, 0, false);
+        else cursor_event_pending = true;
+    }
     mouse_x = x;
     mouse_y = y;
     auto packet = User::CaptureMouse(x, y, buttons, SystemTime());
@@ -9341,9 +9351,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         if (found)
         {
-            // A drop of a 16-bit program of another process to a 32-bit
-            // window (CarryDrop); a 16-bit window takes it where it is
-            // delivered (Win16CarriedDrop).
+            // A drop of another process to a 32-bit window (CarryDrop); a
+            // 16-bit window takes it where it is delivered
+            // (Win16CarriedDrop).
             if (message.message == 0x233 && !Win16IsMark(User::Procedure(message.hwnd)))
                 message.wparam = Win32CarriedDrop(message.wparam);
             Store(a[0], &message, sizeof message);

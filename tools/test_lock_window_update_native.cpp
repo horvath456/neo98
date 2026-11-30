@@ -63,8 +63,11 @@ int main()
     dc = User::GetDC(other);
     assert(dc && clip(dc, rect) == 2);
     assert(User::ReleaseDC(other, dc));
+    // The screen DC reads and draws over the locked window as well (measured
+    // in Windows 98 SE, tools/shell_walk_fixture.c: GetPixel of GetDC(NULL)
+    // answers what a DCX_LOCKWINDOWUPDATE DC drew into it).
     dc = User::GetDC(0);
-    assert(dc && !Gdi::PtVisible(dc, 30, 30) && Gdi::PtVisible(dc, 230, 30));
+    assert(dc && Gdi::PtVisible(dc, 30, 30) && Gdi::PtVisible(dc, 230, 30));
     assert(User::ReleaseDC(0, dc));
 
     User::InvalidateRect(target, nullptr, true);

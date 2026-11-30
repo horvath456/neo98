@@ -1612,6 +1612,13 @@ private:
     void DsoundVxdTrace(unsigned code, unsigned in, unsigned bytes, unsigned result);
     bool DsoundVxdFormat(unsigned address, Sound::Format &format);
     void FreeDsoundVxd();
+    // src/x86_drwatson.cpp: \\.\DRWATSON.VXD, the VxD of Dr. Watson.
+    bool DrWatsonVxdOpen();
+    unsigned DrWatsonVxdControl(const unsigned *);
+    void DrWatsonRelease();
+    bool DrWatsonFault(unsigned code, const unsigned *context, unsigned exception_record, const char *text);
+    // The EXCEPTION_RECORD of the fault FaultBox shows, for Dr. Watson.
+    unsigned fault_exception_record = 0;
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
     struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
     QuartzRing quartz_rings[8];
@@ -1639,6 +1646,9 @@ private:
     // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
     // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
     bool injected_move = false;
+    // The mouse moved the pointer; the thread that takes the move raises
+    // its WinEvent (InputHook).
+    static bool cursor_event_pending;
     // The thread of the parent that started this process, until when the
     // parent's thread goes first at most, and the parent's count of calls
     // at the start (HeldByStarter).
@@ -2312,10 +2322,10 @@ private:
     // The entries of SHELL, USER and KEYBOARD that Windows 98's own 16-bit
     // programs reach (src/win16_windows_entries.inc).
     bool Win16DropCall(unsigned ordinal, const Win16Frame &, unsigned &result, unsigned &words);
-    // WM_DROPFILES to a 16-bit window of another process: the drop travels
-    // as a copy and becomes a global block of the receiving task
-    // (src/win16_windows_entries.inc).
-    unsigned CarryDrop(unsigned hwnd, unsigned drop);
+    // WM_DROPFILES posted to a window, or sent to one of another process:
+    // the drop travels as a copy and becomes a global block of the
+    // receiving task (src/win16_windows_entries.inc).
+    unsigned CarryDrop(unsigned hwnd, unsigned drop, bool sent = false);
     unsigned ShellFormatDrive(unsigned hwnd, unsigned drive);
     unsigned Win16CarriedDrop(unsigned token);
     unsigned Win32CarriedDrop(unsigned token);
