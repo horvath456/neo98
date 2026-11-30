@@ -475,7 +475,7 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
         // buffers (src/x86_memory.cpp, QuartzVxdControl). Without it QUARTZ
         // takes the way of Windows NT, two views of one mapping side by side,
         // which Windows 98 refuses: MPEG files did not play.
-        if (SameText(path, "QUARTZ.VXD") && QuartzVxdOpen())
+        if (SameText(path, "QUARTZ.VXD"))
         {
             const unsigned handle = a[5] & 0x00800000u ? S::AddGlobal(S::Device, "QUARTZ.VXD") : ps.Add(S::Device, 0, "QUARTZ.VXD", false);
             if (!handle) { last_error = 4; return ~0u; }

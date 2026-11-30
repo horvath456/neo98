@@ -1632,7 +1632,6 @@ private:
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
     struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
     QuartzRing quartz_rings[8];
-    static bool QuartzVxdOpen();
     unsigned QuartzVxdControl(const unsigned *);
     unsigned QuartzRingAllocate(unsigned pages);
     bool QuartzRingFree(unsigned base);

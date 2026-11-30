@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include "win98_memory_status.h"
 #include "linux_shared_memory.h"
+#include "host_shared_memory.h"
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
 #include <mach/mach.h>
@@ -315,17 +316,12 @@ unsigned Application::CommitMappingPages(unsigned page, unsigned pages, unsigned
 // NT, which Windows 98 refuses (MapViewOfFileEx at an address of the
 // private arena answers ERROR_INVALID_ADDRESS); the graph could not run.
 //
-// The second half has to be the same memory as the first, so the device
-// exists where the host can map one block twice: the processor of Linux,
-// where the bytes are a memory file (LinuxSharedMemory).
-bool Application::QuartzVxdOpen()
-{
-#if defined(__linux__) && defined(__x86_64__)
-    return ProcessCpuBackend() == CpuBackend::Native;
-#else
-    return false;
-#endif
-}
+// The second half has to be the same memory as the first: the N pages are
+// one block of host memory that both halves map (host_shared_memory.h says
+// what each engine needs for that). FEXCore shares whole host pages only, so
+// with its 16 KiB pages a ring whose half is not a multiple of four pages
+// cannot be made and answers -1, as _PageReserve does for what it cannot
+// reserve; QUARTZ asks for multiples of the allocation granularity (64 KiB).
 unsigned Application::QuartzVxdControl(const unsigned *a)
 {
     // a: handle, code, in, in bytes, out, out bytes, returned, overlapped
@@ -355,7 +351,6 @@ unsigned Application::QuartzVxdControl(const unsigned *a)
 }
 unsigned Application::QuartzRingAllocate(unsigned pages)
 {
-#if defined(__linux__) && defined(__x86_64__)
     // _PageReserve answers -1 for what it cannot reserve.
     if (!pages || pages > 0x4000) return ~0u;
     QuartzRing *ring = nullptr;
@@ -363,9 +358,8 @@ unsigned Application::QuartzRingAllocate(unsigned pages)
         if (!r.base && !ring) ring = &r;
     if (!ring) return ~0u;
     const unsigned bytes = pages * 4096;
-    auto *host = static_cast<unsigned char *>(LinuxSharedMemory::Allocate(bytes));
+    auto *host = static_cast<unsigned char *>(HostSharedMemory::Allocate(bytes)); // PD_ZEROINIT
     if (!host) return ~0u;
-    memset(host, 0, bytes); // PD_ZEROINIT
     struct Backend final : VirtualMemory::Backend
     {
         Application &app;
@@ -400,22 +394,18 @@ unsigned Application::QuartzRingAllocate(unsigned pages)
     const unsigned base = virtual_memory.ReserveMapping(e, 0x80000400, pages * 2, 0);
     if (base == ~0u)
     {
-        LinuxSharedMemory::Free(host);
+        HostSharedMemory::Free(host);
         return ~0u;
     }
     e.origin = base;
     if (!virtual_memory.CommitMapping(e, base >> 12, pages * 2, 0x60000))
     {
         ReleaseMappingPages(base);
-        LinuxSharedMemory::Free(host);
+        HostSharedMemory::Free(host);
         return ~0u;
     }
     *ring = {base, pages, host};
     return base;
-#else
-    (void)pages;
-    return ~0u;
-#endif
 }
 bool Application::QuartzRingFree(unsigned base)
 {
@@ -423,9 +413,7 @@ bool Application::QuartzRingFree(unsigned base)
         if (ring.base && ring.base == base)
         {
             ReleaseMappingPages(base);
-#if defined(__linux__) && defined(__x86_64__)
-            if (ring.host) LinuxSharedMemory::Free(ring.host);
-#endif
+            HostSharedMemory::Free(ring.host);
             ring = {};
             return true;
         }

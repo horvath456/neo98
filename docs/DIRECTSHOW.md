@@ -58,12 +58,25 @@ file as Windows 98 SE's):
 | any other | | | error 1 |
 
 Neo98's device (`Application::QuartzVxdControl`, `src/x86_memory.cpp`) keeps
-the N pages in one block of shared memory and maps it into the guest twice,
-behind each other, so the two halves are one memory. It exists where the
-host can do that: on the processor of Linux, where the block is a memory
-file. Elsewhere `\\.\QUARTZ.VXD` does not open, and MPEG files do not play
-([KNOWN-GAPS.md](KNOWN-GAPS.md)). A saved state keeps the bytes of a ring;
-after loading it, its halves are two memories.
+the N pages in one block of host memory and maps it into the guest twice,
+behind each other, so the two halves are one memory. Each processor maps
+host bytes into the guest by itself (`X86::Cpu::MapHost`), and
+`src/host_shared_memory.h` gives the block each of them can map twice:
+
+| Processor | How the second half is the first | The block |
+| --- | --- | --- |
+| native, Linux x86-64 | the guest's pages are mappings of one memory file | a memory file (`linux_shared_memory.h`) |
+| Unicorn | two regions on the same host bytes | pages of the allocator (a memory file on Linux x86-64) |
+| FEXCore, macOS | its window remaps the host pages (`mach_vm_remap`) | pages of the allocator, aligned to the host's page |
+| ARM64 processes | its page tables point at the same host pages | pages of the allocator |
+
+FEXCore shares whole host pages, 16 KiB on Apple Silicon: there a ring whose
+half is not a multiple of four pages cannot be made and code 1 answers -1,
+as the VxD does for what it cannot reserve. QUARTZ.DLL asks only for rings of
+a multiple of the allocation granularity, 64 KiB (it checks the size with
+`GetSystemInfo` first). `tools/test_cpu_ring_alias.py` maps a ring of 64 KiB
+and one of a page under every processor the host has and checks that a
+write through either half shows in the other.
 
 Measured in Windows 98 SE under QEMU with `tools/quartz_vxd_fixture.c`:
 rings of one and of four pages below 80000000h, zeroed, a byte written into
