@@ -4262,10 +4262,16 @@ void RefreshShellActivation()
     // full-screen window owned by a program's window is told as the owner.
     // DxDiag's DirectDraw test window (no style, owned by its dialog) was
     // told as itself, and Explorer added a button for it that stayed after
-    // the window was gone. Where USER would tell nothing, the active window
-    // is named, so the taskbar still makes room for the full-screen window.
+    // the window was gone. Where USER would tell nothing, a visible active
+    // window of the top level is named, so the taskbar still makes room for
+    // it, and none when the active window is hidden: the change that ends
+    // the full screen is often that window hiding on its way out.
     HWND target = 0;
-    if (!ShellActivationTarget(active, target)) target = active;
+    if (!ShellActivationTarget(active, target))
+    {
+        const auto *a = Find(active);
+        target = a && a->visible && !a->parent ? active : 0;
+    }
     NotifyShell(4, target, fullscreen ? 1 : 0);
 }
 

@@ -13,7 +13,10 @@ its rule for activations: the owned window of a program for 4.0 has no
 button of its own, so the owner is named. Neo98 named the test window
 itself, Explorer's taskbar added a button for it, and the button stayed
 after the window was destroyed: an empty button next to DxDiag's after its
-DirectDraw test.
+DirectDraw test. A second window is hidden while it still covers the screen,
+as DxDiag's goes: the full-screen state ends with the window hidden, and
+USER names none then (Neo98 named the hidden window, with the same button
+left behind).
 
     build/analysis-venv/bin/python tools/test_ddraw_taskbar_host.py [--no-build]
 """
@@ -61,6 +64,9 @@ def main():
             field('exclusive', 0) == start,
         f'none after the mode is restored: {lines.get("restored")}': field('restored', 0) == start,
         f'none after the window is destroyed: {lines.get("destroyed")}': field('destroyed', 0) == start,
+        f'none for a window hidden while it covers the screen: {lines.get("hidden")}':
+            field('hidden', 0) == start and field('hidden', 1) == '0',
+        f'none after that window is destroyed: {lines.get("gone")}': field('gone', 0) == start,
         'no fault box': 'FAULT BOX' not in log,
     }
     for name, passed in checks.items():

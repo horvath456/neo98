@@ -18,6 +18,10 @@
  *   restored=buttons,style,exstyle,visible
  *                                 after RestoreDisplayMode and the normal level
  *   destroyed=buttons             after DestroyWindow
+ *   hidden=buttons,visible        a second test window, hidden while it still
+ *                                 covers the screen at 640 x 480, as DxDiag's
+ *                                 window goes; then the mode is restored
+ *   gone=buttons                  after its DestroyWindow
  *   area=left,top,right,bottom    the desktop's work area at the end
  *
  * Every line goes into C:\DDTASK\RESULT.TXT and to COM1, the last
@@ -157,6 +161,27 @@ void mainCRTStartup(void)
     DestroyWindow(test);
     pump(2000);
     wsprintfA(text, "destroyed=%d", buttons());
+    line(text);
+
+    test = CreateWindowExA(0, "DDTaskTest", "", 0, 0, 0, 0, 0, main, 0, c.hInstance, 0);
+    draw = 0;
+    if (SUCCEEDED(DirectDrawCreate(0, &draw, 0)) &&
+        SUCCEEDED(IDirectDraw_SetCooperativeLevel(draw, test, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN)))
+        IDirectDraw_SetDisplayMode(draw, 640, 480, 16);
+    pump(1500);
+    ShowWindow(test, SW_HIDE);
+    pump(1000);
+    wsprintfA(text, "hidden=%d,%d", buttons(), IsWindowVisible(test) ? 1 : 0);
+    line(text);
+    if (draw)
+    {
+        IDirectDraw_RestoreDisplayMode(draw);
+        IDirectDraw_SetCooperativeLevel(draw, test, DDSCL_NORMAL);
+        IDirectDraw_Release(draw);
+    }
+    DestroyWindow(test);
+    pump(2000);
+    wsprintfA(text, "gone=%d", buttons());
     line(text);
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &area, 0);
     wsprintfA(text, "area=%d,%d,%d,%d", area.left, area.top, area.right, area.bottom);
