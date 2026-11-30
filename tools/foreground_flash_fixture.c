@@ -22,7 +22,8 @@
  * named mapping, A writes them after each case. Times are in ms since the
  * case began.
  *
- * C:\FGFLASH.TXT and COM1 get the lines, the last on COM1 "MEASURE_DONE":
+ * C:\FGFLASH.TXT and COM1 get the lines, the last on COM1 "MEASURE_DONE"
+ * (C:\FGFLASH.END says the program is through):
  * the same program measures the real Windows under QEMU.
  */
 #include <windows.h>
@@ -89,4 +90,4 @@ void mainCRTStartup(void){char*cmd=GetCommandLineA();HANDLE map;WNDCLASSA c;DWOR
  SetForegroundWindow(wa);key();t0=*bt0=GetTickCount();PostMessageA(bw1,WM_APP,1,0);pump(3000);show_b("count1");
  SystemParametersInfoA(0x2005,0,(void*)count,0);SystemParametersInfoA(0x2001,0,(void*)orig,0);
  PostMessageA(bw1,WM_APP+1,0,0);pump(500);
- P("MEASURE_DONE");ExitProcess(0);}
+ P("MEASURE_DONE");CloseHandle(CreateFileA("C:\\FGFLASH.END",GENERIC_WRITE,0,0,CREATE_ALWAYS,0,0));ExitProcess(0);}

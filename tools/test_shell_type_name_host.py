@@ -79,7 +79,7 @@ def run(binary, out, pristine, explorer):
     program = 'C:\\WINDOWS\\EXPLORER.EXE' if explorer else 'C:\\SHTYPE.EXE'
     if explorer:
         env['NEO98_HOST_INPUT'] = ';'.join(['0:wait=Shell_TrayWnd', '0:idle=1500', '1:guestopen=C:\\SHTYPE.EXE',
-                                            f'2:waitfile={drive / "SHTYPE.TXT"}', '2:idle=500', '3:menu=quit'])
+                                            f'2:waitfile={drive / "SHTYPE.END"}', '2:idle=500', '3:menu=quit'])
     with (out / 'log.txt').open('wb') as log:
         subprocess.run([str(binary), '-', 'C:\\WINDOWS\\FONTS\\VGAFIX.FON', '--exe', program, '--quiet',
                         '--system-tree', str(drive), '--drive-c', str(drive), '--registry', str(out / 'c.registry'),

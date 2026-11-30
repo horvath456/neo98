@@ -89,7 +89,7 @@ def run(binary, out, pristine):
                     '-fno-builtin', '-nostartfiles', '-nostdlib', '-Wl,-e,_mainCRTStartup', '-mwindows',
                     '-march=pentium', '-mno-sse', '-mno-mmx', '-Wl,--major-subsystem-version,4', '-lkernel32',
                     '-luser32', '-o', str(drive / 'FGFLASH.EXE')], check=True)
-    result = drive / 'FGFLASH.TXT'
+    result = drive / 'FGFLASH.END'
     steps = ['0:wait=Shell_TrayWnd', '0:idle=1500', '1:guestopen=C:\\FGFLASH.EXE', f'2:waitfile={result}',
              '2:idle=1000', '3:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_DEADLINE='200',

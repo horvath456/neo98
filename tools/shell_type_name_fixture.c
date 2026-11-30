@@ -15,7 +15,8 @@
  * the type of such a name is empty in every process. Under Explorer the
  * desktop has done so before any program runs.
  *
- * C:\SHTYPE.TXT and COM1 get the lines, the last on COM1 "MEASURE_DONE":
+ * C:\SHTYPE.TXT and COM1 get the lines, the last on COM1 "MEASURE_DONE"
+ * (C:\SHTYPE.END says the program is through):
  * the same program measures the real Windows under QEMU.
  */
 #include <windows.h>
@@ -73,5 +74,6 @@ void mainCRTStartup(void)
     ask("C:\\SHTYPE.QQQ", 0, SHGFI_TYPENAME | SHGFI_DISPLAYNAME);
     line("MEASURE_DONE");
     CloseHandle(out);
+    CloseHandle(CreateFileA("C:\\SHTYPE.END", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0));
     ExitProcess(0);
 }
