@@ -257,12 +257,48 @@ constexpr unsigned FilterIndex = 0, FilterOn = 1, FilterClick = 0x40;
 // on (MKF_MOUSEKEYSON, FKF_FILTERKEYSON), the one that lets the hot key act
 // and the one that sounds it; and since when Right Shift is held, and
 // whether its hot key has acted in this hold.
-constexpr unsigned HotKeyActive = 4, HotKeySound = 0x10, FilterHotKeyHold = 8000;
+constexpr unsigned HotKeyActive = 4, HotKeySound = 0x10, FilterHotKeyHold = 8000, ToggleHotKeyHold = 5000;
 struct HotKeyState
 {
-    unsigned right_shift_since = 0;
-    bool right_shift_held = false, right_shift_acted = false;
+    unsigned right_shift_since = 0, numlock_since = 0;
+    bool right_shift_held = false, right_shift_acted = false, numlock_held = false, numlock_acted = false;
+    bool numlock_taken = false; // the hot key of MouseKeys took this press of Num Lock
 } hot_key_state;
+// The confirmation box of the hot keys: the dialog of the accessibility
+// helper ENABLE3.DLL (HELPER_DISPLAYWARNING), which the VxD asks for when a
+// hot key would turn on a feature whose CONFIRMHOTKEY flag is set; the
+// feature goes on only when the box is answered with OK. The helper takes
+// the feature as a bit, and its strings for the feature start at a number:
+// the title, then the lines of the text until one is missing; the page of
+// Accessibility Options its Settings button opens is 4 for MouseKeys, 3 for
+// High Contrast and 1 for the others.
+constexpr unsigned ToggleIndex = 1, ContrastIndex = 7, ConfirmHotKey = 8;
+struct ConfirmFeature
+{
+    unsigned index, strings;
+    char page;
+};
+constexpr ConfirmFeature confirm_features[] = {{StickyIndex, 100, '1'}, {FilterIndex, 200, '1'},
+                                               {MouseKeysIndex, 300, '4'}, {ContrastIndex, 400, '3'},
+                                               {ToggleIndex, 500, '1'}};
+const ConfirmFeature *ConfirmFor(unsigned index)
+{
+    for (const auto &feature : confirm_features)
+        if (feature.index == index)
+            return &feature;
+    return nullptr;
+}
+struct ConfirmState
+{
+    // The feature (index + 1) whose box is to come, and the one whose box is
+    // open; `direct` asks the thread of the box to turn the feature on or
+    // off without a box (High Contrast, whose scheme needs the thread).
+    unsigned pending = 0, open = 0;
+    bool direct = false;
+    bool checked = false; // "Turn off keyboard shortcut ..." ticked
+    bool settings = false; // the box was left by its Settings button
+    char title[64] = {}, text[1024] = {};
+} confirm_state;
 void StickyTone(unsigned frequency)
 {
     if (access_state.values[StickyIndex][1] & StickyAudible)
@@ -285,7 +321,7 @@ void StickyTone(unsigned frequency)
 // feature goes on with its ShowStatusIndicator flag, Windows starts
 // ACCSTAT.EXE once; ACCSTAT ends itself when wParam 0 says no feature with
 // the flag is left.
-constexpr unsigned EnableSticky = 1, EnableMouse = 0x40, EnableFilter = 0x100, EnableAny = 0x4000,
+constexpr unsigned EnableSticky = 1, EnableMouse = 0x40, EnableFilter = 0x100, EnableContrast = 0x800, EnableAny = 0x4000,
                    EnableTold = 0x8000, EnableStarted = 0x10000, EnableIndicator = 0x20,
                    EnableInactive = 0x10, EnableListeners = 8;
 struct EnableDevice
@@ -378,7 +414,9 @@ void EnableFeaturesChanged()
                               (filter & FilterOn ? EnableFilter : 0);
     EnablePost(0, features | (d.features & (EnableAny | EnableTold | EnableStarted)));
     const bool first = features && !(d.features & EnableAny);
-    d.features = features | EnableTold | (features ? EnableAny | (d.features & EnableStarted) : 0);
+    // 8000h once a feature was on (measured: a set with all of them off
+    // before leaves it out).
+    d.features = features | (features ? EnableTold | EnableAny | (d.features & EnableStarted) : d.features & EnableTold);
     if (first)
     {
         d.numlock = (User::GetKeyState(0x90) & 1) != 0;
@@ -436,24 +474,24 @@ bool Application::StickyKey(User::InputPacket &packet, bool down, bool repeat, b
     // \\.\enable hears of the modifiers once the key is through.
     struct Notify { ~Notify() { EnableNotify(); } } notify;
     if (packet.kind == 1 && down && !repeat)
-    {
         k.shifts = packet.key == 0x10 ? k.shifts + 1 : 0;
-        if (k.shifts == 5)
+    // The hot key acts when the fifth Shift goes up, after that release has
+    // done what it does: with StickyKeys on it latches or locks Shift, which
+    // turning StickyKeys off lets go again (measured: 1/201, then 1/0).
+    struct HotKey
+    {
+        Application &app;
+        bool acts;
+        ~HotKey()
         {
-            k.shifts = 0;
-            if (flags & StickyHotKey)
-            {
-                flags ^= StickyOn;
-                if (flags & StickyHotKeySound)
-                    Sound::Speaker::Tone((flags & StickyOn) ? 1600 : 400, 150);
-                if (!(flags & StickyOn))
-                    StickyRelease(true);
-                EnableFeaturesChanged();
-                k.alone = 0;
-                return false;
-            }
+            if (!acts)
+                return;
+            EnableNotify(); // the lock of this release first
+            app.AccessHotKey(StickyIndex);
         }
-    }
+    } hot_key{*this, packet.kind == 1 && !down && packet.key == 0x10 && k.shifts == 5};
+    if (hot_key.acts)
+        k.shifts = 0;
     if (!(flags & StickyOn))
     {
         if (k.latched | k.locked)
@@ -716,22 +754,30 @@ void Application::AccessibilityHotKey(const User::InputPacket &packet, bool down
 {
     if (packet.kind != 1)
         return;
-    auto &s = AccessLoaded();
-    auto toggle = [&](unsigned &flags, unsigned on) {
-        if (!(flags & HotKeyActive))
-            return;
-        flags ^= on;
-        if (flags & HotKeySound)
-            Sound::Speaker::Tone((flags & on) ? 1600 : 400, 150);
-        EnableFeaturesChanged();
-    };
-    if (packet.key == 0x90 && down && !repeat && User::PhysicalKeyDown(0xa4) && User::PhysicalKeyDown(0xa0))
-        toggle(s.values[MouseKeysIndex][1], MouseKeysOn);
+    if (packet.key == 0x2c && down && !repeat && User::PhysicalKeyDown(0xa4) && User::PhysicalKeyDown(0xa0))
+        AccessHotKey(ContrastIndex);
     auto &h = hot_key_state;
+    const unsigned now = unsigned(Now() / 1000);
+    // ToggleKeys: Num Lock held five seconds, seen at a repeat as FilterKeys.
+    if (packet.key == 0x90)
+    {
+        if (!down)
+            h.numlock_held = false;
+        else if (!repeat || !h.numlock_held)
+        {
+            h.numlock_held = true;
+            h.numlock_acted = false;
+            h.numlock_since = now;
+        }
+        else if (!h.numlock_acted && now - h.numlock_since >= ToggleHotKeyHold)
+        {
+            h.numlock_acted = true;
+            AccessHotKey(ToggleIndex);
+        }
+    }
     const bool right_shift = packet.key == 0x10 && ((packet.parameter >> 16) & 0xff) == 0x36;
     if (!right_shift)
         return;
-    const unsigned now = unsigned(Now() / 1000);
     if (!down)
     {
         h.right_shift_held = false;
@@ -747,8 +793,83 @@ void Application::AccessibilityHotKey(const User::InputPacket &packet, bool down
     if (!h.right_shift_acted && now - h.right_shift_since >= FilterHotKeyHold)
     {
         h.right_shift_acted = true;
-        toggle(s.values[FilterIndex][1], FilterOn);
+        AccessHotKey(FilterIndex);
     }
+}
+// The hot key of MouseKeys, Left Alt+Left Shift+Num Lock, before the key is
+// taken: when it turns MouseKeys on, or asks for the box, its Num Lock goes
+// no further, press and release, and Num Lock stays as it was, so that the
+// keypad moves the pointer at once; when it turns MouseKeys off, Num Lock
+// goes on as a key (measured both). Answers whether the key goes no further.
+bool Application::MouseKeysHotKey(unsigned key, bool down)
+{
+    auto &h = hot_key_state;
+    if (key != 0x90)
+        return false;
+    if (!down)
+    {
+        const bool taken = h.numlock_taken;
+        h.numlock_taken = false;
+        return taken;
+    }
+    if (User::PhysicalKeyDown(0x90) || !User::PhysicalKeyDown(0xa4) || !User::PhysicalKeyDown(0xa0))
+        return false;
+    const unsigned flags = AccessLoaded().values[MouseKeysIndex][1];
+    if (!(flags & HotKeyActive))
+        return false;
+    AccessHotKey(MouseKeysIndex);
+    h.numlock_taken = !(flags & MouseKeysOn);
+    return h.numlock_taken;
+}
+// The hot key of a feature acted: with its HOTKEYACTIVE flag it turns the
+// feature off, or on; on asks first with CONFIRMHOTKEY, in the box of the
+// helper (AccessConfirmDialog), and the feature goes on when the box is
+// answered with OK. While a box is to come or open the hot keys do nothing.
+void Application::AccessHotKey(unsigned index)
+{
+    auto &c = confirm_state;
+    const unsigned flags = AccessLoaded().values[index][1];
+    if (!(flags & HotKeyActive) || c.pending || c.open)
+        return;
+    const bool on = (flags & 1) != 0;
+    if (!on && (flags & ConfirmHotKey))
+    {
+        c.pending = index + 1;
+        c.direct = false;
+        return;
+    }
+    if (index == ContrastIndex)
+    {
+        c.pending = index + 1;
+        c.direct = true;
+        return;
+    }
+    AccessFeature(index, !on);
+}
+// A feature turned on or off by its hot key or by the box: the tone of
+// HOTKEYSOUND, rising for on and falling for off; StickyKeys lets go of the
+// modifiers it holds, High Contrast changes the scheme (in the thread of the
+// box), and the status indicators hear of it.
+void Application::AccessFeature(unsigned index, bool on)
+{
+    unsigned &flags = AccessLoaded().values[index][1];
+    if (((flags & 1) != 0) == on)
+        return;
+    flags = on ? flags | 1 : flags & ~1u;
+    AccessSave(index); // into the registry, as SPIF_UPDATEINIFILE (measured)
+    if (flags & HotKeySound)
+        Sound::Speaker::Tone(on ? 1600 : 400, 150);
+    if (index == StickyIndex && !on)
+        StickyRelease(true);
+    if (index == ContrastIndex)
+    {
+        HighContrastScheme(on);
+        // \\.\enable tells of High Contrast by 800h, beside the bits it
+        // keeps (measured: 0/8800 on, 0/8000 off).
+        EnablePost(0, (on ? EnableContrast : 0) | (enable_device.features & (EnableAny | EnableTold | EnableStarted)));
+    }
+    if (index == StickyIndex || index == MouseKeysIndex || index == FilterIndex)
+        EnableFeaturesChanged();
 }
 // The latched modifiers go up after the key they were held for, and with
 // `all` the locked ones too. Alt goes up as a plain WM_KEYUP: a key went by
@@ -840,7 +961,10 @@ bool Application::ApplyAppearanceScheme(const char *name)
         Write32(block + 400 + i * 4, i);
         Write32(block + 400 + colours * 4 + i * 4, colour & 0xffffff);
     }
-    const unsigned metrics[] = {0x2a, 340, block, 3}, icon_font[] = {0x22, 60, block + 340, 3};
+    // WM_SETTINGCHANGE tells of the metrics and the work area, not of the
+    // icon titles' font (measured: 2Fh, 2Fh, 2Ah as High Contrast goes on,
+    // 2Fh, 2Ah as it goes off).
+    const unsigned metrics[] = {0x2a, 340, block, 3}, icon_font[] = {0x22, 60, block + 340, 1};
     Api("SystemParametersInfoA", metrics);
     Api("SystemParametersInfoA", icon_font);
     const unsigned set[] = {colours, block + 400, block + 400 + colours * 4};
@@ -1138,4 +1262,225 @@ void Application::ServeAccessibilityStart()
         }
     }
     Free(buffer);
+}
+
+// While the confirmation box is open, only its thread runs: Windows 98 calls
+// the helper at application time, and no other program goes on until the
+// box is answered (measured: the clock of the taskbar stands still, and a
+// program that waits for messages gets none).
+namespace
+{
+unsigned access_confirm_thread = 0, access_confirm_window = 0;
+}
+bool AccessConfirmThreadRunnable(unsigned id)
+{
+    return !access_confirm_thread || id == access_confirm_thread;
+}
+// Where the keys go meanwhile: the focus of the box, past the capture and
+// the modes of the threads that stand still (Application::RawKey); 0 when
+// no box holds the others.
+unsigned AccessConfirmKeyTarget()
+{
+    const unsigned box = access_confirm_window;
+    if (!access_confirm_thread || !box || !User::IsWindow(box))
+        return 0;
+    const unsigned focus = User::ThreadActivation(access_confirm_thread).focus;
+    for (unsigned h = focus; h && User::IsWindow(h); h = User::Parent(h))
+        if (h == box)
+            return focus;
+    return box;
+}
+
+// The confirmation box of a hot key, at the next turn of the first process:
+// a thread of the port there shows it, as the VxD has the helper show it at
+// application time (AccessConfirmDialog). The thread also turns High
+// Contrast on or off for a hot key without a box.
+void Application::StartAccessConfirm()
+{
+    auto &c = confirm_state;
+    if (!c.pending || c.open)
+        return;
+    if (!threads[current_thread].context || !Check(cpu->Restore(threads[current_thread].context)))
+        return;
+    c.open = c.pending;
+    c.pending = 0;
+    const unsigned args[] = {0, 0, AccessConfirmThread, 0, 0, 0};
+    const unsigned handle = CreateThread(args);
+    if (handle)
+        ThreadApi("CloseHandle", &handle);
+    else
+        c.open = 0;
+}
+
+// HELPER_DISPLAYWARNING of ENABLE3.DLL: its dialog 1 (OK, Cancel,
+// Settings..., the text 200 and the check box 201 "Turn off keyboard
+// shortcut for this accessibility feature"), titled by the feature's first
+// string, the text its next strings until one is missing and then string
+// 800 ("Click OK to turn this feature on. ..."). The box is centred on the
+// screen without the taskbar, always on top, and takes the foreground. The
+// answer: OK 1, Cancel 2, each 100 more with the check box ticked; Settings
+// answers as Cancel and opens Accessibility Options at the feature's page.
+// OK turns the feature on; with the check box ticked, OK and Cancel only
+// take HOTKEYACTIVE away (measured in Windows 98 SE under QEMU with
+// tools/access_confirm_fixture.c, and read out of ENABLE3.DLL).
+void Application::AccessConfirmDialog()
+{
+    auto &c = confirm_state;
+    struct Done { ConfirmState &c; ~Done() { c.open = 0; } } done{c};
+    const unsigned index = c.open - 1;
+    if (c.direct)
+    {
+        AccessFeature(index, !(AccessLoaded().values[index][1] & 1));
+        return;
+    }
+    const ConfirmFeature *feature = ConfirmFor(index);
+    if (!feature)
+        return;
+    unsigned handle = 0, status = 0, size = 0, read = 0;
+    if (files.Open("C:\\WINDOWS\\SYSTEM\\ENABLE3.DLL", 1, 3, 3, 0x80, handle, status))
+        return;
+    unsigned char *module = nullptr;
+    bool ok = !files.Size(handle, size) && size >= 64 && size <= (1u << 20);
+    if (ok)
+    {
+        module = new (std::nothrow) unsigned char[size];
+        ok = module && !files.Read(handle, module, size, read) && read == size;
+    }
+    files.Close(handle);
+    unsigned error = 0, offset = 0, bytes = 0;
+    Win98Ne::Image image;
+    ok = ok && image.Parse(module, size, error) && image.ResourceAt(0x8005, 0x8001, nullptr, offset, bytes) &&
+         offset + bytes <= size;
+    // A string of the module's table, LoadString's way: none when missing.
+    auto string = [&](unsigned id, char *out, unsigned capacity) {
+        unsigned at = 0, length = 0;
+        out[0] = 0;
+        if (!image.ResourceAt(0x8006, 0x8000 | ((id >> 4) + 1), nullptr, at, length) || at + length > size)
+            return false;
+        const unsigned char *p = module + at, *end = p + length;
+        for (unsigned i = 0; i < (id & 15) && p < end; ++i)
+            p += 1 + *p;
+        if (p >= end || !*p || p + 1 + *p > end || *p >= capacity)
+            return false;
+        memcpy(out, p + 1, *p);
+        out[*p] = 0;
+        return true;
+    };
+    unsigned char *converted = nullptr;
+    unsigned length = 0;
+    if (ok)
+    {
+        string(feature->strings, c.title, sizeof c.title);
+        c.text[0] = 0;
+        char line[256];
+        for (unsigned id = feature->strings + 1; string(id, line, sizeof line); ++id)
+            strncat(c.text, line, sizeof c.text - strlen(c.text) - 1);
+        if (string(800, line, sizeof line))
+            strncat(c.text, line, sizeof c.text - strlen(c.text) - 1);
+        converted = new (std::nothrow) unsigned char[4 * bytes + 64];
+        ok = converted && ConvertDialogTemplate(module + offset, bytes, converted, 4 * bytes + 64, length);
+    }
+    delete[] module;
+    if (!ok)
+    {
+        delete[] converted;
+        return;
+    }
+    c.checked = false;
+    const unsigned hwnd = CreateDialogTemplate(converted, length, 0, AccessConfirmProcedure, 0, true);
+    delete[] converted;
+    if (log)
+    {
+        char trace[160];
+        snprintf(trace, sizeof trace, "ACCESSIBILITY confirmation box %s window=%x thread=%u", c.title, hwnd,
+                 ThreadId());
+        log(trace);
+    }
+    unsigned answer = 0;
+    if (hwnd)
+    {
+        // No other program runs until the box is answered.
+        struct Hold
+        {
+            Hold(unsigned id, unsigned box) { access_confirm_thread = id; access_confirm_window = box; }
+            ~Hold() { access_confirm_thread = access_confirm_window = 0; }
+        } hold(ThreadId(), hwnd);
+        c.settings = false;
+        answer = RunModal(hwnd);
+    }
+    if (state == Failed || state == Exited)
+        return;
+    // OK turns the feature on. With the check box ticked, OK and Cancel
+    // alike only take HOTKEYACTIVE away and the feature stays off (measured).
+    unsigned &flags = AccessLoaded().values[index][1];
+    if (answer >= 100)
+    {
+        flags &= ~HotKeyActive;
+        AccessSave(index);
+    }
+    else if (answer == 1)
+        AccessFeature(index, true);
+    if (c.settings)
+    {
+        // Accessibility Options at the feature's page, through RUNDLL32 as
+        // the helper starts it from its dialog procedure; it runs once the
+        // box is gone.
+        char command[96];
+        snprintf(command, sizeof command, "rundll32.exe Shell32.dll,Control_RunDLL access.cpl,,%c", feature->page);
+        const unsigned guest = String(command);
+        if (guest)
+        {
+            const unsigned exec[] = {guest, 5}; // SW_SHOW
+            Api("WinExec", exec);
+            Free(guest);
+        }
+    }
+}
+
+unsigned Application::AccessConfirmMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
+{
+    (void)lp;
+    auto &c = confirm_state;
+    if (message == 0x110) // WM_INITDIALOG
+    {
+        const unsigned title = String(c.title), text = String(c.text);
+        if (title)
+            Send(hwnd, 0xc, 0, title); // WM_SETTEXT
+        if (text)
+            Send(User::GetDlgItem(hwnd, 200), 0xc, 0, text);
+        Free(title);
+        Free(text);
+        // Centred on the screen without the taskbar, halves rounded to zero
+        // as the helper's 16-bit arithmetic has them.
+        Gdi::RECT r{};
+        User::GetWindowRect(hwnd, &r);
+        const unsigned cx[] = {0x10}, cy[] = {0x11};
+        const int x = int(Api("GetSystemMetrics", cx)) / 2 + (r.left - r.right) / 2,
+                  y = int(Api("GetSystemMetrics", cy)) / 2 + (r.top - r.bottom) / 2;
+        const unsigned position[] = {hwnd, ~0u, unsigned(x), unsigned(y), 0, 0, 1}; // HWND_TOPMOST, SWP_NOSIZE
+        Api("SetWindowPos", position);
+        // The helper asks for the foreground, and gets it: a 16-bit caller is
+        // not held by the foreground lock.
+        User::GrantQueuePass(ThreadId());
+        SetForegroundApi(hwnd);
+        return 1;
+    }
+    if (message != 0x111) // WM_COMMAND
+        return 0;
+    const unsigned id = wp & 0xffff;
+    if (id == 201) // the check box
+    {
+        c.checked = !c.checked;
+        return c.checked;
+    }
+    if (id != 1 && id != 2 && id != 9)
+        return 0;
+    // The programs go on as the box goes: its activation goes back to the
+    // window that had it, whose thread has to run for that.
+    access_confirm_thread = 0;
+    const unsigned arguments[] = {hwnd, (id == 9 ? 2 : id) + (c.checked ? 100 : 0)};
+    Api("EndDialog", arguments);
+    if (id == 9)
+        c.settings = true; // Accessibility Options at the feature's page
+    return 1;
 }

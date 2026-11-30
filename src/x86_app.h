@@ -1366,6 +1366,16 @@ private:
     // \\.\enable, the device the status indicators (ACCSTAT.EXE) read.
     unsigned EnableVxdControl(const unsigned *);
     void ServeAccessibilityStart();
+    // The confirmation box of the hot keys, the dialog of the accessibility
+    // helper ENABLE3.DLL, run by a thread of the port in the first process.
+    static constexpr unsigned AccessConfirmProcedure = 0x7100005a;
+    static constexpr unsigned AccessConfirmThread = 0x71000f50;
+    void AccessHotKey(unsigned index);
+    bool MouseKeysHotKey(unsigned key, bool down);
+    void AccessFeature(unsigned index, bool on);
+    void StartAccessConfirm();
+    void AccessConfirmDialog();
+    unsigned AccessConfirmMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     bool ApplyAppearanceScheme(const char *name);
     void HighContrastScheme(bool on);
     bool WriteSystemProfile(const char *section, const char *key, const char *value);

@@ -1550,6 +1550,7 @@ unsigned Application::DialogProcedure(unsigned hwnd, unsigned message, unsigned 
                  : procedure==0x7100004a?app.Win16PrintDialogMessage(hwnd,message,wp,lp,true)  // COMMDLG
                  : procedure==0x71000058?app.FaultBoxMessage(hwnd,message,wp,lp)
                  : procedure==Application::DosIllegalBoxToken?app.DosVmIllegalBoxMessage(hwnd,message,wp,lp)
+                 : procedure==Application::AccessConfirmProcedure?app.AccessConfirmMessage(hwnd,message,wp,lp)
                  : procedure==Application::ToolbarCustomizeToken?app.ToolbarCustomizeMessage(hwnd,message,wp,lp)
                  : procedure==0x71000013?app.SerialUiMessage(hwnd,message,wp,lp)
                  : procedure==0x71000014?app.SerialUiAdvancedMessage(hwnd,message,wp,lp)
