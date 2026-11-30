@@ -77,3 +77,21 @@ result code = 0x80040154 (Class not registered)" and its Music, Input and
 Network pages report registry errors; the setup (or `regsvr32` of the DLLs
 that export `DllRegisterServer`) registers them, and DxDiag finds no
 problem after that.
+
+## DirectDraw's blits through the DIB engine
+
+DirectDraw's own (HEL) code hands some blits to DDRAW16, which passes them
+to the DIB engine's BitBlt or StretchBlt (DDRAW16's entry 41,
+`src/win98_ddraw16_blit.h`): among them the stretch of a palettized picture
+into a texture with which Plus! 98's Organic Art screen saver loads its
+scenes. The 16-bit routine is a Pascal function, so the last of its sixteen
+argument words lies lowest; each of its two blocks, the source first, holds
+from its lowest word the height, the width, the y, the x, the depth, the
+stride and the address. Neo98 read the width before the height and the x
+before the y, so a 640 x 480 picture became one of 480 x 640: the blit read
+past the end of the surface and failed, and Organic Art ended with "This
+program has performed an illegal operation" (its exception C0000002h)
+before it drew anything. Read out of DDRAW16.DLL (the routine hands the
+words to DIBENG's BitBlt as xExt, yExt, SrcX and SrcY) and DDRAW.DLL 4.09
+(its wrapper pushes them). Test: `tools/test_organic_art_host.py`, which
+runs the installed screen saver and skips without Plus! 98.
