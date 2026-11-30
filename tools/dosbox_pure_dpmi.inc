@@ -1543,6 +1543,15 @@ void DpmiFcbFindPrepare(DpmiFrame &f)
     dos.dta(RealMake(dpmi.xfer, XFcbDta));
 }
 
+// INT 33h 0018h: the driver keeps the client's selector and offset as they
+// are, and 0019h gives them back (Windows 98: 00BF:2126, m0018).
+Bit16u dpmi_alt_sel;
+void DpmiMouseAltPrepare(DpmiFrame &f)
+{
+    (void)f;
+    DpmiRmSeg(es, dpmi_alt_sel);
+}
+
 // INT 33h 000Ch, 0014h: the host's entry of real mode in ES:DX.
 void DpmiMousePrepare(DpmiFrame &f)
 {
@@ -1690,6 +1699,10 @@ bool DpmiXlatInt33()
     case 0x09: add(XIn, 64); break;
     case 0x16: add(XOut, reg_bx > 0x1000 ? 0x1000 : reg_bx); break;
     case 0x17: add(XIn, reg_bx > 0x1000 ? 0x1000 : reg_bx); break;
+    case 0x18:
+        dpmi_alt_sel = SegValue(es);
+        DpmiXlat(0x33, x, 0, DpmiMouseAltPrepare); // DX as it is
+        return true;
     case 0x0c: case 0x14:
     {
         const Bit16u sel = SegValue(es);
@@ -1813,22 +1826,54 @@ void DpmiExceptionReturn()
 // The end of a client that faulted and had no handler for it: Windows 98 ended the whole DOS box with "This program has performed an
 // illegal operation" for a general protection fault without a handler
 // (tools/dos_dpmi_api_fixture.asm, endF); the machine ends the same way.
-void DpmiIllegal(const char *what);
+void DpmiIllegal(const char *what, unsigned reason, unsigned code, Bit32u offset);
 void DpmiTerminateFault(Bit8u vector)
 {
+    // The fault's frame is on the stack: the faulting instruction, then its
+    // code selector.
+    const bool wide = DpmiWide();
+    const Bit32u eip = wide ? mem_readd(DpmiStack(reg_esp)) : mem_readw(DpmiStack(reg_esp));
+    const Bit16u code = mem_readw(DpmiStack(reg_esp + (wide ? 4 : 2)));
     char what[64];
-    snprintf(what, sizeof what, "exception %02x at %04x:%08x", vector, (unsigned)SegValue(cs), (unsigned)reg_eip);
-    DpmiIllegal(what);
+    snprintf(what, sizeof what, "exception %02x at %04x:%08x", vector, (unsigned)code, (unsigned)eip);
+    // The box names the reason by the exception: an invalid instruction
+    // (06h), a page fault (0Eh), a general protection fault (0Dh, also for
+    // a stack or segment fault, 0Ch and 0Bh), and the place it happened.
+    const unsigned reason = vector == 6 ? 306 : vector == 0x0e ? 307 : (vector >= 0x0b && vector <= 0x0d) ? 308 : 309;
+    DpmiIllegal(what, reason, code, eip);
 }
 
 // INT 20h and INT 21h AH=00h in protected mode end the program by the code
 // segment, which is no PSP there: Windows 98 ended the whole DOS box with
 // "This program has performed an illegal operation" (an invalid instruction
 // in real mode, a general protection fault). The machine ends the same way.
-void DpmiIllegal(const char *what)
+void DpmiIllegal(const char *what, unsigned reason, unsigned code, Bit32u offset)
 {
     if (DBP_Neo98.active) fprintf(stderr, "DOSVM dpmi %s ends the DOS box\n", what);
+    DBP_Neo98.illegal = reason;
+    if (offset > 0xffff) snprintf(DBP_Neo98.illegal_at, sizeof DBP_Neo98.illegal_at, "%04X:%08X", code, (unsigned)offset);
+    else snprintf(DBP_Neo98.illegal_at, sizeof DBP_Neo98.illegal_at, "%04X:%04X", code, (unsigned)offset);
     DBP_Crash("This program has performed an illegal operation and will be terminated.");
+}
+
+// INT 20h or INT 21h AH=00h in protected mode, at the host's gate with the
+// client's frame on its stack. AH=00h: DOS took the client's code selector
+// for its PSP, and Windows named a general protection fault at the return
+// address of the client's INT 21h. INT 20h: DOS went on at the address of termination of that "PSP"
+// (the dword at its offset 0Ah, read as real mode reads it) and ran into an
+// invalid instruction there (tools/dos_dpmi_api_fixture.asm, endZ and endT).
+void DpmiIllegalEnd(Bit8u vector)
+{
+    const bool wide = DpmiWide();
+    const Bit32u eip = wide ? mem_readd(DpmiStack(reg_esp)) : mem_readw(DpmiStack(reg_esp));
+    const Bit16u code = mem_readw(DpmiStack(reg_esp + (wide ? 4 : 2)));
+    if (vector == 0x21)
+    {
+        DpmiIllegal("INT 21h AH=00h in protected mode", 308, code, eip);
+        return;
+    }
+    const Bit32u target = mem_readd((PhysPt)code * 16 + 0x0a);
+    DpmiIllegal("INT 20h in protected mode", 306, target >> 16, target & 0xffff);
 }
 
 // NEO98_DPMI_TRACE=1 writes every entry of the host to the log.
@@ -1888,10 +1933,10 @@ Bitu DpmiPmEntry()
         case 0x31: DpmiInt31(); return CBRET_NONE;
         case 0x21:
             if (reg_ah == 0x4c) { DpmiReflect(0x21); return CBRET_NONE; }
-            if (reg_ah == 0x00) { DpmiIllegal("INT 21h AH=00h in protected mode"); return CBRET_NONE; }
+            if (reg_ah == 0x00) { DpmiIllegalEnd(0x21); return CBRET_NONE; }
             DpmiInt21();
             return CBRET_NONE;
-        case 0x20: DpmiIllegal("INT 20h in protected mode"); return CBRET_NONE;
+        case 0x20: DpmiIllegalEnd(0x20); return CBRET_NONE;
         case 0x10: if (DpmiXlatInt10()) return CBRET_NONE; break;
         case 0x33: if (DpmiXlatInt33()) return CBRET_NONE; break;
         case 0x2f:
@@ -2134,6 +2179,21 @@ bool DpmiMultiplex()
 }
 
 } // namespace
+
+// Real mode's 0014h found the host's entry as the handler before: it answers
+// the client's own selector and offset, which Windows gave the driver as they
+// were (tools/dos_dpmi_api_fixture.asm, m0014_rm: 00BF:2126).
+bool DBP_Neo98MouseOwner(Bit16u &segment, Bit16u &offset)
+{
+    if (!dpmi.current || segment != dpmi.rm_stubs || offset != RmMouse * 4) return false;
+    // The host's own call for the client's 0014h takes the entry back itself.
+    if (dpmi.depth && dpmi.frames[dpmi.depth - 1].kind == FrXlat) return false;
+    const DpmiClient &c = DpmiCurrent();
+    if (!c.mouse_sel) return false;
+    segment = c.mouse_sel;
+    offset = (Bit16u)c.mouse_off;
+    return true;
+}
 
 // The callbacks of the host, set up when the machine starts.
 static void DBP_Neo98DpmiInstall()

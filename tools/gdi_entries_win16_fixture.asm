@@ -106,15 +106,8 @@ code_start:
         call pattern
         call path
         call region
-        ; The visible region and the hook of a context only where the
-        ; program runs from C:\MEAS, the measuring boot of Windows: Neo98
-        ; has no entries for them yet (docs/KNOWN-GAPS.md).
-        mov byte [ofs], 136
-        K 74, ds, word nextexe_self, ds, word ofs, word 0x4000   ; OpenFile(OF_EXIST)
-        cmp ax, -1
-        je .novis
+        ; The visible region, the state and the hook of a context.
         call vis
-.novis:
         ; The metafiles last: in Windows 98 SE the program has twice ended
         ; with a fault on the way back from this part, after its last line.
         call emf

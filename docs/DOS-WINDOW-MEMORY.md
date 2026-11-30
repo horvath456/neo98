@@ -139,7 +139,8 @@ memory (0501h, at offset 9000h for the 16-bit client and 19000h for the
 32-bit one), where the client's own segment has nothing of it, so that a
 call reflected untranslated finds other bytes; the mouse handler was given
 as a code selector one paragraph above the program's.
-`tools/test_dos_dpmi_api_host.py` compares Neo98 with Windows' answers.
+`tools/test_dos_dpmi_api_host.py` compares Neo98 with Windows' answers,
+with those of the sections below (205 checks).
 
 - **INT 21h.** Windows translated 29h (the name at DS:SI parsed into the FCB
   at ES:DI, SI moved past it), 3800h (the country's table), 44h with
@@ -174,12 +175,51 @@ as a code selector one paragraph above the program's.
   protected mode, three times in the test, with the driver's registers, the
   client's DS and a far return to the host's code selector 003Bh (a 32-bit
   return for a 32-bit client). Neo98's host gives the driver an entry of
-  its own and calls the handler the same way (real mode's 0014h answers
-  that entry, not the client's numbers); its driver has no alternate
-  handlers (0018h, 0019h answers 0:0, Windows the client's).
+  its own and calls the handler the same way; real mode's 0014h answers
+  the client's selector and offset where the driver has that entry, as
+  Windows'. 0018h keeps the client's selector and offset as they are, and
+  0019h gives them back; 0024h says version 8.30 (DOSBox's driver: 8.05).
 
 Neo98's host translates the same functions through its buffer of real mode
 (`DpmiXlat`); a call of DOS that fails copies nothing back.
+
+## DOS's own answers
+
+Measured in Windows 98 SE in real mode (`tools/dos_dpmi_api_fixture.asm`,
+"R"), the same as in protected mode where both were measured. Neo98's DOS
+gives the same (`DBP_Neo98Dos21` of `tools/dosbox_pure_files.inc`, the
+driver of the mouse in `tools/build_dosbox_pure.py`); what it answered
+before is in brackets.
+
+- **The version.** 3000h answers 0A07h, MS-DOS 7.10, with BX FF00h; 3306h
+  BX 0A07h and DX 1000h (5.00 before).
+- **Country information.** 6501h, 6502h and 6504h-6507h leave AX the code
+  page, 437 (AX as it was); 6503h fails with AX 1 and 6520h leaves AL the
+  character in capitals (6541h for 'a'); 6523h answers 1 for 'Y', 0 for
+  'N', 2 for neither (DOSBox's DOS stopped the whole machine for 6523h and
+  any other unknown subfunction, which fail with AX 1 now). 6601h answers
+  437 twice.
+- **The machine's name.** 5E00h answers AX 0, CX 0 (no name) and 15
+  spaces with a zero (failed).
+- **IOCTL.** 4409h of a drive answers AX 0 and DX 0840h (0300h, 0802h);
+  440Dh 0866h leaves AX 440Dh and gives the volume's serial number and
+  label, as the Windows side has them, and "FAT32" (AX 0, 1234h, no label
+  and "FAT16"); 440Dh 0860h and 4860h give the BPB of FAT32 Windows 98
+  formats such a medium with: 512 bytes a sector, 8 a cluster, 32
+  reserved, two FATs, 63 sectors a track, 128 heads, 2048 hidden, the
+  sectors of the volume and of a FAT from its size, 512 entries of the root
+  in the old category and the fields of FAT32 in 4860h (only the first
+  bytes before). 7303h gives the free space of FAT32 with AX 7303h (no answer).
+- **Long file names.** 71A0h answers "FAT32" and AX 0200h ("FAT").
+- **The mouse.** Alternate event handlers (0018h, 0019h): one for Shift
+  (20h), one for Ctrl (40h), one for Alt (80h), a later one of the same key
+  in its place, a mask without one of them or with all three refused with
+  AX FFFFh; 0019h finds the handler of the key in CX and answers its mask
+  in CX and its address in BX:DX (24h found 22h), or AX FFFFh and zeros; a
+  reset keeps them; an event with that key down calls its handler where
+  its mask takes the event (the driver had none).
+  No handler is set when the box starts: 0014h answers 0000:0000
+  (6362:0000).
 
 ## DPMI 1.0 and virtual memory
 
@@ -209,10 +249,29 @@ AH=00h in protected mode end a program by its code segment, which is no
 PSP there: Windows 98 ended the whole DOS box with "This program has
 performed an illegal operation and will be terminated" (an invalid
 instruction, a general protection fault), and so did a general protection
-fault without an exception handler. Neo98's machine ends the same way (the
-window closes; Windows' dialog is not shown, see KNOWN-GAPS.md); before,
-INT 20h and AH=00h hung the machine and a fault ended the program with
-code FFh.
+fault without an exception handler. Neo98's machine ends the same way;
+before, INT 20h and AH=00h hung the machine and a fault ended the program
+with code FFh.
+
+The box is WINOLDAP's dialog 5 of WINOA386.MOD, its title the program's,
+"This program has performed an illegal operation and will be terminated."
+and "  Quit all programs, and then restart your computer." (strings 299 and
+300) above its help text, OK and Details>>. It is owned by the window of
+the DOS box, which stays as it is, disabled, and stands where the template
+puts it, 32 by 32 dialog units from the window's client area (52 and 75
+pixels from the window at 22,22). Details>> makes it 256 pixels high
+instead of 171 (down to control 11 of the template) and stays: the reason
+(string 306 "The program tried to execute an invalid instruction.", 307
+an invalid page, 308 "The program encountered a general protection
+exception.", 309 another), the fault location and "None" for the
+interrupts in service; the line of the faulting component stays empty
+(Windows filled it only for a fault of its own DOSMGR). The place: after
+INT 21h AH=00h the return address of the INT 21h with a general protection
+fault, after INT 20h an invalid instruction where DOS went on at the
+address of termination of the "PSP" the code selector names, after a
+fault the faulting instruction. OK closes the box and the window. Neo98
+shows the same box from the module of the drive (`DosVmIllegalBox` in
+`src/x86_dos_vm.cpp`); before, the window closed without one.
 
 ## EMS
 
@@ -229,6 +288,9 @@ conventional memory) where Neo98 lists the 4 of the frame, has 15
 alternate map register sets (5Bh), saves 58h bytes for a map (4E03h) and 11
 for one page (4F02h), allows 255 handles, answers 5Ch and 5D00h, and gives
 no data for the IOCTL read of EMMXXXX0; Neo98's driver answers as DOSBox's.
+Of the programs of the drive DEBUG.EXE asks for two of these (its XS
+command: 5402h, the handles, and 5800h, the mappable pages); answering 28
+pages would need DOSBox's driver to map pages into conventional memory.
 A program that asked for VCPI (INT 67h DE00h) made Windows offer to run it
 in MS-DOS mode.
 
@@ -243,13 +305,22 @@ and for CL=0 `C:\LONG FOLDER NAME\A Long File Name.text` (the folders in
 capitals, the name as written); 71A7h turned 1 January 2000 0:00 UTC into
 1:00 local time.
 
-Neo98's DOS answers them on the drives the host keeps (C: with its own
-folder above the Windows tree, `tools/dosbox_pure_files.inc`): a long name
+Neo98's DOS answers them on every drive of the session: on the drives the
+host keeps (C: with its own folder above the Windows tree,
+`tools/dosbox_pure_files.inc`) a long name
 is resolved by the host's volume one component at a time, the call is
 carried out with the 8.3 path, and a new name (7139h, 716Ch, 7156h) is made
-with its long name, the volume giving it its alias. AX after a call is
-what Windows left (3900h, 4100h, 5600h, 6000h, the attributes for 7143h).
-Searches (714Eh) have handles from 1 where Windows gave large numbers.
-Not served: a drive that is a host directory of the machine itself (D: and
-the others, or C: without a folder of its own), where 71xxh answers 7100h
-as before; 71A8h and 71AAh.
+with its long name, the volume giving it its alias. On a drive DOSBox keeps itself, a
+host directory (D: and the others, and C: without a folder of its own), the
+long names are the names of the host's files and the 8.3 names the ones
+its drive gives them: a long name is found by a search of DOS in its
+directory, and a new name (7139h, 716Ch, 7156h) is made under its long
+name and then used by the 8.3 name the drive gave it (`LfnListed`); D: gave
+the same answers as C: in real mode ("lfnC", "lfnD"; before, 71xxh
+answered 7100h there). AX after a call is what Windows left (3900h, 4100h,
+5600h, 6000h, the attributes for 7143h). Searches (714Eh) have handles
+that count on, one more for each search, none used again after 71A1h
+ended it (Windows 98: 029Ah, 029Bh, 029Ch, then 029Dh with 029Bh ended; a
+box's first was between 0262h and 02A1h, Neo98's is 0262h; before, the
+handles were 1 and up and used again); a saved state keeps the searches.
+Not served: 71A8h and 71AAh.

@@ -97,11 +97,12 @@ void run_gdi_paths_test(void) {
   check(GetPath(dc, 0, 0, 0) == -1, 17016);
 
   /* RECTANGLE answers FALSE while a path is open and records nothing.
-     The path itself stays empty, so EndPath still reports the open path. */
+     The closed path stays empty: GetPath answers its count, 0 (GDI.EXE
+     answers the object's count; measured, tools/gdi_compare_fixture.c). */
   check(BeginPath(dc), 17017);
   check(Rectangle(dc, 1, 1, 9, 9) == 0, 17018);
   check(EndPath(dc) == 1, 17019);
-  check(GetPath(dc, 0, 0, 0) == -1, 17020);
+  check(GetPath(dc, 0, 0, 0) == 0, 17020);
 
   /* A filled and stroked path against the same polygon drawn directly. The
      path records the polygon before rendering it. */

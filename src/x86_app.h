@@ -1468,6 +1468,11 @@ private:
     // src/x86_user_draw_state.cpp: DrawState, GrayString and the tabbed text.
     bool DrawStateBlit(unsigned hdc, unsigned brush, unsigned mono, int x, int y, int cx, int cy);
     unsigned HalftoneBrush(unsigned &pattern);
+    // USER's monochrome DC of DrawState and GrayString (x86_user_draw_state.cpp).
+    unsigned gray_dc = 0, gray_bitmap = 0;
+    int gray_width = 0, gray_height = 0;
+    bool GrayDC(int width, int height);
+    void GrayDefaults();
     unsigned DrawStateApi(ApiName, const unsigned *);
     unsigned TabbedTextApi(ApiName, const unsigned *);
     // src/x86_user_session.cpp: ExitWindowsEx and the registration entries.
@@ -2112,6 +2117,10 @@ private:
     void DosVmReleaseKeys();
     void DosVmHoldShiftKeys();
     void DosVmCloseQuestion(char *out, unsigned capacity);
+    static constexpr unsigned DosIllegalBoxToken = 0x71000059;
+    void DosVmIllegalBox(unsigned reason, const char *place);
+    unsigned DosVmIllegalBoxMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    void DosVmIllegalBoxDetails(unsigned hwnd);
     void DosVmPaste();
     void DosVmClipboardCall(DosVm::ClipboardCall &call);
     bool DosVmWindowsPath(const char *dos, char (&out)[260]);
@@ -2768,6 +2777,7 @@ private:
     bool PrinterDC(unsigned hdc);
     unsigned PrinterCreateDC(unsigned driver, unsigned device, unsigned output, unsigned mode, bool information);
     bool PrinterDeleteDC(unsigned hdc);
+    unsigned PrinterResetDc(PrintDc &dc, unsigned devmode);
     int PrintControlPair(PrintDc &, unsigned function, unsigned (&pair)[2]);
     static int PrintEscapePair(void *context, unsigned number, unsigned (&pair)[2]);
     void FreePrintHost();

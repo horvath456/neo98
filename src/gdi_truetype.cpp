@@ -321,7 +321,8 @@ const Face *Install(const char *name)
         return nullptr;
     }
     // The 'gasp' table of the file, for the sizes font smoothing draws in
-    // grey levels (GASP_DOGRAY); GDI reads it from the file.
+    // grey levels (GASP_DOGRAY), and the code page ranges of the 'OS/2'
+    // table; GDI reads them from the file.
     {
         unsigned char *data = nullptr;
         U size = 0;
@@ -334,6 +335,13 @@ const Face *Install(const char *name)
             {
                 const U record = 12 + t * 16;
                 if (record + 16 > size) break;
+                if (!memcmp(data + record, "OS/2", 4))
+                {
+                    const U at = be32(record + 8);
+                    if (be16(at) >= 1 && at + 86 <= size)
+                        f.codepages = be32(at + 78);
+                    continue;
+                }
                 if (memcmp(data + record, "gasp", 4)) continue;
                 const U at = be32(record + 8), ranges = be16(at + 2);
                 for (U r = 0; r < ranges && r < 8; ++r)
@@ -342,7 +350,6 @@ const Face *Install(const char *name)
                     f.gasp[r][1] = (unsigned short)be16(at + 6 + r * 4);
                     f.gasp_count = r + 1;
                 }
-                break;
             }
         }
         free(data);
