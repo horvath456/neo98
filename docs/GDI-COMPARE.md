@@ -134,6 +134,15 @@ rectangle), and fills with a brush of its colour. Neo98 drew the RoundRect
 with its wide line around the brush and the `PS_INSIDEFRAME` Ellipse as a
 solid one in a shrunk rectangle, a pixel off in places.
 
+Paint, where people meet these, draws with the widths 1 to 5 of its box
+exactly as in Windows 98 SE: `tools/test_paint_wide_host.py` drives its
+Line, Rectangle, Ellipse and Rounded rectangle tools with the mouse and
+compares the picture with Windows' (`tools/paint_wide_windows98.txt`,
+measured under QEMU at 640 x 480 and 256 colours); main's Neo98 differed in
+133 of its rows, mostly the rounded rectangles and the edges of the
+ellipses. Paint's sizing handles around the picture are black in Neo98 and
+navy in Windows (KNOWN-GAPS.md).
+
 What is still not the same: a path in a mapping that is not the identity is
 widened from the whole device pixels of its points, where Windows keeps
 their fractions. GDI's wide line takes a pen width in x and one in y from
