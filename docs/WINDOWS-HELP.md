@@ -39,5 +39,7 @@ there still stops the program.
 - The hint above the Contents tree says "Click a book, and then click Open"
   where Windows says "Click a topic, and then click Display": for files whose
   first item is a topic (IMGHELP.HLP, MPLAYER2.HLP). Not traced.
-- HTML Help's Search page keeps two rows of the Index list after the Index
-  page ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+
+HTML Help's Search page kept two rows of the Index list after the Index page;
+it repaints as in Windows now (WINDOW-ORDER.md,
+`tools/test_help_search_page_host.py`).

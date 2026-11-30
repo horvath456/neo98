@@ -738,6 +738,20 @@ void SettleGeometry()
         for (unsigned k = 0; k < s.count && uncovered_count < 64; ++k)
             uncovered[uncovered_count++] = {s.parent, s.rects[k]};
     }
+    // A child without WS_CLIPSIBLINGS that is hidden painted over the
+    // siblings it overlaps, whose visible regions did not change: the area
+    // it covered goes to the parent with RDW_ALLCHILDREN as well, and the
+    // siblings repaint it (the Index list of Windows Help over its tab
+    // control, hidden when the Search page shows; two rows of it stayed).
+    for (unsigned i = 0; i < MaxWindows && !settle_quietly; ++i)
+    {
+        const auto &s = shown[i];
+        if (!s.handle || s.transparent || !s.parent || fresh[i].shows) continue;
+        const auto *w = record_of(i) ? ShownWindow(i) : Find(s.handle);
+        if (!w || (w->style & 0x04000000u) || (w->style & 0xc0000000u) != 0x40000000u) continue;
+        for (unsigned k = 0; k < s.count && uncovered_count < 64; ++k)
+            uncovered[uncovered_count++] = {s.parent, s.rects[k]};
+    }
     for (unsigned i = 0; i < MaxWindows && !settle_quietly; ++i)
     {
         if (!fresh[i].shows) continue;

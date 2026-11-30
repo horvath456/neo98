@@ -97,3 +97,18 @@ pixels: the window under the EDIT gets the extra `WM_PAINT`, and a sibling
 that moves or is shown again does not make the siblings it uncovers paint
 (Windows sends them `WM_PAINT` for the uncovered part).
 
+A sibling without `WS_CLIPSIBLINGS` that is hidden gives the area it
+covered to its parent with `RDW_ALLCHILDREN` (`SettleGeometry`), so the
+siblings it painted over repaint it: their visible regions did not change, and
+Neo98 invalidated nothing there. And when a window of the program ends a paint
+(`EndPaint`), a button, static or EDIT below it that overlaps it without
+`WS_CLIPSIBLINGS` and became invalid since the window's paint before (in the
+round this paint serves) draws again, as it paints after that window in
+Windows; Neo98 had drawn it at once, before (`previous_paint_mark`). One
+invalid from before stays under the window's paint, as the window invalidated
+alone paints over the others (`s3.invd` of `tools/sibling_paint_fixture.c`). Windows Help's Search page shows both: the
+Index list lies over the tab control (which is above it) and is hidden, the
+tab control repaints its body, and the page's edit and button below the tab
+control stay over it; Neo98 left two rows of the list there
+(`tools/test_help_search_page_host.py`, WINDOWS-HELP.md).
+
