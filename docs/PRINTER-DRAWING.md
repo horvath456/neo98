@@ -89,26 +89,29 @@ Print dialog, and the fixture in US Letter, in A4 landscape with two collated
 copies and in TrueType faces the printer has no font for. Neo98 writes the
 same bytes, but for the creation date of PostScript, for every job of
 Notepad, WordPad and the test page on both printers, for the fixture on
-both printers in letter and landscape, and for Paint on the text-only
-printer (`tools/test_print_programs_host.py`, 16 of 16;
+both printers in letter and landscape, and for Paint on both printers
+(`tools/test_print_programs_host.py`, 18 of 18;
 `tools/test_print_drawing_host.py`, 14 of 14). The fixture's wide StrokePath
 is GDI's widened outline filled in scan lines, each figure closed with its
 first point ([GDI-COMPARE.md](GDI-COMPARE.md)), and its FrameRgn the region
 less what stays of it when it moves by the frame's size to the four
-corners. What differs:
+corners. Paint scales its picture through the screen's size in
+millimetres: its job is Windows' on the screen of the measurement (640 by
+480), where 96 by 64 pixels come out 300 by 201 device units (200 on an
+800 by 600 screen). What differs:
 
-- Paint on PSCRIPT: the image goes out 201 device units high on Windows 98,
-  200 in Neo98; Paint calls StretchDIBits(159, 192, 300, 200) in MM_TEXT in
-  Neo98, so a value Paint reads before differs. The rest is the same.
 - TrueType text a PostScript printer gets as a downloaded Type 3 font: the
   same glyph bitmaps, but Windows 98 gives PSCRIPT glyph indices (its dpCaps1
   has C1_GLYPH_INDEX) and the font another name (`MSTT31c18c00` against
   `MSTT31c437`).
 
-Windows 98's RUNDLL_PrintTestPage first shows "Printer Test Page" with a list
-of the printers ("Please indicate which printer you want to use to print your
-test page"), even with the printer's name on the command line; Continue
-prints the page. Neo98 prints at once. The Print dialog of WordPad, set by
+RUNDLL_PrintTestPage takes no printer from its command line: MSPRINT2's own
+code passes its worker none, and the worker's "Printer Test Page" dialog
+("Please indicate which printer you want to use to print your test page")
+lists the printers with the default one chosen; with a single printer the
+dialog ends itself at once and takes that one (MSPRINT2.DLL's WM_INITDIALOG),
+so the page prints straight away. Neo98 runs that code: the measurement had
+two printers, the tests one. The Print dialog of WordPad, set by
 messages to pages 2 to 3 and two collated copies, printed page 1 once on
 Windows 98, and so it does in Neo98.
 

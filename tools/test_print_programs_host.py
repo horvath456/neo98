@@ -53,7 +53,39 @@ CASES = [
      'bf39840e8ab9b5341202ad7d01d493a81c2b4969e3b902b5bcc75fb875bf69b9'),
     ('test-page-text', TTY, 'C:\\WINDOWS\\RUNDLL32.EXE', 'RUNDLL32.EXE MSPRINT2.DLL,RUNDLL_PrintTestPage ' + TTY,
      '0379d87cf913baa70fad2f1b81c296cb0dc34f3bcacd23a7146d79f6d0fcd042'),
+    # Paint scales the picture through the screen's size in millimetres: on
+    # the 640 by 480 screen of the measurement its 96 by 64 pixels come out
+    # 300 by 201 device units, as Windows 98 printed them.
+    ('paint-ps', PS, 'C:\\Program Files\\Accessories\\MSPAINT.EXE', 'MSPAINT.EXE /p C:\\PAINT.BMP',
+     '412dbd95ef89dae68e3e4d8b8e9f524dc694d4d3af0fc147e1a2bf07df589d36'),
 ]
+# The desktop of a case where it matters (Paint's picture follows the screen).
+DESKTOPS = {'paint-ps': '640x480'}
+# The 96 by 64 picture of the measurement, its rows from the bottom as runs of
+# white, black, green, blue and red.
+PAINT_RUNS = (
+    'w63k1w32 w62k1w33 w61k1w34 w60k1w35 w59k1w36 w58k1w37 w25g11w21k1w38 w23g15w18k1w39 '
+    'w22g17w11b5k1b32w8 w21g19w10b4k1b33w8 w20g21w9b3k1b34w8 w19g23w8b2k1b35w8 w18g25w7b1k1b36w8 '
+    'w18g25w7k1b37w8 w17g27w5k1b38w8 w17g27w4k1w1b38w8 w17g27w3k1w2b38w8 w17g27w2k1w3b38w8 '
+    'w17g27w1k1w4b38w8 w17g27k1w5b38w8 w17g26k1w6b38w8 w17g25k1g1w6b38w8 w17g24k1g2w6b38w8 '
+    'w17g23k1g3w6b38w8 w17g22k1g4w6b38w8 w18g20k1g4w7b38w8 w18g19k1g5w7b38w8 w19g17k1g5w8b38w8 '
+    'w20g15k1g5w9b38w8 w21g13k1g5w10b38w8 w22g11k1g5w11b38w8 w23g9k1g5w12b38w8 w25g6k1g4w14b38w8 '
+    'w30k1w19b38w8 w8r21k1r10w10b38w8 w8r20k1r11w10b38w8 w8r19k1r12w10b38w8 w8r18k1r13w10b38w8 '
+    'w8r17k1r14w10b38w8 w8r16k1r15w10b38w8 w8r15k1r16w10b38w8 w8r14k1r17w10b38w8 w8r13k1r18w10b38w8 '
+    'w8r12k1r19w10b38w8 w8r11k1r20w56 w8r10k1r21w56 w8r9k1r22w56 w8r8k1r23w56 w8r7k1r24w56 w8r6k1r25w56 '
+    'w8r5k1r26w56 w8r4k1r27w56 w8r3k1r28w56 w8r2k1r29w56 w8r1k1r30w56 w8k1r31w56 w7k1w88 w6k1w89 w5k1w90 '
+    'w4k1w91 w3k1w92 w2k1w93 w1k1w94 k1w95 '
+    )
+
+
+def paint_bmp():
+    import struct
+    colours = {'w': b'\xff\xff\xff', 'k': b'\x00\x00\x00', 'g': b'\x00\xa0\x00', 'b': b'\xff\x00\x00',
+               'r': b'\x00\x00\xff'}
+    pixels = b''.join(colours[colour] * int(count) for colour, count in re.findall(r'([wkgbr])(\d+)', PAINT_RUNS))
+    header = struct.pack('<2sIHHI', b'BM', 54 + len(pixels), 0, 0, 54)
+    info = struct.pack('<IiiHHIIiiII', 40, 96, 64, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+    return header + info + pixels
 
 
 def picture_rtf():
@@ -119,9 +151,11 @@ def main():
                             '--port', 'FILE:'], check=True, stdout=subprocess.DEVNULL)
             (run / 'c' / 'PRTEST.TXT').write_bytes(TEXT)
             (run / 'c' / 'PICT.RTF').write_bytes(picture_rtf())
+            (run / 'c' / 'PAINT.BMP').write_bytes(paint_bmp())
         steps = ['0:wait=#32770|Print To File', '1.0:type=C:\\OUT.PRN', '2.0:key=0d', '14.0:tops=2']
+        extra = ('--desktop', DESKTOPS[name]) if name in DESKTOPS else ()
         code, text, run = host(binary, out, name, program, command, steps, 40, pristine, win98_c.journal(pristine),
-                               prepare=prepare, keep=True)
+                               prepare=prepare, keep=True, extra=extra)
         check(f'{name}: no crash or call the host does not carry', not failures(text) and 'CRASHREPORT' not in text)
         files = [path for path in (run / 'c').iterdir() if path.name.upper() == 'OUT.PRN']
         job = files[0].read_bytes() if files else b''
