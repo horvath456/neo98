@@ -2575,6 +2575,7 @@ int main(int real_argc, char **real_argv)
     std::vector<HostSeamless::Item> items;
     HostSeamless::Cursor shown_cursor;
     bool cursor_known = false;
+    unsigned trail_serial = ~0u; // the pointer trail the Mac shows (seamless_trail)
     bool mouse_released_now = false; // mouse_hold.released, for seamless_cursor
     unsigned hover = 0;
     std::vector<unsigned> seamless_picture;
@@ -2639,11 +2640,14 @@ int main(int real_argc, char **real_argv)
             host_pointer(false);
             shown_cursor = HostSeamless::Cursor();
             cursor_known = false;
+            trail_serial = ~0u;
             // A click on a guest window while another Mac application is in
             // front is a click, not only an activation.
             SDL_SetHint("SDL_MOUSE_FOCUS_CLICKTHROUGH", "1");
         } else {
             HostSeamless::CloseItems();
+            HostSeamless::Trail(window, {});
+            trail_serial = ~0u;
             HostSeamless::Transparent(window, false);
             HostSeamless::ClickThrough(window, false);
             SDL_SetHint("SDL_MOUSE_FOCUS_CLICKTHROUGH", "0");
@@ -2941,6 +2945,31 @@ int main(int real_argc, char **real_argv)
             printf("NEO98 HOST seamless cursor=custom %dx%d hot=%d,%d\n", now.width, now.height, now.hot_x, now.hot_y);
         else printf("NEO98 HOST seamless cursor=%s\n", name);
         fflush(stdout);
+    };
+    // Pointer trails (SPI_SETMOUSETRAILS): USER keeps the trail where it
+    // draws no pointer (User::HostPointerTrail), and the Mac shows each
+    // picture of it as a small window over the guest's windows.
+    auto seamless_trail = [&]() {
+        if (!overlay_on) return;
+        User::HostTrailImage images[16];
+        unsigned serial = 0;
+        const unsigned count = User::HostPointerTrail(images, 16, serial);
+        if (serial == trail_serial) return;
+        trail_serial = serial;
+        static unsigned picture[128 * 128];
+        std::vector<HostSeamless::TrailPicture> pictures;
+        for (unsigned i = 0; i < count; ++i) {
+            HostSeamless::TrailPicture at;
+            at.x = images[i].x;
+            at.y = images[i].y;
+            auto &c = at.cursor;
+            c.shown = X86::Application::HostCursorPicture(images[i].context, images[i].shape, c.identifier, c.handle,
+                                                          c.width, c.height, c.hot_x, c.hot_y, picture, 128 * 128);
+            if (!c.shown || c.width <= 0 || c.height <= 0 || c.width > 128 || c.height > 128) continue;
+            c.argb.assign(picture, picture + size_t(c.width) * size_t(c.height));
+            pictures.push_back(std::move(at));
+        }
+        HostSeamless::Trail(window, pictures);
     };
     auto seamless_activation = [&]() {
         // Outside the overlay the window is an ordinary one and the guest
@@ -4965,6 +4994,7 @@ int main(int real_argc, char **real_argv)
         }
         seamless_pointer();
         seamless_cursor();
+        seamless_trail();
         seamless_activation();
         serve_mouse_hold();
         serve_dock();

@@ -212,7 +212,12 @@ trail there by the same rule without drawing it (`AdvanceHostTrail`,
   the guest's coordinates, a trail that crosses from one window into
   another lies where the guest has those windows, not where the compositor
   put them.
-- The seamless view of macOS shows none yet.
+- The macOS host shows each picture as a small borderless window over the
+  guest's windows, transparent to the mouse, with the Mac cursor the
+  pointer had there, as the pointer itself shows it (`Trail` in
+  `tools/host_seamless.mm`, `seamless_trail` in `tools/neo98_host.cpp`).
+  This is written after the X11 host and has not yet been built or seen on
+  a Mac.
 
 Before, the seamless view had no trail.
 
@@ -507,7 +512,8 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 - "Smooth edges of screen fonts": at 8 pixels, where two glyphs of Arial
   overlap, three pixels are a level lighter or darker than in Windows; the
   extents of such text were not measured.
-- Pointer trails in the seamless view of macOS: none yet.
+- Pointer trails in the seamless view of macOS are written but not yet
+  built or seen on a Mac (above).
 - Neo98 answers the actions 2000h to 2005h as Windows 98 does (above), but
   has no lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`: a
   background process that calls `SetForegroundWindow` within the time after
