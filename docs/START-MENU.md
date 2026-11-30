@@ -21,7 +21,8 @@ menu had no Log Off. The name is `GetUserNameA`'s, in capitals.
   the clock; Start Menu Programs: Add, Remove, Advanced (Exploring - Start
   Menu), Clear.
 - Shut Down: the dimmed screen, Shut down, Restart, Restart in MS-DOS mode
-  (the MS-DOS machine, `exit` returns to Windows).
+  (Windows' COMMAND.COM in the MS-DOS machine after DOSSTART.BAT, `exit` and
+  `win` return to Windows; DOS-WINDOW-START.md).
 - Explorer's Web view of a folder (the panel with the description and the
   preview of a picture), Thumbnails after "Enable thumbnail view" (from the
   next opening of the folder, as in Windows), Customize this Folder.

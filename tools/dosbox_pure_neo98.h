@@ -100,6 +100,12 @@ struct Neo98DbpState
     // of the machine, 43 and 50 load the 8x8 font through the video BIOS
     // before the program starts (Z:NEO98LIN.COM).
     unsigned lines = 0;
+    // MS-DOS mode: DOS asked to run WIN.COM ends the machine
+    // (DBP_Neo98WindowsAgain), for Windows to come back.
+    bool dos_mode = false;
+    // The PIF's "Prevent MS-DOS-based programs from detecting Windows": INT
+    // 2Fh AX=1600h and 160Ah go unanswered, as in MS-DOS mode.
+    bool hide_windows = false;
     // Paste (tools/dosbox_pure_paste.inc): with the PIF's "Allow fast
     // pasting" the characters go into the BIOS keyboard buffer whenever the
     // program asks INT 16h for a key; without it they are typed as keyboard
@@ -137,6 +143,9 @@ struct Neo98DbpState
     // prompt and after a crash of the DOS side.
     bool program_finished = false;
     bool finished = false;
+    // Set by the core in MS-DOS mode when DOS was asked to run WIN.COM: the
+    // host ends the machine as when it has stopped.
+    bool windows_again = false;
     bool crashed = false;
     unsigned exit_code = 0;
     char crash_message[256] = {};

@@ -2153,6 +2153,7 @@ private:
     unsigned DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     void DosVmFit(int &width, int &height, unsigned picture_width, unsigned picture_height);
     void DosVmAsk(int &width, int &height);
+    void DosVmWindowsFolder(char (&out)[260]);
     void DosVmLayout();
     void DosVmRepaint();
     void FreeDosVm();
