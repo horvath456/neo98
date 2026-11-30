@@ -44,6 +44,7 @@
 #include "win98_gdi_palette_tables.h"
 #endif
 #include "win98_gdi_shapes.h"
+#include "win98_gdi_wide_line.h"
 #include "win98_gdi_arcs.h"
 #include "win98_gdi_region_shape.h"
 #include "win98_gdi_hatch.h"
