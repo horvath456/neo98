@@ -123,6 +123,34 @@ the Passwords sheet, opened behind the sheet and took no keys
 `tools/test_foreground_system_host.py`, the fixture and Passwords under
 Explorer.
 
+## The lock's time-out and the flash
+
+The lock holds for `SPI_GETFOREGROUNDLOCKTIMEOUT` milliseconds after the last
+key or button press (15000 in Windows 98 SE unless the registry value
+`ForegroundLockTimeout` says otherwise; `User::ForegroundUnlocked`): with
+the time-out at 3000, a `SetForegroundWindow` of a process behind the one
+that took a key is refused 2.5 seconds after the key and let through 3.5
+seconds after it; with 0 it is let through at once.
+
+A refused call activates the window in the caller's own queue
+(`WM_NCACTIVATE(FALSE)`, `WM_ACTIVATE`), answers `FALSE` and lights the
+taskbar button of the window's top owner: USER tells the shell
+`HSHELL_REDRAW` with the high bit (8006h) at once, then on each tick of the
+caret blink time 6 (the plain button) and 8006h by turns,
+`SPI_GETFOREGROUNDFLASHCOUNT` times (3 unless set, so seven messages), and
+the button stays lit. The caption does not flash. Another refusal while the
+button flashes or stays lit starts nothing new, also for another window of
+the same top owner. When the window's program has the foreground, the next
+tick puts the button back (6) and sends the window `WM_NCACTIVATE` with the
+state it has. Measured in Windows 98 SE with
+`tools/foreground_flash_fixture.c` through `RegisterShellHook`: the ticks
+come every 550 ms there (the blink time of 500 ms in the 55 ms ticks of its
+timer), every 500 ms in Neo98, whose timer rests while the button waits lit
+and runs again when the program reads its messages with the foreground, so
+that a waiting button keeps no machine from going idle. Neo98 built no flash
+(`Application::FlashRefusedForeground`, `User::NotifyTaskbarFlash`); test:
+`tools/test_foreground_flash_host.py`.
+
 ## SetFocus and the order of the windows
 
 A window of a queue that is not the foreground takes the foreground through
@@ -262,6 +290,26 @@ Neo98 gave only a window without an owner or with `WS_EX_APPWINDOW` a
 button and named the top owner when it had one. Test:
 `tools/test_top_owner_host.py`.
 
+The full-screen state travels with the same message: USER tells the shell
+again (`lParam` 1, which SHELL turns into `HSHELL_RUDEAPPACTIVATED`) when
+the active window comes to cover the screen or stops covering it, and names
+the window by the same rule. DxDiag's DirectDraw and Direct3D tests in
+full-screen mode draw into a window without a style and without a size,
+owned by DxDiag's dialog; DirectDraw shows it and makes it cover the
+screen. Neo98 named that window itself (`User::RefreshShellActivation`, and
+the activation through `SetFocus`), Explorer's taskbar added a button for
+it, and the button stayed, empty or with the caption of the Direct3D 8 and
+9 device windows, after the window was gone. USER names the owner now; where the
+rule names nothing, the active window itself if it is visible, and none
+when it is hidden. DxDiag's window hides while it still covers the screen,
+so the change that ends the full screen comes with the window hidden, and
+naming it then left the same button. Measured in Windows 98 SE under QEMU
+with the same fixture: the taskbar has as many buttons at every step as
+before the test window was made. Test:
+`tools/test_ddraw_taskbar_host.py` with `tools/ddraw_taskbar_fixture.c`,
+which counts the items of the taskbar's tab control around an owned window
+taken for the exclusive full-screen level.
+
 ## A program started from the Run box
 
 A program that Explorer starts from Start > Run comes to the front, whether
@@ -304,10 +352,25 @@ showed the race without the other hook: the new program came in front while
 the starter waited for its second thread, and lost the foreground to the
 starter's window. A process another one has just started waits while the
 thread that started it goes on, until that thread waits for something other
-than the answer of a thread of its own process, half a second at most
-(`Application::HeldByStarter`); the program then comes in front under the
-hook too. `NEO98_TEST_HOLD_STARTER` holds the starter instead and still
-brings the old order about, as it is meant to.
+than the answer of a thread of its own process (`Application::HeldByStarter`);
+the program then comes in front under the hook too. `NEO98_TEST_HOLD_STARTER`
+holds the starter instead and still brings the old order about, as it is
+meant to.
+
+The hold ends by what the starter does, not by the clock: after 50000 calls
+of the starter's process (the Run thread makes some 200 between
+`CreateProcess` and its wait, the jobs of the first logon up to 40000), and
+after ten seconds only for a starter that computes without calling anything.
+It used to end after half a second of the clock, and a busy machine used
+that up before the Run thread had ended its box: the program came up behind
+the desktop without an active window in its thread (`GetActiveWindow` 0),
+and its Print To File dialog had no owner. `NEO98_TEST_TURN_PAUSE`, a hook
+for tests, brings that about without loading the machine: the host sleeps
+after every turn of a thread, of every process or of the one named
+(`150000:EXPLORER.EXE` pauses Explorer's threads 150 ms a turn, and the Run
+thread then needs over a second); `tools/test_run_foreground_host.py` runs a
+second session so, where the program that shows its window at once ended
+behind the desktop (`0,0,Progman`) before and comes in front now.
 
 That the time is what decides, and no rule of the foreground, was measured
 in Windows 98 SE with `tools/foreground_handoff_fixture.c`: a window in front
@@ -367,6 +430,25 @@ foreground then took it back. Now the switch posts the event
 that runs for the old foreground's own request (`SetForegroundWindow` on a
 window of another thread) deactivates that queue's window from the switch,
 as before. Test: `tools/test_foreground_deferred_host.py`.
+
+A message posted to the old foreground's window before the switch comes
+first. Measured in Windows 98 SE and 95 OSR2 with
+`tools/paint_deactivation_fixture.c`: A in front, with the focus in an edit
+field and an owner-drawn menu bar, invalidates the field and reads its
+messages; while the field paints (its `WM_CTLCOLOREDIT` to A's window) B
+posts `WM_APP` to A's window and shows its own window, which takes the
+foreground. A's next read hands out `WM_APP`, and only after it A's window
+hears `WM_NCACTIVATE(FALSE)` and `WM_ACTIVATE(WA_INACTIVE)`. Neo98 paints its
+controls inside `GetMessage` and `PeekMessage` (`ServeControlPaints`): when
+the read painted something (a menu bar drawn by its owner among them) it
+looks for a posted message again, which here gives Windows' order. A read
+that starts with both waiting takes the deactivation first
+([KNOWN-GAPS.md](KNOWN-GAPS.md)). A program closed with a posted `WM_CLOSE`
+just before another takes the foreground therefore destroys a window that
+is still the active one of its queue: `DestroyWindow` hands the activation
+on and sets the queue's focus to NULL, with `HCBT_SETFOCUS` for no window,
+in the program's thread although another thread is in front. Test:
+`tools/test_paint_deactivation_host.py`.
 
 ## Hot keys and a program that does not read its messages
 

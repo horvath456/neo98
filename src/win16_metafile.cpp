@@ -376,7 +376,8 @@ bool Application::Win16GdiRecordCall(unsigned ordinal, const Win16Frame &frame, 
     {
         words = 1;
         result = 0;
-        if (const unsigned handle = frame.Word(0))
+        // The words of src/win16_gdi_entries.cpp stand for the native handles.
+        if (const unsigned handle = Win16EnhancedNative(frame.Word(0), true))
         {
             const unsigned a[] = {handle};
             result = GdiApi("DeleteEnhMetaFile", a) ? 1 : 0;

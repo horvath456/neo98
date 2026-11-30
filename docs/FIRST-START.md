@@ -15,6 +15,34 @@ first default window of the program (`docs/WINDOW-CREATION.md`, "Where a
 window goes by default"); until then every one of these jobs failed without
 a word.
 
+## Setup's wallpaper
+
+Setup shows its own picture on the desktop while it works (SUBASE.INF sets
+`HKU\.Default\Control Panel\Desktop` "Wallpaper" to 1STBOOT.BMP, a blue
+tile, and WIN.INI's `[Desktop]` names it too), and leaves
+`HKLM\...\CurrentVersion\Setup` "WallPaperRestore" "1" with the wallpaper
+from before in "WallPaper" (empty after a new installation). RUNONCE.EXE
+puts it back at the end of the first boot's RunOnce pass, after "Windows is
+now setting up the following items" (RUNONCE.EXE 401917h to 401A8Eh): it
+deletes "HWSetup" and "WallPaperRestore", writes Setup's "WallPaper" and
+"TileWallpaper" ("1" when there is none) into the user's Desktop key and
+deletes RunOnce\Setup. The installation in QEMU ends before that pass, so
+every desktop started from setup's drive was blue. Windows 98 SE under QEMU,
+started on the same disk, shows the teal desktop after its first boot, with
+an empty "Wallpaper" in the registry and `(None)` in WIN.INI.
+
+`tools/win98_first_boot.py` writes what RUNONCE writes into the registry's
+journal (`wallpaper_records`) when setup copies the folder, and
+`neo98.py setup` adds it to a folder of an earlier setup unless the journal
+sets a wallpaper of the user's (`apply_wallpaper`). The deletion of
+RunOnce\Setup is left out: the first start of the shell runs its programs.
+USER of Neo98 reads the registry's value first, so WIN.INI stays as it is.
+Test: `tools/test_first_boot_wallpaper_host.py`.
+
+Measured as well (`tools/program_walk_fixture.c`): RUNONCE's
+`RegSetValueExA` of the empty string with no bytes reads back as one byte,
+and `GetProfileStringA` of `[Desktop]` reads WIN.INI, not the registry.
+
 ## PIFMGR's job
 
 `RUNDLL.EXE PIFMGR.DLL,InitPIFRegEntries` fills
@@ -46,7 +74,13 @@ LibEntry needs two things of the port:
   property hooks of the VxDs; PIFMGR loads the library named at 14h of each
   answer (none has one) and stops when ECX comes back 0, refusing to load on
   a carry. `Application::Win16ShellVxdCall` (`src/ne_loader.cpp`) answers as
-  Windows does; any other function stops with its number.
+  Windows does; any other function stops with its number. PIFMGR's Screen
+  page of a program's Properties calls function 107h with AX 0Ch, the VDD,
+  and leaves options on only for an answer above 300h: function 107h answers
+  the version of the VxD with the ID in AX, the ID in the high word of EAX
+  (Windows 98 SE: 40Ah for the VDD, VKD, VCD, SHELL and VPOWERD, 400h for
+  VTD, the bare 400h for ID 0, 0 for VMM), carry clear and EDX still 107h.
+  It stopped the program until now.
 
 Measured in Windows 98 SE and 95 OSR2 under QEMU, which answer alike, with
 `tools/shell_vxd_win16_fixture.asm`: seven answers with the word 5, 3, 2, 4,

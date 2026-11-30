@@ -11,6 +11,9 @@ struct DibFormat {
   // 1 for BI_RLE8 and 2 for BI_RLE4; the geometry above describes the expanded
   // image, not the wire image.
   unsigned rle = 0;
+  // biSize of the caller's header (12, 40, 108 or 124): where its colour
+  // table lies and where GetDIBits writes one back.
+  unsigned header_size = 40;
   bool bottom_up = false, rgb565 = false;
   // For DIB_PAL_COLORS on indexed targets, xlate[source_index] gives the
   // destination palette slot. Without translation, the blitter resolves the
@@ -88,6 +91,18 @@ struct CoreInfoProvider {
   void Write32(unsigned p, unsigned v) { target.Write32(p, v); }
 };
 #include "gdi_dib_palette.inc"
+// GetDIBits hands the header and the colour table back: the part every
+// header shares at the caller's address and the table after the caller's
+// header, at biSize (40 bytes and the masks of BI_BITFIELDS for a
+// BITMAPINFOHEADER; a BITMAPV4HEADER or BITMAPV5HEADER keeps its other
+// fields).
+bool WriteDibInfo(BitmapIO &io, unsigned info, const DibFormat &format) {
+  const unsigned table = format.colors * 4;
+  if (format.header_size == 40 || format.palette != 40)
+    return io.Write(info, format.info, format.palette + table);
+  return io.Write(info, format.info, 40) &&
+         (!table || io.Write(info + format.header_size, format.info + 40, table));
+}
 bool ReadDibFormat(BitmapIO &io, unsigned address, unsigned usage, DibFormat &f,
                    unsigned *wire_bytes = nullptr, bool read_palette = true,
                    unsigned get_masks = 0, Context* palette_context = nullptr, bool constructing = false) {
@@ -149,11 +164,20 @@ bool ReadDibFormat(BitmapIO &io, unsigned address, unsigned usage, DibFormat &f,
       return false;
     }
     f.palette = compression == 3 ? 52 : 40;
-    const unsigned n = f.palette + (read_palette ? f.colors * (usage?2:4) : 0);
-    if (n > sizeof f.info || !io.Read(address, f.info, n)) {
+    // A BITMAPV4HEADER or BITMAPV5HEADER carries the three masks of
+    // BI_BITFIELDS in its own bytes 40 to 51, and the colour table follows
+    // the whole header, at biSize (Kodak Imaging draws its pictures with a
+    // BITMAPV5HEADER; measured with tools/program_walk_fixture.c). The
+    // format keeps the table at 40, after the part every header shares.
+    const unsigned table = read_palette ? f.colors * (usage?2:4) : 0;
+    const unsigned at = size == 40 || compression == 3 ? f.palette : size;
+    const unsigned n = at + table;
+    if (f.palette + table > sizeof f.info || !io.Read(address, f.info, f.palette) ||
+        (table && !io.Read(address + at, f.info + f.palette, table))) {
       io.Error(87);
       return false;
     }
+    f.header_size = size;
     if (compression == 3 && get_masks) {
       const unsigned depth = f.Read16(0x10e);
       if (depth == 16) {
@@ -817,8 +841,7 @@ unsigned TransferDib(BitmapIO &io, unsigned dc, unsigned bitmap, unsigned start,
     count = format.height - start;
   if (get && !bits) {
     format.Write32(0x114, format.bytes);
-    if (!io.Write(info, size == 12 ? header : format.info,
-                  size == 12 ? 12 : format.palette + format.colors * 4))
+    if (size == 12 ? !io.Write(info, header, 12) : !WriteDibInfo(io, info, format))
       return 0;
     return format.height;
   }
@@ -890,7 +913,7 @@ unsigned TransferDib(BitmapIO &io, unsigned dc, unsigned bitmap, unsigned start,
       io.Error(87);
       return 0;
     }
-    if (size != 12 && !io.Write(info, format.info, format.palette + format.colors * 4))
+    if (size != 12 && !WriteDibInfo(io, info, format))
       return 0;
   } else if (made_up) {
     const bool source565 = object->dib && object->dib->format.rgb565;
@@ -910,7 +933,7 @@ unsigned TransferDib(BitmapIO &io, unsigned dc, unsigned bitmap, unsigned start,
       io.Error(87);
       return 0;
     }
-    if (size != 12 && !io.Write(info, format.info, format.palette + format.colors * 4))
+    if (size != 12 && !WriteDibInfo(io, info, format))
       return 0;
   } else if (!get && indexed_section) {
     // SetDIBits writes the bitmap independently of the caller's selected
@@ -1138,18 +1161,13 @@ struct DibConstructor {
     else if (!io.Write(p, &v, 4))
       io.Error(87);
   }
-  unsigned MapView(unsigned, unsigned, unsigned, unsigned, unsigned) {
-    io.Error(50);
-    return 0;
+  unsigned MapView(unsigned section, unsigned, unsigned, unsigned offset, unsigned) {
+    return io.MapSection(section, offset);
   }
-  void UnmapView(unsigned) {}
+  void UnmapView(unsigned view) { io.UnmapSection(view); }
   unsigned CreateSection16(unsigned dc, unsigned info, unsigned usage,
-                           unsigned output, unsigned section, unsigned,
+                           unsigned output, unsigned section, unsigned offset,
                            unsigned) {
-    if (section) {
-      io.Error(50);
-      return 0;
-    }
     if (dc && !DC(dc)) {
       io.Error(87);
       return 0;
@@ -1162,6 +1180,8 @@ struct DibConstructor {
     if (!ReadDibFormat(io, info, usage, format,nullptr,true,0,DC(dc),true))
       return 0;
     if (format.rle) return 0;
+    if (section)
+      return SectionBitmap(format, usage, output, offset);
     const unsigned rounded = (format.bytes + 4095) & ~4095u;
     if (rounded > DibLimit - dib_bytes) {
       io.Error(8);
@@ -1210,6 +1230,44 @@ struct DibConstructor {
     }
     if (IsScratch(output))
       temporary = pointer;
+    return handle;
+  }
+  // The bits in the view CreateSection mapped (Win98DibPublic): GDI keeps
+  // what the section holds and gives the view back with the bitmap. The
+  // view's address minus the low word of the offset is the view itself.
+  // GetObject's dshSection and dsOffset stay 0, as Windows 98 answers them
+  // (measured, tools/dib_section_mapping_fixture.c).
+  unsigned SectionBitmap(const DibFormat &format, unsigned usage, unsigned output,
+                         unsigned offset) {
+    const unsigned bits = Read32(output);
+    void *storage = malloc(sizeof(DibRecord));
+    if (!storage) {
+      io.Error(8);
+      return 0;
+    }
+    auto *record = new (storage) DibRecord{};
+    record->format = format;
+    record->format.Write32(0x114, format.bytes);
+    if (!usage) record->format.Write32(0x120, format.colors);
+    if (!io.SectionLease(bits, format.bytes, bits - (offset & 65535), record->lease) ||
+        !record->lease.host) {
+      record->~DibRecord();
+      free(record);
+      io.Error(8);
+      return 0;
+    }
+    dib_bytes += record->lease.bytes;
+    const unsigned handle = Allocate(BitmapObject);
+    if (!handle) {
+      // The lease gives the view back; CreateSection must not do it again.
+      record->lease.release = nullptr;
+      DestroyDib(record);
+      io.Error(8);
+      return 0;
+    }
+    auto *object = Find(handle, BitmapObject);
+    object->dib = record;
+    object->bitmap = DibView(record->format, record->lease.host, format.height);
     return handle;
   }
   unsigned CreateBitmap16(unsigned dc, unsigned header, unsigned flags,

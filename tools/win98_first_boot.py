@@ -25,6 +25,19 @@ tools/win98_time_zone.py.
 
     build/analysis-venv/bin/python tools/win98_first_boot.py [--folder FOLDER] [--show]
 
+The same pass ends with RUNONCE.EXE putting back the wallpaper Setup
+replaced with its own picture (1STBOOT.BMP, blue, `HKU\\.Default\\Control
+Panel\\Desktop` "Wallpaper" in SUBASE.INF): with
+`HKLM\\...\\CurrentVersion\\Setup` "WallPaperRestore" "1" it deletes that value
+(and "HWSetup" before it), writes Setup's "WallPaper" (empty after a new
+installation) and "TileWallpaper" ("1" when there is none) into the user's
+Desktop key and deletes the key RunOnce\\Setup (read in RUNONCE.EXE at
+401917h to 401A8Eh). The folder still had the setup picture, and every
+first desktop was blue; Windows 98 SE under QEMU shows the teal desktop
+after the same first boot. `wallpaper_records` writes what RUNONCE writes,
+except the deletion of RunOnce\\Setup, whose programs the first start of
+Neo98's shell still runs (FIRST-START.md).
+
 Without --show it appends the records to the journal of the folder, once (the
 saved keys are gone afterwards). Run it with NEO98 closed.
 """
@@ -65,6 +78,69 @@ def saved(folder):
     return out
 
 
+SETUP = "Software\\Microsoft\\Windows\\CurrentVersion\\Setup"
+DESKTOP = "HKEY_USERS\\.Default\\Control Panel\\Desktop"
+
+
+def setup_values(folder):
+    """The values of HKLM\\...\\CurrentVersion\\Setup in the folder's SYSTEM.DAT."""
+    system = Path(folder) / "WINDOWS/SYSTEM.DAT"
+    if not system.is_file():
+        return {}
+    hive = import_registry.parse(system)["tree"]
+    for lower, (full, name, path, values) in hive.items():
+        if full.lower() == SETUP.lower():
+            return {value.lower(): payload.rstrip(b"\0").decode("cp1252") for value, kind, payload in values}
+    return {}
+
+
+def wallpaper_records(folder):
+    """The journal records of RUNONCE.EXE's wallpaper restore for the folder,
+    or none when Setup asks for no restore."""
+    values = setup_values(folder)
+    if values.get("wallpaperrestore", "").strip() != "1":
+        return []
+    setup = "HKEY_LOCAL_MACHINE\\" + SETUP
+    out = [win98_folder.journal_record(4, setup, "HWSetup"), win98_folder.journal_record(4, setup, "WallPaperRestore"),
+           win98_folder.journal_record(1, DESKTOP)]
+    # RegSetValueExA with lstrlenA bytes; the registry of Windows 98 keeps
+    # the terminating zero, and an empty string reads back as one byte
+    # (tools/program_walk_fixture.c).
+    for name, data in (("TileWallpaper", values.get("tilewallpaper", "1")), ("Wallpaper", values.get("wallpaper", ""))):
+        raw = data.encode("cp1252") + b"\0"
+        out.append(win98_folder.journal_record(3, DESKTOP, name) + struct.pack("<II", REG_SZ, len(raw)) + raw)
+    return out
+
+
+def wallpaper_chosen(journal):
+    """Whether the journal sets the Desktop key's wallpaper itself: the user
+    has chosen one since setup, and the restore would undo the choice."""
+    journal = Path(journal)
+    if not journal.is_file():
+        return False
+    body = journal.read_bytes()[len(win98_folder.JOURNAL_SIGNATURE):]
+    roots = (DESKTOP.upper(), "HKEY_CURRENT_USER\\CONTROL PANEL\\DESKTOP")
+    return any(kind == 3 and path.upper() in roots and name.upper() == "WALLPAPER"
+               for kind, path, name in win98_folder.journal_walk(body))
+
+
+def apply_wallpaper(folder, journal=None):
+    """RUNONCE's wallpaper restore for a folder of an earlier setup, once,
+    unless the user has chosen a wallpaper since. Returns whether it wrote."""
+    journal = Path(journal or win98_c.journal(folder))
+    if wallpaper_applied(journal) or wallpaper_chosen(journal):
+        return False
+    rows = wallpaper_records(folder)
+    if not rows:
+        return False
+    existing = journal.read_bytes() if journal.is_file() else b""
+    if not existing.startswith(win98_folder.JOURNAL_SIGNATURE):
+        existing = win98_folder.JOURNAL_SIGNATURE
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_bytes(existing + b"".join(rows))
+    return True
+
+
 def records(folder):
     """The journal records of CfgClean1stBoot /RESTORE for the folder."""
     rows = saved(folder)
@@ -90,21 +166,33 @@ def applied(journal):
     return any(kind == 2 and path.upper() == target for kind, path, _ in win98_folder.journal_walk(body))
 
 
+def wallpaper_applied(journal):
+    """Whether the journal already holds RUNONCE's deletion of WallPaperRestore."""
+    journal = Path(journal)
+    if not journal.is_file():
+        return False
+    body = journal.read_bytes()[len(win98_folder.JOURNAL_SIGNATURE):]
+    target = ("HKEY_LOCAL_MACHINE\\" + SETUP).upper()
+    return any(kind == 4 and path.upper() == target and name.upper() == "WALLPAPERRESTORE"
+               for kind, path, name in win98_folder.journal_walk(body))
+
+
 def apply(folder, journal=None):
     """Append the restore to the journal beside `folder`, once. Returns the
     number of values restored."""
     journal = Path(journal or win98_c.journal(folder))
-    if applied(journal):
+    rows = [] if applied(journal) else records(folder)
+    wallpaper = [] if wallpaper_applied(journal) else wallpaper_records(folder)
+    if not rows and not wallpaper:
         return 0
-    rows = records(folder)
-    if not rows:
-        return 0
+    restored = len(saved(folder)) if rows else 0
+    rows = rows + wallpaper
     existing = journal.read_bytes() if journal.is_file() else b""
     if not existing.startswith(win98_folder.JOURNAL_SIGNATURE):
         existing = win98_folder.JOURNAL_SIGNATURE
     journal.parent.mkdir(parents=True, exist_ok=True)
     journal.write_bytes(existing + b"".join(rows))
-    return len(saved(folder))
+    return restored + (1 if wallpaper else 0)
 
 
 def main(argv=None):

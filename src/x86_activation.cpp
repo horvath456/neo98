@@ -714,7 +714,7 @@ void Application::LeaveForeground(bool any_queue, bool keep_focus)
 // USER, SetForegroundWindow. Inside the foreground queue it is an
 // activation; into another queue it needs queue flag 10h, a system queue or
 // an unlocked foreground. A locked caller only activates the window in its
-// own queue; the flash request to the shell is not built.
+// own queue, and the taskbar button flashes.
 unsigned Application::SetForegroundApi(unsigned hwnd)
 {
     if (!hwnd || !User::IsWindow(hwnd))
@@ -766,9 +766,11 @@ unsigned Application::SetForegroundApi(unsigned hwnd)
     }
     // Locked: a window of the caller's queue is activated there, and the
     // answer is FALSE all the same (Windows 98 measured,
-    // tools/foreground_system_fixture.c).
+    // tools/foreground_system_fixture.c); the taskbar button of the window's
+    // top owner flashes (FlashRefusedForeground).
     if (!target || target == current)
         ActivateInQueue(current, hwnd, 2);
+    if (User::IsWindow(hwnd)) FlashRefusedForeground(hwnd);
     return 0;
 }
 unsigned Application::ActivationApi(ApiName name, const unsigned *a)

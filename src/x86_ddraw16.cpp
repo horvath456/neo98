@@ -476,15 +476,15 @@ unsigned Application::DirectDraw16(unsigned ordinal, unsigned stack)
         break;
     case HelBlit:
     {
-        // Two equal blocks of eight words, destination first. See
-        // win98_ddraw16_blit.h for field definitions.
+        // Two equal blocks of eight words, the source first (at the last
+        // word pushed). See win98_ddraw16_blit.h for field definitions.
         namespace B = Win98DDraw16Blit;
         auto plane = [&](unsigned at) {
             B::Plane p;
-            p.width = int(short(word(at)));
-            p.height = int(short(word(at + 2)));
-            p.x = int(short(word(at + 4)));
-            p.y = int(short(word(at + 6)));
+            p.height = int(short(word(at)));
+            p.width = int(short(word(at + 2)));
+            p.y = int(short(word(at + 4)));
+            p.x = int(short(word(at + 6)));
             p.depth = word(at + 8) & 0xff;
             p.stride = word(at + 10);
             p.bits = word(at + 12) | (word(at + 14) << 16);

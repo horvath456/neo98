@@ -241,6 +241,24 @@ Neo98 does not move it a second time, so the two never drift apart. The
 settings are still kept and answered there, and a program that asks for
 them gets them.
 
+## Display, the monitors' layout
+
+`AlignRects(rects, count, primary, flags)` of USER32 lays out the
+rectangles of the monitors for the Settings page. Measured in Windows 98 SE
+with `tools/align_rects_fixture.c` (sixteen layouts of one to four
+rectangles, seven flag values): no rectangle and more than nine answer
+`FALSE`; one only moves to 0,0. Several snap their left and top edges to
+multiples of eight, `(x + 3) & ~7`, unless flag 1; unless flag 2, those
+that overlap are pushed apart, the later one along the axis on which their
+centres lie further apart for their size (along x when even), and unless
+flag 2 or 4 the gaps close: of the rectangles not yet joined to the first
+(edges or corners that meet), the nearest moves straight to a joined one,
+diagonally beside a corner, and one not joined yet makes way when that
+makes an overlap. At last the first rectangle moves to 0,0; the primary
+index is never read, and other flags change nothing. Neo98 stopped the
+program for two or more; test: `tools/test_align_rects_host.py` (all 119
+lines).
+
 ## Display, Appearance
 
 The page stores a scheme's colours under `HKCU\Control Panel\Colors` and

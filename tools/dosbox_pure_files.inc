@@ -10,6 +10,7 @@
 // and no file contents. A search takes the names of its directory when it
 // starts, so "DEL *.*" sees every file once.
 #include "src/dos/drives.h"
+#include <time.h>
 #include <string>
 #include <vector>
 
@@ -283,6 +284,555 @@ struct neo98Drive : public DOS_Drive
 	Search searches[SearchSlots];
 	Bit16u next_search;
 };
+}
+
+// NEO98: the long file names of a DOS box of Windows 98 (INT 21h AX=71xxh),
+// on the drives the host keeps. DOS itself knows the 8.3 names (the
+// aliases of the host's volume); a long name is resolved one component at a
+// time by the provider, which takes a long name or its alias alike, and the
+// call is carried out with the 8.3 path or, where a new name is made, with
+// the long one. Measured in Windows 98 SE with tools/dos_dpmi_api_fixture.asm
+// (docs/DOS-WINDOW-MEMORY.md).
+namespace
+{
+struct LfnPath
+{
+	Bit8u drive = 0;
+	neo98Drive* nd = NULL;
+	std::string shortp, longp; // relative to the root, components joined by '\'
+	bool exists = false;
+	Neo98DbpEntry entry;
+	std::string last;          // the last component as given
+};
+
+bool LfnSeparator(char c) { return c == '\\' || c == '/'; }
+
+std::vector<std::string> LfnSplit(const char* s)
+{
+	std::vector<std::string> parts;
+	std::string part;
+	for (;; ++s)
+	{
+		if (!*s || LfnSeparator(*s))
+		{
+			if (!part.empty()) parts.push_back(part);
+			part.clear();
+			if (!*s) break;
+			continue;
+		}
+		part += *s;
+	}
+	return parts;
+}
+
+std::string LfnJoin(const std::string& a, const std::string& b) { return a.empty() ? b : a + "\\" + b; }
+
+std::string LfnLongOf(const Neo98DbpEntry& e) { return e.long_name[0] ? e.long_name : e.name; }
+
+// The path of a call: its drive, its 8.3 path and its long path. With
+// `last_missing` the last component need not exist (a name to make).
+bool LfnResolve(const char* name, LfnPath& out, bool last_missing)
+{
+	const char* s = name;
+	while (*s == ' ') ++s;
+	out.drive = DOS_GetDefaultDrive();
+	if (s[0] && s[1] == ':')
+	{
+		const char letter = (char)((s[0] >= 'a' && s[0] <= 'z') ? s[0] - 32 : s[0]);
+		if (letter < 'A' || letter > 'Z') { DOS_SetError(DOSERR_INVALID_DRIVE); return false; }
+		out.drive = (Bit8u)(letter - 'A');
+		s += 2;
+	}
+	if (out.drive >= DOS_DRIVES || !Drives[out.drive]) { DOS_SetError(DOSERR_INVALID_DRIVE); return false; }
+	out.nd = dynamic_cast<neo98Drive*>(Drives[out.drive]);
+	std::vector<std::string> parts;
+	if (!LfnSeparator(*s)) parts = LfnSplit(Drives[out.drive]->curdir);
+	std::vector<std::string> given = LfnSplit(s);
+	for (size_t i = 0; i < given.size(); ++i)
+	{
+		if (given[i] == ".") continue;
+		if (given[i] == "..") { if (!parts.empty()) parts.pop_back(); continue; }
+		parts.push_back(given[i]);
+	}
+	out.shortp.clear(); out.longp.clear(); out.exists = true;
+	out.last = parts.empty() ? std::string() : parts.back();
+	out.entry = Neo98DbpEntry();
+	if (!out.nd)
+	{
+		// Another drive (Z:): its names are 8.3 ones.
+		for (size_t i = 0; i < parts.size(); ++i) out.shortp = out.longp = LfnJoin(out.shortp, parts[i]);
+		return true;
+	}
+	for (size_t i = 0; i < parts.size(); ++i)
+	{
+		Neo98DbpEntry e;
+		const std::string probe = LfnJoin(out.shortp, parts[i]);
+		const bool is_last = (i + 1 == parts.size());
+		if (!out.nd->files.find(out.nd->files.owner, probe.c_str(), e) || !e.name[0])
+		{
+			if (is_last && last_missing)
+			{
+				out.exists = false;
+				out.longp = LfnJoin(out.longp, parts[i]);
+				return true;
+			}
+			DOS_SetError(is_last ? DOSERR_FILE_NOT_FOUND : DOSERR_PATH_NOT_FOUND);
+			return false;
+		}
+		if (!is_last && !(e.attributes & DOS_ATTR_DIRECTORY)) { DOS_SetError(DOSERR_PATH_NOT_FOUND); return false; }
+		out.shortp = LfnJoin(out.shortp, e.name);
+		out.longp = LfnJoin(out.longp, LfnLongOf(e));
+		if (is_last) out.entry = e;
+	}
+	return true;
+}
+// "C:\SHORT\PATH", as DOS takes it.
+std::string LfnDos(const LfnPath& p) { return std::string(1, (char)('A' + p.drive)) + ":\\" + p.shortp; }
+
+bool LfnMatch(const char* pattern, const char* name)
+{
+	for (;;)
+	{
+		const char p = *pattern;
+		if (!p) return !*name;
+		if (p == '*')
+		{
+			while (*pattern == '*') ++pattern;
+			// "*.*" and ".*" at the end also take a name without a dot.
+			if (pattern[0] == '.' && pattern[1] == '*' && !pattern[2] && !strchr(name, '.')) return true;
+			if (!*pattern) return true;
+			for (const char* n = name; *n; ++n)
+				if (LfnMatch(pattern, n)) return true;
+			return LfnMatch(pattern, "");
+		}
+		if (!*name)
+		{
+			// Trailing "?" and ".*" match nothing left.
+			while (*pattern == '?' || *pattern == '*') ++pattern;
+			if (pattern[0] == '.' && (!pattern[1] || (pattern[1] == '*' && !pattern[2]))) return true;
+			return !*pattern;
+		}
+		if (p != '?')
+		{
+			const char a = (char)((p >= 'a' && p <= 'z') ? p - 32 : p);
+			const char b = (char)((*name >= 'a' && *name <= 'z') ? *name - 32 : *name);
+			if (a != b) return false;
+		}
+		++pattern; ++name;
+	}
+}
+
+// 100-nanosecond units since 1601 (UTC) of a DOS date and time (local
+// time), and back: Windows 98 gave 1 January 2000 0:00 UTC as 1:00 in a
+// zone one hour east (71A7h).
+Bit64u LfnFileTime(Bit16u date, Bit16u time, unsigned centis = 0)
+{
+	struct tm t = {};
+	t.tm_year = 80 + (date >> 9); t.tm_mon = ((date >> 5) & 15) - 1; t.tm_mday = date & 31;
+	t.tm_hour = time >> 11; t.tm_min = (time >> 5) & 63; t.tm_sec = (time & 31) * 2;
+	t.tm_isdst = -1;
+	if (t.tm_mon < 0) t.tm_mon = 0;
+	if (t.tm_mday < 1) t.tm_mday = 1;
+	const time_t when = mktime(&t);
+	return ((Bit64u)((Bit64s)when + 11644473600ll)) * 10000000ull + (Bit64u)centis * 100000ull;
+}
+void LfnDosTime(Bit64u ft, Bit16u& date, Bit16u& time, Bit8u& centis)
+{
+	const Bit64s seconds = (Bit64s)(ft / 10000000ull) - 11644473600ll;
+	const time_t when = (time_t)seconds;
+	struct tm t = {};
+	localtime_r(&when, &t);
+	centis = (Bit8u)((ft / 100000ull) % 100 + (t.tm_sec & 1) * 100);
+	const int year = t.tm_year + 1900;
+	date = (year < 1980 || year > 2107) ? 0 : (Bit16u)(((year - 1980) << 9) | ((t.tm_mon + 1) << 5) | t.tm_mday);
+	time = (Bit16u)((t.tm_hour << 11) | (t.tm_min << 5) | (t.tm_sec / 2));
+}
+
+struct LfnSearch
+{
+	std::vector<Neo98DbpEntry> entries;
+	size_t index;
+	Bit8u allowed, required, date_format, used;
+};
+enum { LfnSearchCount = 64 };
+LfnSearch lfn_searches[LfnSearchCount];
+
+// The WIN32_FIND_DATA of DOS at `at`.
+void LfnFindData(PhysPt at, const Neo98DbpEntry& e, bool dos_times)
+{
+	for (unsigned i = 0; i < 0x13e; ++i) mem_writeb(at + i, 0);
+	mem_writed(at, e.attributes & 0x3f);
+	if (dos_times)
+		for (unsigned t = 0; t < 3; ++t) mem_writed(at + 4 + t * 8, (Bit32u)e.time | ((Bit32u)e.date << 16));
+	else
+	{
+		const Bit64u ft = LfnFileTime((Bit16u)e.date, (Bit16u)e.time);
+		for (unsigned t = 0; t < 3; ++t) { mem_writed(at + 4 + t * 8, (Bit32u)ft); mem_writed(at + 8 + t * 8, (Bit32u)(ft >> 32)); }
+	}
+	mem_writed(at + 0x20, (e.attributes & DOS_ATTR_DIRECTORY) ? 0 : e.size);
+	const std::string name = LfnLongOf(e);
+	for (size_t i = 0; i < name.size() && i < 259; ++i) mem_writeb(at + 0x2c + (PhysPt)i, (Bit8u)name[i]);
+	// The 8.3 name only where the long one is not that name already.
+	if (strcasecmp(e.name, name.c_str()))
+		for (size_t i = 0; e.name[i] && i < 13; ++i) mem_writeb(at + 0x130 + (PhysPt)i, (Bit8u)e.name[i]);
+}
+
+bool LfnNext(LfnSearch& s, PhysPt at)
+{
+	while (s.index < s.entries.size())
+	{
+		const Neo98DbpEntry& e = s.entries[s.index++];
+		const Bit8u attr = (Bit8u)e.attributes;
+		if (attr & ~s.allowed & (DOS_ATTR_DIRECTORY | DOS_ATTR_HIDDEN | DOS_ATTR_SYSTEM)) continue;
+		if ((attr & s.required) != s.required) continue;
+		LfnFindData(at, e, s.date_format == 1);
+		return true;
+	}
+	return false;
+}
+
+void LfnFail(Bit16u code) { reg_ax = code; CALLBACK_SCF(true); }
+void LfnFailDos() { LfnFail(dos.errorcode ? dos.errorcode : DOSERR_FILE_NOT_FOUND); }
+void LfnDone() { CALLBACK_SCF(false); }
+
+std::string LfnString(PhysPt at)
+{
+	std::string s;
+	for (unsigned i = 0; i < 260; ++i)
+	{
+		const char c = (char)mem_readb(at + i);
+		if (!c) break;
+		s += c;
+	}
+	return s;
+}
+void LfnPut(PhysPt at, const std::string& s, unsigned capacity = 261)
+{
+	size_t i = 0;
+	for (; i < s.size() && i + 1 < capacity; ++i) mem_writeb(at + (PhysPt)i, (Bit8u)s[i]);
+	mem_writeb(at + (PhysPt)i, 0);
+}
+
+// The entries of a directory, "." and ".." first where it is not the root.
+void LfnList(const LfnPath& dir, std::vector<Neo98DbpEntry>& out)
+{
+	out.clear();
+	if (!dir.nd) return;
+	if (!dir.shortp.empty())
+	{
+		Neo98DbpEntry self;
+		dir.nd->files.find(dir.nd->files.owner, dir.shortp.c_str(), self);
+		Neo98DbpEntry dot;
+		dot.attributes = DOS_ATTR_DIRECTORY; dot.date = self.date; dot.time = self.time;
+		strcpy(dot.name, "."); out.push_back(dot);
+		strcpy(dot.name, ".."); out.push_back(dot);
+	}
+	Neo98DbpEntry e;
+	for (unsigned i = 0; dir.nd->files.child(dir.nd->files.owner, dir.shortp.c_str(), i, e); ++i)
+		if (e.name[0]) out.push_back(e);
+}
+
+// The directory and the pattern of a search or a deletion with wildcards.
+bool LfnSplitPattern(const char* name, LfnPath& dir, std::string& pattern)
+{
+	std::string text = name;
+	size_t cut = text.find_last_of("\\/");
+	std::string folder;
+	if (cut == std::string::npos)
+	{
+		if (text.size() >= 2 && text[1] == ':') { folder = text.substr(0, 2); pattern = text.substr(2); }
+		else pattern = text;
+	}
+	else
+	{
+		folder = text.substr(0, cut + 1);
+		pattern = text.substr(cut + 1);
+	}
+	if (folder.empty() || (folder.size() == 2 && folder[1] == ':')) folder += ".";
+	if (!LfnResolve(folder.c_str(), dir, false)) { DOS_SetError(DOSERR_PATH_NOT_FOUND); return false; }
+	if (dir.exists && dir.nd && !dir.shortp.empty() && !(dir.entry.attributes & DOS_ATTR_DIRECTORY)) { DOS_SetError(DOSERR_PATH_NOT_FOUND); return false; }
+	return true;
+}
+}
+
+bool DBP_Neo98Active();
+// INT 21h AH=71h; false leaves the call to DOS (no long names).
+bool DBP_Neo98Lfn()
+{
+	if (!DBP_Neo98Active()) return false;
+	const PhysPt ds_dx = SegPhys(ds) + reg_dx, ds_si = SegPhys(ds) + reg_si, es_di = SegPhys(es) + reg_di;
+	switch (reg_al)
+	{
+	case 0x0d: // reset the drive
+		LfnDone();
+		return true;
+	case 0x39: case 0x3a: case 0x3b: // make, remove, change a directory
+	{
+		LfnPath p;
+		if (!LfnResolve(LfnString(ds_dx).c_str(), p, reg_al == 0x39)) { LfnFailDos(); return true; }
+		if (reg_al == 0x39)
+		{
+			if (p.exists) { LfnFail(DOSERR_ACCESS_DENIED); return true; }
+			bool made;
+			if (p.nd) { std::vector<char> path(p.longp.begin(), p.longp.end()); path.push_back(0); made = p.nd->MakeDir(&path[0]); }
+			else made = DOS_MakeDir(LfnDos(p).c_str());
+			if (!made) { LfnFailDos(); return true; }
+		}
+		else if (p.nd && !p.shortp.empty() && !(p.entry.attributes & DOS_ATTR_DIRECTORY)) { LfnFail(DOSERR_PATH_NOT_FOUND); return true; }
+		else if (!(reg_al == 0x3a ? DOS_RemoveDir(LfnDos(p).c_str()) : DOS_ChangeDir(LfnDos(p).c_str()))) { LfnFailDos(); return true; }
+		// As Windows 98 left AX: 3900h, 3A00h, and 0 after a change of directory.
+		reg_ax = reg_al == 0x3b ? 0 : (Bit16u)(reg_al << 8);
+		LfnDone();
+		return true;
+	}
+	case 0x41: // delete, with wildcards when SI is 1
+	{
+		if (reg_si != 1)
+		{
+			LfnPath p;
+			if (!LfnResolve(LfnString(ds_dx).c_str(), p, false) || !DOS_UnlinkFile(LfnDos(p).c_str())) { LfnFailDos(); return true; }
+			reg_ax = 0x4100;
+			LfnDone();
+			return true;
+		}
+		LfnPath dir; std::string pattern;
+		if (!LfnSplitPattern(LfnString(ds_dx).c_str(), dir, pattern)) { LfnFailDos(); return true; }
+		std::vector<Neo98DbpEntry> list;
+		LfnList(dir, list);
+		unsigned deleted = 0;
+		for (size_t i = 0; i < list.size(); ++i)
+		{
+			const Neo98DbpEntry& e = list[i];
+			const Bit8u attr = (Bit8u)e.attributes;
+			if (attr & DOS_ATTR_DIRECTORY) continue;
+			if (attr & ~reg_cl & (DOS_ATTR_HIDDEN | DOS_ATTR_SYSTEM)) continue;
+			if ((attr & reg_ch) != reg_ch) continue;
+			if (!LfnMatch(pattern.c_str(), LfnLongOf(e).c_str()) && !LfnMatch(pattern.c_str(), e.name)) continue;
+			if (DOS_UnlinkFile((std::string(1, (char)('A' + dir.drive)) + ":\\" + LfnJoin(dir.shortp, e.name)).c_str())) ++deleted;
+		}
+		if (!deleted) { LfnFail(DOSERR_FILE_NOT_FOUND); return true; }
+		LfnDone();
+		return true;
+	}
+	case 0x43: // attributes and times
+	{
+		LfnPath p;
+		if (!LfnResolve(LfnString(ds_dx).c_str(), p, false)) { LfnFailDos(); return true; }
+		Bit16u attr = 0;
+		if (p.nd && p.shortp.empty()) attr = DOS_ATTR_DIRECTORY;
+		else if (p.nd) attr = (Bit16u)p.entry.attributes;
+		else if (!DOS_GetFileAttr(LfnDos(p).c_str(), &attr)) { LfnFailDos(); return true; }
+		switch (reg_bl)
+		{
+		case 0: reg_cx = reg_ax = attr; break;
+		case 1: break; // as DOSBox's 4301h: the attributes stay
+		case 2: reg_ax = (Bit16u)p.entry.size; reg_dx = (Bit16u)(p.entry.size >> 16); break;
+		case 3: case 5: case 7: // a time set
+			if (p.nd && reg_bl == 3 && p.nd->files.set_time(p.nd->files.owner, p.shortp.c_str(), reg_di, reg_cx)) { LfnFail(DOSERR_ACCESS_DENIED); return true; }
+			break;
+		case 4: reg_cx = (Bit16u)p.entry.time; reg_di = (Bit16u)p.entry.date; break;
+		case 6: reg_di = (Bit16u)p.entry.date; break;
+		case 8: reg_cx = (Bit16u)p.entry.time; reg_di = (Bit16u)p.entry.date; reg_si = 0; break;
+		default: LfnFail(DOSERR_FUNCTION_NUMBER_INVALID); return true;
+		}
+		LfnDone();
+		return true;
+	}
+	case 0x47: // the current directory, long
+	{
+		const Bit8u drive = reg_dl ? (Bit8u)(reg_dl - 1) : DOS_GetDefaultDrive();
+		if (drive >= DOS_DRIVES || !Drives[drive]) { LfnFail(DOSERR_INVALID_DRIVE); return true; }
+		LfnPath p;
+		std::string here = std::string(1, (char)('A' + drive)) + ":\\" + Drives[drive]->curdir;
+		if (!LfnResolve(here.c_str(), p, false)) p.longp = Drives[drive]->curdir;
+		LfnPut(ds_si, p.longp, 261);
+		reg_ax = 0;
+		LfnDone();
+		return true;
+	}
+	case 0x4e: case 0x4f: case 0xa1: // find first, next, the end of a search
+	{
+		if (reg_al == 0x4e)
+		{
+			LfnPath dir; std::string pattern;
+			if (!LfnSplitPattern(LfnString(ds_dx).c_str(), dir, pattern)) { LfnFail(DOSERR_PATH_NOT_FOUND); return true; }
+			unsigned slot = 0;
+			while (slot < LfnSearchCount && lfn_searches[slot].used) ++slot;
+			if (slot == LfnSearchCount) { LfnFail(DOSERR_TOO_MANY_OPEN_FILES); return true; }
+			LfnSearch& s = lfn_searches[slot];
+			s.entries.clear();
+			s.index = 0;
+			s.allowed = reg_cl; s.required = reg_ch; s.date_format = (Bit8u)reg_si;
+			std::vector<Neo98DbpEntry> list;
+			LfnList(dir, list);
+			for (size_t i = 0; i < list.size(); ++i)
+				if (LfnMatch(pattern.c_str(), LfnLongOf(list[i]).c_str()) || LfnMatch(pattern.c_str(), list[i].name)) s.entries.push_back(list[i]);
+			if (!LfnNext(s, es_di)) { s.entries.clear(); LfnFail(DOSERR_NO_MORE_FILES); return true; }
+			s.used = 1;
+			reg_ax = (Bit16u)(slot + 1);
+			reg_cx = 0;
+			LfnDone();
+			return true;
+		}
+		const unsigned slot = (unsigned)reg_bx - 1;
+		if (slot >= LfnSearchCount || !lfn_searches[slot].used) { LfnFail(DOSERR_INVALID_HANDLE); return true; }
+		LfnSearch& s = lfn_searches[slot];
+		if (reg_al == 0xa1) { s.used = 0; s.entries.clear(); LfnDone(); return true; }
+		s.date_format = (Bit8u)reg_si;
+		if (!LfnNext(s, es_di)) { LfnFail(DOSERR_NO_MORE_FILES); return true; }
+		reg_cx = 0;
+		LfnDone();
+		return true;
+	}
+	case 0x56: // rename
+	{
+		LfnPath from, to;
+		if (!LfnResolve(LfnString(ds_dx).c_str(), from, false)) { LfnFailDos(); return true; }
+		if (!LfnResolve(LfnString(es_di).c_str(), to, true)) { LfnFailDos(); return true; }
+		if (to.exists) { LfnFail(DOSERR_ACCESS_DENIED); return true; }
+		if (from.drive != to.drive) { LfnFail(DOSERR_NOT_SAME_DEVICE); return true; }
+		bool renamed;
+		if (from.nd)
+		{
+			std::vector<char> a(from.longp.begin(), from.longp.end()), b(to.longp.begin(), to.longp.end());
+			a.push_back(0); b.push_back(0);
+			renamed = from.nd->Rename(&a[0], &b[0]);
+		}
+		else renamed = DOS_Rename(LfnDos(from).c_str(), LfnDos(to).c_str());
+		if (!renamed) { LfnFailDos(); return true; }
+		reg_ax = 0x5600;
+		LfnDone();
+		return true;
+	}
+	case 0x60: // the true, short or long name
+	{
+		LfnPath p;
+		const std::string given = LfnString(ds_si);
+		if (!LfnResolve(given.c_str(), p, (reg_cl & 0xff) == 0)) { LfnFailDos(); return true; }
+		const std::string root = std::string(1, (char)('A' + p.drive)) + ":\\";
+		std::string result;
+		switch (reg_cl)
+		{
+		case 0:
+		{
+			// The full name as given: the folders in capitals, the last
+			// name as it was written ("C:\LONG FOLDER NAME\A Long File Name.text").
+			std::string spelled = p.longp;
+			const size_t cut = spelled.find_last_of('\\');
+			const size_t end = cut == std::string::npos ? 0 : cut;
+			for (size_t i = 0; i < end; ++i) if (spelled[i] >= 'a' && spelled[i] <= 'z') spelled[i] = (char)(spelled[i] - 32);
+			if (cut != std::string::npos || !p.last.empty()) spelled = spelled.substr(0, cut == std::string::npos ? 0 : cut + 1) + p.last;
+			result = root + spelled;
+			break;
+		}
+		case 1: result = root + p.shortp; break;
+		case 2: result = root + p.longp; break;
+		default: LfnFail(DOSERR_FUNCTION_NUMBER_INVALID); return true;
+		}
+		LfnPut(es_di, result, 261);
+		reg_ax = 0x6000;
+		LfnDone();
+		return true;
+	}
+	case 0x6c: case 0xa9: // open or create
+	{
+		LfnPath p;
+		if (!LfnResolve(LfnString(ds_si).c_str(), p, true)) { LfnFailDos(); return true; }
+		const Bit8u mode = (Bit8u)(reg_bx & 0xff);
+		const Bit16u action = reg_dx, attributes = reg_cx;
+		Bit16u handle = 0, taken = 0;
+		if (p.exists && !p.shortp.empty())
+		{
+			if (p.entry.attributes & DOS_ATTR_DIRECTORY) { LfnFail(DOSERR_ACCESS_DENIED); return true; }
+			if ((action & 3) == 0) { LfnFail(DOSERR_FILE_ALREADY_EXISTS); return true; }
+			if ((action & 3) == 2)
+			{
+				if (!DOS_CreateFile(LfnDos(p).c_str(), attributes & 0x27, &handle)) { LfnFailDos(); return true; }
+				taken = 3;
+			}
+			else
+			{
+				if (!DOS_OpenFile(LfnDos(p).c_str(), mode, &handle)) { LfnFailDos(); return true; }
+				taken = 1;
+			}
+		}
+		else
+		{
+			if (!(action & 0x10)) { LfnFail(DOSERR_FILE_NOT_FOUND); return true; }
+			if (p.nd)
+			{
+				if (unsigned e = p.nd->files.create(p.nd->files.owner, p.longp.c_str(), (attributes & 0x27) | DOS_ATTR_ARCHIVE, false))
+				{
+					LfnFail(Neo98DosError(e));
+					return true;
+				}
+				LfnPath made;
+				if (!LfnResolve((std::string(1, (char)('A' + p.drive)) + ":\\" + p.longp).c_str(), made, false) ||
+				    !DOS_OpenFile(LfnDos(made).c_str(), mode, &handle)) { LfnFailDos(); return true; }
+			}
+			else if (!DOS_CreateFile(LfnDos(p).c_str(), attributes & 0x27, &handle)) { LfnFailDos(); return true; }
+			taken = 2;
+		}
+		reg_ax = handle;
+		reg_cx = taken;
+		LfnDone();
+		return true;
+	}
+	case 0xa0: // the volume's information
+	{
+		const Bit16u size = reg_cx;
+		static const char fs[] = "FAT";
+		for (unsigned i = 0; i < sizeof fs && i < size; ++i) mem_writeb(es_di + i, (Bit8u)fs[i]);
+		reg_bx = 0x4006; // case kept, Unicode on the disk, long names
+		reg_cx = 255;
+		reg_dx = 260;
+		LfnDone();
+		return true;
+	}
+	case 0xa6: // the information of an open file
+	{
+		const Bit8u handle = RealHandle(reg_bx);
+		if (handle >= DOS_FILES || !Files[handle] || !Files[handle]->IsOpen()) { LfnFail(DOSERR_INVALID_HANDLE); return true; }
+		DOS_File* f = Files[handle];
+		f->UpdateDateTimeFromHost();
+		Bit32u here = 0, end = 0;
+		f->Seek(&here, DOS_SEEK_CUR);
+		f->Seek(&end, DOS_SEEK_END);
+		f->Seek(&here, DOS_SEEK_SET);
+		for (unsigned i = 0; i < 0x34; ++i) mem_writeb(ds_dx + i, 0);
+		mem_writed(ds_dx, f->attr ? f->attr : DOS_ATTR_ARCHIVE);
+		const Bit64u ft = LfnFileTime(f->date, f->time);
+		for (unsigned t = 0; t < 3; ++t) { mem_writed(ds_dx + 4 + t * 8, (Bit32u)ft); mem_writed(ds_dx + 8 + t * 8, (Bit32u)(ft >> 32)); }
+		mem_writed(ds_dx + 0x1c, 0x1234);
+		mem_writed(ds_dx + 0x24, end);
+		mem_writed(ds_dx + 0x28, 1);
+		mem_writed(ds_dx + 0x30, handle + 1u);
+		LfnDone();
+		return true;
+	}
+	case 0xa7: // file time and DOS time
+		if (reg_bl == 0)
+		{
+			const Bit64u ft = (Bit64u)mem_readd(ds_si) | ((Bit64u)mem_readd(ds_si + 4) << 32);
+			Bit16u date, time; Bit8u centis;
+			LfnDosTime(ft, date, time, centis);
+			reg_cx = time; reg_dx = date; reg_bh = centis;
+			LfnDone();
+			return true;
+		}
+		if (reg_bl == 1)
+		{
+			const Bit64u ft = LfnFileTime(reg_dx, reg_cx, reg_bh);
+			mem_writed(es_di, (Bit32u)ft);
+			mem_writed(es_di + 4, (Bit32u)(ft >> 32));
+			LfnDone();
+			return true;
+		}
+		LfnFail(DOSERR_FUNCTION_NUMBER_INVALID);
+		return true;
+	default:
+		return false;
+	}
 }
 
 // NEO98: what a saved state holds of the drives the host keeps. The files are the host's, and the state has a copy of

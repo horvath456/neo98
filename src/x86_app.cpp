@@ -2338,6 +2338,7 @@ Application::~Application()
     FreeCommonDialog();
     FreeCritical();
     FreeMappings();
+    FreeQuartzRings();
     // Every block of the session arena this process still holds. The host
     // bytes stay alive as long as another process holds them; see
     //
@@ -4904,6 +4905,7 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     t.fiber->Resume();
     --turns_running;
     AccountThreadQuantum(index, quantum_began);
+    TestTurnPause();
     remaining -= allowance - budget;
     if (state == Failed || state == Exited)
         return false;
@@ -7405,8 +7407,10 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         return WinmmCompletionApi(name, a);
     API(waveInGetID) return WaveInApi(name, a);
     API(mmioAdvance) API(mmioFlush) API(mmioInstallIOProcA) API(mmioRenameA) API(mmioSendMessage)
-    API(mmioSetBuffer) API(mmioSetInfo) API(__NEO98_MmioDosIoProc) API(__NEO98_MmioMemIoProc)
+    API(mmioSetBuffer) API(mmioSetInfo) API(__NEO98_MmioDosIoProc) API(__NEO98_MmioMemIoProc) API(__NEO98_Win16MmioIoProc)
         return MmioApi(name, a);
+    API(__NEO98_Win16Compare) return Win16CompareGate(a);
+    API(__NEO98_Win16EnumObjects) return Win16EnumObjectsGate(a);
     API(__NEO98_CryptVerifyImage) return CryptoVerifyImageGate(a);
     API(__NEO98_CryptReturnWindow) return CryptoReturnWindowGate(a);
     // Original COMCTL32 is a bare RET; class setup is part of loading.
@@ -9240,6 +9244,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(GetMessageA) API(PeekMessageA)
     {
         User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
+        if (flash_waiting) FlashRefusedWait();
         const bool fresh = TakeFresh();
         input_idle = true; // WaitForInputIdle: the process has reached its message loop
         unsigned settings = 0;

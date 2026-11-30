@@ -31,10 +31,9 @@ Windows 98 SE under QEMU (29 November 2026, the second of two runs):
 
 The lines of the session (tasks, modules, the global heap) are checked for
 what they must hold, not compared. KNOWN lists where Neo98 is not Windows 98
-SE, with the reason; the rows of the up-down's pixels where it overlaps its
-buddy (left, horz, border) are printed, not compared: Windows paints the
-up-down over the edit there, Neo98 in other cases the edit over the
-up-down (docs/KNOWN-GAPS.md). Windows ran at 8 bits per pixel, where
+SE, with the reason. Where the up-down overlaps its buddy (left, horz,
+border) Windows paints the up-down over the edit, the sibling below last
+(docs/CONTROLS.md). Windows ran at 8 bits per pixel, where
 COLOR_3DLIGHT is COLOR_3DFACE, so the pixels compare with l as '.'.
 
     build/analysis-venv/bin/python tools/test_windows_entries3_host.py [--no-build]
@@ -414,7 +413,8 @@ KNOWN = {
     'format 0=fffffffe': ('format 0=fffffffd', 'no drive A: here'),
     'shgfi.usefile=1,icon=0,index=0,attr=0,name=,type=XYZ File':
         ('shgfi.usefile=1,icon=0,index=0,attr=0,name=,type=',
-         "SHELL32's SHGetFileInfoA leaves the type of an unregistered extension empty here"),
+         "no shell runs here: SHELL32 loads the texts of an unregistered type when a view first runs, as the "
+         "desktop does under Explorer (tools/test_shell_type_name_host.py)"),
     'shgfi32.usefile=1,type=XYZ File': ('shgfi32.usefile=1,type=', 'the same in SHELL32'),
     'ioctl 2,86f=1:10100380000000000008000000000000':
         ('ioctl 2,86f=1:10100380000000000000000000000000', 'a folder of the host has no partition to start at'),
@@ -428,8 +428,6 @@ KNOWN = {
         ('codeinfo=0:000000000000000000000000', 'USER is of our side here and has no file segments'),
 }
 
-# The up-down rows where Windows paints the up-down over its buddy.
-OVERLAP = ('updown.left.px', 'updown.horz.px', 'updown.border.px')
 # Lines that describe the session: checked for what they must hold.
 SESSION = ('tasks=', 'module ', 'modules=', 'global=', 'modfind=', 'heapspaces=')
 
@@ -533,14 +531,9 @@ def main():
     want = [line for line in expected if not session(line)]
     have = [line for line in got if not session(line)]
     failed = 0
-    printed = 0
     for index, line in enumerate(want):
         mine = have[index] if index < len(have) else None
         target = normal(line)
-        if line.startswith(OVERLAP):
-            if mine is None or normal(mine) != target:
-                printed += 1
-            continue
         reason = KNOWN.get(target)
         okay = mine is not None and (normal(mine) == (reason[0] if reason else target))
         failed += not okay
@@ -554,7 +547,6 @@ def main():
     for name, yes in session_checks(got).items():
         print(f"{'ok  ' if yes else 'FAIL'} {name}")
         failed += not yes
-    print(f'printed, not compared: {printed} rows of the up-down where it overlaps its buddy differ')
     if failed:
         print(f'windows entries 3: {failed} checks fail; log: {out / "log.txt"}')
         return 1

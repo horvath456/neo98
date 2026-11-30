@@ -259,6 +259,29 @@ nothing), and ended the program on a pointer it could not read ("Guest read
 violates page protection"). The items and the table of list boxes now grow
 as the list does (`src/x86_listbox.cpp`).
 
+## An owner-drawn list's item height, and the bar of WS_HSCROLL
+
+Measured in Windows 98 SE with `tools/program_walk_fixture.c`
+(`tools/test_program_walk_host.py`), in a dialog of MS Sans Serif 8:
+
+- A list box drawn by its owner with items of one height
+  (`LBS_OWNERDRAWFIXED`) offers the height of the System font, 16 pixels,
+  in `WM_MEASUREITEM`, and keeps it when the owner leaves the message alone,
+  also after `WM_SETFONT` (`LB_GETITEMHEIGHT` 16). Disk Cleanup does so:
+  its rows of check box, icon and name are 16 pixels high. Neo98 offered 13
+  and drew the rows over each other's icons.
+- A list box with `WS_HSCROLL` and no horizontal extent has no horizontal
+  bar after its creation, also after `LB_ADDSTRING` (the style bit is
+  cleared, the client area is the bar's height higher); with
+  `LBS_DISABLENOSCROLL` the bar stays, disabled. Neo98 showed the bar under
+  every such list (Disk Cleanup's).
+- The same list made with `CreateWindow` in a window of the program offers
+  16 as well.
+
+`GetScrollInfo` of the hidden bar answers the range 0 to 0 and the page 1
+in Windows, 0 to 100 and 0 in Neo98 (the bar's records go and come back
+with their defaults, `Win98Scroll::Set`); nothing seen depends on it.
+
 ## A list box under the wheel
 
 USER's list box takes `WM_MOUSEWHEEL` itself. It adds the delta to what is
@@ -306,8 +329,29 @@ way. A message of the control's range it does not know answers 0
 (measured in Windows 98 SE, `tools/windows_entries3_fixture.c`: the
 geometry of ten cases, the `UDM_` messages, the pixels of the right-aligned
 control). Where the up-down overlaps its buddy, Windows paints the up-down
-over the edit; Neo98 sometimes the edit over the up-down
-([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+over the edit: it is below the edit in the order and paints after it
+([WINDOW-ORDER.md](WINDOW-ORDER.md)); Neo98 does the same now.
+
+## WM_SETTEXT and the window text of controls
+
+`DefWindowProc` of Windows 98 answers 0 to `WM_SETTEXT` after it set the
+text, and STATIC, BUTTON and LISTBOX, which hand the message on, answer 0
+too; an EDIT and a combo box with an edit answer 1, and a drop-down list
+answers `CB_ERR` and changes nothing, neither the selection nor its text.
+`SetWindowText` answers TRUE for all but the drop-down list. An EDIT and a
+combo box keep the window text they were created with: they never hand
+`WM_SETTEXT` to `DefWindowProc`, and `GetWindowText` of a window of another
+process reads that text, not what the control shows (an edit that a
+program filled after creating it reads empty from another process, as the
+edits of FindText's and the Print dialog do; `WM_GETTEXT` from there reads
+what it shows, and for a drop-down list its selection). Measured in Windows
+98 SE with `tools/window_text_fixture.c`, in the window's process and from
+another. Neo98 answered 1 for `DefWindowProc` and the controls that hand
+the message on, set the text of a drop-down list as its window text and
+answered TRUE, and copied the text of a combo box's edit into the box's
+window text; it does as Windows now, but for the window text of a
+drop-down list, which keeps the item it shows ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+Test: `tools/test_window_text_host.py`.
 
 ## The messages of controls across processes
 

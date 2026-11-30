@@ -397,6 +397,7 @@ void InitThreadInput(unsigned thread, unsigned pid);
 bool ForegroundUnlocked(unsigned pid);
 void NotifyActivation(HWND);
 void RefreshShellActivation();
+void NotifyTaskbarFlash(HWND, bool on);
 bool NormalWindowRect(HWND, Gdi::RECT *);
 bool SetShowState(HWND, int command, Gdi::RECT &target);
 HWND MinimizeInsertAfter(HWND);

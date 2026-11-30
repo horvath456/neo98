@@ -119,6 +119,52 @@ int main(int argc, char **) { Guest g; return Invoke(g,argc)+Tail(g,argc); }
                              int(re.search(r'clang version (\d+)\.', version)[1]))
             self.assertIsNone(state_frames.compiler_of(root / 'main.cpp'))
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'the .comment section of an ELF program')
+    def test_a_program_of_two_compilers_says_so(self):
+        # An object of an older clang linked in (one that was not built
+        # again when the compiler changed): the program names both, the
+        # llvmNN= counts no longer apply, and the guard says why.
+        import neo98
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'main.cpp').write_text('int main() { return 0; }\n')
+            (root / 'old.c').write_text('__asm__(".section .comment,\\"MS\\",@progbits,1\\n"\n'
+                                        '        ".asciz \\"Ubuntu clang version 7.1.0\\"\\n.previous");\n')
+            env = neo98.tool_environment()
+            subprocess.run(['clang++', '-O2', str(root / 'main.cpp'), '-x', 'c', str(root / 'old.c'), '-o', str(root / 'fixture')],
+                           env=env, check=True)
+            versions = state_frames.compilers_of(root / 'fixture')
+            self.assertEqual(len(versions), 2, versions)
+            self.assertIn(7, versions)
+            self.assertIsNone(state_frames.compiler_of(root / 'fixture'))
+            listing = root / 'frames.calls'
+            listing.write_text('restart Known sites=1 llvm21=2 # reviewed wait, LLVM 21 inlines it twice\n')
+            for count, result in [(2, 1), (1, 0)]:
+                counts = Counter({('Known', state_frames.SUSPEND): count})
+                with patch.object(state_frames, 'LIST', listing), \
+                        patch.object(state_frames, 'graph', return_value=({state_frames.SUSPEND: {'Known'}}, counts)), \
+                        patch.object(sys, 'stderr', io.StringIO()) as said:
+                    self.assertEqual(state_frames.check(root / 'fixture'), result, count)
+                self.assertEqual('names clang ' + ' and '.join(map(str, sorted(versions))) in said.getvalue(), bool(result),
+                                 said.getvalue())
+
+    @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('wayland-scanner'), 'the Wayland protocols of the Linux host')
+    def test_wayland_protocol_objects_are_of_the_host_compiler(self):
+        # The media host links them; made by another clang they would name
+        # a second compiler in the program (test above).
+        import native_app
+        import neo98
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'main.cpp').write_text('int main() { return 0; }\n')
+            subprocess.run(['clang++', '-O2', str(root / 'main.cpp'), '-o', str(root / 'fixture')],
+                           env=neo98.tool_environment(), check=True)
+            host = state_frames.compilers_of(root / 'fixture')
+        _, server, client = native_app.wayland_protocols()
+        self.assertTrue(server and client)
+        for obj in {*server, *client}:
+            self.assertEqual(state_frames.compilers_of(obj), host, obj)
+
     def test_failed_debug_reader_does_not_cache_partial_output(self):
         with tempfile.TemporaryDirectory() as folder:
             cache = Path(folder) / 'cache'

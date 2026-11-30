@@ -291,6 +291,44 @@ bool Application::Win16TreeSend(unsigned hwnd, unsigned message, unsigned wparam
     case 0x1109: // TVM_SETIMAGELIST
         result = Win16ImageListWord(send(wparam & 0xffff, Win16ImageListNative(lparam)));
         break;
+    case 0x1112: // TVM_CREATEDRAGIMAGE(0, hitem)
+        result = Win16ImageListWord(send(0, lparam));
+        break;
+    case 0x1117: // TVM_GETISEARCHSTRING(0, psz)
+        result = send(0, flat);
+        break;
+    case 0x1115: // TVM_SORTCHILDRENCB(fRecurse, lpsort): TV_SORTCB of
+                 // hParent, a far lpfnCompare and lParam
+        if (!flat)
+            break;
+    {
+        unsigned params[Win16Machine::SortItems], count = 0;
+        const unsigned parent = Read32(flat);
+        const unsigned first[] = {hwnd, 0x110a, parent && parent != 0xffff0000u ? 4u : 0u, parent};
+        for (unsigned item = Api("SendMessageA", first); item && count < Win16Machine::SortItems;)
+        {
+            unsigned char zero[40] = {};
+            Store(block, zero, sizeof zero);
+            Write32(block, 4); // TVIF_PARAM
+            Write32(block + 4, item);
+            const unsigned get[] = {hwnd, 0x110c, 0, block};
+            Api("SendMessageA", get);
+            params[count++] = Read32(block + 36);
+            const unsigned next[] = {hwnd, 0x110a, 1, item};
+            item = Api("SendMessageA", next);
+        }
+        const unsigned sort = Allocate(12);
+        if (!sort)
+            break;
+        result = Win16SortThrough(Read32(flat + 4), Read32(flat + 8), params, count, [&](unsigned gate) {
+            Write32(sort, parent);
+            Write32(sort + 4, gate);
+            Write32(sort + 8, Read32(flat + 8));
+            return send(wparam, sort);
+        });
+        Free(sort);
+        break;
+    }
     case 0x1101: // TVM_DELETEITEM
     case 0x1102: // TVM_EXPAND
     case 0x1105: // TVM_GETCOUNT
@@ -472,6 +510,72 @@ bool Application::Win16ListSend(unsigned hwnd, unsigned message, unsigned wparam
     case 0x101e: // LVM_SETCOLUMNWIDTH(column, MAKELPARAM(cx, 0))
         result = send(Signed(wparam), Signed(lparam & 0xffff));
         break;
+    case 0x100a: // LVM_GETCALLBACKMASK
+    case 0x100b: // LVM_SETCALLBACKMASK(mask)
+    case 0x1016: // LVM_ARRANGE(code)
+    case 0x1018: // LVM_GETEDITCONTROL
+    case 0x102a: // LVM_UPDATE(item)
+    case 0x1033: // LVM_GETITEMSPACING(fSmall)
+        result = send(Signed(wparam), lparam);
+        break;
+    case 0x100f: // LVM_SETITEMPOSITION(item, MAKELPARAM(x, y)): the same words
+        result = send(Signed(wparam), lparam);
+        break;
+    case 0x1014: // LVM_SCROLL(dx, dy)
+    case 0x1015: // LVM_REDRAWITEMS(first, last)
+        result = send(Signed(wparam), Signed(lparam & 0xffff));
+        break;
+    case 0x1017: // LVM_EDITLABEL(item)
+    case 0x102f: // LVM_SETITEMCOUNT(count)
+        result = send(Signed(wparam), lparam);
+        break;
+    case 0x1011: // LVM_GETSTRINGWIDTH(0, psz)
+    case 0x1034: // LVM_GETISEARCHSTRING(0, psz)
+        result = send(0, flat);
+        break;
+    case 0x1010: // LVM_GETITEMPOSITION(item, lppt): POINT of words
+    case 0x1029: // LVM_GETORIGIN(0, lppt)
+    case 0x1021: // LVM_CREATEDRAGIMAGE(item, lpptUpLeft)
+        if (!flat && message != 0x1021)
+            break;
+        Write32(block, 0);
+        Write32(block + 4, 0);
+        result = send(Signed(wparam), flat ? block : 0);
+        if (flat && (result || message == 0x1021))
+        {
+            Win16Word(flat, Read32(block) & 0xffff);
+            Win16Word(flat + 2, Read32(block + 4) & 0xffff);
+        }
+        if (message == 0x1021)
+            result = Win16ImageListWord(result);
+        break;
+    case 0x1022: // LVM_GETVIEWRECT(0, lprc): RECT of words
+        if (!flat)
+            break;
+        result = send(0, block);
+        if (result)
+            for (unsigned i = 0; i < 4; ++i)
+                Win16Word(flat + i * 2, Read32(block + i * 4) & 0xffff);
+        break;
+    case 0x1030: // LVM_SORTITEMS(lParamSort, pfnCompare): a far procedure
+    {
+        unsigned params[Win16Machine::SortItems], count = 0;
+        const unsigned count_of[] = {hwnd, 0x1004, 0, 0};
+        const unsigned total = Api("SendMessageA", count_of);
+        for (unsigned i = 0; i < total && count < Win16Machine::SortItems; ++i)
+        {
+            unsigned char zero[40] = {};
+            Store(block, zero, sizeof zero);
+            Write32(block, 4); // LVIF_PARAM
+            Write32(block + 4, i);
+            const unsigned a[] = {hwnd, 0x1005, 0, block};
+            Api("SendMessageA", a);
+            params[count++] = Read32(block + 32);
+        }
+        result = Win16SortThrough(lparam, wparam & 0xffff, params, count,
+                                  [&](unsigned gate) { return send(wparam & 0xffff, gate); });
+        break;
+    }
     default:
     {
         Free(block);
@@ -484,6 +588,71 @@ bool Application::Win16ListSend(unsigned hwnd, unsigned message, unsigned wparam
     }
     Free(block);
     return true;
+}
+
+// LVM_SORTITEMS and TVM_SORTCHILDRENCB with a compare procedure of the
+// 16-bit side. COMMCTRL calls the procedure from the message, on the stack of
+// the task, and a procedure of Microsoft C may take SS for its data segment;
+// so the procedure is called here, before the native control sorts: the
+// lParams of the items are put in its order, compare(lParam1, lParam2,
+// lParamSort), Pascal, and the native control then sorts by that order
+// through the gate COMCTL32.__NEO98_Win16Compare.
+template <class Send>
+unsigned Application::Win16SortThrough(unsigned procedure, unsigned parameter, const unsigned *params, unsigned count,
+                                       Send send)
+{
+    auto &machine = *win16.state;
+    if (!procedure)
+        return 0;
+    if (count > Win16Machine::SortItems)
+        count = Win16Machine::SortItems;
+    unsigned order[Win16Machine::SortItems];
+    for (unsigned i = 0; i < count; ++i)
+        order[i] = params[i];
+    // An insertion sort, stable as the DPA sort of COMMCTRL is for equal items.
+    for (unsigned i = 1; i < count && state != Failed; ++i)
+    {
+        const unsigned item = order[i];
+        unsigned j = i;
+        while (j > 0)
+        {
+            const unsigned push[] = {order[j - 1] >> 16, order[j - 1] & 0xffff, item >> 16, item & 0xffff,
+                                     parameter >> 16, parameter & 0xffff};
+            bool returned = false;
+            const int answer = int(short(Win16HostedCall(procedure, push, 6, 0, nullptr, &returned)));
+            if (!returned || answer <= 0)
+                break;
+            order[j] = order[j - 1];
+            --j;
+        }
+        order[j] = item;
+    }
+    if (state == Failed)
+        return 0;
+    if (!machine.compare_gate)
+        machine.compare_gate = NewImport("COMCTL32.DLL", "__NEO98_Win16Compare", 3);
+    memcpy(machine.sort_params, order, count * sizeof order[0]);
+    machine.sort_count = count;
+    const unsigned result = send(machine.compare_gate);
+    machine.sort_count = 0;
+    return result;
+}
+// The native control's comparison: the places of the two lParams in the
+// order the program's procedure gave.
+unsigned Application::Win16CompareGate(const unsigned *a)
+{
+    if (!win16.state)
+        return 0;
+    const auto &machine = *win16.state;
+    int first = -1, second = -1;
+    for (unsigned i = 0; i < machine.sort_count; ++i)
+    {
+        if (first < 0 && machine.sort_params[i] == a[0])
+            first = int(i);
+        if (second < 0 && machine.sort_params[i] == a[1])
+            second = int(i);
+    }
+    return unsigned(first - second);
 }
 
 // The bytes of the 16-bit form of a WM_NOTIFY block, with room for the text
@@ -632,5 +801,177 @@ void Application::Win16NotifyBack(unsigned lparam, unsigned at, unsigned far_at)
     Store(text, string, length);
     const unsigned char zero = 0;
     Store(text + length, &zero, 1);
+}
+} // namespace X86
+namespace X86
+{
+// COMMCTRL.3 ShowHideMenuCtl(hwnd, uFlags, lpInfo), as COMMCTRL.DLL does it:
+// the pairs of lpInfo from the first on, until a first word of zero, for the
+// one whose first word is uFlags. The first pair holds the menu in its second
+// word; its own match (uFlags 0) puts that menu on or off the window, any
+// other shows or hides the control whose identifier the pair holds. The new
+// state is the opposite of the menu item's check mark, and the item is
+// checked or unchecked by it in the menu and in the first popup of the
+// system menu; when nothing matches, or the control is not there, it is
+// unchecked and the answer FALSE.
+unsigned Application::Win16ShowHideMenuCtl(unsigned hwnd, unsigned id, unsigned info)
+{
+    if (!info)
+        return 0;
+    const unsigned menu = Win16Word(info + 2);
+    unsigned index = 0, at = info, answer = 0, checked = 0;
+    bool found = false;
+    for (;; ++index, at += 4)
+    {
+        const unsigned word = Win16Word(at);
+        if (word == (id & 0xffff))
+        {
+            found = true;
+            break;
+        }
+        if (!word)
+            break;
+    }
+    if (found)
+    {
+        const unsigned state[] = {menu, id, 0};
+        if (!(Api("GetMenuState", state) & 8))
+            checked = 8;
+        if (index)
+        {
+            const unsigned item[] = {hwnd, Win16Word(at + 2)};
+            if (const unsigned control = Api("GetDlgItem", item))
+            {
+                const unsigned show[] = {control, checked ? 5u : 0u};
+                Api("ShowWindow", show);
+                answer = 1;
+            }
+            else
+                checked = 0;
+        }
+        else
+        {
+            const unsigned set[] = {hwnd, checked ? menu : 0};
+            answer = Api("SetMenu", set);
+        }
+    }
+    const unsigned check[] = {menu, id, checked};
+    Api("CheckMenuItem", check);
+    const unsigned system[] = {hwnd, 0};
+    if (const unsigned popup = Api("GetSystemMenu", system))
+    {
+        const unsigned sub[] = {popup, 0};
+        if (const unsigned first = Api("GetSubMenu", sub))
+        {
+            const unsigned again[] = {first, id, checked};
+            Api("CheckMenuItem", again);
+        }
+    }
+    return answer;
+}
+
+// COMMCTRL.5 DrawStatusText(hdc, lprc, pszText, uFlags), after COMMCTRL.DLL:
+// nothing without a text; the colours of the buttons, opaque where the
+// display has the face colour itself and a brush otherwise; the edge of a
+// pane (SBT_POPOUT raised, SBT_NOBORDERS none, the rectangle one border in
+// then) and up to three parts of the text split at tabs, left, centred and
+// right, each ExtTextOut clipped to the rectangle and vertically centred.
+unsigned Application::Win16DrawStatusText(unsigned dc, unsigned rect, unsigned text, unsigned flags)
+{
+    if (!text || !rect)
+        return 0;
+    char buffer[128] = {};
+    snprintf(buffer, sizeof buffer, "%s", ReadString(text));
+    const unsigned scratch = Win16Scratch();
+    if (!scratch)
+        return 0;
+    const unsigned face_index[] = {15}, text_index[] = {18};
+    const unsigned face = Api("GetSysColor", face_index), ink = Api("GetSysColor", text_index);
+    const unsigned near[] = {dc, face};
+    unsigned brush = 0, options = 6, mode = 2;
+    if (Api("GetNearestColor", near) != face)
+    {
+        const unsigned solid[] = {face};
+        brush = Api("CreateSolidBrush", solid);
+        if (brush)
+            options = 4, mode = 1;
+    }
+    const unsigned set_mode[] = {dc, mode};
+    const unsigned old_mode = Api("SetBkMode", set_mode);
+    const unsigned set_text[] = {dc, ink};
+    const unsigned old_text = Api("SetTextColor", set_text);
+    const unsigned set_back[] = {dc, face};
+    const unsigned old_back = Api("SetBkColor", set_back);
+    const unsigned border_x_index[] = {5}, border_y_index[] = {6};
+    const int border_x = int(Api("GetSystemMetrics", border_x_index));
+    const int border_y = int(Api("GetSystemMetrics", border_y_index));
+    int r[4];
+    for (unsigned i = 0; i < 4; ++i)
+        r[i] = int(short(Win16Word(rect + i * 2)));
+    if (!(flags & 0x100))
+    {
+        for (unsigned i = 0; i < 4; ++i)
+            Write32(scratch + i * 4, unsigned(r[i]));
+        const unsigned edge[] = {dc, scratch, flags & 0x200 ? 4u : 2u, 0x200f};
+        Api("DrawEdge", edge);
+        for (unsigned i = 0; i < 4; ++i)
+            r[i] = int(Read32(scratch + i * 4));
+    }
+    else
+    {
+        r[0] += border_x, r[1] += border_y, r[2] -= border_x, r[3] -= border_y;
+    }
+    if (brush)
+    {
+        const unsigned select[] = {dc, brush};
+        if (const unsigned old = Api("SelectObject", select))
+        {
+            const unsigned fill[] = {dc, unsigned(r[0]), unsigned(r[1]), unsigned(r[2] - r[0]), unsigned(r[3] - r[1]),
+                                     0xf00021};
+            Api("PatBlt", fill);
+            const unsigned back[] = {dc, old};
+            Api("SelectObject", back);
+        }
+    }
+    for (unsigned i = 0; i < 4; ++i)
+        Write32(scratch + i * 4, unsigned(r[i]));
+    const unsigned part = scratch + 16, size = scratch + 16 + 132;
+    char *p = buffer;
+    for (unsigned column = 0; column < 3; ++column)
+    {
+        if (*p == '\t' && column <= 1)
+        {
+            ++p;
+            continue;
+        }
+        char *end = p;
+        while (*end && *end != '\t')
+            ++end;
+        const bool last = !*end;
+        *end = 0;
+        const unsigned length = (unsigned)strlen(p);
+        Store(part, p, length + 1);
+        const unsigned extent[] = {dc, part, length, size};
+        Api("GetTextExtentPoint32A", extent);
+        const int cx = int(Read32(size)), cy = int(Read32(size + 4));
+        const int x = column == 0 ? r[0] + 2 * border_x : column == 1 ? (r[0] + r[2] - cx) / 2 : r[2] - cx - 2 * border_x;
+        const int y = (r[1] + r[3] - cy) / 2;
+        const unsigned out[] = {dc, unsigned(x), unsigned(y), options, scratch, part, length, 0};
+        Api("ExtTextOutA", out);
+        options = 4;
+        if (last)
+            break;
+        p = end + 1;
+    }
+    const unsigned restore_text[] = {dc, old_text}, restore_back[] = {dc, old_back}, restore_mode[] = {dc, old_mode};
+    Api("SetTextColor", restore_text);
+    Api("SetBkColor", restore_back);
+    Api("SetBkMode", restore_mode);
+    if (brush)
+    {
+        const unsigned del[] = {brush};
+        Api("DeleteObject", del);
+    }
+    return 0;
 }
 } // namespace X86

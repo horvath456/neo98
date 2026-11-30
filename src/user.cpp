@@ -169,6 +169,11 @@ struct Window {
     // Invalidation and last painted state for content USER draws itself: the
     // frame, EDIT and SCROLLBAR (PaintWindow).
     bool native_invalid = true;
+    // When the window last became invalid, when its own procedure last began
+    // a paint (BeginPaint) and when the composition last drew it, on one
+    // clock of the session (paint_clock): the order of paints among siblings
+    // that overlap without WS_CLIPSIBLINGS (PaintWindow).
+    unsigned invalid_mark = 0, paint_mark = 0, drawn_mark = 0;
     // A part of the window came into view (SettleGeometry): a control's
     // frame owed for it needs a paint of its own (PaintWindow).
     bool native_exposed = false;
@@ -367,6 +372,8 @@ struct DirtyFlag {
     operator bool() const { return value; }
 };
 DirtyFlag dirty;
+// The clock of Window::invalid_mark, paint_mark and drawn_mark.
+unsigned paint_clock = 0;
 // The screen changed without requiring USER repainting, for example through
 // application drawing or cursor movement.
 bool screen_touched = true;
@@ -580,9 +587,11 @@ static bool ShellFullscreen(HWND h)
     }
     return false;
 }
-static void NotifyShellActivation(HWND h)
+// `active` is the window USER activated: the full-screen state is counted
+// from it and its owners, while `h` is the window the shell is told of.
+static void NotifyShellActivation(HWND h, HWND active)
 {
-    const bool fullscreen = ShellFullscreen(h);
+    const bool fullscreen = ShellFullscreen(active);
     shell_fullscreen = fullscreen;
     NotifyShell(4, h, fullscreen ? 1 : 0);
 }
@@ -2215,21 +2224,40 @@ void PaintWindow(HWND h, Window &w)
             // button paints on its own thread and may have done so before
             // this composition; it owes that paint again. TIMEDATE lays the
             // two ':' STATICs of its time field over the disabled frame EDIT.
+            // A sibling whose own procedure paints (an up-down beside its
+            // edit) and that painted after this control became invalid would
+            // have painted after it in Windows: it owes the part that overlaps
+            // again. One that painted before, or a redraw of this control
+            // for its own change (its text, its caret), leaves this one on top,
+            // as in Windows (measured in Windows 98 SE with
+            // tools/sibling_paint_fixture.c: an EDIT above a window of its
+            // own class, both invalid with their parent, ends under it; the
+            // EDIT invalid alone ends over it).
             if (shared && !ControlContent(w))
             {
                 const auto r = WindowScreenRect(w);
+                const bool for_invalidation = !Custom(w) && w.invalid_mark > w.drawn_mark;
                 for (HWND s = w.next; s;)
                 {
                     auto *o = Find(s); if (!o) break;
-                    if (ControlContent(*o) && Shows(*o) && !GroupBox(*o))
+                    const auto q = WindowScreenRect(*o);
+                    const bool overlaps = q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom;
+                    if (overlaps && ControlContent(*o) && Shows(*o) && !GroupBox(*o))
+                    { o->native_invalid = true; dirty = true; }
+                    else if (overlaps && for_invalidation && Custom(*o) && Shows(*o) && o->redraw &&
+                             o->paint_mark > w.invalid_mark && !(o->style & 0x04000000u))
                     {
-                        const auto q = WindowScreenRect(*o);
-                        if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom)
-                        { o->native_invalid = true; dirty = true; }
+                        const auto c = ClientScreenRect(*o);
+                        const Gdi::RECT part{(r.left > q.left ? r.left : q.left) - c.left,
+                                             (r.top > q.top ? r.top : q.top) - c.top,
+                                             (r.right < q.right ? r.right : q.right) - c.left,
+                                             (r.bottom < q.bottom ? r.bottom : q.bottom) - c.top};
+                        InvalidateOne(s, &part, true);
                     }
                     s = o->next;
                 }
             }
+            w.drawn_mark = ++paint_clock;
         }
         Gdi::RestoreDC(screen, window_save);
     }
@@ -2776,7 +2804,7 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
     if(c&&class_fields[4]>256)return 0;
     for (unsigned i = 0; i < MaxWindows; ++i) if (!windows[i].used) {
         auto &w = windows[i]; const unsigned generation = w.generation; w = Window{}; w.generation = generation; w.used = true;
-        Copy(w.class_name,name,sizeof w.class_name);w.class_record=record;w.parent = (style&0xc0000000u)==0x40000000u?parent:0; w.owner = w.parent?0:TopLevelOwner(parent); w.button=button;w.label=label;w.enabled=!(style&0x08000000); w.procedure = c ? class_fields[2] : 0; w.style = style; w.parameter = parameter;
+        Copy(w.class_name,name,sizeof w.class_name);w.class_record=record;w.parent = (style&0xc0000000u)==0x40000000u?parent:0; w.owner = w.parent?0:TopLevelOwner(parent); w.button=button;w.label=label;w.invalid_mark=++paint_clock;w.enabled=!(style&0x08000000); w.procedure = c ? class_fields[2] : 0; w.style = style; w.parameter = parameter;
         w.menu = menu;
         w.extra_size = c ? class_fields[4] : dialog ? 30 : 0;
         w.background=c?class_fields[8]:0;
@@ -3883,7 +3911,7 @@ HWND SetFocus(HWND h)
         if (auto *root_window = Find(owner))
             root_window->popup = root;
         OrderWindow(root, 0);
-        NotifyShellActivation(root);
+        NotifyActivation(root);
     }
     dirty = true;
     return old;
@@ -4184,10 +4212,13 @@ static void NoteInputPress(HWND h, unsigned time)
 // keeps that program unlocked, and it takes the foreground back from the
 // program just started (Moorhuhn over MJWIN).
 void NoteHostPress(HWND h) { NoteInputPress(h, MessageClock()); }
-void NotifyActivation(HWND h)
+// Which window USER names to the shell for the activation of `h`: false
+// when it tells nothing, else `target` (0 lifts the pressed button).
+static bool ShellActivationTarget(HWND h, HWND &target)
 {
+    target = 0;
     auto *w = Find(h);
-    if (!w || !w->ready || !w->visible || w->parent) return;
+    if (!w || !w->ready || !w->visible || w->parent) return false;
     // An owned window: USER lets the shell hear of it only when the
     // top owner of the window is a visible window of the top level. A top
     // owner without a button of the taskbar tells nothing, or, as a tool
@@ -4222,35 +4253,34 @@ void NotifyActivation(HWND h)
         root = o->owner;
     }
     const auto *r = Find(root);
-    if (!r || !r->visible || r->parent) return;
-    const auto modern = [&](HWND top, const Window &t) {
-        if ((w->nonclient_flags & 0x00400000u) && TaskbarButton(*w)) NotifyShellActivation(h);
-        else NotifyShellActivation(TaskbarButton(t) ? top : 0);
-    };
+    if (!r || !r->visible || r->parent) return false;
     HWND candidate = root;
     const Window *c = r;
     for (unsigned round = 0; round < 2; ++round)
     {
         if (c->nonclient_flags & 0x00400000u)
         {
-            modern(candidate, *c);
-            return;
+            if ((w->nonclient_flags & 0x00400000u) && TaskbarButton(*w)) target = h;
+            else target = TaskbarButton(*c) ? candidate : 0;
+            return true;
         }
-        if (c->extended & 0x80u)
-        {
-            NotifyShellActivation(0);
-            return;
-        }
+        if (c->extended & 0x80u) return true;
         if (OldButtonLook(*c))
         {
-            NotifyShellActivation(OwnerLeavesButton(*c) ? candidate : 0);
-            return;
+            target = OwnerLeavesButton(*c) ? candidate : 0;
+            return true;
         }
-        if (round) return;
+        if (round) return false;
         candidate = r->popup;
         c = candidate ? Find(candidate) : nullptr;
-        if (!c) return;
+        if (!c) return false;
     }
+    return false;
+}
+void NotifyActivation(HWND h)
+{
+    HWND target = 0;
+    if (ShellActivationTarget(h, target)) NotifyShellActivation(target, h);
 }
 void RefreshShellActivation()
 {
@@ -4265,9 +4295,29 @@ void RefreshShellActivation()
     const bool fullscreen = ShellFullscreen(active);
     if (fullscreen == shell_fullscreen) return;
     shell_fullscreen = fullscreen;
-    NotifyShell(4, active, fullscreen ? 1 : 0);
+    // The shell is told of the window USER names for the activation
+    // (ShellActivationTarget), not of the active window itself: a
+    // full-screen window owned by a program's window is told as the owner.
+    // DxDiag's DirectDraw test window (no style, owned by its dialog) was
+    // told as itself, and Explorer added a button for it that stayed after
+    // the window was gone. Where USER would tell nothing, a visible active
+    // window of the top level is named, so the taskbar still makes room for
+    // it, and none when the active window is hidden: the change that ends
+    // the full screen is often that window hiding on its way out.
+    HWND target = 0;
+    if (!ShellActivationTarget(active, target))
+    {
+        const auto *a = Find(active);
+        target = a && a->visible && !a->parent ? active : 0;
+    }
+    NotifyShell(4, target, fullscreen ? 1 : 0);
 }
 
+// A taskbar button that flashes: USER tells the shell HSHELL_REDRAW with the
+// high bit (8006h) for the lit button and HSHELL_REDRAW (6) for the plain one
+// (measured in Windows 98 SE, tools/foreground_flash_fixture.c, through
+// RegisterShellHook).
+void NotifyTaskbarFlash(HWND h, bool on) { NotifyShell(on ? 0x8006u : 6u, h); }
 HWND GetDesktopWindow() { return desktop.used ? Desktop : 0; }
 unsigned WindowThread(HWND h) { auto *w = Find(h); return w ? w->thread : 0; }
 HWND ThreadWindow(unsigned process, unsigned thread)
@@ -4901,7 +4951,7 @@ void InvalidateOne(HWND h, const Gdi::RECT *rect, bool erase)
     const auto client=Client(*w);Gdi::RECT clipped;
     if(!Win98::IntersectRect(&clipped,rect?rect:&client,&client))return;
     if(!w->update.Add(clipped))return;
-    w->native_invalid=true;
+    w->native_invalid=true;w->invalid_mark=++paint_clock;
     USER_TRACE("INVALIDATE hwnd=%u rect=%d,%d,%d,%d erase=%u settle=%u\n",h,clipped.left,clipped.top,clipped.right,clipped.bottom,erase?1u:0u,settling?1u:0u);
     w->wait_paint_observed=false;
     if(erase){w->erase_pending=true;++w->erase_serial;}
@@ -5395,6 +5445,7 @@ Gdi::HDC BeginPaint(HWND h,Paint &paint)
     // window valid. Returning early with the region in place made the thread
     // receive the same WM_PAINT forever; Dev-C++'s tab control then drew with
     // a DC of zero in an endless loop (comctl32.dll+0x586ED).
+    w->paint_mark=++paint_clock;
     const auto consume=[&]{w->update.Clear();w->erase_pending=false;w->frame_update_pending=false;w->frame_update.Clear();w->internal_paint=false;};
     const auto dc=Acquire(h,*w,true);if(!dc){consume();return 0;}
     if(!Gdi::IntersectClipRegion(dc,w->update.rectangles,w->update.count))

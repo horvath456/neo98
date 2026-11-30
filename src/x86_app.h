@@ -586,7 +586,7 @@ private:
     // The session-wide arena: one set of host bytes at one guest address in
     // every process of the session. Implemented in src/x86_session_arena.cpp.
     struct SessionBlock;
-    static SessionBlock session_blocks[96];
+    static SessionBlock session_blocks[Win98SessionArena::BlockCapacity];
     static Win98SessionArena::Plan session_plan;
     static Application *session_processes[Win98SessionArena::HolderCapacity];
     // Whether the session can take one more process.
@@ -1203,6 +1203,7 @@ private:
     List *lists[8] = {};
     List *FindList(unsigned, bool create = false);
     unsigned ListMessage(unsigned, unsigned, unsigned, unsigned);
+    unsigned ListMoreMessage(List &, unsigned, unsigned, unsigned);
     void DrawList(unsigned, Gdi::HDC, const Gdi::RECT &);
     void FreeLists();
     struct ComboBox;
@@ -1273,6 +1274,16 @@ private:
     void DropSessionDibs(bool all, bool unmap);
     static void ReleaseDibLease(void *,const Gdi::DibLease &);
     static void ReleaseDibView(void *,const Gdi::DibLease &);
+    // The bits of a DIB section in a view of a file mapping
+    // (CreateDIBSection with hSection, src/x86_gdi.cpp).
+    bool SectionDibLease(unsigned bits, unsigned bytes, unsigned view, Gdi::DibLease &);
+    static void ReleaseSectionDib(void *,const Gdi::DibLease &);
+    // The host bytes behind [address, address + bytes) when that range lies
+    // in one block of the session arena, the same in every process.
+    static unsigned char *SessionHostBytes(unsigned address, unsigned bytes);
+    // The address of this process's view of a file mapping that holds
+    // `address`, or 0.
+    unsigned MappingViewContaining(unsigned address);
     unsigned PublicGdiObject(unsigned) const;
     unsigned GdiApi(ApiName, const unsigned *);
     unsigned SelectMappedTextFont(unsigned dc, unsigned &temporary);
@@ -1374,7 +1385,7 @@ private:
     // active is bit 8000h, origin bit 1000h, running bit 4000h, and flags the
     // stored low bits 000Bh. count is the high word.
     struct FlashState { unsigned hwnd = 0; bool active = false, origin = false, running = false;
-                        unsigned flags = 0, count = 0; };
+                        unsigned flags = 0, count = 0; bool refused = false; };
     // FLASHW_CAPTION, FLASHW_TRAY, FLASHW_TIMER and FLASHW_TIMERNOFG, the bits
     // Windows 98 keeps, and the ones Windows 98 writes back into the property.
     static constexpr unsigned FlashCaption = 1, FlashTray = 2, FlashTimer = 4;
@@ -1393,6 +1404,10 @@ private:
     void FlashStop(FlashState &);
     unsigned FlashWindowEx(unsigned info);
     void FlashTick(unsigned hwnd);
+    void FlashRefusedForeground(unsigned hwnd);
+    void FlashRefusedWait();
+    // Buttons lit for a refused SetForegroundWindow whose timer waits.
+    unsigned flash_waiting = 0;
     unsigned ArrangeApi(ApiName, const unsigned *);
     // src/x86_window_exports.cpp: the USER32 window exports the import rounds
     // left out, from AnimateWindow to the MDI, dialog and property thunks.
@@ -1595,6 +1610,14 @@ private:
     void DsoundVxdTrace(unsigned code, unsigned in, unsigned bytes, unsigned result);
     bool DsoundVxdFormat(unsigned address, Sound::Format &format);
     void FreeDsoundVxd();
+    // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
+    struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
+    QuartzRing quartz_rings[8];
+    static bool QuartzVxdOpen();
+    unsigned QuartzVxdControl(const unsigned *);
+    unsigned QuartzRingAllocate(unsigned pages);
+    bool QuartzRingFree(unsigned base);
+    void FreeQuartzRings();
     static bool DsoundVxdClocked();
     void DsoundVxdServe();
     void DsoundVxdNotify(void *source, unsigned position, bool stopped);
@@ -1614,10 +1637,12 @@ private:
     // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
     // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
     bool injected_move = false;
-    // The thread of the parent that started this process, and until when
-    // the parent's thread goes first (HeldByStarter).
+    // The thread of the parent that started this process, until when the
+    // parent's thread goes first at most, and the parent's count of calls
+    // at the start (HeldByStarter).
     unsigned starter_thread = 0;
     unsigned long long starter_until = 0;
+    unsigned starter_calls = 0;
     bool HeldByStarter();
     bool SendsWithinProcess(unsigned index);
     // NEO98_TEST_HOLD_STARTER: the thread that started a program, the new
@@ -2235,8 +2260,8 @@ private:
     // structure on the caller's stack knows that stack is segmented.
     bool InWin16Gate() const { return win16_gate_depth != 0; }
     unsigned win16_gate_depth = 0;
-    // A gate of KERNEL that answers in the high word of EAX as well
-    // (KERNEL.613): the high word Win16GateReturn leaves there.
+    // A gate that answers in the high word of EAX as well (KERNEL.613, the
+    // SHELL VxD's function 107h): the high word Win16GateReturn leaves there.
     bool win16_eax_high = false;
     unsigned win16_eax_high_word = 0;
     // The SHELL, KEYBOARD and WIN87EM gates, src/win16_shell.cpp.
@@ -2259,6 +2284,23 @@ private:
     unsigned Win16TaskThread(unsigned task);
     void Win16PostCallback(unsigned kind, unsigned callback, unsigned message, unsigned word, unsigned parameter);
     void Win16WaveOutCallback(unsigned callback, unsigned word, unsigned instance, unsigned message, unsigned first);
+    // The rest of MMSYSTEM: timer, aux, MIDI, joystick, mixer, MCI and
+    // driver entries (src/win16_mmsystem.cpp).
+    bool Win16MultimediaMoreCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    bool Win16MidiCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    bool Win16MixerCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    bool Win16JoystickCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    bool Win16MidiNotify(unsigned handle, unsigned message, unsigned parameter);
+    unsigned Win16Caps(const char *native, unsigned device, unsigned target, unsigned bytes, unsigned native_bytes,
+                       const unsigned short (*map)[3], unsigned count);
+    void Win16FreeMidi();
+    unsigned Win16ErrorText(const char *native, unsigned error, unsigned target, unsigned bytes);
+    // The 16-bit side of the multimedia timer (src/x86_mm_timer.cpp): the
+    // timers whose callback is a far procedure of a 16-bit program.
+    unsigned Win16TimeSetEvent(unsigned delay, unsigned resolution, unsigned procedure, unsigned user,
+                               unsigned flags);
+    unsigned Win16TimeKillEvent(unsigned number);
+    void Win16TimeCallback(unsigned procedure, unsigned number, unsigned user);
     void Win16FreeWaveOut();
     bool Win16CommonControlModule();
     // DPA_Create to DPA_Search of COMMCTRL, 328 to 339 (src/win16_dpa.inc).
@@ -2424,6 +2466,15 @@ private:
     unsigned Win16ToolbarCustomizeDialog(unsigned owner, unsigned toolbar);
     unsigned Win16CommonControlString(unsigned id, unsigned buffer, unsigned capacity);
     bool Win16CommonControlCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    template <class Send>
+    unsigned Win16SortThrough(unsigned procedure, unsigned parameter, const unsigned *params, unsigned count, Send send);
+    unsigned Win16CompareGate(const unsigned *a);
+    unsigned Win16EnumObjectsGate(const unsigned *a);
+    bool Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    unsigned Win16EnhancedWord(unsigned native);
+    unsigned Win16EnhancedNative(unsigned word, bool release = false);
+    unsigned Win16DrawStatusText(unsigned dc, unsigned rect, unsigned text, unsigned flags);
+    unsigned Win16ShowHideMenuCtl(unsigned hwnd, unsigned id, unsigned info);
     // The property sheet of the 16-bit COMMCTRL, src/win16_property_sheet.cpp.
     struct Win16SheetPage;
     struct Win16SheetState;
@@ -2661,6 +2712,12 @@ private:
     struct Win16DibSection { unsigned handle = 0, selector = 0; } win16_dib_sections[32];
     unsigned Win16MmioNative(unsigned handle);
     bool Win16MmioCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    unsigned Win16MmioFar(unsigned slot, unsigned flat);
+    void Win16MmioInfoOut(unsigned slot, unsigned native, unsigned info16);
+    void Win16MmioInfoIn(unsigned slot, unsigned info16, unsigned native);
+    unsigned Win16MmioBridgeCall(unsigned info, unsigned message, unsigned first, unsigned second);
+    bool Win16MmioBridged(unsigned procedure);
+    void Win16FreeMmio();
     // MMSYSTEM's mmThread family (src/win16_mmthread.cpp).
     unsigned Win16MmThreadBlock(unsigned handle);
     bool Win16MmThreadCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
@@ -2976,6 +3033,8 @@ private:
     bool ValidCodePage(unsigned page);
     const char *LocaleValue(unsigned,unsigned);
     const char *LocaleOverride(unsigned,unsigned);
+    void LoadLocaleOverrides();
+    void NoteLocaleOverride(const char *name,const char *text);
     unsigned DateTimeFormatApi(ApiName, const unsigned *);
     unsigned NumberFormatApi(ApiName,const unsigned *);
     void FreeLocale();
@@ -3298,6 +3357,7 @@ private:
     // at the time it was saved at (src/x86_state_machine.cpp).
     static void SetNow(unsigned long long machine_microseconds);
     static unsigned long long HostNow();
+    void TestTurnPause() const;
     static void PauseMachine(bool pause);
     static bool MachinePaused();
     static unsigned long long PausedMicroseconds();

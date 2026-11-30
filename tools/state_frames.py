@@ -215,16 +215,22 @@ def read_list():
     return listed
 
 
-def compiler_of(binary):
-    """The major version of the clang that compiled the program, from the
-    .comment section of an ELF file; None when it does not say (a Mach-O
-    program) or names more than one."""
+def compilers_of(binary):
+    """The major versions of clang the .comment section of an ELF file
+    names, one for each compiler whose objects are linked in; none for a
+    Mach-O program."""
     try:
         text = subprocess.run(['readelf', '-p', '.comment', str(binary)], capture_output=True, text=True,
                               errors='replace', env=dict(os.environ, LC_ALL='C')).stdout
     except OSError:
-        return None
-    versions = {int(version) for version in re.findall(r'clang version (\d+)\.', text)}
+        return set()
+    return {int(version) for version in re.findall(r'clang version (\d+)\.', text)}
+
+
+def compiler_of(binary):
+    """The major version of the clang that compiled the program; None when
+    it does not say (a Mach-O program) or names more than one."""
+    versions = compilers_of(binary)
     return versions.pop() if len(versions) == 1 else None
 
 
@@ -392,6 +398,12 @@ def check(binary, propose=False, propose_sites=False):
     for name in sorted(tails):
         if name in kind and kind[name] not in ('resumable', 'loop', 'entry'):
             problems.append(f'{name} hands a tail position on or keeps a record and is listed as {kind[name]}')
+    versions = compilers_of(binary)
+    if len(versions) > 1 and any(reviewed_sites(listed[name], None) != counts_of_sites[name] for name in kind):
+        # An object of another clang (a stale one, made before the
+        # compiler changed) hides which numbers of the list apply.
+        problems.append('the program names clang ' + ' and '.join(map(str, sorted(versions))) +
+                        ' in its .comment section, so sites= applies and no llvmNN=: build every object with one compiler')
     for name, how in sorted(kind.items()):
         expected = reviewed_sites(listed[name], compiler)
         if expected != counts_of_sites[name]:

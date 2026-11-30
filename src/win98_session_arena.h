@@ -24,7 +24,6 @@ constexpr U PageSize = 0x1000u;
 // between 38h and 3400h bytes. Heaps are the large blocks: OLE32 asks for one
 // MiB, MPR for 200000h.
 constexpr U BlockLimit = 0x4000000u;
-constexpr unsigned BlockCapacity = 96;
 // How many processes a session has room for: the tables of the processes
 // that hold a block (src/x86_session_arena.cpp, src/x86_gdi.cpp) and of the
 // processes of the session are plain arrays of this length. Win98 has no
@@ -34,7 +33,19 @@ constexpr unsigned BlockCapacity = 96;
 // ended and are still being taken apart. CreateProcess refuses a start
 // beyond it with ERROR_NOT_ENOUGH_MEMORY (Application::SessionHasRoom).
 constexpr unsigned HolderCapacity = 72;
-constexpr unsigned NameBytes = 80;
+// The name of a block: the whole name of a file mapping (KERNEL32 takes up
+// to 260 characters), "module!section" of a shared section. Outlook
+// Express names a mapping of each store by the store's path and a suffix
+// ("...\\Outlook Express\\Inbox.dbx_DirectDBFileMap", 129 characters); cut
+// at 80 bytes such a name never found its block again, and a second view of
+// the store in another process had bytes of its own.
+constexpr unsigned NameBytes = 262;
+// The blocks of the session: shared sections, shared heaps, the views of
+// file mappings. Windows 98 has no such number. With 96 a session that had
+// run Internet Explorer and a few more programs had none left for the next
+// store Outlook Express opened at its first start: MapViewOfFile failed and
+// DIRECTDB.DLL read through the null view.
+constexpr unsigned BlockCapacity = 512;
 enum Kind : unsigned char
 {
     KindFree = 0,
