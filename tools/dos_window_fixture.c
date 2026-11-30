@@ -32,6 +32,16 @@
  *           PIFMGR answers
  *   lines   at 1024 x 768, the window as it opens with 50 and 43 lines
  *   dossize tools/dos_resize_fixture.c's keys of Size (C:\DOSSIZE.EXE)
+ *   maxplace (only when named) a program with a PIF of its own whose
+ *           window closes as it opened, closes maximized after it was moved
+ *           and sized, opens again and is restored, is maximized and
+ *           restored before it closes: what the WIN group keeps each time
+ *   dosapi  (only when named) tools/dos_dpmi_api_fixture.c (C:\DOSAPI.EXE) with the cases
+ *           C:\DOSAPI.ONE names, its lines passed on with "dosapi."
+ *
+ * With C:\SIZEHK.DLL beside it (tools/dos_size_hook_fixture.c), its hooks
+ * see every size an MS-DOS window is asked for and takes; "lines" and
+ * "dossize" pass the lines on with "hook." and the part before them.
  *
  * C:\DOSWIN.TXT (and COM1, when it opens) gets name=value lines; "only=NAME"
  * on the command line, or NAME in C:\DOSWIN.ONE, runs one part.
@@ -862,6 +872,7 @@ static void more_case(void)
         finish(tty);
     }
 }
+static void hook_lines(const char *part);
 /* The height the opening window takes with more lines (VID group). */
 static void lines_case(void)
 {
@@ -907,11 +918,13 @@ static void lines_case(void)
         if (h)
             pif_close(h, 0);
         wsprintfA(command, "%s W", program);
+        hook_lines("lines.before");
         tty = start(command, 30);
         if (!tty)
             continue;
         window_state(prefix, "open", tty);
         finish(tty);
+        hook_lines(prefix);
     }
     ChangeDisplaySettingsA(0, 0);
     wait(4000);
@@ -925,31 +938,14 @@ static void lines_case(void)
 
 
 /* ------------------------------------------------------------ dossize */
-/* tools/dos_resize_fixture.c's keys of Size (C:\DOSSIZE.EXE only=key), its
-   lines passed on with "dossize." before them. */
-static void dossize_case(void)
+/* The lines of a file passed on with `prefix` before them. */
+static void pass_on(const char *file, const char *prefix)
 {
-    STARTUPINFOA info;
-    PROCESS_INFORMATION process;
-    char command[] = "C:\\DOSSIZE.EXE only=key";
-    static char text[8192];
+    static char text[32768];
     DWORD n = 0;
     HANDLE f;
     int i, start;
-    ZeroMemory(&info, sizeof info);
-    info.cb = sizeof info;
-    if (!CreateProcessA(0, command, 0, 0, FALSE, 0, 0, 0, &info, &process))
-    {
-        begin("dossize", "started");
-        add("0");
-        flush();
-        return;
-    }
-    for (i = 0; i < 1800 && WaitForSingleObject(process.hProcess, 0) == WAIT_TIMEOUT; ++i)
-        wait(100);
-    CloseHandle(process.hProcess);
-    CloseHandle(process.hThread);
-    f = CreateFileA("C:\\DOSSIZE.TXT", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    f = CreateFileA(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     if (f == INVALID_HANDLE_VALUE)
         return;
     ReadFile(f, text, sizeof text - 1, &n, 0);
@@ -962,12 +958,127 @@ static void dossize_case(void)
             {
                 text[i] = 0;
                 length = 0;
-                add("dossize.");
+                add(prefix);
                 add(text + start);
                 flush();
             }
             start = i + 1;
         }
+}
+/* What the hooks of C:\SIZEHK.DLL saw since the last time. */
+static int hooked;
+static void hook_lines(const char *part)
+{
+    char prefix[32];
+    if (!hooked)
+        return;
+    wsprintfA(prefix, "hook.%s.", part);
+    pass_on("C:\\SIZEHK.TXT", prefix);
+    DeleteFileA("C:\\SIZEHK.TXT");
+}
+/* Another fixture run to its end, its lines passed on. */
+static void chain(const char *part, const char *command_line, const char *file)
+{
+    STARTUPINFOA info;
+    PROCESS_INFORMATION process;
+    char command[96], prefix[32];
+    int i;
+    lstrcpyA(command, command_line);
+    ZeroMemory(&info, sizeof info);
+    info.cb = sizeof info;
+    if (!CreateProcessA(0, command, 0, 0, FALSE, 0, 0, 0, &info, &process))
+    {
+        begin(part, "started");
+        add("0");
+        flush();
+        return;
+    }
+    for (i = 0; i < 18000 && WaitForSingleObject(process.hProcess, 0) == WAIT_TIMEOUT; ++i)
+        wait(100);
+    CloseHandle(process.hProcess);
+    CloseHandle(process.hThread);
+    wsprintfA(prefix, "%s.", part);
+    pass_on(file, prefix);
+}
+/* tools/dos_resize_fixture.c's keys of Size (C:\DOSSIZE.EXE only=key), its
+   lines passed on with "dossize." before them. */
+static void dossize_case(void)
+{
+    hook_lines("before");
+    chain("dossize", "C:\\DOSSIZE.EXE only=key", "C:\\DOSSIZE.TXT");
+    hook_lines("dossize");
+}
+
+/* ------------------------------------------------------------ maxplace */
+/* A PIF of the program's own as WINOLDAP keeps a place in it: PIFMGR writes
+   the file when the Program group changes ("Close on exit" on), not for a
+   WIN group a program writes (more.wset). */
+static void keeping_pif(const char *program)
+{
+    unsigned char prg[0x292];
+    HANDLE h;
+    make_pif(program, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, 0, 0, 0);
+    h = pif_open ? pif_open(program, 0, 0, 0) : 0;
+    if (h && pif_get(h, (LPCSTR)1, prg, sizeof prg, 0) > 0)
+    {
+        prg[0] |= 1;
+        pif_set(h, (LPCSTR)1, prg, 0x292, 0);
+    }
+    if (h)
+        pif_close(h, 0);
+}
+/* The window closed as it opened; moved, sized and closed maximized; then
+   opened again, restored and closed; maximized and restored before it
+   closes. After each, the WIN group in the file. */
+static void maxplace_case(void)
+{
+    HWND tty;
+    RECT r;
+    keeping_pif("C:\\WINMAXC.COM");
+    pif_bytes("maxplace", "before", "C:\\WINMAXC.COM");
+    tty = start("C:\\WINMAXC.COM W", 30);
+    if (!tty)
+        return;
+    window_state("maxplace", "open", tty);
+    finish(tty);
+    pif_bytes("maxplace", "unmoved", "C:\\WINMAXC.COM");
+    tty = start("C:\\WINMAXC.COM W", 30);
+    if (!tty)
+        return;
+    window_state("maxplace", "open2", tty);
+    GetWindowRect(tty, &r);
+    SetWindowPos(tty, 0, 40, 30, r.right - r.left - 60, r.bottom - r.top - 40, SWP_NOZORDER | SWP_NOACTIVATE);
+    wait(2500);
+    window_state("maxplace", "moved", tty);
+    PostMessageA(tty, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+    wait(2500);
+    window_state("maxplace", "max", tty);
+    finish(tty);
+    pif_bytes("maxplace", "after", "C:\\WINMAXC.COM");
+    tty = start("C:\\WINMAXC.COM W", 30);
+    if (!tty)
+        return;
+    window_state("maxplace", "again", tty);
+    PostMessageA(tty, WM_SYSCOMMAND, SC_RESTORE, 0);
+    wait(2500);
+    window_state("maxplace", "restored", tty);
+    finish(tty);
+    pif_bytes("maxplace", "after2", "C:\\WINMAXC.COM");
+    tty = start("C:\\WINMAXC.COM W", 30);
+    if (!tty)
+        return;
+    window_state("maxplace", "open3", tty);
+    PostMessageA(tty, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+    wait(2500);
+    PostMessageA(tty, WM_SYSCOMMAND, SC_RESTORE, 0);
+    wait(2500);
+    window_state("maxplace", "maxrestored", tty);
+    finish(tty);
+    pif_bytes("maxplace", "after3", "C:\\WINMAXC.COM");
+    tty = start("C:\\WINMAXC.COM W", 30);
+    if (tty)
+        window_state("maxplace", "again3", tty);
+    finish(tty);
 }
 
 /* ------------------------------------------------------------ tracking */
@@ -1097,6 +1208,12 @@ static int listed(const char *list, const char *part)
     }
     return 0;
 }
+/* Parts that run only when they are named: they are measurements of
+   their own (a chained fixture, a window closed maximized). */
+static int named_only(const char *part)
+{
+    return !lstrcmpA(part, "maxplace") || !lstrcmpA(part, "dosapi");
+}
 static int wanted(const char *command, const char *part)
 {
     int i;
@@ -1114,7 +1231,7 @@ static int wanted(const char *command, const char *part)
         if (command[i] == 'o' && command[i + 1] == 'n' && command[i + 2] == 'l' && command[i + 3] == 'y' &&
             command[i + 4] == '=')
             return listed(command + i + 5, part);
-    return 1;
+    return !named_only(part);
 }
 static BOOL CALLBACK close_welcome(HWND w, LPARAM unused)
 {
@@ -1164,6 +1281,17 @@ void mainCRTStartup(void)
         }
     }
     metrics();
+    if (GetFileAttributesA("C:\\SIZEHK.DLL") != 0xffffffffu)
+    {
+        HMODULE dll = LoadLibraryA("C:\\SIZEHK.DLL");
+        void (*install)(void) = dll ? (void (*)(void))GetProcAddress(dll, "Install") : 0;
+        if (install)
+        {
+            install();
+            hooked = 1;
+            DeleteFileA("C:\\SIZEHK.TXT");
+        }
+    }
     if (wanted(command, "track"))
         track_case();
     if (wanted(command, "place"))
@@ -1180,6 +1308,10 @@ void mainCRTStartup(void)
         lines_case();
     if (wanted(command, "dossize"))
         dossize_case();
+    if (wanted(command, "maxplace"))
+        maxplace_case();
+    if (wanted(command, "dosapi"))
+        chain("dosapi", "C:\\DOSAPI.EXE", "C:\\DOSAPI.TXT");
     length = 0;
     add("done=1");
     flush();

@@ -20,15 +20,17 @@ tools/dos_window_fixture.c measures, with a DOS program of its own
 - more: the notifications of the box WINOLDAP takes, Auto chosen, a window
   asked to be larger than the screen, the place a window leaves in its PIF;
 - lines: at 1024 x 768, a PIF of 50 lines;
-- dossize: tools/dos_resize_fixture.c's keys of Size.
+- dossize: tools/dos_resize_fixture.c's keys of Size;
+- maxplace: the place a window keeps in a PIF of its own when it closes as
+  it opened, maximized, and restored, and the window it opens again.
 
 EXPECTED holds the lines of Windows 98 SE (docs/DOS-WINDOW-START.md).
 Windows 95 OSR2 answered the same for everything compared here but the
 keys of Size of the MS-DOS window (its width stays). Not compared: the win
-part (PIFMGR of Windows kept nothing of a WIN group written through
-PifMgr_SetProperties, Neo98's PIFMGR keeps it), the box's Auto after a list
-the fixture left open, and the 43 lines of "lines" (unexplained in
-Windows 98: a text area 34 pixels higher than its text).
+part (its PIFs are never written, as PIFMGR keeps nothing of a WIN group a
+program writes), the box's Auto after a list the fixture left open, and
+the 43 lines of "lines" (unexplained in Windows 98: a text area 34 pixels
+higher than its text).
 
     build/analysis-venv/bin/python tools/test_dos_window_host.py [--no-build] [part ...]
 """
@@ -59,7 +61,7 @@ DESKTOP = (640, 480)
 # windows of one part move USER's sequence of default places for the next,
 # so where a window's place comes from that sequence only its size is
 # compared ('size'); 'full' compares the place too.
-PARTS = ('track', 'place', 'box', 'cap', 'more', 'lines', 'dossize')
+PARTS = ('track', 'place', 'box', 'cap', 'more', 'lines', 'dossize', 'maxplace')
 # Windows 98 SE (tools/dos_window_fixture.c under QEMU at 640 x 480, the
 # work area 452 high; cap and lines at 1024 x 768): the line, and what of it
 # is compared.
@@ -101,7 +103,16 @@ EXPECTED = {
     'more.keep1.after': ('text', 'nofile'),
     'lines.l50.open': ('size', '110,110,762,569 client 644x432 bars none box Auto'),
     'dossize.key.left': ('size', '160,0,492,234 client 324x207 bars none box Auto'),
-    'dossize.key.bottom': ('height', '160,0,332,126 client 164x99 bars both box Auto'),
+    'dossize.key.bottom': ('size', '160,0,332,126 client 164x99 bars both box Auto'),
+    'dossize.key.grow': ('size', '160,0,348,27 client 180x0 bars down box Auto'),
+    'dossize.key.growdown': ('size', '160,0,332,159 client 164x132 bars none box Auto'),
+    'maxplace.unmoved': ('text', 'size 967 vmm 428 win 3 0 80 25 480 250 492 309 22 0 1 -1 -1 -1 -1 0 0 492 309'),
+    'maxplace.max': ('full', '-4,-4,648,405 client 644x382 bars none box Auto'),
+    'maxplace.after': ('text', 'size 967 vmm 428 win 3 0 80 25 640 350 412 259 22 2 3 -1 -1 -4 -4 40 30 452 289'),
+    'maxplace.again': ('full', '-4,-4,648,405 client 644x382 bars none box Auto'),
+    'maxplace.restored': ('full', '40,30,452,289 client 404x232 bars none box Auto'),
+    'maxplace.after2': ('text', 'size 967 vmm 428 win 3 0 80 25 400 200 412 259 22 0 1 -1 -1 -4 -4 40 30 452 289'),
+    'maxplace.after3': ('text', 'size 967 vmm 428 win 3 0 80 25 400 200 412 259 22 0 1 -1 -1 -4 -4 40 30 452 289'),
 }
 # The right edges USER proposed in WM_SIZING (track): by the keys (Size,
 # the right edge, Right, Right, Left) and by the mouse (the right edge
