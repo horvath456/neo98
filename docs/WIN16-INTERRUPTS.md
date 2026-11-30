@@ -159,7 +159,10 @@ the program stops and names the call. A walk of the 16-bit programs of the
 drive with it (File Manager, Program Manager, Help, Dialer, Control,
 DEFRAG, DRVSPACE, ScanDisk, SYSEDIT, NETDDE, TWUNK_16, the installers of
 Plus!, AT&T, Wonderland and Sierra, Windows' setup) met no refused
-interrupt. The static view, the AH or AX loaded before each INT and
+interrupt; Windows' own setup (W98SETUP.BIN) stops at its start at a real
+mode routine of SETUPX that is not recognized (KNOWN-GAPS.md), and the
+installers of AT&T and Wonderland jump to a selector of nothing as they do
+without this change. The static view, the AH or AX loaded before each INT and
 DOS3Call of the NE modules on the drive (not those Neo98 stands in for):
 111 kinds of INT 21h call (66 functions), 34 of INT 2Fh, 18 of INT 31h and
 INT 1Ah 00h; every one is answered.
