@@ -19,6 +19,7 @@
 #include "gdi_font_catalog.h"
 #include "dialog_template.h"
 #include "win16_machine.h"
+#include "win16_strings.h"
 #include "win98_ne_image.h"
 #include "win98_ne_task.h"
 #include "win98_font_create.h"
@@ -631,7 +632,8 @@ unsigned Application::Win16Deliver(unsigned procedure, unsigned hwnd, unsigned m
         log(text);
     }
     const unsigned kind = Win16U::KindOf(message, true);
-    unsigned message16 = message, wparam16 = wparam & 0xffff, lparam16 = lparam;
+    unsigned message16 = message, wparam16 = message == 0x233 ? Win16CarriedDrop(wparam) : wparam & 0xffff,
+             lparam16 = lparam;
     // WM_MOUSEWHEEL has its delta in the high word of wParam, for which a
     // 16-bit procedure has no place. The procedure of a 16-bit program that
     // does not know the message hands it on (CallWindowProc, DefWindowProc),
@@ -1463,6 +1465,101 @@ unsigned Application::Win16GdiWords(unsigned ordinal, const char *&name)
     const auto *table = Win16U::GdiOrdinals(count);
     return Win16U::WordsOf(table, count, ordinal, name);
 }
+// USER's data segment as far as MSISYS.OCX reads it through MapSL: the
+// table of hook chains at 102Eh, a HOOK record of 14h bytes per hook from
+// 1100h ('HK', the next of its chain, the type, the procedure, the queue,
+// flags 2 for a module named by an atom, the atom), the queue of each from
+// 2000h (its task's module at 2), the module names of the atoms from 3000h.
+// The queues are words of their own above the selectors (FD00h on); MapSL
+// answers them too (Win16UserDataPointer).
+namespace
+{
+constexpr unsigned UserDataBytes = 0x6000, UserHookTable = 0x102e, UserHooks = 0x1100, UserQueues = 0x2000,
+                   UserHookNames = 0x3000, UserHookCapacity = 64, UserQueueWord = 0xfd00, UserHookAtom = 0xc000;
+}
+unsigned Application::Win16UserDataPointer(unsigned pointer)
+{
+    if (!win16.state)
+        return 0;
+    const unsigned selector = pointer >> 16, offset = pointer & 0xffff;
+    const char *name = Win16SystemModuleName(selector);
+    const bool user = name && !strcmp(name, "USER");
+    const bool queue = selector >= UserQueueWord && selector < UserQueueWord + UserHookCapacity;
+    if (!user && !queue)
+        return 0;
+    auto &machine = *win16.state;
+    if (!machine.user_data)
+    {
+        machine.user_data = Allocate(UserDataBytes);
+        if (!machine.user_data)
+            return 0;
+        unsigned char zero[256] = {};
+        for (unsigned at = 0; at < UserDataBytes; at += sizeof zero)
+            Store(machine.user_data + at, zero, sizeof zero);
+    }
+    if (queue)
+        return machine.user_data + UserQueues + 0x10 * (selector - UserQueueWord) + (offset & 0x0f);
+    return offset < UserDataBytes ? machine.user_data + offset : 0;
+}
+void Application::Win16UserHooks()
+{
+    const unsigned base = Win16UserDataPointer(Win16SystemModule("USER") << 16);
+    if (!base)
+        return;
+    unsigned char zero[256] = {};
+    for (unsigned at = UserHookTable; at < UserDataBytes; at += sizeof zero)
+        Store(base + at, zero, at + sizeof zero <= UserDataBytes ? sizeof zero : UserDataBytes - at);
+    static_assert(UserHookCapacity * 0x14 <= UserQueues - UserHooks, "the hooks fit before the queues");
+    HookCensusRow rows[UserHookCapacity];
+    const unsigned count = HookCensus(rows, UserHookCapacity);
+    unsigned heads[14] = {};
+    for (unsigned k = 0; k < count; ++k)
+    {
+        const auto &row = rows[k];
+        const unsigned record = UserHooks + 0x14 * k, chain = unsigned(row.type + 1);
+        Win16Word(base + record, 0x4b48);
+        Win16Word(base + record + 2, heads[chain]);
+        heads[chain] = record;
+        Win16Word(base + record + 4, unsigned(row.type) & 0xffff);
+        Win16Word(base + record + 0x0a, UserQueueWord + k);
+        Win16Word(base + record + 0x0c, 2);
+        Win16Word(base + record + 0x0e, UserHookAtom + k);
+        // The queue's task: the module of the program that owns the hook.
+        Application *owner = row.owner;
+        unsigned module = 0;
+        if (owner == this && win16.state->module_count && !win16.state->hosted)
+            module = win16.state->modules[0].handle;
+        else if (owner && owner->win16.state && !owner->win16.state->hosted && owner->win16.state->module_count)
+            module = Win16ForeignModule(owner->win16.state->modules[0].name, owner->win16.state->modules[0].path);
+        else if (owner)
+        {
+            char name[16] = {};
+            const char *leaf = owner->program_name;
+            for (const char *p = leaf; *p; ++p)
+                if (*p == '\\' || *p == '/' || *p == ':') leaf = p + 1;
+            for (unsigned n = 0; n < 8 && leaf[n] && leaf[n] != '.'; ++n)
+                name[n] = char(leaf[n] >= 'a' && leaf[n] <= 'z' ? leaf[n] - 32 : leaf[n]);
+            module = name[0] ? Win16ForeignModule(name, owner->program_name) : 0;
+        }
+        Win16Word(base + UserQueues + 0x10 * k + 2, module);
+        char path[128] = {};
+        snprintf(path, sizeof path, "%s", row.module);
+        Store(base + UserHookNames + 0x80 * k, path, sizeof path);
+    }
+    for (unsigned i = 0; i < 14; ++i)
+        Win16Word(base + UserHookTable + 2 * i, heads[i]);
+}
+unsigned Application::Win16UserHookModule(unsigned atom, unsigned buffer)
+{
+    const unsigned base = Win16UserDataPointer(Win16SystemModule("USER") << 16);
+    if (!base || !buffer || atom < UserHookAtom || atom >= UserHookAtom + UserHookCapacity)
+        return 0;
+    char path[128] = {};
+    Read(base + UserHookNames + 0x80 * (atom - UserHookAtom), path, sizeof path - 1);
+    const unsigned length = (unsigned)strlen(path);
+    Store(buffer, path, length + 1);
+    return length;
+}
 bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words)
 {
     // The installable driver entries (src/win16_driver.cpp).
@@ -1659,6 +1756,19 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     {
         const unsigned a[] = {arg(0), pointer(1), frame.Word(0)};
         result = Api("GetClassNameA", a);
+        // The 16-bit COMMCTRL registers its controls without the "32"; here
+        // they are COMCTL32's (src/user.cpp). An up-down a 16-bit module made
+        // (COMMCTRL.16, its instance a word) is msctls_updown, as Windows 98
+        // SE answers DINDI.DLL's (tools/windows_entries2_win16_fixture.asm).
+        char name[20] = {};
+        unsigned instance = 0;
+        if (result == 15 && pointer(1) && frame.Word(0) > 13 && Read(pointer(1), name, 16) &&
+            !strcmp(name, "msctls_updown32") && (instance = User::WindowInstance(arg(0))) && instance < 0x10000)
+        {
+            const char zero = 0;
+            Store(pointer(1) + 13, &zero, 1);
+            result = 13;
+        }
         return true;
     }
     case 66: result = User::GetDC(arg(0)); return true;
@@ -2641,6 +2751,10 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     case 437: // AnsiUpperBuff(text, length)
     case 438: // AnsiLowerBuff(text, length). A length of zero means 65536.
     {
+        // USER folds with its tables of the system locale 409h, which the
+        // 16-bit string functions carry (src/win16_strings.h), and with
+        // another one through CharUpperBuffA and CharLowerBuffA. The answer
+        // is the length.
         const unsigned at = pointer(0);
         unsigned length = frame.Word(0);
         if (!length)
@@ -2648,14 +2762,18 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         result = length;
         if (!at)
             return true;
+        if (!Win16StringTables())
+        {
+            const unsigned a[] = {at, length};
+            Api(ordinal == 437 ? "CharUpperBuffA" : "CharLowerBuffA", a);
+            return true;
+        }
         for (unsigned i = 0; i < length; ++i)
         {
             unsigned char byte = 0;
             if (!Read(at + i, &byte, 1))
                 break;
-            unsigned char folded = byte;
-            if (ordinal == 437 && byte >= 'a' && byte <= 'z') folded -= 32;
-            if (ordinal == 438 && byte >= 'A' && byte <= 'Z') folded += 32;
+            const unsigned char folded = ordinal == 437 ? Win16Strings::Upper(byte) : Win16Strings::Lower(byte);
             if (folded != byte)
                 Store(at + i, &folded, 1);
         }
@@ -2664,26 +2782,78 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     case 431: // AnsiUpper / AnsiLower. A far pointer whose high word is zero
     case 432: // is a single character, as the 16-bit entry defines it.
     {
-        const unsigned selector = frame.Word(1);
-        if (!selector)
+        // These ordinals are 16-bit code of Neo98's own with the system
+        // locale 409h (Application::Win16StringPointer, docs/WIN16-STRINGS.md);
+        // this gate answers them otherwise, as USER does: with USER's tables
+        // for 409h, through LCMapStringA of the system locale for another.
+        const bool upper = ordinal == 431;
+        const unsigned selector = frame.Word(1), at = pointer(0);
+        if (Win16StringTables())
         {
-            unsigned ch = frame.Word(0) & 255;
-            if (ordinal == 431 && ch >= 'a' && ch <= 'z') ch -= 32;
-            if (ordinal == 432 && ch >= 'A' && ch <= 'Z') ch += 32;
-            result = ch;
+            // The character form keeps the high byte of the word; a string
+            // is folded in place, terminator included. A first byte that
+            // cannot be read answers 0:0.
+            if (!selector)
+            {
+                const unsigned char c = frame.Word(0) & 255;
+                result = (frame.Word(0) & 0xff00) | (upper ? Win16Strings::Upper(c) : Win16Strings::Lower(c));
+                return true;
+            }
+            unsigned char byte = 0;
+            if (!at || !Read(at, &byte, 1))
+                return true;
+            for (unsigned i = 0; i < 65536; ++i)
+            {
+                if (!Read(at + i, &byte, 1))
+                    break;
+                byte = upper ? Win16Strings::Upper(byte) : Win16Strings::Lower(byte);
+                Store(at + i, &byte, 1);
+                if (!byte)
+                    break;
+            }
+            result = frame.Long(0);
             return true;
         }
-        const unsigned at = pointer(0);
-        for (unsigned i = 0; at && i < 32768; ++i)
+        // LCMapStringA(LOCALE_SYSTEM_DEFAULT, LCMAP_UPPERCASE or
+        // LCMAP_LOWERCASE): a character comes back with a zero high byte,
+        // a string through a copy, 0:0 when nothing was mapped.
+        const unsigned scratch = Win16Scratch();
+        if (!scratch)
+            return false;
+        const unsigned flags = upper ? 0x200 : 0x100;
+        if (!selector)
         {
-            unsigned char byte = 0;
-            Read(at + i, &byte, 1);
-            if (!byte) break;
-            if (ordinal == 431 && byte >= 'a' && byte <= 'z') byte -= 32;
-            if (ordinal == 432 && byte >= 'A' && byte <= 'Z') byte += 32;
-            Store(at + i, &byte, 1);
+            const unsigned char c = frame.Word(0) & 255;
+            Store(scratch, &c, 1);
+            const unsigned a[] = {0x800, flags, scratch, 1, scratch + 1, 1};
+            unsigned char mapped = 0;
+            result = Api("LCMapStringA", a) && Read(scratch + 1, &mapped, 1) ? mapped : 0;
+            return true;
         }
+        if (!at)
+            return true;
+        const unsigned length = Api("lstrlenA", &at);
         result = frame.Long(0);
+        if (!length)
+            return true;
+        const unsigned copy = Allocate(length + 1);
+        if (!copy)
+        {
+            result = 0;
+            return true;
+        }
+        const unsigned a[] = {0x800, flags, at, length, copy, length};
+        const unsigned mapped = Api("LCMapStringA", a);
+        if (mapped)
+        {
+            const unsigned zero = 0;
+            Store(copy + length, &zero, 1);
+            const unsigned b[] = {at, copy};
+            Api("lstrcpyA", b);
+        }
+        Free(copy);
+        if (!mapped)
+            result = 0;
         return true;
     }
     case 445: // DefFrameProc(frame, client, message, wparam, lparam)
@@ -2800,23 +2970,29 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     case 430: // lstrcmp
     case 471: // lstrcmpi
     {
-        const char *a = pointer(0) ? ReadString(pointer(0)) : "";
-        char first[512];
-        snprintf(first, sizeof first, "%s", a);
-        const char *b = pointer(2) ? ReadString(pointer(2)) : "";
-        int order = 0;
-        for (unsigned i = 0; !order; ++i)
+        // 16-bit code of Neo98's own with the system locale 409h
+        // (Application::Win16StringPointer); this gate answers otherwise, as
+        // USER does: with USER's tables for 409h (1, -1 or 0, and 0 for a
+        // string it cannot read), through CompareStringA of the system
+        // locale for another, whose answer less 2 it gives.
+        const unsigned first = pointer(0), second = pointer(2);
+        if (Win16StringTables())
         {
-            unsigned x = (unsigned char)first[i], y = (unsigned char)b[i];
-            if (ordinal == 471)
-            {
-                if (x >= 'a' && x <= 'z') x -= 32;
-                if (y >= 'a' && y <= 'z') y -= 32;
-            }
-            order = (int)x - (int)y;
-            if (!x || !y) break;
+            unsigned char x = 0;
+            if (!first || !second || !Read(first, &x, 1) || !Read(second, &x, 1))
+                return true;
+            auto byte = [this](unsigned base) {
+                return [this, base](unsigned i) {
+                    unsigned char c = 0;
+                    return Read(base + i, &c, 1) ? c : (unsigned char)0;
+                };
+            };
+            result = (unsigned)Win16Strings::Compare(byte(first), byte(second), ordinal == 430) & 0xffff;
+            return true;
         }
-        result = (unsigned)order;
+        const unsigned a[] = {Api("GetSystemDefaultLangID", nullptr) & 0xffff, ordinal == 471 ? 1u : 0u, first,
+                              0xffffffffu, second, 0xffffffffu};
+        result = (Api("CompareStringA", a) - 2) & 0xffff;
         return true;
     }
     // ------------------------------------------------- the breadth of part four
@@ -3063,12 +3239,28 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     case 143: { const unsigned a[] = {}; result = Api("CountClipboardFormats", a); return true; }
     case 144: { const unsigned a[] = {arg(0)}; result = Api("EnumClipboardFormats", a); return true; }
     case 216: // UserSeeUserDo(request, first, second, third), USER
-        // MSISYS asks for the version while exporting its system page.
-        // The other requests need USER's local heap or private data.
-        if (arg(0) != 16) return false;
+        // Request 16 answers where USER keeps its table of hook chains: DX 1
+        // and AX the offset 102Eh in its data segment, whose words from
+        // there are the heads of the chains of the hooks -1 to 12 (USER.EXE
+        // answers these constants). MSISYS.OCX of MSINFO32 reads the table
+        // and each hook through MapSL of USER's handle for its "System
+        // Hooks"; that view of USER's data is built here from the hooks of
+        // the session (Win16UserHooks). Request 14 names the module of a
+        // hook from the atom the record carries. The other requests need
+        // USER's local heap.
         words = 4;
-        result = 0x0001102e;
-        return true;
+        if (arg(0) == 16)
+        {
+            Win16UserHooks();
+            result = 0x0001102e;
+            return true;
+        }
+        if (arg(0) == 14)
+        {
+            result = Win16UserHookModule(arg(1), pointer(2));
+            return true;
+        }
+        return false;
     case 257: // GetNextDriver(HDRVR, DWORD flags)
         // USER's legacy driver chain has no modules here: the display,
         // sound and input providers are native. MSISYS.OCX walks this list
@@ -3131,11 +3323,29 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         result = Win16LoadBitmap(arg(0), id, label);
         return true;
     }
-    case 224: // GetWindowTask: a task is a process here, and the thread of the
-              // window is what a 16-bit program compares against its own task.
+    case 224: // GetWindowTask: the task of the window's thread. A window of
+              // this process answers the task GetCurrentTask does (the task of
+              // a thread of mmThreadCreate for its windows), a window of
+              // another process the word its task has in TOOLHELP's list
+              // (Win16ForeignTask), which TaskFindHandle knows.
     {
         const unsigned a[] = {arg(0), 0};
-        result = Api("GetWindowThreadProcessId", a);
+        const unsigned thread = Api("GetWindowThreadProcessId", a);
+        const unsigned process = User::WindowProcess(arg(0));
+        result = 0;
+        if (!thread)
+            return true;
+        if (process && process != process_id)
+        {
+            result = Win16ForeignTask(process);
+            return true;
+        }
+        result = machine.task;
+        for (const auto &record : machine.hosted_threads)
+            if (record.thread == thread && record.task)
+                result = record.task;
+        if (machine.hosted && result == machine.task && thread != machine.task_thread)
+            result = thread & 0xffff;
         return true;
     }
     case 228:
@@ -4168,6 +4378,8 @@ void Application::Win16ReadMessage(unsigned at, User::Message &out, Win16Control
 void Application::Win16WriteMessage(unsigned at, const User::Message &message)
 {
     unsigned number = message.message, wparam = message.wparam, lparam = message.lparam;
+    if (number == 0x233)
+        wparam = Win16CarriedDrop(wparam);
     if (number == 0x113 && lparam)
         lparam = Win16ProcedurePointer(lparam);
     // The MSG of 16-bit code has no place for the delta of WM_MOUSEWHEEL;
@@ -4628,6 +4840,25 @@ unsigned Application::Win16ClassInfoInto(unsigned instance, unsigned klass, unsi
 // The module a resource call names. An instance of zero and an instance this
 // run does not know both fall back to the program itself, the way KRNL386
 // resolves a module handle with GetExePtr.
+// The file of a module of this process or of our side by its handle or
+// instance, as GetModuleFileName names it.
+bool Application::Win16InstancePath(unsigned instance, char *path, unsigned capacity)
+{
+    if (!win16.state || !instance)
+        return false;
+    if (Win16SystemModulePath(instance, path, capacity))
+        return true;
+    for (unsigned i = 0; i < win16.state->module_count; ++i)
+    {
+        const auto &m = win16.state->modules[i];
+        if (m.handle && (m.handle == instance || m.instance == instance))
+        {
+            snprintf(path, capacity, "%s", m.path);
+            return true;
+        }
+    }
+    return false;
+}
 Application::Win16Module *Application::Win16ModuleOf(unsigned instance)
 {
     auto &machine = *win16.state;
@@ -4773,7 +5004,7 @@ unsigned Application::Win16MenuFromTemplate(const unsigned char *source, unsigne
 // BITMAPCOREHEADER of twelve bytes in an old module and the Windows header of
 // forty in a newer one; the first dword says which, so nothing is guessed.
 unsigned Application::Win16LoadBitmap(unsigned instance, unsigned id, const char *label, unsigned flags,
-                                      const unsigned *map, unsigned pairs)
+                                      const unsigned *map, unsigned pairs, bool masked)
 {
     Win16Module &module = *Win16ModuleOf(instance);
     unsigned bytes = 0;
@@ -4883,6 +5114,60 @@ unsigned Application::Win16LoadBitmap(unsigned instance, unsigned id, const char
                     break;
                 }
         }
+    }
+    // CMB_MASKED: COMMCTRL.DLL makes a bitmap of the display twice as wide,
+    // draws the mapped picture into its left half (StretchDIBits, SRCCOPY)
+    // and into its right half the same bits with a table of its own made
+    // from the resource's first 16 colours before the mapping: white where
+    // the colour is magenta (FF00FFh), black for every other one.
+    if (masked && depth <= 8 && colours)
+    {
+        const unsigned char *original = data + header;
+        unsigned char mask[16 * 4] = {};
+        for (unsigned i = 0; i < colours && i < 16; ++i)
+        {
+            const unsigned char *e = original + i * entry;
+            const bool magenta = e[0] == 0xff && e[1] == 0 && e[2] == 0xff && (entry == 3 || e[3] == 0);
+            for (unsigned k = 0; k < 3; ++k)
+                mask[i * entry + k] = magenta ? 0xff : 0;
+        }
+        const int width = header == 12 ? int(short(data[4] | data[5] << 8))
+                                       : int(data[4] | data[5] << 8 | data[6] << 16 | unsigned(data[7]) << 24);
+        int height = header == 12 ? int(short(data[6] | data[7] << 8))
+                                  : int(data[8] | data[9] << 8 | data[10] << 16 | unsigned(data[11]) << 24);
+        if (height < 0)
+            height = -height;
+        const unsigned screen_args[] = {0};
+        const unsigned screen = Api("GetDC", screen_args);
+        const unsigned compatible[] = {screen};
+        const unsigned memory = Api("CreateCompatibleDC", compatible);
+        const unsigned size[] = {screen, unsigned(width * 2), unsigned(height)};
+        const unsigned bitmap = memory ? Api("CreateCompatibleBitmap", size) : 0;
+        if (bitmap)
+        {
+            const unsigned select[] = {memory, bitmap};
+            const unsigned previous = Api("SelectObject", select);
+            const unsigned left[] = {memory, 0, 0, unsigned(width), unsigned(height), 0, 0, unsigned(width),
+                                     unsigned(height), block + table, block, 0, 0xcc0020};
+            Api("StretchDIBits", left);
+            Store(block + header, mask, (colours < 16 ? colours : 16) * entry);
+            const unsigned right[] = {memory, unsigned(width), 0, unsigned(width), unsigned(height), 0, 0,
+                                      unsigned(width), unsigned(height), block + table, block, 0, 0xcc0020};
+            Api("StretchDIBits", right);
+            const unsigned back[] = {memory, previous};
+            Api("SelectObject", back);
+        }
+        if (memory)
+        {
+            const unsigned del[] = {memory};
+            Api("DeleteDC", del);
+        }
+        const unsigned release[] = {0, screen};
+        Api("ReleaseDC", release);
+        Free(block);
+        if (!bitmap)
+            last_error = 8;
+        return bitmap;
     }
     // A screen context, because a resource bitmap is a device bitmap of the
     // display; CreateDIBitmap with CBM_INIT is the call GDI.EXE makes.
@@ -5412,6 +5697,10 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         result = 0;
         return true;
     }
+    // The metafile records, LineDDA and the outline metrics of GDI.EXE
+    // (src/win16_metafile.cpp).
+    if (Win16GdiRecordCall(ordinal, frame, result, words))
+        return state != Failed;
     const char *name = nullptr;
     words = Win16GdiWords(ordinal, name);
     if (words == Win16U::Unported)
@@ -5445,9 +5734,13 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         if (ordinal == 122) EndVga();
         result = ordinal == 121 ? 0xffff : 1;
         return true;
-    case 1: { const unsigned a[] = {arg(0), frame.Long(0)}; result = Api("SetBkColor", a); return true; }
+    // SetBkColor, SetTextColor and SelectObject go through GDI32's entry,
+    // where a metafile DC records them (CreatePenIndirect, SelectObject and
+    // SetTextColor records of a 16-bit metafile, measured with EnumMetaFile in
+    // Windows 98 SE).
+    case 1: { const unsigned a[] = {arg(0), frame.Long(0)}; result = GdiApi("SetBkColor", a); return true; }
     case 2: { const unsigned a[] = {arg(0), arg(1)}; result = Api("SetBkMode", a); return true; }
-    case 9: { const unsigned a[] = {arg(0), frame.Long(0)}; result = Api("SetTextColor", a); return true; }
+    case 9: { const unsigned a[] = {arg(0), frame.Long(0)}; result = GdiApi("SetTextColor", a); return true; }
     case 19: { const unsigned a[] = {arg(0), number(1), number(2)}; result = Api("LineTo", a); return true; }
     case 20: // MoveTo answers the previous position in DX:AX.
     {
@@ -5470,7 +5763,7 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         result = Api("FloodFill", a);
         return true;
     }
-    case 45: { const unsigned a[] = {arg(0), arg(1)}; result = Api("SelectObject", a); return true; }
+    case 45: { const unsigned a[] = {arg(0), arg(1)}; result = GdiApi("SelectObject", a); return true; }
     case 154: // GetNearestColor(hdc, colour)
     {
         const unsigned a[] = {arg(0), frame.Long(0)};

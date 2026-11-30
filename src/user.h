@@ -39,6 +39,7 @@ void ProtectStockBrush(unsigned handle,bool on);
 unsigned NativeClassError();
 void OwnClassMenu(HWND,HMENU);
 unsigned ClassAtomName(unsigned atom,char *out,unsigned capacity);
+unsigned SystemClassNext(unsigned after,unsigned &instance,char *name,unsigned capacity);
 unsigned FindClassAtom(const char *name);
 unsigned TakeSyncPaints(unsigned *out, unsigned capacity);
 bool SyncPaintPosted(HWND);
@@ -354,6 +355,7 @@ unsigned ForegroundQueue();
 // it; RequestedForeground is the queue of the latest while it waits.
 unsigned BeginForegroundRequest(unsigned queue);
 bool ForegroundRequestCurrent(unsigned request);
+unsigned ForegroundRequester(unsigned request);
 void EndForegroundRequest(unsigned request);
 unsigned RequestedForeground();
 Win98Activation::Globals &ActivationGlobals(); // USER's activation globals, one set per session
@@ -365,12 +367,17 @@ void ForgetThreadQueue(unsigned thread);
 bool TakeQueuePass(unsigned thread);
 void GrantQueuePass(unsigned thread);
 bool QueuePass(unsigned thread);
+void RegisterSystemQueue(unsigned thread, unsigned flags);
+bool SystemQueue(unsigned thread);
+bool SystemQueueActivates(unsigned thread);
 void KeepQueueFocus(unsigned thread, unsigned hwnd);
 unsigned KeptQueueFocus(unsigned thread);
 // An activation posted into a queue by a foreground change from outside it.
 void PostQueueActivation(unsigned thread, unsigned hwnd);
 unsigned TakeQueueActivation(unsigned thread);
 bool HasQueueActivation(unsigned thread);
+void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window);
+bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window);
 // The foreground goes to a window that is no window of the guest
 // (Application::HostActivation); the queue that had it deactivates its window
 // when its thread next reads the queue.
@@ -385,6 +392,7 @@ bool TakeQueueMouseActivation(unsigned thread, unsigned &hwnd, bool &focus);
 // for every process on a key or button press.
 bool TakeStartPermission(unsigned pid);
 bool StartPermission(unsigned pid);
+void InitThreadInput(unsigned thread, unsigned pid);
 // may process pid move the foreground on its own?
 bool ForegroundUnlocked(unsigned pid);
 void NotifyActivation(HWND);
@@ -535,6 +543,13 @@ using MetadataClock=unsigned(*)(void*);
 void SetMetadataProvider(void*,MetadataCurrent,MetadataClock,MetadataClock timer_clock=nullptr);
 unsigned MessageMetadata(unsigned operation,unsigned value=0);
 unsigned MessageClock();
+// A journal playback hook (WH_JOURNALPLAYBACK) of the session was set or
+// the last one went: USER notes the time it went. While one is set and for
+// 2048 ms after, USER makes no animations (the slide of menus and combo
+// boxes, the smooth scrolling of list boxes, DrawAnimatedRects) and draws
+// captions without their gradient (measured, docs/CONTROL-PANEL.md).
+void SetJournalPlayback(bool installed);
+bool JournalPlaybackQuiet();
 bool PostMessage(HWND, unsigned message, unsigned wparam, unsigned lparam);
 void PostQuitMessage(unsigned code);
 // Original USER decisions on our per-thread queues. The provider answers
@@ -698,6 +713,9 @@ struct InputPacket
     unsigned char state[256] = {};
 };
 void* InputContext(const InputPacket&);
+// The window under the point of a mouse packet, as a journal record hook
+// names it.
+HWND PacketWindow(const InputPacket &);
 // A key as it happens, before any queue takes it: the registered hot keys
 // (WM_HOTKEY) and the Windows key (the Start menu); true swallows the key.
 bool KeyEventHotKeys(InputPacket &);

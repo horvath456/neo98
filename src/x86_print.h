@@ -54,9 +54,16 @@ struct Application::PrintDc
     // DRAWMODE, the physical pen, brush and font with the TEXTXFORM, and the
     // logical state each was realized from.
     PrintBlock work, drawmode, pen, brush, font, xform;
-    unsigned pen_key[4] = {}, brush_key[5] = {}, font_key[16] = {};
+    unsigned pen_key[4] = {}, brush_key[6] = {}, font_key[16] = {};
     // The DC's default font, GDI's DEVICE_DEFAULT_FONT (see PrinterCreateDC).
     unsigned default_font = 0;
+    // GDI.EXE's banding (src/x86_print_document.cpp): the printer's spool data
+    // type is EMF (DC+100h bit 1000h), the temporary file the page records
+    // into between StartPage and EndPage, and the band of NEXTBAND while the
+    // page plays back, which GDI makes the visible region of the DC.
+    bool emf_datatype = false, band_active = false;
+    char page_file[260] = {};
+    int band[4] = {};
 };
 // The records EnumDFonts is filling right now (src/x86_print_draw.cpp).
 struct Application::PrintEnumSink

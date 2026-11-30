@@ -25,11 +25,11 @@ struct Application::CaretEnvironment{
     void BitmapSize(unsigned h,unsigned&w,unsigned&height){Gdi::CaretBitmap(h,w,height);}
     void KillTimer(unsigned owner){for(auto&t:app.timers)if(t.caret&&t.hwnd==owner)t=Timer{};}
     unsigned StartTimer(unsigned owner){
-        for(unsigned i=0;i<sizeof app.timers/sizeof*app.timers;++i){auto&t=app.timers[i];if(!app.TimerSlotFree(t))continue;
-            t=Timer{};t.used=true;t.caret=true;t.hwnd=owner;t.id=0xffffffff;
+        if(auto*slot=app.TakeTimerSlot()){auto&t=*slot;
+            t.used=true;t.caret=true;t.hwnd=owner;t.id=0xffffffff;
             for(unsigned j=0;j<Application::ThreadCapacity;++j)if(app.threads[j].id==OwnerTask(owner)){t.thread=j;break;}
             t.interval=app.caret_blink<10?10:app.caret_blink;
-            t.deadline=app.Now()+(unsigned long long)t.interval*1000;return i+1;
+            t.deadline=app.Now()+(unsigned long long)t.interval*1000;return unsigned(slot-app.timers.slots)+1;
         }
         return 0; // Original CreateCaret still succeeds if the system timer cannot be allocated.
     }

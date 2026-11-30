@@ -137,7 +137,7 @@ struct Application::ComboBox {
     // "Animate windows, menus and lists" (bit 2 of the preferences mask): the
     // list slides in for 175 ms, up when it opens above the box
     // (Application::SlideWindowIn).
-    if(User::SystemSettings().preferences&4){Gdi::RECT box{},drop{};User::GetWindowRect(hwnd,&box);User::GetWindowRect(list,&drop);app.SlideWindowIn(list,a,drop.top<box.top,175);}
+    if((User::SystemSettings().preferences&4)&&!User::JournalPlaybackQuiet()){Gdi::RECT box{},drop{};User::GetWindowRect(hwnd,&box);User::GetWindowRect(list,&drop);app.SlideWindowIn(list,a,drop.top<box.top,175);}
     else app.Api("SetWindowPos",a);}
    if(!Alive())return;if(!(state.flags&0x20))BeginList(false,0);}
   else if(state.flags&0x80)Close(false);

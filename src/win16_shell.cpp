@@ -11,11 +11,13 @@
 // the ones a coprocessor makes trivial.
 //
 #include "win16_machine.h"
+#include "win98_ne_task.h"
 #include "win98_win16_user.h"
 #include "win98_win87em.h"
 #include "win98_keyboard_xlat.h"
 #include "x86_app.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 namespace X86
 {
@@ -143,6 +145,150 @@ bool Application::Win16KeyboardCall(unsigned ordinal, const Win16Frame &frame, u
         result = Api("GetKeyNameTextA", a);
         return true;
     }
+    // ---- the driver's entries, as KEYBOARD.DRV of Windows 98 answers them
+    // (measured in Windows 98 SE, tools/test_windows_entries4_host.py).
+    case 1: // Inquire(lpKBInfo): the KBINFO of six bytes, the two ranges of
+            // keys (FFh to FEh both: none) and the size of the state, 4
+    case 9: // InquireEx(wFunction, lpKBInfo, wReserved): function 1 is Inquire
+    {
+        words = ordinal == 1 ? 2 : 4;
+        const unsigned info = ordinal == 1 ? frame.Pointer(0) : frame.Pointer(1);
+        result = 0;
+        if ((ordinal == 9 && frame.Word(3) != 1) || !info)
+            return true;
+        const unsigned char bytes[6] = {0xff, 0xfe, 0xff, 0xfe, 4, 0};
+        Store(info, bytes, sizeof bytes);
+        result = 6;
+        return true;
+    }
+    case 2: // Enable(lpEventProc, lpKeyState): the procedure of USER the
+            // driver reports keys to. The keys of the host reach USER
+            // natively; the driver keeps the procedure and answers its
+            // selector.
+        words = 4;
+        result = frame.Word(3);
+        return true;
+    case 3: // Disable()
+        words = 0;
+        result = 0x40;
+        return true;
+    case 4:  // ToAscii(wVirtKey, wScanCode, lpKeyState, lpChar, wFlags)
+    case 10: // ToAsciiEx(the same, dwhkl)
+    {
+        words = ordinal == 4 ? 7 : 9;
+        const unsigned first = ordinal == 4 ? 0 : 2;
+        const unsigned layout_args[] = {0};
+        const unsigned layout = ordinal == 4 ? Api("GetKeyboardLayout", layout_args) : frame.Long(0);
+        const unsigned a[] = {frame.Word(first + 6), frame.Word(first + 5), frame.Pointer(first + 3),
+                              frame.Pointer(first + 1), frame.Word(first), layout};
+        result = Api("ToAsciiEx", a) & 0xffff;
+        return true;
+    }
+    case 11: // VkKeyScanEx(cChar, dwhkl): FFFFh for a layout of zero
+    {
+        words = 3;
+        const unsigned a[] = {frame.Word(2) & 0xff, frame.Long(0)};
+        result = frame.Long(0) ? Api("VkKeyScanExA", a) & 0xffff : 0xffff;
+        return true;
+    }
+    case 12: // MapVirtualKeyEx(wCode, wMapType, dwhkl): zero for a layout of zero
+    {
+        words = 4;
+        const unsigned a[] = {frame.Word(3), frame.Word(2), frame.Long(0)};
+        result = frame.Long(0) ? Api("MapVirtualKeyExA", a) & 0xffff : 0;
+        return true;
+    }
+    case 13:  // NewTableEx(lpszName, dwhkl) and
+    case 127: // NewTable(): the driver reads its tables again
+        words = ordinal == 13 ? 4 : 0;
+        DeleteKeyboardDriverTables();
+        result = 0;
+        return true;
+    case 100: // ScreenSwitchEnable(fEnable): AX as it came
+        words = 1;
+        result = Register(Reg::Eax) & 0xffff;
+        return true;
+    case 126: // GetTableSeg: the driver's data segment, which holds its tables
+    {
+        words = 0;
+        auto &machine = *win16.state;
+        if (!machine.keyboard_tables)
+            machine.keyboard_tables = Win16GlobalAlloc(Win98NeTask::ZeroInit, 0x200);
+        auto *block = machine.keyboard_tables ? Win16GlobalBlock(machine.keyboard_tables) : nullptr;
+        result = block ? block->selector : 0;
+        if (block && block->memory)
+            if (const auto *tables = KeyboardDriverTables())
+            {
+                Store(block->memory, tables->to_oem, sizeof tables->to_oem);
+                Store(block->memory + 0x80, tables->to_ansi, sizeof tables->to_ansi);
+            }
+        return true;
+    }
+    case 128: // OemKeyScan(wOemChar): DX the shift state the driver counts in
+              // twos (2 Shift, 4 Ctrl, 8 Alt), AX the scan code; DX:AX -1 for
+              // a character no key types (measured: 'A' 2001Eh, '1' 2, 01h
+              // 4001Eh).
+    {
+        words = 1;
+        unsigned char c = frame.Word(0) & 0xff;
+        if (c >= 0x80)
+        {
+            const char oem[2] = {(char)c, 0};
+            char ansi[2] = {};
+            const unsigned scratch = Allocate(4);
+            if (scratch)
+            {
+                Store(scratch, oem, 2);
+                const unsigned a[] = {scratch, scratch + 2};
+                Api("OemToCharA", a);
+                Read(scratch + 2, ansi, 1);
+                Free(scratch);
+            }
+            c = (unsigned char)ansi[0];
+        }
+        const unsigned vk_args[] = {c};
+        const unsigned scan = Api("VkKeyScanA", vk_args) & 0xffff;
+        if (scan == 0xffff)
+        {
+            result = 0xffffffffu;
+            return true;
+        }
+        const unsigned map[] = {scan & 0xff, 0};
+        result = ((scan >> 8) & 0xff) << 17 | (Api("MapVirtualKeyA", map) & 0xffff);
+        return true;
+    }
+    case 130: // GetKeyboardType(nTypeFlag)
+    {
+        words = 1;
+        const unsigned a[] = {frame.Word(0) & 0xff};
+        result = Api("GetKeyboardType", a) & 0xffff;
+        return true;
+    }
+    case 136: // EnableKBSysReq(fSysReq): bits 1 and 2 set and clear bit 0 of
+              // the driver's flags, 4 and 8 bit 1; the answer is the flags,
+              // 2 at first (measured).
+    {
+        words = 1;
+        auto &machine = *win16.state;
+        const unsigned flags = frame.Word(0);
+        unsigned value = machine.keyboard_sysreq;
+        if (flags & 1) value |= 1;
+        if (flags & 2) value &= ~1u;
+        if (flags & 4) value |= 2;
+        if (flags & 8) value &= ~2u;
+        machine.keyboard_sysreq = value;
+        result = value;
+        return true;
+    }
+    case 137: // GetBiosKeyProc: the interrupt 9 handler the driver hooked,
+              // a far procedure (here one that returns)
+        words = 0;
+        result = Win16GatePointer(Win16Gate("KEYBOARD", nullptr, 0xf137));
+        return true;
+    case 0xf137: // the BIOS key procedure of GetBiosKeyProc
+        words = 0;
+        result = Register(Reg::Eax) & 0xffff;
+        return true;
     case 7: // SetSpeed(rate): the typematic rate of the keyboard controller;
             // -1 asks whether the driver can set it, which the Keyboard page
             // of MAIN.CPL (Windows 95) looks for. The host keyboard repeats by
@@ -408,6 +554,97 @@ bool Application::Win16ShellCall(unsigned ordinal, const Win16Frame &frame, unsi
         result = Api("GetDriveTypeA", a);
         return true;
     }
+    case 300: // SHGetFileInfo(pszPath, dwFileAttributes, psfi, cbFileInfo, uFlags), retf 10h
+    {
+        // SHELL.DLL hands the call to SHELL32's SHGetFileInfoA through its
+        // thunk and narrows the SHFILEINFO: the icon as a 16-bit handle,
+        // iIcon a word, then the attributes and both names; cbFileInfo is not
+        // looked at (measured in Windows 98 SE: a cb of 10 still gets the
+        // name). The answer is SHELL32's: TRUE, the system image list, the
+        // EXE type.
+        words = 8;
+        const unsigned flags = frame.Word(0), out = frame.Pointer(2);
+        const unsigned scratch = Allocate(352);
+        if (!scratch)
+            return false;
+        unsigned char zero[352] = {};
+        Store(scratch, zero, sizeof zero);
+        const unsigned a[] = {frame.Pointer(6), frame.Long(4), out ? scratch : 0, out ? 352u : 0u, flags};
+        bool found = false;
+        result = Win16Shell32("SHGetFileInfoA", 0, a, 5, found);
+        if (state == Failed)
+            return false;
+        if (out)
+        {
+            unsigned char info[352] = {};
+            Read(scratch, info, sizeof info);
+            unsigned icon = 0, index = 0;
+            memcpy(&icon, info, 4);
+            memcpy(&index, info + 4, 4);
+            const unsigned word = icon ? Win16ImageAlias(icon, 0, false, 0, nullptr) : 0;
+            Win16Word(out, word);
+            Win16Word(out + 2, index);
+            Store(out + 4, info + 8, 4 + 260 + 80);
+        }
+        Free(scratch);
+        return true;
+    }
+    case 263: // SH16To32DriveIoctl(drive, function, buffer), retf 8
+    {
+        // SHELL32 makes the generic IOCTL of the drive (INT 21h 440Dh, BL the
+        // drive from 1, CX the function, DS:DX the buffer) through VWIN32 and
+        // answers TRUE without carry. The drives of this port have no block
+        // driver: only Get Drive Map Info (086Fh), which IFSMGR answers for
+        // every drive, succeeds, as INT 21h 440Dh does here
+        // (src/ne_loader.cpp); a drive that is not there fails (measured in
+        // Windows 98 SE: 086Fh of C: 10 10 03 80 with no associated drive,
+        // FALSE for T:).
+        words = 4;
+        const unsigned drive = frame.Word(3), function = frame.Word(2), buffer = frame.Pointer(0);
+        const char letter = char('A' + (drive & 31));
+        result = 0;
+        if (drive >= 26 || !files.store.Drive(letter) || function != 0x086f || !buffer)
+            return true;
+        const unsigned type = files.store.DriveType(letter);
+        unsigned char info[16] = {};
+        Read(buffer, info, 1);
+        info[1] = 0x10;
+        info[2] = type == 5 ? 0x09 : type == 3 ? 0x03 : 0x01;
+        info[3] = type == 3 ? 0x80 : 0xff;
+        const unsigned capacity = info[0] ? (info[0] < 16 ? info[0] : 16) : 16;
+        Store(buffer, info, capacity);
+        result = 1;
+        return true;
+    }
+    case 264: // SH16To32Int2526(drive, interrupt, buffer, count, sector), retf 0Eh
+    {
+        // Absolute sectors through VWIN32 (INT 21h 7305h, or INT 25h and
+        // 26h): AX 0 when they were read or written, the error otherwise
+        // (measured in Windows 98 SE: 0207h for a drive that is not there).
+        // The drives of this port are folders of the host without sectors:
+        // every drive answers so.
+        words = 7;
+        result = 0x0207;
+        return true;
+    }
+    case 400: // SHFormatDrive(hwnd, drive, fmtID, options), retf 8
+    {
+        // SHELL.DLL asks DSKMAINT.DLL what the drive allows
+        // (DMaint_GetFormatOptions) and shows its Format dialog only for a
+        // drive it can format; otherwise it shows the reason under the
+        // caption "Format" (string 10275) with MB_ICONINFORMATION and answers
+        // SHFMT_NOFORMAT (-3). Measured in Windows 98 SE: C:, which holds
+        // Windows, gives string 10279 ("Windows cannot format this drive
+        // because it contains files in use by Windows."), a drive that is not
+        // there 10276 ("This drive cannot be formatted."). The drives of this
+        // port are folders of the host, which DSKMAINT cannot format: the
+        // drive of Windows answers as C:, every other one as a drive that is
+        // not there. The dialog itself, for a drive that could be formatted,
+        // is not ported.
+        words = 4;
+        result = ShellFormatDrive(frame.Word(3), frame.Word(2));
+        return state != Failed;
+    }
     case 401: // SHCheckDrive(hwnd, options, drives, place), the ScanDisk
               // front end SCANDSKW.EXE hands its command line to, `retf 0Eh`.
     {
@@ -474,6 +711,36 @@ bool Application::Win16ShellCall(unsigned ordinal, const Win16Frame &frame, unsi
     return false;
 }
 
+// SHFormatDrive of SHELL.DLL, for SHELL.400 and for SHELL32's
+// SHFormatDrive, which thunks to it (src/x86_flat_thunk.cpp): the box
+// with the reason the drive cannot be formatted, and SHFMT_NOFORMAT.
+unsigned Application::ShellFormatDrive(unsigned hwnd, unsigned drive)
+{
+    if (!Win16HostedReady())
+        return 0xfffffffdu;
+    char windows[260] = {};
+    const unsigned scratch = Allocate(260);
+    if (!scratch)
+        return 0xfffffffdu;
+    const unsigned directory[] = {scratch, 260};
+    Api("GetWindowsDirectoryA", directory);
+    Read(scratch, windows, 259);
+    Free(scratch);
+    const bool system = drive < 26 && (windows[0] | 0x20) == (char('A' + drive) | 0x20);
+    const unsigned shell = Win16SystemModule("SHELL"), text = Allocate(512);
+    if (!shell || !text)
+    {
+        if (text)
+            Free(text);
+        return 0xfffffffdu;
+    }
+    Win16LoadStringInto(shell, system ? 10279 : 10276, text, 384);
+    Win16LoadStringInto(shell, 10275, text + 384, 128);
+    const unsigned a[] = {hwnd, text, text + 384, 0x40};
+    Api("MessageBoxA", a);
+    Free(text);
+    return 0xfffffffdu;
+}
 // An export of the original SHELL32, by name or by ordinal, called on the
 // flat stack of the task (Win16FlatEnter), the way SHELL.DLL's Shl1632 thunk
 // reaches it. `found` is false when SHELL32 has no such export.
@@ -1634,18 +1901,13 @@ bool Application::Win16CommonControlCall(unsigned ordinal, const Win16Frame &fra
             // COLOR_BTNSHADOW, the light grey to COLOR_BTNFACE, white to
             // COLOR_BTNHIGHLIGHT, blue to COLOR_HIGHLIGHT, magenta to
             // COLOR_WINDOW). PIFMGR's LibEntry makes the pictures of its
-            // sheets this way. CMB_MASKED (2), a bitmap twice as wide with a
-            // mask beside it, is not ported.
+            // sheets this way. CMB_MASKED (2): a bitmap twice as wide, the
+            // mask of the magenta pixels beside the picture.
     {
         words = 6;
         const unsigned instance = frame.Word(5), id = frame.Word(4), flags = frame.Word(3);
         const unsigned colours = frame.Pointer(1);
         unsigned count = frame.Word(0);
-        if (flags & 2)
-        {
-            Fail("Win16 COMMCTRL CreateMappedBitmap with CMB_MASKED is not ported yet");
-            return false;
-        }
         unsigned map[32];
         if (colours)
         {
@@ -1671,12 +1933,42 @@ bool Application::Win16CommonControlCall(unsigned ordinal, const Win16Frame &fra
                 map[i * 2 + 1] = Api("GetSysColor", index);
             }
         }
-        result = Win16LoadBitmap(instance, 0x8000 | (id & 0x7fff), "", 0, map, count);
+        result = Win16LoadBitmap(instance, 0x8000 | (id & 0x7fff), "", 0, map, count, (flags & 2) != 0);
         return true;
     }
     case 20: // CreateToolbarEx, fifteen words
         words = 15;
         return Win16CreateToolbarEx(frame, result);
+    case 16: // CreateUpDownControl(style, x, y, cx, cy, parent, id, instance,
+             // buddy, upper, lower, position), thirteen words, as COMMCTRL.DLL
+             // and COMCTL32 make it: CreateWindowEx of the up-down class, then
+             // UDM_SETBUDDY, UDM_SETRANGE and UDM_SETPOS (DINDI.DLL; measured in
+             // Windows 98 SE: the class msctls_updown, the range and the
+             // position given, an error in the position's high word without a
+             // buddy).
+    {
+        words = 13;
+        const unsigned klass = String("msctls_updown32");
+        if (!klass)
+        {
+            last_error = 8;
+            result = 0;
+            return true;
+        }
+        const unsigned arguments[12] = {0, klass, 0, frame.Long(11), unsigned(int(short(frame.Word(10)))),
+                                        unsigned(int(short(frame.Word(9)))), unsigned(int(short(frame.Word(8)))),
+                                        unsigned(int(short(frame.Word(7)))), frame.Word(6), frame.Word(5),
+                                        frame.Word(4), 0};
+        result = CreateWindow(arguments);
+        Free(klass);
+        if (result && state != Failed)
+        {
+            Send(result, 0x469, frame.Word(3), 0);                                    // UDM_SETBUDDY
+            Send(result, 0x465, 0, (frame.Word(1) << 16) | frame.Word(2));            // UDM_SETRANGE
+            Send(result, 0x467, 0, frame.Word(0));                                    // UDM_SETPOS
+        }
+        return state != Failed;
+    }
     case 40: case 41: case 42: case 43: case 44: case 45: case 46: case 49: case 53: case 54:
         // The image lists, src/win16_common_controls.cpp.
         return Win16ImageListCall(ordinal, frame, result, words);

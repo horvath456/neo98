@@ -177,7 +177,6 @@ Windows 98 and 95. Both need an installed Windows.
 
 ## Limits
 
-Minimized windows have no width setting (`MinWidth`). Windows 98 moved two
-windows into the work area after its taskbar grew with the caption (see
-above); whether Neo98 moves windows into a work area that `SPI_SETWORKAREA`
-makes smaller was not tried.
+Windows 98 moved two windows into the work area after its taskbar grew
+with the caption (see above); whether Neo98 moves windows into a work area
+that `SPI_SETWORKAREA` makes smaller was not tried.

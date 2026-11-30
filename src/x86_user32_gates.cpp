@@ -145,8 +145,16 @@ unsigned Application::User32GateApi(ApiName name, const unsigned *a)
             }
             else if (record[0] == 2)
             {
-                Fail("SendInput with INPUT_HARDWARE: USER is not ported");
-                break;
+                // INPUT_HARDWARE: uMsg, then wParamL and wParamH. Windows 98
+                // SE posts uMsg to the window with the keyboard focus, wParam
+                // 0 and lParam wParamH:wParamL, and counts the record
+                // (measured under QEMU: WM_USER + 5 with 12h and 34h arrived
+                // as 0405h, 0, 00340012h).
+                User::HWND target = User::GetFocus();
+                if (!target)
+                    target = User::GetForegroundWindow();
+                if (target)
+                    User::PostMessage(target, record[1], 0, record[2]);
             }
             else
                 break;

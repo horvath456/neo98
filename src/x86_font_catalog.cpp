@@ -323,11 +323,15 @@ void Application::LoadInstalledFonts()
     // USER.EXE names HKEY_CURRENT_CONFIG\Display\Fonts, the raster fonts of
     // the display resolution (SSERIFE.FON and its siblings); KRNL386.EXE names
     // HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Fonts, the rest.
+    // USER loads MARLETT.TTF for the caption buttons before KRNL386 reads
+    // its list: Windows 98 enumerates Marlett as the first TrueType face.
     const struct { U root; const char *path; } keys[2] = {
         {registry.roots[5], "Display\\Fonts"},
         {registry.roots[2], "Software\\Microsoft\\Windows\\CurrentVersion\\Fonts"}};
     for (const auto &entry : keys)
     {
+        if (&entry == &keys[1] && !GdiFonts::Installed("MARLETT.TTF"))
+            Install("MARLETT.TTF");
         U key = Registry::Missing;
         bool created = false;
         if (registry.Open(entry.root, entry.path, false, key, created))

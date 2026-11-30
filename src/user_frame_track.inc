@@ -505,7 +505,13 @@ bool FrameTrackMessage(const Message &m)
                 WarpPointer(track.anchor_x, track.anchor_y);
                 return true;
             }
-            const int step = 8;
+            // Each arrow moves the edge or the window by 9 pixels in Windows
+            // 98 (measured twice with tools/dos_window_fixture.c, "track":
+            // the right edge of a window 300 wide proposed 409, 418, then
+            // 409 for Left), and every proposal is the rectangle the drag
+            // began with moved by the whole way, whatever WM_SIZING gave
+            // back before.
+            const int step = 9;
             const int dx = m.wparam == 0x25 ? -step : m.wparam == 0x27 ? step : 0;
             const int dy = m.wparam == 0x26 ? -step : m.wparam == 0x28 ? step : 0;
             WarpPointer(mouse_x + dx, mouse_y + dy);

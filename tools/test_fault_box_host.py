@@ -18,6 +18,9 @@ click does:
 - FAULTN.EXE asks for an NT service the port does not carry: the stop of the
   port (Fail) shows the same dialog, "an exception c0000002H", and the report
   keeps the reason of the stop.
+- FAULTH.EXE stops the same way inside its window procedure while a CBT hook
+  of its thread is set, as MFC keeps one: the hook runs for the dialog and
+  calls USER, and the dialog appears.
 
 Notepad keeps running throughout, the host writes a report for each of the
 four, and the host ends in order.
@@ -45,9 +48,11 @@ import win98_c  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 
 IMPORTS = {'KERNEL32': {'GetCommandLineA': 0, 'SetErrorMode': 4, 'SetUnhandledExceptionFilter': 4, 'CreateFileA': 28,
-                        'WriteFile': 20, 'CloseHandle': 4, 'SetFilePointer': 16, 'ExitProcess': 4, 'GetModuleHandleA': 4, 'CreateThread': 24, 'Sleep': 4},
+                        'WriteFile': 20, 'CloseHandle': 4, 'SetFilePointer': 16, 'ExitProcess': 4, 'GetModuleHandleA': 4, 'CreateThread': 24, 'Sleep': 4,
+                        'GetCurrentThreadId': 0},
            'USER32': {'RegisterClassA': 4, 'CreateWindowExA': 48, 'DefWindowProcA': 16, 'GetMessageA': 16,
-                      'DispatchMessageA': 4, 'MessageBoxA': 16, 'PostMessageA': 16}}
+                      'DispatchMessageA': 4, 'MessageBoxA': 16, 'PostMessageA': 16, 'SetWindowsHookExA': 16,
+                      'CallNextHookEx': 16, 'GetClassNameA': 12}}
 
 
 def build_fixture(out):
@@ -83,7 +88,7 @@ def main():
     drive_c = out / 'drive-c'
     subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(pristine) + '/', str(drive_c)], check=True)
     (drive_c / win98_c.PRISTINE_MANIFEST).unlink(missing_ok=True)
-    for letter in 'PIQFWN':
+    for letter in 'PIQFWNH':
         shutil.copyfile(exe, drive_c / f'FAULT{letter}.EXE')
     steps = ['0:wait=Notepad', '1:idle=1000',
              f'1:open={drive_c / "FAULTP.EXE"}', '0:wait=#32770|Faultp', '1:idle=500', f'0:shot={out / "box.bmp"}',
@@ -95,6 +100,7 @@ def main():
              f'1:open={drive_c / "FAULTF.EXE"}', '3:idle=1500',
              f'1:open={drive_c / "FAULTW.EXE"}', '0:wait=#32770|Faultw', '1:idle=1500', '1:key=0d', '1:idle=1500',
              f'1:open={drive_c / "FAULTN.EXE"}', '0:wait=#32770|Faultn', '1:idle=500', '1:key=0d', '1:idle=1500',
+             f'1:open={drive_c / "FAULTH.EXE"}', '0:wait=#32770|Faulth', '1:idle=500', '1:key=0d', '1:idle=1500',
              '0:wait=Notepad', '1:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
                NEO98_HOST_DEADLINE='110')
@@ -133,16 +139,20 @@ def main():
             any('NT service ffffh through int 2Eh is not ported yet' in
                 (Path(r, 'report.md').read_text(errors='replace') if Path(r, 'report.md').exists() else '')
                 for r in reports),
-        'the dialogs appeared and Notepad is still there': len(waits) == 6 and all(s == 'reached' for _, s in waits),
-        'Close ended each': text.count('FAULT BOX closed') == 4,
+        'the dialogs appeared and Notepad is still there': len(waits) == 7 and all(s == 'reached' for _, s in waits),
+        'Close ended each': text.count('FAULT BOX closed') == 5,
+        'a stop under a CBT hook: the dialog, the hook served':
+            any(t == 'Faulth' for t, _ in boxes) and 'Callback interrupted' not in text,
         'a window procedure that faults on every message: one fault, one box':
             sum(1 for t, _ in boxes if t == 'Faultw') == 1,
         'Details>> made the dialog grow': bool(grown) and int(grown.group(2)) > int(grown.group(1)) + 50,
-        'SEM_NOGPFAULTERRORBOX and the own filter: no dialog': sum(1 for t, _ in boxes if t not in ('Faultw', 'Faultn')) == 2,
+        'SEM_NOGPFAULTERRORBOX and the own filter: no dialog':
+            sum(1 for t, _ in boxes if t not in ('Faultw', 'Faultn', 'Faulth')) == 2,
         'the own filter ran': 'f\nfilter called' in written,
         'every program started and none survived its fault':
-            [line for line in written.splitlines() if line] == ['p', 'i', 'q', 'f', 'filter called', 'w', 'n'],
-        'a report of the host for each': len(reports) == 6 and all(Path(r, 'report.json').exists() for r in reports),
+            [line for line in written.splitlines() if line] == ['p', 'i', 'q', 'f', 'filter called', 'w', 'n', 'h',
+                                                               'hooked window painted'],
+        'a report of the host for each': len(reports) == 7 and all(Path(r, 'report.json').exists() for r in reports),
         'the session went on and ended in order': code == 0 and 'NEO98 HOST failed' not in text,
     }
     shutil.rmtree(drive_c, ignore_errors=True)

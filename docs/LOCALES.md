@@ -118,6 +118,19 @@ not. Neo98 carries the tables of 1252, 437, 850 and 866 and reads every
 other one from its file on the drive, so a page `IsValidCodePage` takes can
 be converted with.
 
+UTF-7 (65000) converts as KERNEL32 of Windows 98 SE does it
+(`src/win98_nls.cpp`; measured under QEMU,
+`tools/test_utf7_drive_input_host.py`). `WideCharToMultiByte` writes the
+letters, digits, `'(),-./:?`, space, tab, CR, LF and the terminator as
+themselves, `+` as `+-`, and every other character in base64, `!` and `~`
+too, and ends each run of base64 with `-`, also at the end of the input
+and before a `.`. `MultiByteToWideChar` takes a byte outside base64 as a
+signed one (80h becomes FF80h), ends base64 at any character that is no
+base64 digit and drops the bits that make no character (`+AG` and the
+terminator is the terminator alone); a `-` that ends it goes, another
+character stays (`+!` is `!`). Both refuse flags (1004), a default
+character or its flag (87), and a buffer too short for everything (122).
+
 `GetCPInfoExA` (Windows 98; KERNEL32 of Windows 95 has no such function)
 names a page by KERNEL32's resource of the type `CODEPAGE` with the page's
 number, "1252  (ANSI - Latin I)", which every page `IsValidCodePage` takes
@@ -151,6 +164,21 @@ tables out of the installation's KERNEL32.DLL when it starts;
 | `LOCALE_SCOUNTRY` of 0409 | "United States", 15 | "United States", 15 |
 | Russian, 0419 | the two names, nothing else | everything |
 | Hebrew, 040D | | the two names, nothing else |
+
+`LOCALE_FONTSIGNATURE` (58h) is binary: the `LOCALESIGNATURE` of the
+locale's record in LOCALE.NLS (lsUsb, lsCsbDefault, lsCsbSupported), 16
+UTF-16 units at the offset in word 71 of the record's header, which
+`GetLocaleInfoA` hands out as its 32 bytes, for every locale LOCALE.NLS
+has, whatever the table of its code page, and also with
+`LOCALE_RETURN_NUMBER`. A size of 0 answers 32; a smaller buffer gets one
+byte more than it holds and error 122 (measured in Windows 98 SE for the 99
+locales of the registry, `tools/windows_entries3_fixture.c`). Neo98 reads
+the signatures out of LOCALE.NLS with the other data; the LOCALE.NLS of
+Windows 95 has records of an older shape without them, and there the
+locales have none. `TranslateCharsetInfo`
+with `TCI_SRCLOCALE` reads it: the character set and code page of the bit of
+lsCsbDefault[0], fsUsb zero and fsCsb[0] lsCsbSupported[0] (US English 0,
+1252, 003F00FFh; Arabic 178, 1256, 40h); before, it answered 0.
 
 ## Choosing a locale
 

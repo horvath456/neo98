@@ -14,7 +14,9 @@ template<class E> U TextFace(E&e,const Face&f,U count,U output){
  else if((f.flags&0x1000)||(f.font_type&3)==3)atom=requested==f.outline_alias?requested:f.outline_primary;
  else {
   atom=e.FindAtom(f.physical);
-  if(!atom){U remaining=(count-1)&65535;if(S16(count)<=1)return 0;U n=0;
+  // Windows 98 SE and 95 OSR2 write the terminator alone into one byte
+  // (measured under QEMU, tools/font_query_fixture.c) and nothing into none.
+  if(!atom){U remaining=(count-1)&65535;if(S16(count)<=0)return 0;if(S16(count)==1){e.Write8(output,0);return 0;}U n=0;
    do{const U c=e.Read8(f.physical+n);e.Write8(output+n,c);if(!c)return n;++n;}while(--remaining);
    e.Write8(output+n,0);return n;
   }

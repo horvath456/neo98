@@ -323,9 +323,12 @@ after one was removed: unhooking one notes the time. Measured with the
 combo box: with a journal record hook installed the list still slides; with
 a playback hook installed, right after it is removed and a second after,
 it opens at once; two and a half seconds after, it slides again. Neo98
-offers no journal hooks (`SetWindowsHookEx` refuses them), so the rule
-never applies there. (This page called it a two-second rule of a busy
-system before.)
+follows the rule (`User::JournalPlaybackQuiet`): the slide of menus and
+combo boxes, the smooth scrolling of list boxes, `DrawAnimatedRects` (which
+answers `FALSE` as without "MinAnimate"), the flight of a
+caption on a minimize and the gradient of the captions wait for it
+([HOOK-TYPES.md](HOOK-TYPES.md)). (This page called it a two-second rule of
+a busy system before.)
 
 "Smooth edges of screen fonts" stores `FontSmoothing` (WIN.INI, section
 `TrueType`) and calls `SPI_SETFONTSMOOTHING`; `SPI_GETFONTSMOOTHING` answers 16
@@ -459,18 +462,15 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 
 ## Limits
 
-- "Animate windows, menus and lists": the rule that skips the animations
-  after a journal playback hook cannot apply, Neo98 has no journal hooks.
 - "Smooth edges of screen fonts": at 8 pixels, where two glyphs of Arial
   overlap, three pixels are a level lighter or darker than in Windows; the
   extents of such text were not measured.
 - Pointer trails are not drawn in the seamless view, where the host's own
   pointer shows the cursor.
-- Windows 98 answers the actions 2000h, 2002h and 2004h
-  (`SPI_GETFOREGROUNDLOCKTIMEOUT` with 15000, `SPI_GETACTIVEWNDTRKTIMEOUT`
-  with 0, `SPI_GETFOREGROUNDFLASHCOUNT` with 3); Neo98 answers `FALSE`
-  without an error, as for an action USER does not have, and has no lock
-  of the foreground behind them.
+- Neo98 answers the actions 2000h to 2005h as Windows 98 does (above), but
+  has no lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`: a
+  background process that calls `SetForegroundWindow` within the time after
+  the user's last key or click gets the foreground all the same.
 - The preview of the four extra large High Contrast schemes at 96 dots per
   inch differs in a few hundred pixels (Display, Appearance).
 

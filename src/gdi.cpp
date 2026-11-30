@@ -1243,7 +1243,13 @@ unsigned DeviceCaps(HDC handle,unsigned index)
             unsigned Word(unsigned index){return index+1<c.device_info_bytes?c.device_info[index]|unsigned(c.device_info[index+1])<<8:0;}
             unsigned BitmapCaps(unsigned){return 0;}
             int Escape(unsigned number,unsigned (&pair)[2]){return c.device_escape?c.device_escape(c.device_context,number,pair):0;}
-            unsigned Direct(unsigned index){return Win98DcInformation::Caps32(*this,c.signature,0,index);}
+            // Measured on Windows 98: PSCRIPT's DC answers RASTERCAPS 2A39h for
+            // its 2A19h, as GDI.EXE's GetDeviceCaps (segment 1, 4932h) adds
+            // RC_GDI20_STATE; the text-only printer (UNIDRV with TTY.DRV)
+            // answers its 0012h as GDI32 reads it from the GDIINFO. GDI32
+            // asks GDI.EXE for a DC with bit 80h of DC+0Fh; which printer DCs
+            // carry it is not traced, the drivers with RC_BITBLT are taken.
+            unsigned Direct(unsigned index){return (Word(0x26)&1)?Win98DcInformation::Caps16(*this,c.signature,index):Win98DcInformation::Caps32(*this,c.signature,0,index);}
         } device{*c};
         return Win98DcInformation::Query(device,index);
     }
@@ -1430,6 +1436,23 @@ bool SolidBrushInfo(HBRUSH handle, unsigned (&info)[3])
     info[0] = brush->hollow_brush ? 1 : 0; info[1] = brush->logical_brush_color; info[2] = 0;
     return true;
 }
+// SetMagicColors on a display with a palette, as Windows 98 SE answers it
+// (measured, tools/gdi_compare_fixture.c): only the entries 8, 9 and 246 of
+// the system palette (the money green, the sky blue and the cream of the
+// static colours) change. A colour whose top byte is 1 puts the static
+// colour back. A changed entry answers the blue of its new colour, an
+// unchanged one and any other index the index itself.
+unsigned SetMagicColor(unsigned color,unsigned index)
+{
+    const unsigned size=system_palette.size;
+    if(!PaletteDisplay()||(index!=8&&index!=9&&index!=size-10))return index;
+    const unsigned fixed=index==8?8:index==9?9:10;
+    const unsigned wanted=(color>>24)==1?Win98GdiRealize::StaticColors[fixed]&0xffffff:color&0xffffff;
+    if((system_palette.color[index]&0xffffff)==wanted)return index;
+    system_palette.color[index]=wanted;
+    ProgramDisplay(index,1);
+    return (wanted>>16)&255;
+}
 unsigned PatternBrushDib(HBRUSH handle, unsigned char *data, unsigned capacity)
 {
     const auto *o=Find(handle,BrushObject);
@@ -1456,6 +1479,19 @@ unsigned PatternBrushDib(HBRUSH handle, unsigned char *data, unsigned capacity)
             data[40+palette+y*stride+x]=bitmap_store.Read8(bits+(height-1-y)*source_stride+x);
     }
     bitmap_store.GlobalUnlock(storage);return bytes;
+}
+unsigned DibPatternBrushData(HBRUSH handle, unsigned char *data, unsigned capacity, unsigned &usage)
+{
+    const auto *o=Find(handle,BrushObject);
+    if(!o || !o->dib_brush || !o->allocation)return 0;
+    usage=o->dib_usage;
+    if(data && capacity>=o->dib_bytes)memcpy(data,o->allocation,o->dib_bytes);
+    return o->dib_bytes;
+}
+unsigned PenRecordWord(HGDIOBJ handle)
+{
+    const auto *o=Find(handle,PenObject);
+    return o?o->pen.flags&0xffff:0x22;
 }
 #include "gdi_palette.inc"
 #include "gdi_pixel.inc"
@@ -1519,6 +1555,11 @@ HFONT CreateFontResource(unsigned index)
     const auto handle = Allocate(FontObject);
     if (handle) Find(handle, FontObject)->font = font;
     return handle;
+}
+DibText::Font FontObjectFont(HGDIOBJ handle)
+{
+    const auto *o=Find(handle,FontObject);
+    return o?o->font:DibText::Font{};
 }
 bool FontInfo(HFONT handle, unsigned char (&logical)[60])
 {
@@ -1762,6 +1803,12 @@ int SaveDC(HDC handle)
     return ++c->saves;
 }
 
+// The states SaveDC holds for a DC.
+int SavedStates(HDC handle)
+{
+    auto *c = DC(handle);
+    return c ? int(c->saves) : 0;
+}
 bool RestoreDC(HDC handle, int saved)
 {
     auto *c = DC(handle);
@@ -2365,11 +2412,14 @@ bool PatBlt(HDC dc, int x, int y, int w, int h, unsigned rop)
 {
     // The operation index is the only meaningful byte for a pattern blit.
     // Negative extents cover the rectangle on the other side of the origin.
+    // A device driver (a printer) gets the whole raster operation, as GDI
+    // hands it to the driver's BitBlt; PSCRIPT does not know 00F00000h.
+    const unsigned whole = rop;
     rop &= 0x00ff0000;
     if (w < -32767 || h < -32767) return false;
     if (w < 0) { x = int(unsigned(x) + unsigned(w)); w = -w; }
     if (h < 0) { y = int(unsigned(y) + unsigned(h)); h = -h; }
-    if (auto *c = DC(dc); c && c->device_draw) return c->device_draw->pat_blt(c->device_context, dc, x, y, w, h, rop);
+    if (auto *c = DC(dc); c && c->device_draw) return c->device_draw->pat_blt(c->device_context, dc, x, y, w, h, whole);
     return !DibEng::UsesSource(rop) && BitBlt(dc, x, y, w, h, 0, 0, 0, rop);
 }
 bool FillRect(HDC handle, const RECT *rect, HBRUSH brush)

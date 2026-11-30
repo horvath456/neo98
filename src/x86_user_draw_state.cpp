@@ -90,8 +90,16 @@ unsigned Application::DrawStateApi(ApiName name, const unsigned *a)
     const char *text = nullptr;
     if (type == TypeText || type == TypePrefixText)
     {
-        // a length of zero means the caller passed a C string.
-        text = ReadString(data);
+        // a length of zero means the caller passed a C string. With an
+        // output procedure lData is the procedure's own, and USER reads it
+        // as a string only for a missing length or extent; Windows 98 then
+        // measures whatever lies there, Neo98 an empty string where nothing
+        // can be read.
+        const bool own = (flags & CallbackBit) && callback;
+        if (!own || ((!parameter || !cx || !cy) && data && virtual_memory.Access(data, 1, false)))
+            text = ReadString(data);
+        if (!text && own)
+            text = "";
         if (!text) { last_error = 87; return 0; }
         if (!parameter) parameter = unsigned(strlen(text));
         // a missing extent comes from the text itself.
@@ -133,7 +141,10 @@ unsigned Application::DrawStateApi(ApiName name, const unsigned *a)
         }
     }
     else if (type == TypeComplex && !callback)
-        return 0;                                 //
+    {
+        last_error = 87;                          // measured
+        return 0;
+    }
     else if (type == 5)
         return 0;                                 // no public form reaches it
     // without an extent there is nothing to draw unless the callback
@@ -144,9 +155,19 @@ unsigned Application::DrawStateApi(ApiName name, const unsigned *a)
         {
         case TypeComplex:
         {
+            // The procedure draws at (0, 0): on the target itself USER moves
+            // the viewport origin to (x, y) around the call (measured).
             const unsigned arguments[] = {target, data, parameter,
                                           unsigned(cx), unsigned(cy)};
-            return Call(callback, arguments, 5);
+            const bool moved = at_x || at_y;
+            const unsigned move[] = {target, unsigned(at_x), unsigned(at_y), 0};
+            if (moved)
+                GdiApi("OffsetViewportOrgEx", move);
+            const unsigned drawn = Call(callback, arguments, 5);
+            const unsigned back[] = {target, unsigned(-at_x), unsigned(-at_y), 0};
+            if (moved)
+                GdiApi("OffsetViewportOrgEx", back);
+            return drawn;
         }
         case TypeText:
         case TypePrefixText:
@@ -193,7 +214,13 @@ unsigned Application::DrawStateApi(ApiName name, const unsigned *a)
         }
     };
     // without a pattern the item goes straight onto the target.
-    if (!(flags & StateMono)) return draw(hdc, x, y) ? 1u : 0u;
+    // DST_COMPLEX straight onto the target answers TRUE whatever the
+    // procedure answered (measured).
+    if (!(flags & StateMono))
+    {
+        const unsigned drawn = draw(hdc, x, y);
+        return type == TypeComplex || drawn ? 1u : 0u;
+    }
     // Windows 98 builds a bitmap one pixel wider than the box, clears it to white
     // and draws the item into it in black. The original makes that bitmap
     // monochrome; NEO98's text provider draws on 32-bit surfaces only, so the
@@ -247,7 +274,13 @@ unsigned Application::DrawStateApi(ApiName name, const unsigned *a)
 
 // USER is the kernel of TabbedTextOutA and GetTabbedTextExtentA. It
 // splits the string at every tab, advances to the next stop and either draws
-// the piece or only measures it.
+// the piece or only measures it. USER.EXE (segment 13, 704h) draws every
+// piece, an empty one too, with ExtTextOut and a rectangle from where the
+// previous piece ended (the first starts at x) to where this one ends, as tall
+// as the text and growing upward when the y axes of window and viewport
+// differ in sign; it is opaque (ETO_OPAQUE) when the background mode is, so
+// the gap a tab leaves takes the background colour, and a printer driver
+// clips the piece to it.
 unsigned Application::TabbedTextApi(ApiName name, const unsigned *a)
 {
     const bool draw = API_IS(name, "TabbedTextOutA");
@@ -288,6 +321,21 @@ unsigned Application::TabbedTextApi(ApiName name, const unsigned *a)
     int pen = start, height = metrics.tmHeight;
     int piece = 0;
     bool ok = true, first = true;
+    unsigned options = 0;
+    Gdi::RECT box = {start, y, start, y + metrics.tmHeight};
+    if (draw)
+    {
+        options = Gdi::GetBkMode(hdc) == Gdi::OPAQUE ? Gdi::ETO_OPAQUE : 0;
+        if (const unsigned extents = Allocate(16))
+        {
+            const unsigned viewport[] = {hdc, extents}, window[] = {hdc, extents + 8};
+            GdiApi("GetViewportExtEx", viewport);
+            GdiApi("GetWindowExtEx", window);
+            if ((int(Read32(extents + 4)) < 0) != (int(Read32(extents + 12)) < 0))
+                box.bottom = y - metrics.tmHeight;
+            Free(extents);
+        }
+    }
     for (int i = 0; i <= count && ok; ++i)
     {
         if (i < count && text[i] != '\t') { ++piece; continue; }
@@ -314,7 +362,12 @@ unsigned Application::TabbedTextApi(ApiName name, const unsigned *a)
                 pen = word(tab_origin + (word(size.cx - tab_origin + pen) / fixed - 1) * fixed - size.cx);
         }
         first = false;
-        if (draw && piece && !Gdi::TextOutA(hdc, pen, y, text + i - piece, piece)) { ok = false; break; }
+        if (draw)
+        {
+            box.right = word(pen + size.cx);
+            if (!Gdi::ExtTextOutA(hdc, pen, y, options, &box, text + i - piece, unsigned(piece))) { ok = false; break; }
+            box.left = box.right;
+        }
         pen = word(pen + size.cx);
         height = size.cy;
         piece = 0;

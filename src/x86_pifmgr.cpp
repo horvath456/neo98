@@ -86,10 +86,10 @@ struct Application::PifMgrEnvironment final : Win98PifMgr::Environment
 
 // The properties of a program for the DOS process itself, the way WINOLDAP
 // opens them before it builds the MS-DOS window.
-bool Application::PifMgrOpenPath(const char *path, Win98PifMgr::Record &record)
+bool Application::PifMgrOpenPath(const char *path, Win98PifMgr::Record &record, bool name_alone)
 {
     PifMgrEnvironment environment(*this);
-    return Win98PifMgr::Open(record, environment, path, "", 0, 0) != 0;
+    return Win98PifMgr::Open(record, environment, path, "", 0, 0, name_alone) != 0;
 }
 
 void Application::FreePifMgr()

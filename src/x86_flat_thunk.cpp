@@ -73,6 +73,7 @@ enum Routine
     PifPageDestroy,
     CplApplet16,
     ExitWindows16,
+    FormatDrive16,
 };
 struct Target
 {
@@ -119,6 +120,8 @@ const Target targets[] = {
     // Forward ExitWindows with a DWORD argument and a zero WORD.
     // RestartDialog uses this after display settings require a restart.
     {"shell.dll", "Shl3216_ThunkData16", 0x08, 2, ExitWindows16, "SHELL32 RVA 0x315ac, RestartDialog"},
+    // SHFormatDrive(hwnd, drive, fmtID, options) of SHELL32 is SHELL.400.
+    {"shell.dll", "Shl3216_ThunkData16", 0x06, 4, FormatDrive16, "SHELL32 SHFormatDrive"},
     // COMMCTRL supplies three Win16 property-page operations to COMCTL32
     // proxy pages: query icon/size/title, create the page dialog, and destroy
     // the page handle.
@@ -752,6 +755,9 @@ bool Application::FlatThunkDispatch(ThunkConnection *connection, unsigned index,
     case ExitWindows16:
         // USER: the code as given, no flags (EndSession).
         result = EndSession(0, Read32(frame + 8));
+        break;
+    case FormatDrive16:
+        result = ShellFormatDrive(words[0], words[1]);
         break;
     case AboutResources:
         // Both stubs mapped their pointer, so the frame slots hold descriptor

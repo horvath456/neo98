@@ -35,7 +35,8 @@ def pages(pdf, scratch):
     for old in scratch.glob('page-*.txt'):
         old.unlink()
     subprocess.run([gs, '-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-sDEVICE=txtwrite',
-                    '-sOutputFile=' + str(scratch / 'page-%03d.txt'), str(pdf)], check=True, capture_output=True)
+                    '-sOutputFile=' + str(scratch.resolve() / 'page-%03d.txt'), str(Path(pdf).resolve())], check=True,
+                   capture_output=True)
     files = sorted(scratch.glob('page-*.txt'))
     return [file.read_text(errors='replace') for file in files]
 

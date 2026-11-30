@@ -92,6 +92,29 @@ struct Application::Win16Machine
     unsigned gates[512] = {};
     unsigned gate_count = 0;
     unsigned task = 0, prefix = 0, stack_selector = 0, instance_handle = 0;
+    // KERNEL.311 GetSetKernelDOSProc: the procedure KERNEL hands its DOS
+    // calls to, zero for its own (src/ne_loader.cpp).
+    unsigned kernel_dos_proc = 0;
+    // KERNEL.67 SetResourceHandler: the load procedure of a resource type of
+    // a module; LoadResource calls it in place of KERNEL's own
+    // (DefResourceHandler, KERNEL.456). A type of a name is kept, and only
+    // types of a number reach a procedure.
+    struct ResourceHandler { unsigned module = 0, type = 0, procedure = 0; char label[32] = {}; };
+    ResourceHandler resource_handlers[16] = {};
+    // KERNEL.28 GlobalMasterHandle: the block it answers.
+    unsigned master_block = 0;
+    // The view of USER's data segment MSINFO32 reads (src/win16_user.cpp,
+    // Win16UserDataPointer), flat memory of the process.
+    unsigned user_data = 0;
+    // USER.672 SetWinEventHook: the handles it gave.
+    unsigned win_event_hooks = 0;
+    // KEYBOARD.126 GetTableSeg's block and EnableKBSysReq's flags.
+    unsigned keyboard_tables = 0, keyboard_sysreq = 2;
+    // KERNEL.449 GetpWin16Lock's SYSLEVEL, and the selectors of the TEBs
+    // KERNEL.475 GetTEBSelectorFS made.
+    unsigned win16_lock = 0;
+    struct TebSelector { unsigned thread = 0, selector = 0; };
+    TebSelector teb_selectors[8] = {};
     // What WinExec, LoadModule and ShellExecute answered this task for the
     // programs it started, with their processes. GetModuleUsage of such an
     // answer is 1 while the program runs and 0 after it ended, as in
@@ -239,16 +262,23 @@ struct Application::Win16Machine
     unsigned resource_count = 0;
     // The modules of our side a program asked for by name with LoadLibrary.
     // They have no file and no segments; their handle names the table below.
-    char system_modules[8][16] = {};
+    // Room for the modules of our side TOOLHELP's module list names besides
+    // those the process uses (src/win16_toolhelp.cpp).
+    static constexpr unsigned SystemModuleCapacity = 64;
+    char system_modules[SystemModuleCapacity][16] = {};
+    // The file of a module of another process listed the same way (TOOLHELP's
+    // module list holds the modules of every 16-bit program of the
+    // session); empty for the modules of our side.
+    char system_paths[SystemModuleCapacity][80] = {};
     unsigned system_module_count = 0;
     // The file of the tree behind each of them (USER.EXE for USER), read the
     // first time a program asks such a handle for a resource. Win98 loaded
     // that file as the module, and its resources are what LoadString with
     // the handle of USER answers: SYSDM takes the version "4.10.2222" from
     // string 204h of USER.
-    unsigned char *system_files[8] = {};
-    Win98Ne::Image system_images[8];
-    bool system_read[8] = {};
+    unsigned char *system_files[SystemModuleCapacity] = {};
+    Win98Ne::Image system_images[SystemModuleCapacity];
+    bool system_read[SystemModuleCapacity] = {};
     // The disk transfer address DOS function 1Ah set, as the far pointer it
     // came in as; function 2Fh hands it back.
     unsigned transfer_address = 0, transfer_selector = 0, transfer_offset = 0;
@@ -269,6 +299,11 @@ struct Application::Win16Machine
     // with no uses is free again.
     struct ProcedureThunk { unsigned procedure = 0, instance = 0, uses = 0; } thunks[64];
     unsigned thunk_count = 0, thunk_block = 0, thunk_selector = 0;
+    // The code segment of the string functions that run as 16-bit code
+    // (Application::Win16StringPointer), and whether USER's ones do: 1 with
+    // the system locale 409h, 2 with another, 0 before the first is asked
+    // for.
+    unsigned string_selector = 0, string_locale = 0;
     // The SOUND module, which under Win98 is MMSOUND.DRV. Its queue and the
     // words of its data segment are one for the whole system and live in
     // src/pc_speaker.cpp and src/win16_sound.cpp; a task only keeps the word

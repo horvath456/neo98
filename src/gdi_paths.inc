@@ -50,6 +50,9 @@ bool ReservePath(Context &dc, unsigned more) {
   return true;
 }
 bool AddPathPoint(Context &dc, int x, int y, unsigned char type) {
+  // Every figure start ends a pending MoveTo.
+  if ((type & 6) == Win98GdiPath::MoveToType)
+    dc.path_flags &= ~Win98GdiPath::Moved;
   if (!ReservePath(dc, 1))
     return false;
   auto &p = *dc.path;
@@ -62,7 +65,7 @@ bool AddPathPoint(Context &dc, int x, int y, unsigned char type) {
 // object; ABORTPATH drops it and clears the open bit.
 bool BeginPathObject(Context &dc) {
   ReleasePath(dc);
-  dc.path_flags &= ~(Win98GdiPath::Open | Win98GdiPath::Curved);
+  dc.path_flags &= ~(Win98GdiPath::Open | Win98GdiPath::Curved | Win98GdiPath::Moved);
   if (!ReservePath(dc, 1))
     return false;
   dc.path_flags |= Win98GdiPath::Open;
@@ -232,54 +235,38 @@ bool PaintPath(Context &dc, BitmapIO &io, bool fill, bool stroke) {
   return ok;
 }
 // with DX=1: the same scan conversion, but the spans go into a region
-// instead of onto the surface. PATHTOREGION and SELECTCLIPPATH share it.
+// instead of onto the surface. PATHTOREGION and SELECTCLIPPATH share it:
+// every figure closed with its first point, all of them walked together by
+// the edge code of the fill (EdgeRegion), in the DC's fill mode.
 unsigned PathRegion(Context &dc, BitmapIO &io) {
   auto &p = *dc.path;
-  auto *device = (Win98GdiRegionShape::Point *)calloc(p.count, sizeof(Win98GdiRegionShape::Point));
-  auto *starts = (unsigned *)calloc(p.count, sizeof(unsigned));
-  auto *counts = (unsigned *)calloc(p.count, sizeof(unsigned));
+  const unsigned room = p.count * 2 + 2;
+  auto *closed = (Win98GdiShapes::Point *)calloc(room, sizeof(Win98GdiShapes::Point));
+  auto *starts = (unsigned *)calloc(room, sizeof(unsigned));
+  auto *counts = (unsigned *)calloc(room, sizeof(unsigned));
+  auto *sizes = (unsigned *)calloc(room, sizeof(unsigned));
   unsigned region = 0;
-  if (device && starts && counts) {
-    for (unsigned i = 0; i < p.count; ++i) {
-      const auto q = ShapePoint(dc.current, unsigned(p.points[i].x), unsigned(p.points[i].y));
-      device[i] = {q.x, q.y};
-    }
-    const unsigned figures = PathFigures(p, starts, counts, p.count);
-    region = Win98RegionApi::Create(region_store, region_store.state, 0, 0, 0, 0);
-    for (unsigned f = 0; region && f < figures; ++f) {
+  if (closed && starts && counts && sizes) {
+    const unsigned figures = PathFigures(p, starts, counts, room);
+    unsigned used = 0, contours = 0;
+    for (unsigned f = 0; f < figures; ++f) {
       if (counts[f] < 2)
         continue;
-      unsigned figure = Win98RegionApi::Create(region_store, region_store.state, 0, 0, 0, 0);
-      if (!figure) {
-        region_store.Destroy(region);
-        region = 0;
-        break;
+      const unsigned first = used;
+      for (unsigned i = 0; i < counts[f]; ++i) {
+        const auto &q = p.points[starts[f] + i];
+        closed[used++] = ShapePoint(dc.current, unsigned(q.x), unsigned(q.y));
       }
-      if (!Win98GdiRegionShape::Spans(
-              device + starts[f], counts[f], dc.current.poly_fill_mode,
-              [&](int y, int left, int right) {
-                const unsigned span = Win98RegionApi::Create(
-                    region_store, region_store.state, unsigned(left), unsigned(y),
-                    unsigned(right), unsigned(y + 1));
-                if (!span)
-                  return false;
-                Win98RegionApi::Combine(region_store, region_store.state, figure,
-                                        figure, span, 2);
-                region_store.Destroy(span);
-                return true;
-              })) {
-        region_store.Destroy(figure);
-        region_store.Destroy(region);
-        region = 0;
-        break;
-      }
-      Win98RegionApi::Combine(region_store, region_store.state, region, region, figure, 2);
-      region_store.Destroy(figure);
+      if (closed[first].x != closed[used - 1].x || closed[first].y != closed[used - 1].y)
+        closed[used++] = closed[first];
+      sizes[contours++] = used - first;
     }
+    region = EdgeRegion(closed, sizes, contours, dc.current.poly_fill_mode);
   }
-  free(device);
+  free(closed);
   free(starts);
   free(counts);
+  free(sizes);
   if (!region)
     io.Error(8);
   return region;
@@ -294,6 +281,11 @@ bool PathRecording(HDC handle) {
   auto *dc = DC(handle);
   return dc && (dc->path_flags & Win98GdiPath::Open);
 }
+// A closed path object, empty or not (EndPath ran after BeginPath).
+bool PathClosed(HDC handle) {
+  auto *dc = DC(handle);
+  return dc && dc->path && !(dc->path_flags & Win98GdiPath::Open);
+}
 bool PathRecord(ApiName name, const unsigned *a, BitmapIO &io, unsigned &result) {
   auto *c = DC(a[0]);
   if (!c || !(c->path_flags & Win98GdiPath::Open))
@@ -307,12 +299,15 @@ bool PathRecord(ApiName name, const unsigned *a, BitmapIO &io, unsigned &result)
   // a MoveTo in a path only moves the current point. The figure it
   // starts appears when the first line arrives.
   auto start_figure = [&]() {
+    dc.path_flags &= ~Win98GdiPath::Moved;
     return AddPathPoint(dc, dc.current.position.x, dc.current.position.y,
                         Win98GdiPath::MoveToType);
   };
   auto continues = [&]() {
-    // A line that follows another line stays in the same figure.
-    return dc.path && dc.path->count &&
+    // A line that follows another line stays in the same figure; after a
+    // MoveTo it starts the next one (MoveTo, LineTo, MoveTo, LineTo is two
+    // figures, as GetPath answers on Windows 98).
+    return dc.path && dc.path->count && !(dc.path_flags & Win98GdiPath::Moved) &&
            (dc.path->types[dc.path->count - 1] & Win98GdiPath::CloseFigureType) == 0;
   };
   auto read_points = [&](unsigned pointer, unsigned count,
@@ -333,6 +328,7 @@ bool PathRecord(ApiName name, const unsigned *a, BitmapIO &io, unsigned &result)
     }
     const int before[] = {dc.current.position.x, dc.current.position.y};
     moved(int(a[1]), int(a[2]));
+    dc.path_flags |= Win98GdiPath::Moved;
     if (a[3] && !io.Write(a[3], before, sizeof before))
       return true;
     result = 1;
@@ -556,6 +552,12 @@ unsigned PathApi(ApiName name, const unsigned *a, BitmapIO &io) {
   }
   // PATHTOREGION hands the region out and drops the path.
   API_CASE("PathToRegion") {
+    // A closed path without a point (Rectangle in a path records nothing)
+    // has no region: Windows 98 answers NULL with error 87 (measured).
+    if (dc.path && !dc.path->count && !(dc.path_flags & Win98GdiPath::Open)) {
+      io.Error(87);
+      return 0;
+    }
     if (!UsablePath(dc))
       return 0;
     if (!region_store.Initialize()) {
@@ -601,6 +603,9 @@ unsigned PathApi(ApiName name, const unsigned *a, BitmapIO &io) {
   }
   // Widen even a one-pixel pen into a closed, fillable stroke outline.
   API_CASE("WidenPath") {
+    // An empty closed path widens to itself (measured).
+    if (dc.path && !dc.path->count && !(dc.path_flags & Win98GdiPath::Open))
+      return 1;
     if (!UsablePath(dc))
       return 0;
     auto *pen = Find(dc.current.pen, PenObject);

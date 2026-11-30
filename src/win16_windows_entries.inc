@@ -7,7 +7,7 @@
 // SHELL   11 DragQueryFile, 12 DragFinish, 13 DragQueryPoint (Program Manager,
 //         DESKCP16, MSVIDEO, RICHED); 38 FindEnvironmentString (DSKMAINT);
 //         39 InternalExtractIcon (Program Manager)
-// USER    295 to 298 the monitors (DESKCP16, WINOLDAP); 372
+// USER    295 to 298 and 317 the monitors (DESKCP16, WINOLDAP); 372
 //         GetInternalIconHeader (Program Manager); 828 SystemParametersInfo32
 //         (DESKCP16); 831 TranslateCharsetInfo (MAINCP16); 27 EnumProps
 //         (OLESVR); 499 WNetErrorText (File Manager)
@@ -82,7 +82,15 @@ bool Application::Win16DropCall(unsigned ordinal, const Win16Frame &frame, unsig
                 Store(scratch, name, n + 1);
                 const unsigned a[] = {scratch, scratch + 260, 260};
                 const unsigned length = Api("GetShortPathNameA", a);
-                if (length && length < 260) Read(scratch + 260, name, length + 1);
+                // INT 21h 7160h answers the whole path, with its drive: "\"
+                // of the drive is "C:\" (measured in Windows 98 SE).
+                if (length && length < 260)
+                {
+                    const unsigned full[] = {scratch + 260, 260, scratch, 0};
+                    const unsigned whole = Api("GetFullPathNameA", full);
+                    if (whole && whole < 260) Read(scratch, name, whole + 1);
+                    else Read(scratch + 260, name, length + 1);
+                }
                 Free(scratch);
             }
         result = strlen(name);
@@ -121,6 +129,133 @@ bool Application::Win16DropCall(unsigned ordinal, const Win16Frame &frame, unsig
     default:
         return false;
     }
+}
+
+// A drop posted or sent to a 16-bit window of another process. Windows 98
+// copies the block of the drop into a global block of the 16-bit side, which
+// the window frees with DragFinish, and frees the handle of the sender: a
+// DROPFILES of a 32-bit program arrives whole (pFiles 14h, the point, fNC,
+// fWide) in a block of its size rounded up to 32 bytes, wide names as they
+// are, and the 32-bit handle is gone after PostMessage or SendMessage
+// (measured, tools/windows_entries3_fixture.c). Here every program is a
+// process of its own, also a 16-bit one, so a drop of a 16-bit program to
+// another one travels the same way. The bytes wait in the session under a
+// token that stands in wParam until the receiving task reads or is sent the
+// message (Win16CarriedDrop).
+namespace
+{
+struct CarriedDrop
+{
+    unsigned token = 0, handle = 0, process = 0, size = 0;
+    unsigned char *bytes = nullptr;
+};
+CarriedDrop carried_drops[16];
+unsigned carried_drop_serial = 0, carried_drop_next = 0;
+constexpr unsigned CarriedDropMark = 0xd2000000u;
+} // namespace
+unsigned Application::CarryDrop(unsigned hwnd, unsigned drop)
+{
+    const unsigned process = User::WindowProcess(hwnd);
+    // To a 16-bit window of another process, and the block of a 16-bit
+    // program to a 32-bit window of another process: Windows 98 copies the
+    // block, whatever it holds, into a global block of the receiving side of
+    // its size and frees the sender's handle (measured: a DROPFILESTRUCT of
+    // 16-bit and a DROPFILES of 32-bit layout arrive byte for byte in a
+    // block of 128 bytes, and SHELL32's DragQueryFile reads both).
+    const bool sixteen_bit_drop = win16.state && drop < 0x10000;
+    if (!drop || !process || process == process_id || (!Win16IsMark(User::Procedure(hwnd)) && !sixteen_bit_drop))
+        return drop;
+    unsigned char *bytes = nullptr;
+    unsigned size = 0;
+    if (win16.state && drop < 0x10000)
+    {
+        auto *block = Win16GlobalBlock(drop);
+        if (!block || !block->memory)
+            return drop;
+        size = block->size;
+        bytes = static_cast<unsigned char *>(malloc(size ? size : 1));
+        if (!bytes || !Read(block->memory, bytes, size))
+        {
+            free(bytes);
+            return drop;
+        }
+        Win16GlobalFree(drop);
+    }
+    else
+    {
+        size = Api("GlobalSize", &drop);
+        const unsigned at = size ? Api("GlobalLock", &drop) : 0;
+        if (!at)
+            return drop;
+        bytes = static_cast<unsigned char *>(malloc(size));
+        const bool read = bytes && Read(at, bytes, size);
+        Api("GlobalUnlock", &drop);
+        if (!read)
+        {
+            free(bytes);
+            return drop;
+        }
+        Api("GlobalFree", &drop);
+    }
+    auto &slot = carried_drops[carried_drop_next++ % 16];
+    free(slot.bytes);
+    slot = {};
+    slot.token = CarriedDropMark | (++carried_drop_serial & 0xffffff);
+    slot.process = process;
+    slot.size = size;
+    slot.bytes = bytes;
+    return slot.token;
+}
+// The 32-bit handle of a carried drop in the receiving process, a moveable
+// block of the size the sender's had; the same handle for a message peeked
+// before it is taken. Any other wParam is its own value.
+unsigned Application::Win32CarriedDrop(unsigned token)
+{
+    if ((token & 0xff000000u) != CarriedDropMark)
+        return token;
+    for (auto &slot : carried_drops)
+    {
+        if (slot.token != token)
+            continue;
+        if (slot.handle || slot.process != process_id || !slot.bytes)
+            return slot.handle;
+        const unsigned a[] = {0x2002, slot.size}; // GMEM_MOVEABLE | GMEM_DDESHARE
+        const unsigned handle = Api("GlobalAlloc", a);
+        const unsigned at = handle ? Api("GlobalLock", &handle) : 0;
+        if (!at)
+            return 0;
+        Store(at, slot.bytes, slot.size);
+        Api("GlobalUnlock", &handle);
+        free(slot.bytes);
+        slot.bytes = nullptr;
+        slot.handle = handle;
+        return handle;
+    }
+    return 0;
+}
+// The 16-bit handle of a carried drop in the receiving task; the same handle
+// for a message peeked before it is taken. Any other wParam is its own word.
+unsigned Application::Win16CarriedDrop(unsigned token)
+{
+    if ((token & 0xff000000u) != CarriedDropMark)
+        return token & 0xffff;
+    for (auto &slot : carried_drops)
+    {
+        if (slot.token != token)
+            continue;
+        if (slot.handle || slot.process != process_id || !slot.bytes)
+            return slot.handle;
+        const unsigned handle = Win16GlobalAlloc(2, slot.size);
+        auto *block = handle ? Win16GlobalBlock(handle) : nullptr;
+        if (!block || !block->memory)
+            return 0;
+        Store(block->memory, slot.bytes, slot.size);
+        free(slot.bytes);
+        slot.bytes = nullptr;
+        slot.handle = handle;
+        return handle;
+    }
+    return 0;
 }
 
 bool Application::Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &frame, unsigned &result,
@@ -376,6 +511,62 @@ bool Application::Win16WindowsEntry(const char *module, unsigned ordinal, const 
         const unsigned a[] = {frame.Word(1), frame.Word(0)};
         result = Monitor16(Api("MonitorFromWindow", a));
         return true;
+    }
+    case 317: // EnumDisplayMonitors(hdc, lprc, lpfnEnum, dwData): the callback
+              // (hMonitor, hdc, lprcMonitor, dwData) for each monitor whose
+              // area meets the rectangle, with that part of it; the answer is
+              // TRUE when every callback answered TRUE (measured: one call
+              // with the screen's rectangle and the data).
+    {
+        words = 7;
+        const unsigned rect = frame.Pointer(4), procedure = frame.Long(2), data = frame.Long(0);
+        result = 0;
+        if (!procedure)
+            return true;
+        Gdi::RECT limit{};
+        if (rect)
+            Win16ReadRect(rect, limit);
+        const unsigned block = Win16GlobalAlloc(Win98NeTask::ZeroInit, 16);
+        auto *place = block ? Win16GlobalBlock(block) : nullptr;
+        const unsigned info = Allocate(0x28);
+        if (!place || !info)
+        {
+            if (block) Win16GlobalFree(block);
+            if (info) Free(info);
+            return true;
+        }
+        const unsigned count_metric[] = {80}; // SM_CMONITORS
+        unsigned monitors = Api("GetSystemMetrics", count_metric);
+        if (!monitors) monitors = 1;
+        result = 1;
+        for (unsigned i = 0; i < monitors && i < 64 && state != Failed && state != Exited; ++i)
+        {
+            Write32(info, 0x28);
+            const unsigned a[] = {MonitorNative + i, info};
+            if (!Api("GetMonitorInfoA", a))
+                continue;
+            Gdi::RECT area{(int)Read32(info + 4), (int)Read32(info + 8), (int)Read32(info + 12), (int)Read32(info + 16)};
+            if (rect)
+            {
+                if (limit.left > area.left) area.left = limit.left;
+                if (limit.top > area.top) area.top = limit.top;
+                if (limit.right < area.right) area.right = limit.right;
+                if (limit.bottom < area.bottom) area.bottom = limit.bottom;
+                if (area.left >= area.right || area.top >= area.bottom)
+                    continue;
+            }
+            Win16WriteRect(place->memory, area);
+            const unsigned push[] = {Monitor16(MonitorNative + i), frame.Word(6), place->selector, 0, data >> 16,
+                                     data & 0xffff};
+            if (!(Win16CallPascal(procedure, push, 6, ~0u) & 0xffff))
+            {
+                result = 0;
+                break;
+            }
+        }
+        Free(info);
+        Win16GlobalFree(block);
+        return state != Failed;
     }
     case 298: // GetMonitorInfo(hMonitor, lpmi): the 32-bit MONITORINFO(EX), 28h or 48h bytes
     {

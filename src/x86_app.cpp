@@ -5349,6 +5349,20 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
         GiveTail(tail);
         return Win16Deliver(procedure, arguments[0], arguments[1], arguments[2], arguments[3]);
     }
+    // The output procedure of a 16-bit GrayString (hdc, lpData, nCount) or
+    // DrawState (hdc, lData, wData, cx, cy), both Pascal.
+    if (procedure == Win16DrawStateToken && count == 5 && win16_draw_state_procedure)
+    {
+        const unsigned data = win16_draw_state_data;
+        if (win16_draw_state_gray)
+        {
+            const unsigned push[] = {arguments[0] & 0xffff, data >> 16, data & 0xffff, arguments[2] & 0xffff};
+            return Win16CallPascal(win16_draw_state_procedure, push, 4, ~0u) & 0xffff;
+        }
+        const unsigned push[] = {arguments[0] & 0xffff, data >> 16, data & 0xffff, arguments[2] & 0xffff,
+                                 arguments[3] & 0xffff, arguments[4] & 0xffff};
+        return Win16CallPascal(win16_draw_state_procedure, push, 6, ~0u) & 0xffff;
+    }
     // A hook procedure of the 16-bit side: code, wParam, lParam.
     if (Win16IsMark(procedure) && count == 3)
         return Win16HookCallback(procedure, arguments[0], arguments[1], arguments[2]);
@@ -5363,6 +5377,7 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
     // The procedure of the MS-DOS window (the tty class of src/x86_dos_vm.cpp),
     // as a subclass a hook put before it calls it with CallWindowProcA.
     if(procedure==0x71000040&&count==4&&dos_vm)return DosVmWindowMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
+    if(procedure==0x7100004e&&count==4&&dos_vm)return DosVmGrabMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
     if(procedure==0x71000102&&count==4)return TooltipMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
     if(procedure==0x71000108&&count==4)return TrackbarMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
     if(procedure==0x71000109&&count==4)return UpDownMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
@@ -5638,6 +5653,7 @@ unsigned Application::CallWindowProcedure(unsigned hwnd, unsigned message, unsig
     if (procedure == 0x71000020) return User::IsLabel(hwnd) ? StaticProcedure(hwnd,message,wp,lp) : DefaultWindowMessage(hwnd,message,wp,lp);
     if(procedure==0x71000021)return Edit(hwnd,message,wp,lp);
     if(procedure==0x71000040){GiveTail(tail);return DosVmWindowMessage(hwnd,message,wp,lp);} // the tty class, src/x86_dos_vm.cpp
+    if(procedure==0x7100004e&&dos_vm){GiveTail(tail);return DosVmGrabMessage(hwnd,message,wp,lp);} // its text area, ttyGrab
     if(procedure==0x71000046)return Win16ColorBoxMessage(hwnd,message,wp,lp); // COMMDLG, src/win16_choose_color.inc
     if(procedure==0x7100004b||procedure==0x7100004c)return Win16PrintFieldMessage(hwnd,message,wp,lp,procedure==0x7100004c); // COMMDLG, src/win16_print_dialog.inc
     if(procedure==MdiClientProcedure)return MdiClientMessage(hwnd,message,wp,lp);
@@ -5810,6 +5826,9 @@ void Application::RoutePacket(unsigned offset)
         input_packets[(input_head + n) % 256] = input_packets[(input_head + n - 1) % 256];
     input_head = (input_head + 1) % 256;
     --input_count;
+    // The record hooks of the session hear the event as it is taken
+    // (src/x86_hooks.cpp).
+    JournalRecord(packet);
     // Pop before calling USER: callbacks may yield or enter a nested message loop.
     User::RouteInput(packet, this,
                      [](void *p, unsigned h, bool focus) { static_cast<Application *>(p)->MouseFocus(h, focus); },
@@ -5844,6 +5863,10 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     // BlockInput keeps hardware input away; keybd_event, mouse_event and
     // SendInput pass (src/x86_user32_gates.cpp).
     if (User::InputBlocked() && !injected_input)
+        return;
+    // While a journal playback hook plays, the keyboard is off; Ctrl+Esc and
+    // Ctrl+Alt+Del end the journal hooks (src/x86_hooks.cpp).
+    if (!injected_input && JournalAny() && JournalHostKey(key, down))
         return;
     // A held key repeats by the delay and the speed Windows has set.
     if (!injected_input && TypematicKey(key, character, down, scan, extended))
@@ -5947,6 +5970,9 @@ void Application::MouseButtons(int x, int y, unsigned buttons, const Gdi::POINT 
     NoteHardwareInput();
     if (User::InputBlocked() && !injected_input)
         return;
+    // A journal playback hook plays instead of the mouse.
+    if (!injected_input && JournalPlaybackOn())
+        return;
     // DINPUT.VXD sees every packet of VMD first. A program that holds the
     // mouse exclusively takes the movement away from Windows: the pointer
     // stays and no window gets a mouse message (src/x86_dinput_vxd.cpp).
@@ -6002,6 +6028,8 @@ void Application::MouseScroll(int units, int sideways, unsigned flags)
     if (MachinePaused()) return;
     NoteHardwareInput();
     if (User::InputBlocked() && !injected_input)
+        return;
+    if (!injected_input && JournalPlaybackOn())
         return;
     // A program that reads the mouse of DirectInput gets the Z axis in the
     // same units, the small steps as they are.
@@ -6404,6 +6432,7 @@ unsigned Application::ContinueCreateWindow(bool resumed)
 
 unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
 {
+    User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
     // CreateWindowEx(WS_EX_MDICHILD) synthesizes an MDICREATESTRUCT, including
     // the caller's unmodified geometry and lParam. Keep it with CREATESTRUCT
     // until all creation callbacks, including suspended callbacks, finish.
@@ -8735,11 +8764,21 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             // overlapped window answers WS_EX_WINDOWEDGE at once in Windows 95
             // and 98, and Phone Dialer's WS_EX_APPWINDOW, which it adds to
             // what GetWindowLong gave, brings no edge (tools/dialog_edge_fixture.c).
+            // GWL_STYLE sets the edge of the extended style again by the
+            // same rule with the new style, before WM_STYLECHANGED: a pop-up
+            // that becomes a captioned or a sizable one gets
+            // WS_EX_WINDOWEDGE, an overlapped window that becomes a bare
+            // pop-up loses it (measured in Windows 98 SE).
             const bool extended = (int)a[1] == -20;
             const unsigned old = extended ? User::ExtendedStyle(a[0]) : User::Style(a[0]);
+            const auto edge = [&] {
+                if (!extended && User::IsWindow(a[0]))
+                    User::SetStyleWords(a[0], User::WithWindowEdge(a[0], User::ExtendedStyle(a[0])), true);
+            };
             if (!User::ModernWindow(a[0]))
             {
                 User::SetStyleWords(a[0], extended ? User::WithWindowEdge(a[0], a[2]) : a[2], extended);
+                edge();
                 return old;
             }
             unsigned structure[2] = {old, a[2]};
@@ -8749,6 +8788,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             Send(a[0], 0x7c, a[1], block);
             Read(block, structure, 8);
             User::SetStyleWords(a[0], extended ? User::WithWindowEdge(a[0], structure[1]) : structure[1], extended);
+            edge();
             structure[1] = extended ? User::ExtendedStyle(a[0]) : User::Style(a[0]);
             Store(block, structure, 8);
             Send(a[0], 0x7d, a[1], block);
@@ -9152,7 +9192,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (!Win98PostThreadMessage::MessageAllowed(a[1])) return 0;
         return Win98Broadcast::IsBroadcast(a[0])
                    ? BroadcastMessage(Win98Broadcast::Post, a[1], a[2], a[3])
-                   : User::PostMessage(a[0], a[1], a[2], a[3]);
+                   : User::PostMessage(a[0], a[1], a[1] == 0x233 ? CarryDrop(a[0], a[2]) : a[2], a[3]);
     }
     API(wsprintfA) return Printf(a[0], a[1], Register(Reg::Esp) + 12);
     API(wvsprintfA) return Printf(a[0], a[1], a[2]);
@@ -9190,6 +9230,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(GetInputState) return QueueStatusApi(name,a);
     API(GetMessageA) API(PeekMessageA)
     {
+        User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
         const bool fresh = TakeFresh();
         input_idle = true; // WaitForInputIdle: the process has reached its message loop
         unsigned settings = 0;
@@ -9211,7 +9252,18 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         ServeHostClipboard(); // what the person copied on the Mac (src/host_clipboard.h)
         if (state == Failed || state == Exited) return 0;
         ProcessSentMessages();
+        // The journal hooks this thread set hear their events and play the
+        // next one when the thread reads its messages (src/x86_hooks.cpp).
+        ServeJournal();
+        if (state == Failed || state == Exited) return 0;
         ProcessWinEvents(); // out-of-context WinEvents wait in the queue too (src/x86_win_event.cpp)
+        {
+            // The queue lost the foreground to another thread (SwitchForeground).
+            unsigned by = 0, window = 0;
+            if (User::TakeQueueDeactivation(ThreadId(), by, window))
+                DeactivateQueue(by, window);
+            if (state == Failed || state == Exited) return 0;
+        }
         if (const unsigned posted = User::TakeQueueActivation(ThreadId()))
             if (User::IsWindow(posted) && User::ForegroundQueue() == ThreadId())
                 ActivateInQueue(ThreadId(), posted, 2);
@@ -9279,6 +9331,11 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         if (found)
         {
+            // A drop of a 16-bit program of another process to a 32-bit
+            // window (CarryDrop); a 16-bit window takes it where it is
+            // delivered (Win16CarriedDrop).
+            if (message.message == 0x233 && !Win16IsMark(User::Procedure(message.hwnd)))
+                message.wparam = Win32CarriedDrop(message.wparam);
             Store(a[0], &message, sizeof message);
             MessageHook(3, 0, get || (a[4] & 1), a[0]);
             if (state == Failed || !Read(a[0], &message, sizeof message))
