@@ -475,6 +475,7 @@ class Machine
         state->conventional_top = launch.conventional_top;
         state->conventional_start = launch.conventional_start;
         state->xms_kb = launch.xms_kb;
+        state->ems_kb = launch.ems_kb;
         state->dpmi = launch.dpmi;
         state->dpmi_kb = launch.dpmi_kb;
         snprintf(state->working_directory, sizeof state->working_directory, "%s", launch.directory);
@@ -2181,6 +2182,7 @@ bool KeptEntry(const Volume::Entry &entry, Neo98DbpEntry &out)
     const char *name = entry.alias[0] ? entry.alias : entry.name;
     if (strlen(name) > 12) return false;
     for (unsigned i = 0; name[i]; ++i) out.name[i] = char(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+    snprintf(out.long_name, sizeof out.long_name, "%s", entry.name);
     out.attributes = entry.attributes & 0x3f;
     out.size = entry.size;
     out.date = entry.times[2].date;

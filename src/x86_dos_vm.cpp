@@ -492,10 +492,13 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         const unsigned dpmi_maximum = Win98PifMgr::Detail::Word(env_group + 0x56);
         d.launch.xms_kb = xms_maximum != 0xffff ? xms_maximum : ~0u;
         d.launch.dpmi_kb = dpmi_maximum != 0xffff ? dpmi_maximum : 0;
+        // EMS as much as the PIF says; Auto at most 16 MB free.
+        d.launch.ems_kb = ems_maximum != 0xffff ? ems_maximum : ~0u;
         if (d.launch.xms_kb != ~0u || d.launch.dpmi_kb)
         {
             const unsigned xms_mb = d.launch.xms_kb != ~0u ? (d.launch.xms_kb + 1023) / 1024 : 14;
-            const unsigned mb = 2 + xms_mb + (d.launch.dpmi_kb ? (d.launch.dpmi_kb + 1023) / 1024 : 14);
+            const unsigned ems_mb = d.launch.ems && d.launch.ems_kb != ~0u ? (d.launch.ems_kb + 1023) / 1024 : 0;
+            const unsigned mb = 2 + xms_mb + ems_mb + (d.launch.dpmi_kb ? (d.launch.dpmi_kb + 1023) / 1024 : 14);
             d.launch.memory_mb = mb < 4 ? 4 : mb > 64 ? 64 : mb;
         }
         DosVmMachineSettings(*record, prg, mem, vid);
@@ -2814,7 +2817,7 @@ bool Application::BindRestoredDosVm(DosVm::Session *session, const DosVm::Launch
     if (strcmp(saved.command, launch.command) || strcmp(saved.directory, launch.directory) ||
         saved.memory_mb != launch.memory_mb || saved.xms != launch.xms || saved.ems != launch.ems ||
         saved.conventional_top != launch.conventional_top || saved.xms_kb != launch.xms_kb ||
-        saved.dpmi != launch.dpmi || saved.dpmi_kb != launch.dpmi_kb ||
+        saved.dpmi != launch.dpmi || saved.dpmi_kb != launch.dpmi_kb || saved.ems_kb != launch.ems_kb ||
         saved.fullscreen != launch.fullscreen || saved.close_on_exit != launch.close_on_exit ||
         saved.idle_sensitivity != launch.idle_sensitivity || strcmp(saved.keyboard_layout, launch.keyboard_layout) ||
         strcmp(saved.prelude, launch.prelude) || saved.lines != launch.lines || saved.fast_paste != launch.fast_paste ||
