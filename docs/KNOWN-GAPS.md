@@ -83,7 +83,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Rank |
 | --- | --- | --- | --- |
-| Pointer trails in the seamless view, where the host's own pointer shows | CONTROL-PANEL.md | draws them | 2 |
+| Pointer trails in the seamless view of Wayland and macOS (the X11 host shows them) | CONTROL-PANEL.md | draws them | 2 |
 | `SPI_GETSCREENSAVERRUNNING` answers 1 while a saver started with `/s` runs | CONTROL-PANEL.md | answered 0 while Flying Windows ran (`tools/saver_password_fixture.c`) | 3 |
 | The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi (`DrawMenuBarTemp` already draws as Windows there) | CONTROL-PANEL.md | as measured | 3 |
 | A metafile handle is valid only in the process that made it: `GetMetaFileBitsEx` refuses the presentation `IDataObject::GetData` answers from a running OLE server (error 6) | METAFILES.md | GDI's handles serve every process | 2 |

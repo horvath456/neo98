@@ -57,6 +57,130 @@ class Seamless
     bool active = false;
     unsigned long long updates = 0;
     unsigned foreground = 0;
+    // Pointer trails (SPI_SETMOUSETRAILS): the host's own pointer shows the
+    // cursor here, so the pictures the trail leaves behind it are small
+    // windows of their own over everything, shaped to the cursor's opaque
+    // pixels and transparent to the mouse, oldest lowest.
+    struct TrailWindow
+    {
+        SDL_Window *window = nullptr;
+        SDL_Renderer *renderer = nullptr;
+        SDL_Texture *texture = nullptr;
+        int x = 0, y = 0, width = 0, height = 0;
+        unsigned shape = 0;
+        void *context = nullptr;
+        bool shown = false;
+        ~TrailWindow()
+        {
+            if (texture)
+                SDL_DestroyTexture(texture);
+            if (renderer)
+                SDL_DestroyRenderer(renderer);
+            if (window)
+                SDL_DestroyWindow(window);
+        }
+    };
+    std::vector<std::unique_ptr<TrailWindow>> trail;
+    unsigned trail_serial = ~0u;
+    bool PaintTrail(TrailWindow &t, const User::HostTrailImage &image)
+    {
+        unsigned identifier = 0, handle = 0, argb[64 * 64];
+        int w = 0, h = 0, hot_x = 0, hot_y = 0;
+        if (!X86::Application::HostCursorPicture(image.context, image.shape, identifier, handle, w, h, hot_x, hot_y,
+                                                 argb, 64 * 64) ||
+            w <= 0 || h <= 0)
+            return false;
+        if (!t.window)
+        {
+            t.window = SDL_CreateWindow("Neo98 trail", 0, 0, w, h,
+                                        SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIDDEN | SDL_WINDOW_ALWAYS_ON_TOP |
+                                            SDL_WINDOW_SKIP_TASKBAR | SDL_WINDOW_TOOLTIP);
+            if (!t.window)
+                return false;
+            t.renderer = SDL_CreateRenderer(t.window, -1, SDL_RENDERER_SOFTWARE);
+            if (!t.renderer)
+                return false;
+        }
+        if (t.shape != image.shape || t.context != image.context || t.width != w || t.height != h)
+        {
+            if (t.texture)
+                SDL_DestroyTexture(t.texture);
+            t.texture = SDL_CreateTexture(t.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+            if (!t.texture)
+                return false;
+            SDL_UpdateTexture(t.texture, nullptr, argb, w * 4);
+            SDL_SetWindowSize(t.window, w, h);
+            SDL_SysWMinfo info;
+            if (Info(t.window, info))
+            {
+                // The opaque pixels make the window's shape; the mouse
+                // passes through all of it.
+                std::vector<XRectangle> opaque;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w;)
+                    {
+                        if (!(argb[y * w + x] >> 24)) { ++x; continue; }
+                        int e = x;
+                        while (e < w && (argb[y * w + e] >> 24)) ++e;
+                        opaque.push_back({short(x), short(y), static_cast<unsigned short>(e - x), 1});
+                        x = e;
+                    }
+                XShapeCombineRectangles(info.info.x11.display, info.info.x11.window, ShapeBounding, 0, 0,
+                                        opaque.data(), int(opaque.size()), ShapeSet, Unsorted);
+                XShapeCombineRectangles(info.info.x11.display, info.info.x11.window, ShapeInput, 0, 0, nullptr, 0,
+                                        ShapeSet, Unsorted);
+            }
+            t.shape = image.shape;
+            t.context = image.context;
+            t.width = w;
+            t.height = h;
+        }
+        SDL_RenderClear(t.renderer);
+        SDL_RenderCopy(t.renderer, t.texture, nullptr, nullptr);
+        SDL_RenderPresent(t.renderer);
+        const int x = area.x + image.x - hot_x, y = area.y + image.y - hot_y;
+        if (!t.shown || t.x != x || t.y != y)
+            SDL_SetWindowPosition(t.window, x, y);
+        t.x = x;
+        t.y = y;
+        if (!t.shown)
+        {
+            SDL_ShowWindow(t.window);
+            t.shown = true;
+        }
+        return true;
+    }
+    void Trail(bool show)
+    {
+        User::HostTrailImage images[16];
+        unsigned serial = 0;
+        const unsigned count = show ? User::HostPointerTrail(images, 16, serial) : 0;
+        if (show && serial == trail_serial)
+            return;
+        trail_serial = show ? serial : ~0u;
+        while (trail.size() < count)
+            trail.push_back(std::make_unique<TrailWindow>());
+        for (unsigned i = 0; i < count; ++i)
+            if (!PaintTrail(*trail[i], images[i]) && trail[i]->shown)
+            {
+                SDL_HideWindow(trail[i]->window);
+                trail[i]->shown = false;
+            }
+        for (size_t i = count; i < trail.size(); ++i)
+            if (trail[i]->shown)
+            {
+                SDL_HideWindow(trail[i]->window);
+                trail[i]->shown = false;
+            }
+        // The newest lies over the older ones; raised without taking the
+        // focus (SDL_RaiseWindow would ask the window manager to activate).
+        for (unsigned i = 0; i < count; ++i)
+        {
+            SDL_SysWMinfo info;
+            if (trail[i]->shown && Info(trail[i]->window, info))
+                XRaiseWindow(info.info.x11.display, info.info.x11.window);
+        }
+    }
 
     static bool Info(SDL_Window *window, SDL_SysWMinfo &info)
     {
@@ -155,6 +279,8 @@ class Seamless
     void Close()
     {
         wayland.Close();
+        trail.clear();
+        trail_serial = ~0u;
         windows.clear();
         items.clear();
         mask = {};
@@ -413,6 +539,7 @@ class Seamless
             SDL_SetCursor(SDL_GetDefaultCursor());
             SDL_ShowCursor(SDL_ENABLE);
         }
+        Trail(true);
     }
     bool Raise(unsigned guest = 0)
     {

@@ -354,6 +354,8 @@ class Application final : private Pe32::AddressSpace
     // False when the guest shows no pointer.
     static bool HostPointer(unsigned &identifier, unsigned &handle, int &width, int &height, int &hot_x, int &hot_y,
                             unsigned *argb, unsigned capacity);
+    static bool HostCursorPicture(void *context, unsigned cursor, unsigned &identifier, unsigned &handle, int &width,
+                                  int &height, int &hot_x, int &hot_y, unsigned *argb, unsigned capacity);
     // The program a window of the guest belongs to, for a host that shows
     // every program with an entry of its own (the Dock):
     // the process, its program name, and the icon of the window as ARGB rows
