@@ -211,15 +211,19 @@ as dwords:
   this side for the native handles, which are wider.
 
 The visible region, the state and the hook of a context (GDI.73, 98, 102,
-105, 129 to 131, 179, 180, 190 to 192) have no entries in Neo98 yet. Measured
-on a memory context of 64 by 32: `InquireVisRgn` answers the region of the
-bitmap; `IntersectVisRect` (2, 3, 20, 12) answers 2, `ExcludeVisRect` 3,
-`OffsetVisRgn` (1, 1) 3 and leaves the box (3, 4, 21, 13), which a fill
-through it keeps to; `RestoreVisRgn` after `SaveVisRgn` brings the bitmap's
-back; `SelectVisRgn` takes a region; `GetDCState` answers a context and
+105, 129 to 131, 179, 180, 190 to 192), which USER.EXE calls in Windows and
+NetMeeting's NMASWIN.DLL imports, work on the context's system region
+(`src/gdi.cpp`), as measured on a memory context of 64 by 32:
+`InquireVisRgn` answers the region of the bitmap; `IntersectVisRect` (2, 3,
+20, 12) answers 2, `ExcludeVisRect` 3, `OffsetVisRgn` (1, 1) 3 and leaves the
+box (3, 4, 21, 13), which a fill through it keeps to; `RestoreVisRgn` after
+`SaveVisRgn` brings the bitmap's back; `SelectVisRgn` takes a region and
+answers 1; `GetDCState` answers a context holding the state and
 `SetDCState` 1; `GetDCHook` of a memory context answers none, `SetDCHook`
-keeps the procedure and its data, and `SetHookFlags` answers the flag
-before.
+keeps the procedure and its data (TRUE, FALSE without a procedure), and
+`SetHookFlags` answers the flag before. GDI never calls the hook here;
+`GetDCHook` answers the program's own procedure and data, where Windows
+answers others (a wrapper of its own).
 
 ## COMMCTRL.16 CreateUpDownControl
 

@@ -51,6 +51,19 @@ HDC CreateDeviceDC(const unsigned char *gdiinfo, unsigned bytes, bool informatio
 bool DeviceInfo(HDC, const unsigned char *&gdiinfo, unsigned &bytes);
 // ResetDC of a printer: the two DCs' states trade places behind their handles.
 bool SwapDeviceContexts(HDC, HDC);
+// The 16-bit entries of the visible region, the state and the hook of a DC
+// (GDI.73, 98, 102, 105, 129 to 131, 179, 180, 190 to 192).
+HGDIOBJ InquireVisRgn(HDC);
+int VisibleRectangle(HDC, int left, int top, int right, int bottom, bool exclude);
+int OffsetVisRgn(HDC, int x, int y);
+int SelectVisRgn(HDC, HGDIOBJ);
+HGDIOBJ SaveVisRgn(HDC);
+int RestoreVisRgn(HDC);
+HDC GetDCState(HDC);
+bool SetDCState(HDC, HDC saved);
+bool SetDCHook(HDC, unsigned procedure, unsigned data);
+unsigned GetDCHook(HDC, unsigned &data);
+unsigned SetHookFlags(HDC, unsigned flags);
 void SetDeviceEscape(HDC, void *context, int (*escape)(void *, unsigned, unsigned (&)[2]));
 // The drawing half of a DC over a device driver (a printer): text, the text
 // queries and pattern fills go to the driver instead of a bitmap, whoever
