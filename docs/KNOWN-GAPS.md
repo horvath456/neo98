@@ -85,9 +85,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | --- | --- | --- | --- |
 | Pointer trails in the seamless view of Wayland and macOS (the X11 host shows them) | CONTROL-PANEL.md | draws them | 2 |
 | Paint's sizing handles around the picture are black, Windows 98 draws them navy (000080h) at 256 colours | GDI-COMPARE.md | navy handles | 3 |
-| A child of a window that `SetWindowPos` resizes hears `WM_NCPAINT` (the whole client of a window without `CS_HREDRAW`/`CS_VREDRAW` is invalidated with its children) | FRAME-PAINT.md | the subclassed edit field of `tools/owner_bar_fixture.c` hears none when its parent gets 40 pixels narrower or wider | 2 |
-| The `wParam` of the `WM_NCPAINT` of `SetWindowPos`: 1 for `SWP_FRAMECHANGED` (`DrawMenuBar`, a resize, `SetMenu`), the uncovered region for a window brought to the top | FRAME-PAINT.md | a region with the box of the window (of the old one after a resize) for the first; 1 for Notepad brought to the top over a part another window covered (`tools/owner_bar_fixture.c`) | 3 |
-| A window with the focus in an edit field reads no message while it waits: `tools/owner_bar_fixture.c` reads none in 2 s | FRAME-PAINT.md | reads 3 in 2 s, Notepad's hooks pass 6 in 3 s (not identified; the caret's blink is likely) | 3 |
+| The `WM_NCPAINT` of a window uncovered by a window that goes (`ShowWindow(SW_HIDE)`, `DestroyWindow`) passes the part of the window that came into view | FRAME-PAINT.md | the whole box of the window that went, also beyond the window uncovered (`tools/frame_region_fixture.c`, `pos.uncover`) | 3 |
 | The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi (`DrawMenuBarTemp` already draws as Windows there) | CONTROL-PANEL.md | as measured | 3 |
 | The formatting rectangle of an edit is two points narrower; `EM_SETRECT` from another process | CONTROLS.md | insets the rectangle, cuts it to whole lines, answers 1 | 3 |
 | The table of loaded locales has no limit | LOCALES.md | about 64 locales per process, then `GetLocaleInfoA` answers nothing for a new one | 3 |

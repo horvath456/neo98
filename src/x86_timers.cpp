@@ -99,14 +99,20 @@ bool Application::TimerSlotFree(const Timer &t) const
         return false;
     return (t.hwnd && !User::IsWindow(t.hwnd)) || !threads[t.thread].fiber || threads[t.thread].done;
 }
+// A filter of GetMessage and PeekMessage lets the timer's message through:
+// WM_TIMER (113h), or WM_SYSTIMER (118h) for the caret's.
+static bool TimerPasses(bool caret, unsigned minimum, unsigned maximum)
+{
+    const unsigned message = caret ? 0x118u : 0x113u;
+    return (!minimum && !maximum) || (minimum <= message && maximum >= message);
+}
 bool Application::TimerReady(unsigned thread) const
 {
     const auto &wait=threads[thread];
-    if ((wait.message_minimum || wait.message_maximum) &&
-        (wait.message_minimum>0x113 || wait.message_maximum<0x113)) return false;
     auto now = Now();
     for (const auto &timer : timers)
-        if (!timer.caret && timer.thread == thread && (!wait.message_window || timer.hwnd==wait.message_window) &&
+        if (timer.thread == thread && TimerPasses(timer.caret, wait.message_minimum, wait.message_maximum) &&
+            (!wait.message_window || timer.hwnd==wait.message_window) &&
             (!timer.hwnd || User::IsWindow(timer.hwnd)) &&
             (timer.pending || (timer.used && now >= timer.deadline)))
             return true;
@@ -115,23 +121,31 @@ bool Application::TimerReady(unsigned thread) const
 bool Application::TimerMessage(User::Message &message, unsigned hwnd, unsigned minimum, unsigned maximum,
                                bool remove)
 {
-    if ((minimum || maximum) && (minimum > 0x113 || maximum < 0x113))
-        return false;
     auto now = Now();
     for (auto &timer : timers)
     {
-        if (timer.caret || timer.thread != current_thread || (hwnd && timer.hwnd != hwnd))
+        if (timer.thread != current_thread || (hwnd && timer.hwnd != hwnd) ||
+            !TimerPasses(timer.caret, minimum, maximum))
             continue;
         if (timer.hwnd && !User::IsWindow(timer.hwnd))
         {
-            timer = Timer{};
+            // The caret's timer goes with the caret (src/x86_caret.cpp).
+            if (!timer.caret) timer = Timer{};
             continue;
         }
         if (!timer.pending && timer.used && now >= timer.deadline)
         {
+            // The caret's timer is one of USER: WM_SYSTIMER with wParam
+            // FFFFh and USER's procedure, every blink time (550 ms in
+            // Windows 98 SE under QEMU for 500, its ticks of 55 ms;
+            // tools/frame_region_fixture.c, idle.*).
             timer.pending = true;
-            timer.message = {timer.hwnd, 0x113,  timer.id, timer.procedure, (unsigned)(now / 1000),
-                             (short)mouse_x,    (short)mouse_y};
+            if (timer.caret)
+                timer.message = {timer.hwnd, 0x118, CaretTimerId, CaretTimerProcedure, (unsigned)(now / 1000),
+                                 (short)mouse_x, (short)mouse_y};
+            else
+                timer.message = {timer.hwnd, 0x113,  timer.id, timer.procedure, (unsigned)(now / 1000),
+                                 (short)mouse_x,    (short)mouse_y};
             timer.deadline = now + (unsigned long long)timer.interval * 1000;
         }
         if (timer.pending)

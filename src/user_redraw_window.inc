@@ -203,6 +203,7 @@ struct RedrawEnvironment
         if ((flags & Win98RedrawWindow::Validate) && (flags & Win98RedrawWindow::NoFrame))
         {
             w->frame_message_owed = false;
+            w->frame_boxed = false;
             if (hrgn == Win98RedrawWindow::WholeWindow)
             { w->frame_update_pending = false; w->frame_update.Clear(); }
         }

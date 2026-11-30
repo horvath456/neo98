@@ -69,6 +69,7 @@ unsigned Application::RunMenuLoop(){
   // callbacks stopped while a menu was open.
   if(!User::PopupInputMessage(message)){User::TranslateMessage(&message);GiveTail(kept?TailRecord:TailNone);
    if(message.message==0x118&&message.lparam==User::MouseHoverTimerProcedure)User::DispatchMouseHoverTimer(message.hwnd,message.wparam);
+   else if(message.message==0x118&&message.lparam==CaretTimerProcedure)CaretTimerTick(message.hwnd);
    else if(message.message==0x113&&message.lparam==FlashTimerProcedure)FlashTick(message.hwnd);
    else if(message.message==0x113&&message.lparam){unsigned args[]={message.hwnd,message.message,message.wparam,TickCount()};Call(message.lparam,args,4);}
    else Send(message.hwnd,message.message,message.wparam,message.lparam);}

@@ -47,7 +47,7 @@ unsigned Application::WaitQueueStatus(unsigned index,bool observe,unsigned mask)
  unsigned status=User::WaitQueueStatus(observe,mask);
  status|=SentQueueStatus(index,observe&&(mask&0x40));
  const auto now=Now();
- for(auto&timer:timers)if(!timer.caret&&timer.thread==index&&(!timer.hwnd||User::IsWindow(timer.hwnd))){
+ for(auto&timer:timers)if(timer.thread==index&&(!timer.hwnd||User::IsWindow(timer.hwnd))){
   bool ready=timer.pending||(timer.used&&now>=timer.deadline);
   if(ready){status|=0x100000;if(!timer.wait_observed)status|=0x10;if(observe&&(mask&0x10))timer.wait_observed=true;}
   else timer.wait_observed=false;

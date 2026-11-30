@@ -13,7 +13,9 @@ WH_GETMESSAGE hooks another process set out of
 tools/owner_bar_hook_fixture.c; then Notepad with its menu bar turned into
 owner-drawn items by that DLL, while it waits in front and while the
 activation goes and comes. EXPECTED is Windows 98 SE under QEMU
-(docs/FRAME-PAINT.md).
+(docs/FRAME-PAINT.md); the regions of the WM_NCPAINT of SetWindowPos and
+the field's WM_NCPAINT on a resize as well (tools/test_frame_region_host.py
+measures them further).
 
     build/analysis-venv/bin/python tools/test_owner_bar_host.py [--no-build]
 """
@@ -25,7 +27,6 @@ if __name__ == '__main__':
         _sys.exit(77)
 
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -158,28 +159,16 @@ EXPECTED = [
 
 # Compared in part: which columns (0-based) count, and why.
 PART = {
-    # How many messages a loop read (the idle ones of Windows are not
-    # identified) and how many messages the hooks passed in all.
-    '.reads': ((), 'messages read, docs/KNOWN-GAPS.md'),
+    # How many messages a loop read: the caret's WM_SYSTIMER, which ticks
+    # every 550 ms, one more or less (docs/FRAME-PAINT.md).
+    '.reads': ('about', 'the ticks of the caret, give or take one'),
     'hook.passed': ((1, 2), 'the draws and measures; the other messages differ'),
-    'notepad.idle': ((1, 2, 3), 'the frame messages; the idle reads differ'),
-    'notepad.otherpaint': ((1, 2, 3), 'the frame messages; the idle reads differ'),
+    # The frame messages, and the messages Notepad's WH_GETMESSAGE hook
+    # passes while it waits: the caret's ticks, give or take one.
+    'notepad.idle': ((1, 2, 3, ('about', 4)), 'the frame messages and the ticks of the caret'),
+    'notepad.otherpaint': ((1, 2, 3, ('about', 4)), 'the frame messages and the ticks of the caret'),
     'notepad.deact': ((1, 2, 3), 'the frame messages'),
     'notepad.act': ((1, 2, 3), 'the frame messages'),
-    # The edit field hears WM_NCPAINT when its parent is resized, and the
-    # WM_NCPAINT of SetWindowPos carries 1 where Windows passes a region of
-    # the window (docs/KNOWN-GAPS.md).
-    'plain.narrow': ((0, 1, 2, 3), "not the field's WM_NCPAINT, docs/KNOWN-GAPS.md"),
-    'plain.widen': ((0, 1, 2, 3), "not the field's WM_NCPAINT, docs/KNOWN-GAPS.md"),
-    'hook.narrow': ((0, 1, 2, 3), "not the field's WM_NCPAINT, docs/KNOWN-GAPS.md"),
-    'hook.widen': ((0, 1, 2, 3), "not the field's WM_NCPAINT, docs/KNOWN-GAPS.md"),
-    '.drawmenubar.ncpaint': ((), 'the region of SetWindowPos, docs/KNOWN-GAPS.md'),
-    '.narrow.ncpaint': ((), 'the region of SetWindowPos, docs/KNOWN-GAPS.md'),
-    '.widen.ncpaint': ((), 'the region of SetWindowPos, docs/KNOWN-GAPS.md'),
-    '.setmenu.ncpaint': ((), 'the region of SetWindowPos, docs/KNOWN-GAPS.md'),
-    # The order without the regions: Windows passes 1 for the window that
-    # comes to the top, Neo98 the region the other window covered.
-    'notepad.act.order': ('order', 'without the regions of WM_NCPAINT, docs/KNOWN-GAPS.md'),
 }
 
 
@@ -247,16 +236,13 @@ def main():
             checks[want + ('' if seen == value else f'\n      got {seen}')] = seen == value
             continue
         columns, why = rule
-        if columns == 'order':
-            plain = lambda text: re.sub(r'P\([^)]*\)', 'P', text or '')
-            same = plain(seen) == plain(value)
+        if columns == 'about':
+            same = seen is not None and seen.isdigit() and abs(int(seen) - int(value)) <= 1
             checks[f'{want} ({why})' + ('' if same else f'\n      got {seen}')] = same
             continue
-        if not columns:
-            print('    ', f'{want} (not compared: {why}; got {seen})')
-            continue
         a, b = value.split(), (seen or '').split()
-        same = len(b) == len(a) and all(a[c] == b[c] for c in columns)
+        same = len(b) == len(a) and all(
+            abs(int(a[c[1]]) - int(b[c[1]])) <= 1 if isinstance(c, tuple) else a[c] == b[c] for c in columns)
         checks[f'{want} ({why})' + ('' if same else f'\n      got {seen}')] = same
     extra = sorted(set(have) - {w.split('=', 1)[0] for w in EXPECTED})
     checks['no lines Windows does not write' + (f'\n      got {", ".join(extra)}' if extra else '')] = not extra

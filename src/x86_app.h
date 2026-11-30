@@ -1397,6 +1397,10 @@ private:
     // The timer id Windows 98 passes and the native stand-in for the USER-owned
     // timer procedure, which no guest address may collide with.
     static constexpr unsigned FlashTimerId = 0xfff5, FlashTimerProcedure = 0x71000e40;
+    // The caret blinks by a system timer of USER: WM_SYSTIMER (118h) with
+    // wParam FFFFh and this procedure of USER's own in lParam, which
+    // DispatchMessage calls (CaretTimerTick, src/x86_caret.cpp).
+    static constexpr unsigned CaretTimerId = 0xffff, CaretTimerProcedure = 0x71000e41;
     FlashState flash_states[HiddenPopupCapacity] = {};
     unsigned system_thread_flags = 0, network_capabilities = 0;
     unsigned ArrangeIcons(unsigned parent);
@@ -3431,7 +3435,7 @@ private:
     static inline unsigned caret_blink=500;
     unsigned SetCaretBlink(unsigned milliseconds);
     unsigned CaretApi(ApiName,const unsigned*);
-    void CaretPulse();void FreeCarets();void CaretWindowDestroyed(unsigned);
+    void CaretPulse();void CaretTimerTick(unsigned hwnd);void FreeCarets();void CaretWindowDestroyed(unsigned);
     unsigned EditContextMenu(unsigned hwnd, unsigned lp); // src/x86_edit_menu.cpp
     unsigned DrawCaret(unsigned,unsigned);
     bool CaretPaintBracket(unsigned,bool);

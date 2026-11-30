@@ -9416,6 +9416,12 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if(m.message==0x118&&m.lparam==User::MouseHoverTimerProcedure){
             User::DispatchMouseHoverTimer(m.hwnd,m.wparam);return 0;
         }
+        // The caret's system timer calls USER's procedure, not the window's.
+        if (m.message == 0x118 && m.lparam == CaretTimerProcedure && m.wparam == CaretTimerId)
+        {
+            CaretTimerTick(m.hwnd);
+            return 0;
+        }
         // USER hands SetTimer a procedure of its own, so the tick of a
         // flashing caption never reaches the program's window procedure.
         if (m.message == 0x113 && m.lparam == FlashTimerProcedure)

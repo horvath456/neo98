@@ -338,7 +338,50 @@ processor time over them does not change beyond the noise of a loaded
 machine (before and after, three runs: 4.69 and 4.60, 3.68 and 3.50, 3.82
 and 3.91 seconds); the owner's drawing was cheap, the clock's own repaints
 dominate. Test:
-`tools/test_owner_bar_host.py` (98 checks; the messages an idle loop reads
-and the regions of the `WM_NCPAINT` of `SetWindowPos` are not compared,
-[KNOWN-GAPS.md](KNOWN-GAPS.md)).
+`tools/test_owner_bar_host.py` (110 checks; the messages an idle loop reads
+are the caret's ticks, [USER-TIMERS.md](USER-TIMERS.md), compared give or
+take one).
+
+## The region of SetWindowPos, and a resized client area
+
+Measured in Windows 98 SE under QEMU with `tools/frame_region_fixture.c`,
+a window of 360 by 240 pixels with a menu bar that writes the `wParam` of
+every `WM_NCPAINT` it hears, and four parents with two children each:
+
+- **`SWP_FRAMECHANGED`, `DrawMenuBar`, `SetMenu` and a new size** pass a
+  region, not 1: the box of the window before and after the change on the
+  screen, cut to the screen, without the new client area (a complex region;
+  the client area stays out of it also under another window). 40 pixels
+  narrower, the region still reaches the old right edge; with the left edge
+  moved in, the old left one. Neo98 passed 1. `InvalidateFrame` now keeps
+  that box (`frame_box`, `src/user.cpp`) and `TakeFramePaint` makes the
+  region of it, with what the client area owes besides.
+- **A window brought to the top by an activation** (`SetForegroundWindow`
+  of its own thread or of another) gets 1 for the part another window
+  covered; `SetWindowPos(HWND_TOP)` with `SWP_NOACTIVATE` passes the
+  uncovered region, as Neo98 did for both. A window that `SetWindowPos`
+  brings to the top and activates now owes its whole frame when a part of
+  it came into view (`OweWholeFrameUncovered`, after the settle in
+  `PositionWindows`).
+- **A resized window keeps its client pixels**: without `CS_HREDRAW` and
+  `CS_VREDRAW` only what comes into view is invalidated, and the children
+  are left alone: a parent 40 pixels narrower paints no client area and
+  its children nothing, 40 pixels wider it paints the new strip, and of its
+  children only the one the strip uncovers paints. With the left edge
+  moved, the client pixels are copied along with the corner of the client
+  area. With `CS_HREDRAW` (a change of width) or `CS_VREDRAW` (height) the
+  whole client area is invalidated with all children, also under
+  `WS_CLIPCHILDREN`. Neo98 invalidated the whole client area of every
+  resized window with its children (`Layout` and `MoveWindow` in
+  `src/user.cpp`): a subclassed edit field heard `WM_NCPAINT` whenever its
+  parent was resized. Now a window of a program's class keeps its pixels
+  where its class lets it (`KeepsClientBits`, `src/user_visible.inc`, which
+  the settle also copies); the port's own controls are invalidated as
+  before.
+
+Not like Windows: a window that goes (hidden or destroyed) passes the
+window it uncovers its own whole box as the region, also beyond that window;
+Neo98 passes the part within the window ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+Test: `tools/test_frame_region_host.py` (38 checks; the idle part is in
+[USER-TIMERS.md](USER-TIMERS.md)).
 

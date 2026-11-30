@@ -200,3 +200,24 @@ Windows 98 SE with `tools/startup_flags_fixture.c` and
 `tools/startup_console_fixture.c`; Neo98 refused the five flags with error 50
 and gave the console 25 rows (`src/x86_process_children.inc`,
 `src/x86_console.inc`). Test: `tools/test_startup_flags_host.py`.
+
+## The command line of the new process
+
+Without `lpCommandLine`, `CreateProcess` of Windows 98 gives the new
+process `lpApplicationName` as its command line, as the caller wrote it, in
+quotes when it holds a space: `"C:\WPCLOSE\A B\WPCLOSE.EXE"`, but
+`C:\WPCLOSE\WPCLOSE.EXE` and the short `C:\WPCLOSE\AB~1\WPCLOSE.EXE`
+without. An `lpCommandLine` of its own goes over as it is, also an empty
+one. Measured in Windows 98 SE under QEMU with
+`tools/wordpad_close_fixture.c` (the lines `cmdline=`); Neo98 gave the
+resolved path without quotes, and an empty command line the path as well
+(`LaunchChild`, `src/x86_process_children.inc`). WordPad started with
+`CreateProcess("C:\Program Files\Accessories\WORDPAD.EXE", NULL)` took
+`Files\Accessories\WORDPAD.EXE` for a document, said it could not find it,
+and a `WM_CLOSE` posted to its frame under that message destroyed the frame
+and crashed WordPad when the message box returned (exception C0000005 at
+0000000A, in WORDPAD.EXE+15C73h). MSINFO32 said "Files\Common does not
+exist" the same way. Test: `tools/test_wordpad_close_host.py`, which also
+closes WordPad with `WM_CLOSE`, File > Exit, the close box and Alt+F4, with
+no document, a file and a changed document, with the foreground taken away
+and given back before; Windows ends it with 0 every time.
