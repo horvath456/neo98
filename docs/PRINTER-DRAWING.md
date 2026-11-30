@@ -92,11 +92,11 @@ Notepad, WordPad and the test page on both printers, for Paint and the
 fixture on the text-only printer (`tools/test_print_programs_host.py`, 16 of
 16; `tools/test_print_drawing_host.py`, 12 of 12). What differs:
 
-- The fixture on PSCRIPT, in two things that are not the printer's:
-  CreateEllipticRgn and CreateRoundRectRgn of an even size are a pixel larger
-  in Neo98 than in Windows 98 (the box (150, 1350, 450, 1650) against
-  (150, 1350, 449, 1649)), and the outline of WidenPath differs at the
-  corners.
+- The fixture on PSCRIPT, in a thing that is not the printer's: the outline
+  of WidenPath differs at the corners ([GDI-COMPARE.md](GDI-COMPARE.md)).
+  The regions of CreateEllipticRgn and CreateRoundRectRgn, a pixel larger
+  in Neo98 then (the box (150, 1350, 450, 1650) against (150, 1350, 449,
+  1649)), are Windows' own now.
 - Paint on PSCRIPT: the image goes out 201 device units high on Windows 98,
   200 in Neo98; Paint calls StretchDIBits(159, 192, 300, 200) in MM_TEXT in
   Neo98, so a value Paint reads before differs. The rest is the same.

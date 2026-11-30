@@ -104,24 +104,64 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 bool repeated=false;
                 if(entry.type==GdiFonts::TrueType)for(U j=0;j<i;++j)if(GdiFonts::SameFace(GdiFonts::At(j)->file,entry.file))repeated=true;
                 if(repeated)continue;
-                U atom=1;for(U j=0;j<i;++j){char other[32]{};if(GdiFonts::At(j)->font.FaceName(other)&&SameInstalledFace(physical,other)){atom=j+1;break;}atom=j+2;}
+                // A raster and a TrueType face of one name (Symbol) are two
+                // families: Windows 98 lists both.
+                U atom=1;for(U j=0;j<i;++j){char other[32]{};if(GdiFonts::At(j)->type==entry.type&&GdiFonts::At(j)->font.FaceName(other)&&SameInstalledFace(physical,other)){atom=j+1;break;}atom=j+2;}
                 if(!named){if(!Win98FontQuery::FamilyCandidate(atom,metrics.tmCharSet,charset,mode!=2||charset==1,seen,seen_count))continue;seen[seen_count*2]=atom;seen[seen_count*2+1]=metrics.tmCharSet;++seen_count;}
                 auto *p=rows[count++].bytes;auto put=[&](U at,U value){memcpy(p+at,&value,4);};
+                // Measured on Windows 98 SE (tools/gdi_compare_fixture.c): a
+                // TrueType face comes at an em of 32 units (Arial 36 pixels
+                // high), with the character range of its directory entry,
+                // 1Eh..FFh, default 1Fh and break 20h for a text font, the
+                // range from 1Fh for a symbol font; a raster face with its
+                // first character as the break character.
+                const auto*outline=entry.type==GdiFonts::TrueType?entry.truetype:nullptr;
+                if(outline)if(const auto*em=GdiTrueType::Realize(outline,-32,0,outline->weight,outline->italic,false,false)){
+                    Gdi::TEXTMETRICA sized{};if(Gdi::FontMetrics(em->view,&sized)){
+                        metrics=sized;
+                        // Ascent and descent each rounded from font units, not
+                        // the realization's (Courier New 27 and 10, 37 high).
+                        const int em=outline->upem?outline->upem:2048;
+                        metrics.tmAscent=(outline->ascent*32+em/2)/em;
+                        metrics.tmDescent=((outline->cell-outline->ascent)*32+em/2)/em;
+                        metrics.tmHeight=metrics.tmAscent+metrics.tmDescent;
+                        metrics.tmInternalLeading=metrics.tmHeight-32;
+                        metrics.tmFirstChar=(unsigned char)(outline->symbol_base?outline->first:outline->first-1);
+                        metrics.tmLastChar=(unsigned char)outline->last;
+                        metrics.tmDefaultChar=(unsigned char)(metrics.tmFirstChar+1);
+                        metrics.tmBreakChar=(unsigned char)(metrics.tmFirstChar+2);
+                    }
+                }
+                if(!outline)metrics.tmBreakChar=metrics.tmFirstChar;
                 put(0,metrics.tmHeight);put(4,metrics.tmAveCharWidth);put(16,metrics.tmWeight);
-                p[20]=metrics.tmItalic;p[21]=metrics.tmUnderlined;p[22]=metrics.tmStruckOut;p[23]=metrics.tmCharSet;p[27]=metrics.tmPitchAndFamily;
-                memcpy(p+28,physical,strlen(physical)+1);memcpy(p+60,physical,strlen(physical)+1);memcpy(p+188,&metrics,sizeof metrics);put(260,entry.type);
+                p[20]=metrics.tmItalic;p[21]=metrics.tmUnderlined;p[22]=metrics.tmStruckOut;p[23]=metrics.tmCharSet;
+                // OUT_STRING_PRECIS or OUT_STROKE_PRECIS, CLIP_STROKE_PRECIS,
+                // DRAFT_QUALITY, and the pitch of a LOGFONT (VARIABLE_PITCH
+                // where TEXTMETRIC's bit 0 says variable, else FIXED_PITCH).
+                p[24]=outline?3:1;p[25]=2;p[26]=1;
+                p[27]=(unsigned char)((metrics.tmPitchAndFamily&0xf0)|(metrics.tmPitchAndFamily&1?2:1));
+                memcpy(p+28,physical,strlen(physical)+1);memcpy(p+188,&metrics,sizeof metrics);put(260,entry.type);
                 // A TrueType file names its full name and its style (name IDs 4
                 // and 2), and NEWTEXTMETRIC carries NTM_ITALIC (1), NTM_BOLD
                 // (20h) or NTM_REGULAR (40h); COMMDLG's font dialog lists the
                 // styles by these. An FNT supplies no style
                 // string, and neither supplies a font signature or outline
                 // metrics; those fields stay empty.
-                if(const auto*outline=entry.type==GdiFonts::TrueType?entry.truetype:nullptr){
+                // EnumFontsA leaves both empty, and a raster face has neither
+                // (Windows 98 leaves what was in the buffer).
+                if(outline){
                     auto bounded=[](const char*text,U limit){U n=0;while(n<limit&&text[n])++n;return n;};
-                    if(outline->full[0]){memset(p+60,0,64);memcpy(p+60,outline->full,bounded(outline->full,63));}
-                    memcpy(p+124,outline->style,bounded(outline->style,31));
+                    if(mode){
+                        memcpy(p+60,physical,strlen(physical)+1);
+                        if(outline->full[0]){memset(p+60,0,64);memcpy(p+60,outline->full,bounded(outline->full,63));}
+                        memcpy(p+124,outline->style,bounded(outline->style,31));
+                    }
+                    // NTM_REGULAR only for a face of weight 400 (Marlett,
+                    // 500, has no flag); the size of the em, the height of
+                    // the cell and the average width in font units.
                     const U bold=outline->weight>=700?0x20u:0u,italic=outline->italic?1u:0u;
-                    put(188+56,bold|italic?bold|italic:0x40u);
+                    put(188+56,bold|italic?bold|italic:outline->weight==400?0x40u:0u);
+                    put(188+60,U(outline->upem));put(188+64,U(outline->cell));put(188+68,U(outline->average));
                 }
                 // ENUMLOGFONTEX.elfScript: GDI.EXE string 1000 plus the
                 // character set ("Western", "Central European",...), string

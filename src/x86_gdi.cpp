@@ -479,6 +479,17 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
         unsigned char logical[60];
         if(Gdi::FontInfo(a[0],logical))
         {
+            // A stock font's LOGFONT as Windows 98 answers it for
+            // SYSTEM_FONT (measured): the average width, OUT_STRING_PRECIS,
+            // CLIP_STROKE_PRECIS, PROOF_QUALITY and the pitch of a LOGFONT.
+            Gdi::TEXTMETRICA metrics{};
+            if(Gdi::FontMetrics(Gdi::FontObjectFont(a[0]),&metrics))
+            {
+                int width=0;memcpy(&width,logical+4,4);
+                if(!width){width=metrics.tmAveCharWidth;memcpy(logical+4,&width,4);}
+            }
+            logical[24]=1;logical[25]=2;logical[26]=2;
+            logical[27]=(unsigned char)((logical[27]&0xf0)|(logical[27]&1?2:1));
             if(!a[2])return sizeof logical;
             const unsigned bytes=a[1]<sizeof logical?a[1]:sizeof logical;
             if(bytes && !virtual_memory.Access(a[2],bytes,true))return 0;

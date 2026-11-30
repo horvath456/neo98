@@ -8,7 +8,7 @@ struct ShapeSink {
   DibEng::Brush brush{};
   unsigned pattern[64]{};
   bool fill = false, ok = true;
-  bool Prepare(bool area = true, bool wide_shapes = false) {
+  bool Prepare(bool area = true, bool wide_shapes = false, bool inside_frame = false) {
     auto *pen = Find(dc.current.pen, PenObject);
     auto *b = Find(dc.current.brush, BrushObject);
     if (!pen || !b) {
@@ -20,7 +20,7 @@ struct ShapeSink {
                                           dc.current.mapping.window_extent.x, dc.current.mapping.shifts.x);
     if (style != 5 && (pen->pen.style > 6 ||
                        ((width > 1 || width < -1) &&
-                        (!wide_shapes || pen->pen.style == 6)))) {
+                        (!wide_shapes || (pen->pen.style == 6 && !inside_frame))))) {
       io.Error(50);
       return false;
     }
@@ -157,7 +157,7 @@ unsigned ShapeApi(ApiName name, const unsigned *a, BitmapIO &io) {
     // Public GDI32 thunks narrow coordinates before the original mapping stage.
     if (Word(a[1]) == Word(a[3]) || Word(a[2]) == Word(a[4]))
       return 1;
-    if (!sink.Prepare(true, true))
+    if (!sink.Prepare(true, true, true))
       return 0;
     auto p = ShapePoint(dc->current, a[1], a[2]),
          q = ShapePoint(dc->current, a[3], a[4]);
@@ -166,7 +166,17 @@ unsigned ShapeApi(ApiName name, const unsigned *a, BitmapIO &io) {
         Win98PenLine::RealizedStyle(Find(dc->current.pen, PenObject)->pen);
     int pen_width=Win98PenWidth::Device(Find(dc->current.pen,PenObject)->pen.width_x,
         dc->current.mapping.viewport_extent.x,dc->current.mapping.window_extent.x,dc->current.mapping.shifts.x);
+    if(pen_width<0)pen_width=-pen_width;
     const bool wide=style!=5 && pen_width>1;
+    // PS_INSIDEFRAME: the wide pen stays inside the rectangle, which shrinks
+    // by the part of the pen that would stand outside.
+    if (wide && Find(dc->current.pen,PenObject)->pen.style==6) {
+      if (r.left > r.right) { int v=r.left; r.left=r.right; r.right=v; }
+      if (r.top > r.bottom) { int v=r.top; r.top=r.bottom; r.bottom=v; }
+      r.left+=pen_width/2; r.top+=pen_width/2;
+      r.right-=(pen_width-1)/2; r.bottom-=(pen_width-1)/2;
+      if (r.right<=r.left || r.bottom<=r.top) return 1;
+    }
     if (API_IS(name,"Rectangle")) {
       if (wide) {
         WideRectangle(sink,r,pen_width,sink.fill);

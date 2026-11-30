@@ -721,6 +721,11 @@ unsigned Application::Win16TaskThread(unsigned task)
     for (const auto &record : win16.state->hosted_threads)
         if (record.thread && record.task == task)
             return record.thread;
+    // The task of another process (GetWindowTask, TaskFirst): its first thread.
+    if (Application *other = Win16TaskProcess(task); other && other != this)
+        for (const auto &thread : other->threads)
+            if (thread.id && !thread.done)
+                return thread.id;
     return task;
 }
 // DriverCallback for a window (USER.110 PostMessage) and for a

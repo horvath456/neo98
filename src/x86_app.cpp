@@ -5340,6 +5340,20 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
         GiveTail(tail);
         return Win16Deliver(procedure, arguments[0], arguments[1], arguments[2], arguments[3]);
     }
+    // The output procedure of a 16-bit GrayString (hdc, lpData, nCount) or
+    // DrawState (hdc, lData, wData, cx, cy), both Pascal.
+    if (procedure == Win16DrawStateToken && count == 5 && win16_draw_state_procedure)
+    {
+        const unsigned data = win16_draw_state_data;
+        if (win16_draw_state_gray)
+        {
+            const unsigned push[] = {arguments[0] & 0xffff, data >> 16, data & 0xffff, arguments[2] & 0xffff};
+            return Win16CallPascal(win16_draw_state_procedure, push, 4, ~0u) & 0xffff;
+        }
+        const unsigned push[] = {arguments[0] & 0xffff, data >> 16, data & 0xffff, arguments[2] & 0xffff,
+                                 arguments[3] & 0xffff, arguments[4] & 0xffff};
+        return Win16CallPascal(win16_draw_state_procedure, push, 6, ~0u) & 0xffff;
+    }
     // A hook procedure of the 16-bit side: code, wParam, lParam.
     if (Win16IsMark(procedure) && count == 3)
         return Win16HookCallback(procedure, arguments[0], arguments[1], arguments[2]);
@@ -9308,6 +9322,11 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         if (found)
         {
+            // A drop of a 16-bit program of another process to a 32-bit
+            // window (CarryDrop); a 16-bit window takes it where it is
+            // delivered (Win16CarriedDrop).
+            if (message.message == 0x233 && !Win16IsMark(User::Procedure(message.hwnd)))
+                message.wparam = Win32CarriedDrop(message.wparam);
             Store(a[0], &message, sizeof message);
             MessageHook(3, 0, get || (a[4] & 1), a[0]);
             if (state == Failed || !Read(a[0], &message, sizeof message))

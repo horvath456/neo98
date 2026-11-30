@@ -39,6 +39,7 @@ void ProtectStockBrush(unsigned handle,bool on);
 unsigned NativeClassError();
 void OwnClassMenu(HWND,HMENU);
 unsigned ClassAtomName(unsigned atom,char *out,unsigned capacity);
+unsigned SystemClassNext(unsigned after,unsigned &instance,char *name,unsigned capacity);
 unsigned FindClassAtom(const char *name);
 unsigned TakeSyncPaints(unsigned *out, unsigned capacity);
 bool SyncPaintPosted(HWND);
