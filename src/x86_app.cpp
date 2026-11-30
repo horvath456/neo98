@@ -9336,9 +9336,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         if (found)
         {
-            // A drop of a 16-bit program of another process to a 32-bit
-            // window (CarryDrop); a 16-bit window takes it where it is
-            // delivered (Win16CarriedDrop).
+            // A drop of another process to a 32-bit window (CarryDrop); a
+            // 16-bit window takes it where it is delivered
+            // (Win16CarriedDrop).
             if (message.message == 0x233 && !Win16IsMark(User::Procedure(message.hwnd)))
                 message.wparam = Win32CarriedDrop(message.wparam);
             Store(a[0], &message, sizeof message);
