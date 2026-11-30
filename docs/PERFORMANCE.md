@@ -99,6 +99,9 @@ between frames; of the other half
 - 10 per cent are program starts: loading and binding modules
   (`LoadModule`, `BindImports`, `CreateModuleHeader`).
 
+The walk and the largest part of the program starts are gone since (the
+scheduler's walks and the binding of imports, below).
+
 Before the changes the host's clock was a further 9 per cent of the busy
 time: 3 per cent of all samples were `clock_gettime` system calls, nine
 tenths of them for the turns of the threads.
@@ -125,6 +128,88 @@ tenths of them for the turns of the threads.
 - **A full input queue drops the keys on top** instead of ending the
   program (`EnqueueInput`, `src/x86_app.cpp`): 128 keys typed ahead of a busy
   program ended it before.
+
+## The scheduler's walks and the binding of imports
+
+The second round took the two largest parts of the profile above.
+
+- **The walks for one thread read a table of window owners**
+  (`window_owners`, `TaskSlot`, `src/user.cpp`). At every frame and every
+  wait the scheduler asks each thread that waits for messages whether a
+  control of it owes a paint (`PendingControlPaint`), whether an
+  owner-drawn menu bar of it is due (`PendingOwnerBars`, the larger part)
+  and what its queue status is (`WaitQueueStatus`). Each walked all 1,022
+  window slots and opened every window record, kilobytes each, to find the
+  few windows of that thread. A table beside the records holds, for each
+  slot, whether it is in use and the thread and process of its window,
+  which a window keeps from CreateWindow to DestroyWindow, and `window_top`
+  is one past the highest slot in use (CreateWindow takes the lowest free
+  one). The walks for the bound task go up to `window_top` and open only
+  the records of the task's own windows, in the order of the slots; their
+  tests are those of the records, so every answer and every order is what
+  it was (`tools/test_window_owners_native.py` compares them with walks
+  over all slots through creations and destructions of three threads).
+- **Binding an import compares the name first** (`NativeProcedure`,
+  `src/x86_app.cpp`). Every new import of a natively provided module looks
+  its argument count up in a table of about 6,800 entries and in the
+  tables of the export contract; it compared each entry's module with a
+  case-insensitive comparison before the name. The header page of a module
+  makes such an import for every export it lists, so `CreateModuleHeader`
+  was a tenth of the processor time of a program start, nearly all of it in
+  that loop. The entry found is the same, the first of its name and module.
+
+The everyday actions, as above (two sessions of three rounds each,
+alternating). Before: the host with the first round's changes; after: with
+both changes of this round. Seconds.
+
+| Action | wall before | wall after | processor before | processor after |
+| --- | ---: | ---: | ---: | ---: |
+| Start menu (click on Start) | 0.02 | 0.02 | 0.06 | 0.04 |
+| Start menu > Programs (key P) | 0.01 | 0.02 | 0.06 | 0.03 |
+| start Notepad | 0.06 | 0.04 | 0.10 | 0.06 |
+| Notepad: open the File menu (Alt+F) | 0.16 | 0.16 | 0.21 | 0.18 |
+| Notepad: the Open dialog (File > Open) | 0.02 | 0.02 to 1.20 | 0.08 | 0.09 |
+| Notepad: type 1000 characters | 0.03 (0.01-0.73) | 0.04 (0.01-0.27) | 0.22 | 0.14 |
+| start WordPad | 0.08 | 0.07 | 0.14 | 0.10 |
+| start Paint | 0.10 | 0.08 | 0.16 | 0.10 |
+| Explorer: open C:\WINDOWS (264 entries) | 0.18 | 0.15 | 0.22 | 0.17 |
+| Explorer: open C:\WINDOWS\SYSTEM (930 entries) | 0.12 | 0.11 | 0.18 | 0.13 |
+| Explorer: View > Large Icons there | 0.06 | 0.06 | 0.12 | 0.08 |
+| Explorer: View > Details there | 0.02 | 0.02 | 0.07 | 0.04 |
+| Explorer: scroll 10 pages (Page Down) | 0.10 | 0.10 | 0.15 | 0.12 |
+| Explorer: close the folder | 0.02 | 0.02 | 0.07 | 0.03 |
+| Control Panel | 0.16 | 0.16 | 0.24 | 0.20 |
+| Display Properties | 0.09 | 0.08 | 0.17 | 0.11 |
+| the desktop at rest, per second | | | 0.18 | 0.055 |
+
+The processor time went down for every action, by a fifth to a half; the
+wall times moved within a frame or two. The wall time of the Open dialog
+and of the typing is that of the caret: the dialog is up at once, and the
+machine is quiet for 300 ms only between two blinks of the caret (530 ms
+apart), so an action ends either at once or a blink or two later,
+whichever phase the caret is in. In this run the second host met the late
+phase four times of six; in three more sessions of the Notepad actions
+alone the first one did (before: 0.02 to 3.09 s, after: 0.02 to 0.27 s),
+and with the Open dialog alone both took 0.02 to 0.03 s every time.
+
+Each change alone, processor time of the host:
+
+| | before | after |
+| --- | ---: | ---: |
+| the desktop at rest, 20 s after the taskbar is up (the table of window owners) | 2.87, 3.11 s | 0.84, 0.95 s |
+| start Notepad, median of four (comparing the name first) | 0.074 s | 0.064 s |
+| start WordPad | 0.115 s | 0.104 s |
+| start Paint | 0.130 s | 0.111 s |
+| Control Panel | 0.190 s | 0.169 s |
+
+Where the time goes now: at rest the main thread of the host is busy for
+2.6 per cent of the samples, the scheduler's look (`Runnable`) 1.7 of
+them (before: 13.4 and 12.4, `OwnerBarDue` alone 5); the rest of its 0.05 s per second is the frame
+loop's sleep of 2 ms and its wake-ups. While Notepad takes typed text,
+`Runnable` is 1.4 per cent of the samples; API calls, the composition and
+the paints of the frame are the rest of the busy time. Program starts
+spend most of their remaining time in the changes of the address space
+between processes (`Activate`, `MapRun`: a `mmap` for each run of pages).
 
 ## How to look further
 

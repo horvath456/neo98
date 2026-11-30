@@ -3118,8 +3118,10 @@ bool Application::NativeProcedure(const char *dll, const char *name, unsigned or
     // The session gives the slot, so the record is not always the last one.
     auto &item = a.imports[(gate - Gates) / 16];
     item.header_only = a.building_module_header != 0;
+    // The name first: specs has thousands of entries, and a name differs
+    // from most of them in its first letter.
     for (const auto &spec : specs)
-        if (Equal(spec.dll, dll) && !strcmp(spec.name, item.name))
+        if (spec.name[0] == item.name[0] && !strcmp(spec.name, item.name) && Equal(spec.dll, dll))
         {
             item.argc = spec.argc;
             break;
@@ -3260,16 +3262,14 @@ bool Application::NativeProcedure(const char *dll, const char *name, unsigned or
     // stops the run with a diagnosis instead of a silent success.
     if (item.argc == 0xffffffff)
         for (const auto &entry : ExportContractOriginalErrors)
-            if (Equal(entry.dll, dll) && ((name && entry.name && !strcmp(name, entry.name)) ||
-                                          (!name && ordinal == entry.ordinal)))
+            if ((name ? entry.name && !strcmp(name, entry.name) : ordinal == entry.ordinal) && Equal(entry.dll, dll))
             {
                 item.argc = entry.argc;
                 break;
             }
     if (item.argc == 0xffffffff)
         for (const auto &entry : ExportContractMissing)
-            if (Equal(entry.dll, dll) && ((name && entry.name && !strcmp(name, entry.name)) ||
-                                          (!name && ordinal == entry.ordinal)))
+            if ((name ? entry.name && !strcmp(name, entry.name) : ordinal == entry.ordinal) && Equal(entry.dll, dll))
             {
                 item.argc = entry.argc;
                 break;

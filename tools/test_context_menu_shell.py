@@ -68,6 +68,28 @@ def changed_area(a, b):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
+def caret_blink(a, b):
+    """Whether the pixels that differ are the caret of the edit alone, which
+    blinks on the clock (every 550 ms), whatever the menu did: one column,
+    at most a line of text high, each pixel inverted."""
+    first, one = pixels(a)
+    second, two = pixels(b)
+    assert first == second, (first, second)
+    width = int(first.split()[0])
+    changed = [(at // 3 % width, at // 3 // width) for at in range(0, min(len(one), len(two)), 3)
+               if one[at:at + 3] != two[at:at + 3]]
+    if not changed or len({x for x, _ in changed}) != 1:
+        return False
+    ys = sorted(y for _, y in changed)
+    if ys[-1] - ys[0] + 1 != len(ys) or len(ys) > 32:
+        return False
+    for x, y in changed:
+        at = (y * width + x) * 3
+        if any(p ^ q != 255 for p, q in zip(one[at:at + 3], two[at:at + 3])):
+            return False
+    return True
+
+
 def visible_menus(log):
     """Visible menu windows from the final window report."""
     found = []
@@ -163,7 +185,11 @@ def caption_menu():
         raise SystemExit(f'the menu of the client area is not the edit control\'s at {(cx, cy)}: {area}')
     if report['changed']['open'] < 3000:
         raise SystemExit(f"No menu visible, only {report['changed']['open']} pixels")
-    if report['changed']['closed']:
+    # The pictures before and after the menu are four seconds apart; the
+    # caret of Notepad's edit may have blinked between them, as the
+    # machine's clock and the time Notepad took to come up give it.
+    report['caret_blinked'] = bool(report['changed']['closed']) and caret_blink(shots['before'], shots['closed'])
+    if report['changed']['closed'] and not report['caret_blinked']:
         raise SystemExit(f"the image was not restored: {report['changed']}")
     if len(menus) != 1:
         raise SystemExit(f'expected exactly one menu at the end: {menus}')
