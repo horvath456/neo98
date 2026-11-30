@@ -100,8 +100,12 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 if(printer&&entry.type!=GdiFonts::TrueType)continue;
                 char physical[32]{};Gdi::TEXTMETRICA metrics{};if(!font.FaceName(physical)||!Gdi::FontMetrics(font,&metrics))continue;
                 if(named&&!SameInstalledFace(filter,physical))continue;
+                // EnumFontFamiliesEx with a face lists each of its TrueType
+                // files (regular, bold, italic) per character set; otherwise
+                // a TrueType face comes once.
+                const bool styles=named&&mode==2&&entry.type==GdiFonts::TrueType;
                 bool repeated=false;
-                if(entry.type==GdiFonts::TrueType)for(U j=0;j<i;++j)if(GdiFonts::SameFace(GdiFonts::At(j)->file,entry.file))repeated=true;
+                if(entry.type==GdiFonts::TrueType&&!styles)for(U j=0;j<i;++j)if(GdiFonts::SameFace(GdiFonts::At(j)->file,entry.file))repeated=true;
                 if(repeated)continue;
                 // A raster and a TrueType face of one name (Symbol) are two
                 // families: Windows 98 lists both.
@@ -124,7 +128,10 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 for(U k=0;k<set_count;++k){
                 metrics=base;const U set=sets[k];
                 if(mode==2&&charset!=1&&charset!=set)continue;
-                if(!named){if(!Win98FontQuery::FamilyCandidate(atom,set,charset,mode!=2||charset==1,seen,seen_count))continue;seen[seen_count*2]=atom;seen[seen_count*2+1]=set;++seen_count;}
+                // EnumFontFamiliesEx lists a named raster face once as well,
+                // not each of its sizes (measured: MS Sans Serif, Symbol).
+                const U key=styles?0x10000u+i:atom;
+                if(!named||mode==2){if(!Win98FontQuery::FamilyCandidate(key,set,charset,mode!=2||charset==1,seen,seen_count))continue;seen[seen_count*2]=key;seen[seen_count*2+1]=set;++seen_count;}
                 auto *p=rows[count++].bytes;auto put=[&](U at,U value){memcpy(p+at,&value,4);};
                 // Measured on Windows 98 SE (tools/gdi_compare_fixture.c): a
                 // TrueType face comes at an em of 32 units (Arial 36 pixels
@@ -146,11 +153,6 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                         metrics.tmLastChar=(unsigned char)outline->last;
                         metrics.tmDefaultChar=(unsigned char)(metrics.tmFirstChar+1);
                         metrics.tmBreakChar=(unsigned char)(metrics.tmFirstChar+2);
-                        // EnumFontFamiliesEx widens the largest width by 87/256
-                        // of the cell height, in font units (all 13 faces of
-                        // the measurement: Tahoma 75 for 62, Marlett 43 for 32).
-                        if(mode==2){const long long units=(long long)outline->maximum*256+(long long)outline->cell*87;
-                            metrics.tmMaxCharWidth=int((units*32+(long long)em*128)/((long long)em*256));}
                     }
                 }
                 metrics.tmCharSet=(unsigned char)set;

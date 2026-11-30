@@ -163,11 +163,15 @@ one `TranslateCharsetInfo` reads): ANSI, the four East Asian sets, Hebrew,
 Arabic, Greek, Turkish, Baltic, Central European, Cyrillic, Thai. Tahoma
 comes nine times, Arial eight, Lucida Console five, a symbol font once with
 its own set; each record carries the set in `lfCharSet` and `tmCharSet` and
-its script name. A face given by name is listed the same way, a set other
-than `DEFAULT_CHARSET` picks its record. The largest width of the records is
-wider than `EnumFontFamiliesA`'s: by 87/256 of the cell height in font units
-(Tahoma 75 for 62 at an em of 32, Marlett 43 for 32; all 13 faces of the
-measurement).
+its script name. A face given by name is listed the same way, each of its TrueType files
+(regular, bold, italic, bold italic) per character set, a raster face once;
+a set other than `DEFAULT_CHARSET` picks its records. A set without a script name of its
+own (Thai) has an empty `elfScript`, and the Font dialog leaves it out of its
+Script list (Tahoma has eight scripts there; `tools/font_script_fixture.c`).
+In the comparison Windows reports the largest width of these records wider
+than `EnumFontFamiliesA`'s (Tahoma 75 for 62): that comes from its font
+cache after the fixture's italic fonts; in a process of its own the width
+is the same (62), as Neo98 answers.
 
 ## GrayString and DrawState with an output procedure
 

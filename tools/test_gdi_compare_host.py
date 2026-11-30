@@ -77,6 +77,9 @@ KNOWN = {
     'M11 invertrgn': 'the same', 'M12 paintrgn': 'the same', 'M13 selectcliprgn': 'the same',
     'M14 selectobject-rgn': 'the same',
     'GrayString1-pixels': LDATA, 'GrayString2': LDATA, 'GrayString2-pixels': LDATA,
+    'EnumFontFamiliesExA default': 'the largest width of the records: Windows answers it from its font cache after '
+                                   "the fixture's italic fonts (Tahoma 75); in a process of its own 62, as Neo98 "
+                                   '(tools/test_font_script_host.py)',
     'magic *': 'the run starts at 32 bits per pixel and switches to 8; the display of Windows 98 under '
                'QEMU was at 8 bits from the start, its system palette another',
     'system before': 'the same', 'display *': 'the same',
