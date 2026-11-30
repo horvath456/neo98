@@ -369,6 +369,7 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     struct Scratch {
         char application[32768]{},command[32768]{},directory[260]{},title[32768]{},desktop[32768]{};
         char environment[32768]{};unsigned environment_size=0,startup[17]{};
+        char line[32772]{};
         unsigned char reserved[65536]{};unsigned reserved_size=0;
     };
     auto*s=static_cast<Scratch*>(calloc(1,sizeof(Scratch)));if(!s){last_error=8;return 0;}
@@ -377,6 +378,17 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     else if(a[1]&&!e.Text(a[1],s->application,sizeof s->application))return 0;
     if(override_command){if(strlen(override_command)>=sizeof s->command){last_error=206;return 0;}strcpy(s->command,override_command);}
     else if(a[2]&&!e.Text(a[2],s->command,sizeof s->command))return 0;
+    // The child's command line: lpCommandLine as given, an empty one too;
+    // without one, lpApplicationName as given, in quotes when it holds a
+    // space. Measured in Windows 98 SE under QEMU
+    // (tools/wordpad_close_fixture.c, cmdline=): "C:\A B\X.EXE" with the
+    // quotes, C:\AB~1\X.EXE and C:\X\X.EXE without, and "" stays empty.
+    // WordPad started with the path alone took the words after the space
+    // for a document it could not find, and crashed when it was closed
+    // under that message.
+    if(override_command||a[2])strcpy(s->line,s->command);
+    else if(strchr(s->application,' '))snprintf(s->line,sizeof s->line,"\"%s\"",s->application);
+    else strcpy(s->line,s->application);
     if(log){char text[400];snprintf(text,sizeof text,"CreateProcess application=\"%.150s\" command=\"%.150s\"",s->application,s->command);log(text);}
     if(!e.Span(a[10],s->startup,68)){last_error=998;return 0;}
     if(s->startup[0]!=68){last_error=87;return 0;}
@@ -539,7 +551,7 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     // CREATE_SUSPENDED; a[7] is dwCreationFlags. Start gives the primary
     // thread its pending suspension (InitializeThreadControl).
     child->threads[0].suspended=(a[7]&4u)?1:0;
-    if(!child->Start(child->owned_executable,exe_size,child->owned_font,font_size,path,s->command[0]?s->command:path)){
+    if(!child->Start(child->owned_executable,exe_size,child->owned_font,font_size,path,s->line)){
         // Windows 98 tells the user which library is missing instead of
         // calling the program a bad image. KERNEL32 carries the sentence as
         // string four, "A required.DLL file, %s, was not found.", the
