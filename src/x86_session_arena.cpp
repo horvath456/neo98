@@ -238,7 +238,7 @@ struct Application::SessionBlock
     // range of its own and needs its own entry.
     bool standalone[Win98SessionArena::HolderCapacity]{};
 };
-Application::SessionBlock Application::session_blocks[96];
+Application::SessionBlock Application::session_blocks[Win98SessionArena::BlockCapacity];
 Win98SessionArena::Plan Application::session_plan;
 unsigned Application::session_retire_clock = 0;
 // Every process of the session, in creation order. Win98 keeps the shared area
