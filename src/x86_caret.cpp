@@ -28,7 +28,11 @@ struct Application::CaretEnvironment{
         if(auto*slot=app.TakeTimerSlot()){auto&t=*slot;
             t.used=true;t.caret=true;t.hwnd=owner;t.id=0xffffffff;
             for(unsigned j=0;j<Application::ThreadCapacity;++j)if(app.threads[j].id==OwnerTask(owner)){t.thread=j;break;}
+            // USER's timers count ticks of 55 ms: the blink time of 500 ms
+            // blinks every 550 (Windows 98 SE under QEMU,
+            // tools/frame_region_fixture.c, idle.*).
             t.interval=app.caret_blink<10?10:app.caret_blink;
+            t.interval=(t.interval+54)/55*55;
             t.deadline=app.Now()+(unsigned long long)t.interval*1000;return unsigned(slot-app.timers.slots)+1;
         }
         return 0; // Original CreateCaret still succeeds if the system timer cannot be allocated.
@@ -93,13 +97,22 @@ void Application::CaretPulse(){
     if(!caret.owner)return;
     bool alive=false;for(auto&t:threads)if(t.id==User::WindowThread(caret.owner)&&t.fiber&&!t.done){alive=true;break;}
     if(!alive||!User::IsWindow(caret.owner)){CaretWindowDestroyed(caret.owner);return;}
-    // The caret blinks in the screen's pixels; while another thread has the
-    // primary surface locked, the blink waits for the next pulse
-    // (src/user_screen.inc).
-    if(User::ScreenLockActive()&&User::ScreenLockedElsewhere(process_id,User::WindowThread(caret.owner)))return;
-    CaretEnvironment e{*this};const auto now=Now();
-    for(auto&t:timers)if(t.caret&&t.used&&now>=t.deadline){t.deadline=now+(unsigned long long)t.interval*1000;Win98Caret::Tick(e,caret,t.hwnd);}
 }
+// USER's procedure of the caret's system timer, which DispatchMessage of its
+// WM_SYSTIMER calls: the caret blinks only when the thread that has it reads
+// and dispatches its messages, as in Windows 98 SE (a loop that reads
+// without dispatching saw no blink under QEMU, tools/frame_region_fixture.c,
+// blink.read=).
+void Application::CaretTimerTick(unsigned hwnd){
+    FlushCaretInversions();
+    if(!caret.owner||caret.owner!=hwnd)return;
+    // The caret blinks in the screen's pixels; while another thread has the
+    // primary surface locked, this blink is left out (src/user_screen.inc).
+    if(User::ScreenLockActive()&&User::ScreenLockedElsewhere(process_id,User::WindowThread(caret.owner)))return;
+    CaretEnvironment e{*this};
+    Win98Caret::Tick(e,caret,hwnd);
+}
+
 void Application::EditCaret(unsigned hwnd,bool focused){
     CaretEnvironment e{*this,User::WindowThread(hwnd)};
     if(!focused){if(caret_edit&&caret.owner==hwnd)CaretWindowDestroyed(hwnd);return;}

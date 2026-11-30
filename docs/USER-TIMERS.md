@@ -29,6 +29,29 @@ thread without its timers (`Application::TimerSlotFree`, `ReleaseThread` in
 `tools/test_timer_slots_host.py` runs the fixture in Neo98 and expects the
 answers of Windows 98 SE.
 
+## The caret's timer
+
+The caret blinks by a system timer of USER: the thread that has the caret
+reads `WM_SYSTIMER` (118h) with wParam FFFFh, the caret's window and a
+procedure of USER in lParam, every blink time rounded up to the ticks of
+55 ms (550 ms for 500), also while the caret is hidden; `DispatchMessage`
+calls that procedure, which inverts the caret, and not the window's.
+`PeekMessage` with the range of `WM_TIMER` alone does not read it, with 118h
+alone it does. A loop that reads its messages without dispatching them has
+a caret that stands still. Measured in Windows 98 SE under QEMU with
+`tools/frame_region_fixture.c` (the lines `idle.*` and `blink.*`): a window
+with the focus in an edit field read 4 such messages in 2 s, and nothing
+without a caret. Neo98 blinked every caret from the host's pulse
+(`CaretPulse`) and the thread read nothing; a hook of `WH_GETMESSAGE` heard
+nothing either. Now the caret's timer is in the timer table as before and
+comes out of the queue as `WM_SYSTIMER` (`TimerMessage`,
+`src/x86_timers.cpp`), wakes a `GetMessage` and `MsgWaitForMultipleObjects`
+as a timer does, and `DispatchMessage` and USER's own loops (dialog boxes,
+menus, moving and sizing) blink it (`CaretTimerTick`, `src/x86_caret.cpp`).
+With the range of 118h alone Windows 98 read 7 in 2 s after a loop that left
+them in the queue; Neo98 reads the ticks. Test:
+`tools/test_frame_region_host.py`.
+
 ## How many
 
 Measured in Windows 98 SE with `tools/timer_count_fixture.c`: a program gets

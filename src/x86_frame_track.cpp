@@ -49,7 +49,8 @@ unsigned Application::RunFrameTrackLoop()
         {
             User::TranslateMessage(&message);
             GiveTail(kept ? TailRecord : TailNone);
-            Send(message.hwnd, message.message, message.wparam, message.lparam);
+            if (message.message == 0x118 && message.lparam == CaretTimerProcedure) CaretTimerTick(message.hwnd);
+            else Send(message.hwnd, message.message, message.wparam, message.lparam);
         }
     }
     if (User::FrameTrackActive()) User::CancelFrameTrack();

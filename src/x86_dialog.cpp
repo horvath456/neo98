@@ -1071,6 +1071,8 @@ unsigned Application::RunModal(unsigned hwnd, bool recorded)
             // tick was lost while a dialog or message box was open.
             if (message.message == 0x118 && message.lparam == User::MouseHoverTimerProcedure)
                 User::DispatchMouseHoverTimer(message.hwnd, message.wparam);
+            else if (message.message == 0x118 && message.lparam == CaretTimerProcedure)
+                CaretTimerTick(message.hwnd);
             else if (message.message == 0x113 && message.lparam == FlashTimerProcedure)
                 FlashTick(message.hwnd);
             else if (message.message == 0x113 && message.lparam)
