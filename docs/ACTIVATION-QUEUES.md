@@ -264,7 +264,9 @@ it, and the button stayed, empty or with the caption of the Direct3D 8 and
 rule names nothing, the active window itself if it is visible, and none
 when it is hidden. DxDiag's window hides while it still covers the screen,
 so the change that ends the full screen comes with the window hidden, and
-naming it then left the same button. Test:
+naming it then left the same button. Measured in Windows 98 SE under QEMU
+with the same fixture: the taskbar has as many buttons at every step as
+before the test window was made. Test:
 `tools/test_ddraw_taskbar_host.py` with `tools/ddraw_taskbar_fixture.c`,
 which counts the items of the taskbar's tab control around an owned window
 taken for the exclusive full-screen level.

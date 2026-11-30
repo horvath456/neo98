@@ -67,7 +67,11 @@ Neo98 answers that lookup without entering the guest
 (`src/win98_version_info.h`, `PeResource`) and took the first language,
 "Chinese"; it takes FindResource's order now, as `src/x86_resources.cpp`
 does. The Version page of a file's properties shows the same language.
-Test: `tools/test_version_language_native.py`.
+Measured in Windows 98 SE under QEMU with three libraries of version
+resources in the languages 404h, 407h and 409h (English taken), 0, 407h and
+409h (the neutral one) and 407h and 40Ch (the first), through
+`GetFileVersionInfo` and through `FindResource` alike. Test:
+`tools/test_version_language_native.py`.
 
 A DirectX 9.0c whose files were copied into `WINDOWS\SYSTEM` without its
 setup, as `tools/dx9_tree.py` does for the driver tests, has none of the
