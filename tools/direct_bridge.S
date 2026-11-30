@@ -57,6 +57,16 @@ neo98_direct_enter_end:
 .p2align 4
 .global neo98_direct_gate_start
 neo98_direct_gate_start:
+    // The far call of 32-bit code (9Ah ptr16:32): it pushed EIP and CS.
+    movq $1,DIRECT_EVENT(%r12)
+    jmp 1f
+    // The far jump of 16-bit code (66h EAh ptr16:32) to the stub of its
+    // gate slot, which put the number of the slot into R11; it pushed nothing.
+.global neo98_direct_gate16_entry
+neo98_direct_gate16_entry:
+    movq $4,DIRECT_EVENT(%r12)
+    movq %r11,DIRECT_EVENT+24(%r12)
+1:
     movl %eax,0(%r12)
     movl %ecx,8(%r12)
     movl %edx,16(%r12)
@@ -74,7 +84,6 @@ neo98_direct_gate_start:
     movw %fs,112(%r12)
     movw %gs,120(%r12)
     fxsave64 DIRECT_GUEST_FP(%r12)
-    movq $1,DIRECT_EVENT(%r12)
     // The absolute address is patched in the copied fragment.
     .byte 0x48,0xb8
     .quad 0

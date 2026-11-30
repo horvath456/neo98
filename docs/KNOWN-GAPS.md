@@ -69,6 +69,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | `LocalShrink` of another segment than DS | `src/ne_loader.cpp` | shrinks that heap | 16-bit programs | 3 |
 | An unmasked floating-point exception at `FWAIT` | `src/ne_loader.cpp` | delivers it to the program's handler | 16-bit programs | 3 |
 | INT 1Ah functions other than the clock, INT 21h functions, MSCDEX and DPMI calls the port does not carry | `src/ne_loader.cpp` | DOS and the DPMI host answer | 16-bit programs | 2 |
+| On Linux x64 the high word of ESP in 16-bit code on a 16-bit stack is what the host's stack pointer had: the direct engine enters the guest with IRETQ, which loads SP alone (`tools/host_direct_cpu.inc`, `neo98_direct_enter`); the 16-bit gates read SP alone | `tools/direct_bridge.S` | keeps the high word the program left there | 16-bit code that uses ESP on a 16-bit stack (none found that fails) | 3 |
 | SHELL.400 shows the Format dialog of a drive it can format | `src/win16_shell.cpp` | dialog 401 of SHELL.DLL with DSKMAINT's options | no drive here can be formatted (a floppy could) | 3 |
 
 ## 32-bit programs
