@@ -214,11 +214,28 @@ unsigned Application::ListMoreMessage(List &list, unsigned message, unsigned wp,
         if (!lp)
             return 0;
         const char *text = ReadString(lp);
+        // Without a font of its own the list view has the icon title font,
+        // MS Sans Serif of 8 points (measured: "abc" 18 pixels wide).
         auto dc = Gdi::CreateCompatibleDC(0);
-        Gdi::SelectObject(dc, list.font ? list.font : system);
+        Gdi::HGDIOBJ title = 0;
+        if (!list.font)
+        {
+            const unsigned block = Allocate(60);
+            const unsigned query[] = {0x1f, 60, block, 0}; // SPI_GETICONTITLELOGFONT
+            if (block && Api("SystemParametersInfoA", query))
+            {
+                const unsigned create[] = {block};
+                title = Api("CreateFontIndirectA", create);
+            }
+            if (block)
+                Free(block);
+        }
+        Gdi::SelectObject(dc, list.font ? list.font : title ? title : system);
         Gdi::SIZE size{};
         Gdi::GetTextExtentPoint32A(dc, text, (int)strlen(text), &size);
         Gdi::DeleteDC(dc);
+        if (title)
+            Gdi::DeleteObject(title);
         return unsigned(size.cx);
     }
     case 0x1014: // LVM_SCROLL(dx, dy): dy in rows of the report
@@ -261,8 +278,10 @@ unsigned Application::ListMoreMessage(List &list, unsigned message, unsigned wp,
             Write32(lp + 4, 0);
         }
         return 0;
-    case 0x102f: // LVM_SETITEMCOUNT: room for the items, which the list makes as it goes
-        return 1;
+    case 0x102f: // LVM_SETITEMCOUNT: room for the items, which the list makes
+                 // as it goes; the answer is zero (measured with the 16-bit
+                 // COMMCTRL)
+        return 0;
     case 0x1033: // LVM_GETITEMSPACING(fSmall): the cell of a large or small icon
         return wp ? (unsigned(width) & 0xffff) | (list.row_height << 16) : 75u | 75u << 16;
     default:
