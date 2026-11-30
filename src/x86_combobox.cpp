@@ -377,11 +377,15 @@ unsigned Application::ComboBoxMessage(unsigned hwnd,unsigned message,unsigned wp
    }}else if(code==0x100){if(!(s.flags&4)){b->Edit(0xb1,0,~0u);s.flags|=4;b->Notify(3);}}
    // USER's kill-focus helper of a combo box, on EN_KILLFOCUS of its edit:
    // the edit was made with ES_NOHIDESEL, so the combo takes the highlight
-   // off itself (EM_SETSEL 0,0), closes its list unless the focus stays in
-   // it, and sends CBN_KILLFOCUS. The highlight stayed drawn.
+   // off itself (EM_SETSEL 0,0), closes its list unless the focus went into
+   // the list, and sends CBN_KILLFOCUS. The highlight stayed drawn. The
+   // focus going from the edit to the combo box itself closes the list too:
+   // a mnemonic of the box's label, with the list dropped down and the focus
+   // in the edit, sets the focus on the box (Windows 98 SE under QEMU,
+   // tools/sheet_mnemonic_fixture.c); it kept the list open.
    else if(code==0x200&&(s.flags&4)){
     s.flags&=~4u;b->Edit(0xb1,0,0);
-    bool inside=false;for(unsigned next=User::GetFocus();next;next=User::Parent(next))if(next==b->list||next==hwnd)inside=true;
+    bool inside=false;for(unsigned next=User::GetFocus();next;next=User::Parent(next))if(next==b->list)inside=true;
     if(!inside&&(s.flags&0x80))b->Drop(false);
     if(FindComboBox(hwnd)==b)b->Notify(4);}}return 0;}
  case 0x201:case 0x203:
