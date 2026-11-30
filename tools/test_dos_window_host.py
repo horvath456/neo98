@@ -20,7 +20,8 @@ tools/dos_window_fixture.c measures, with a DOS program of its own
 - more: the notifications of the box WINOLDAP takes, Auto chosen, a window
   asked to be larger than the screen, the place a window leaves in its PIF;
 - lines: at 1024 x 768, a PIF of 50 lines;
-- dossize: tools/dos_resize_fixture.c's keys of Size;
+- dossize: tools/dos_resize_fixture.c's keys of Size (the text area taken
+  to no height shows the horizontal bar alone, made wider the vertical one);
 - maxplace: the place a window keeps in a PIF of its own when it closes as
   it opened, maximized, and restored, and the window it opens again.
 
@@ -104,6 +105,7 @@ EXPECTED = {
     'lines.l50.open': ('size', '110,110,762,569 client 644x432 bars none box Auto'),
     'dossize.key.left': ('size', '160,0,492,234 client 324x207 bars none box Auto'),
     'dossize.key.bottom': ('size', '160,0,332,126 client 164x99 bars both box Auto'),
+    'dossize.key.bottom2': ('size', '160,0,332,27 client 164x0 bars across box Auto'),
     'dossize.key.grow': ('size', '160,0,348,27 client 180x0 bars down box Auto'),
     'dossize.key.growdown': ('size', '160,0,332,159 client 164x132 bars none box Auto'),
     'maxplace.unmoved': ('text', 'size 967 vmm 428 win 3 0 80 25 480 250 492 309 22 0 1 -1 -1 -1 -1 0 0 492 309'),

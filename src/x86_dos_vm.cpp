@@ -242,6 +242,9 @@ struct Application::DosVmState
     bool paste_unended = false;
     // The cell Auto chose last, as it is and maximized (DosVmAutoChoice).
     unsigned auto_kept[2][3] = {};
+    // The text area and picture the scroll bars were last decided for
+    // (DosVmLayout): WINOLDAP decides them again only for a new size.
+    int bars_for[5] = {};
     // WINOLDAP's box for a program Windows ends (DosVmIllegalBox): its texts.
     char illegal_title[64] = {}, illegal_text[256] = {}, illegal_why[128] = {}, illegal_at[24] = {};
     // Something has been on the screen: text other than blanks, or a
@@ -1930,35 +1933,69 @@ void Application::DosVmLayout()
     User::GetWindowRect(d.grab, &now);
     if (now.right - now.left != width || now.bottom - now.top != height || !User::IsVisible(d.grab))
         User::MoveWindow(d.grab, 0, strip, width, height);
+    // WINOLDAP (WINOA386.MOD, its handler of WM_WINDOWPOSCHANGED) takes the
+    // text area from the window's size less the frame, the toolbar and the
+    // edge, without a floor: a window with no client height has a text area
+    // 32 pixels less than nothing. Its bars: the horizontal one where the
+    // text is wider than the area (the area 16 lower then), the vertical one
+    // where it is higher (16 narrower, and the width asked again). It
+    // writes the bars into the style of the text area (SetWindowLong) and
+    // gives SetScrollInfo the area as the page of each bar the style has,
+    // also a page below nothing: USER takes such a page as the whole range
+    // and hides the bar, but only where the bar's record changed. So a text
+    // area taken to no height showed the horizontal bar alone in Windows 98
+    // SE (the vertical bar's page went from 51 to the range), and the same
+    // window made wider the vertical bar alone (its page stayed the range;
+    // tools/dos_resize_fixture.c, "key", bottom2 and grow).
+    int area_width = width - TextMargin, area_height = height - TextMargin;
+    if (!(User::Style(d.window) & 0x20000000u)) // WS_MINIMIZE: the client area USER gives
+    {
+        Gdi::RECT frame = {0, 0, 0, 0}, outer = {};
+        User::AdjustWindowRect(&frame, User::Style(d.window), 0, User::ExtendedStyle(d.window));
+        User::GetWindowRect(d.window, &outer);
+        area_height = (outer.bottom - outer.top) - (frame.bottom - frame.top) - strip - TextMargin;
+    }
     const unsigned vertical[] = {2}, horizontal[] = {3};
     const int bar_width = (int)Api("GetSystemMetrics", vertical), bar_height = (int)Api("GetSystemMetrics", horizontal);
     const int picture_width = (int)d.width, picture_height = (int)d.height;
-    int area_width = width - TextMargin, area_height = height - TextMargin;
-    bool across = area_width < picture_width, down = area_height < picture_height;
-    if (across && !down) down = area_height - bar_height < picture_height;
-    if (down && !across) across = area_width - bar_width < picture_width;
-    if (down) area_width -= bar_width;
-    if (across) area_height -= bar_height;
-    if (area_width < 0) area_width = 0;
-    if (area_height < 0) area_height = 0;
+    bool across = false, down = false;
+    for (;;)
+    {
+        if (!across && area_width < picture_width) across = true, area_height -= bar_height;
+        if (!down && area_height < picture_height) { down = true, area_width -= bar_width; continue; }
+        break;
+    }
     // The view stays inside the picture.
-    if (d.scroll_x > picture_width - area_width) d.scroll_x = picture_width - area_width;
-    if (d.scroll_y > picture_height - area_height) d.scroll_y = picture_height - area_height;
+    const int seen_width = area_width > 0 ? area_width : 0, seen_height = area_height > 0 ? area_height : 0;
+    if (d.scroll_x > picture_width - seen_width) d.scroll_x = picture_width - seen_width;
+    if (d.scroll_y > picture_height - seen_height) d.scroll_y = picture_height - seen_height;
     if (d.scroll_x < 0 || !across) d.scroll_x = 0;
     if (d.scroll_y < 0 || !down) d.scroll_y = 0;
-    // SetScrollInfo shows a bar whose page is smaller than its range and
-    // hides the other; the range stays the picture's, as WINOLDAP's does.
+    // A layout for the same size (a scroll, a repaint) only moves the thumbs.
+    const int key[5] = {1, width - TextMargin, area_height + (across ? bar_height : 0), picture_width, picture_height};
+    const bool again = !memcmp(key, d.bars_for, sizeof key);
+    memcpy(d.bars_for, key, sizeof key);
+    const unsigned style = User::Style(d.grab), bars = (across ? 0x100000u : 0) | (down ? 0x200000u : 0);
+    if (!again && (style & 0x300000u) != bars)
+    {
+        const unsigned a[] = {d.grab, (unsigned)-16, (style & ~0x300000u) | bars};
+        Api("SetWindowLongA", a);
+        const unsigned frame_changed[] = {d.grab, 0, 0, 0, 0, 0, 0x37}; // SWP_FRAMECHANGED, no move, size, z-order, activation
+        Api("SetWindowPos", frame_changed);
+    }
     const unsigned block = Allocate(28);
     if (block)
     {
         auto bar = [&](unsigned which, int extent, int page, int position) {
-            const unsigned info[7] = {28, 7, 0, (unsigned)(extent > 0 ? extent - 1 : 0), (unsigned)page, (unsigned)position, 0};
+            const unsigned info[7] = {28, again ? 4u : 7u, 0, (unsigned)(extent > 0 ? extent - 1 : 0), (unsigned)page,
+                                      (unsigned)position, 0};
             Store(block, info, sizeof info);
             const unsigned a[] = {d.grab, which, block, 1};
             Api("SetScrollInfo", a);
         };
-        bar(0, picture_width, across ? area_width : picture_width + 1, d.scroll_x);
-        bar(1, picture_height, down ? area_height : picture_height + 1, d.scroll_y);
+        const unsigned now_bars = User::Style(d.grab);
+        if (again ? (now_bars & 0x100000u) != 0 : across) bar(0, picture_width, area_width, d.scroll_x);
+        if (again ? (now_bars & 0x200000u) != 0 : down) bar(1, picture_height, area_height, d.scroll_y);
         Free(block);
     }
     if (!User::IsVisible(d.grab)) ShowWindow(d.grab, 5);

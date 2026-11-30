@@ -114,7 +114,23 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   the same of its window as the rest of this paragraph says (`DosVmAsk`,
   `DosVmFit`, `DosVmLayout` in `src/x86_dos_vm.cpp`; the child is
   `DosVmGrabMessage`, which scrolls by its bars, and Scroll of the system
-  menu moves the view with the keys).
+  menu moves the view with the keys). The scroll bars of a text area with
+  no height: WINOLDAP takes the text area from the window's size less the
+  frame, the toolbar and the edge, without a floor (a window 27 high has
+  one 32 pixels less than nothing), decides the bars (the horizontal one
+  where the text is wider, the area then 16 lower; the vertical one where
+  it is higher, the area then 16 narrower and the width asked again),
+  writes them into the text area's style and gives SetScrollInfo the area
+  as the page of each bar the style has (`WINOA386.MOD`, its handler of
+  WM_WINDOWPOSCHANGED). USER takes a page below nothing as the whole range
+  and hides the bar, but only where the bar's record changed: the bottom
+  edge taken up to nothing (172 x 27) showed the horizontal bar alone in
+  Windows 98 SE and 95 OSR2, the vertical bar's page going from 51 to the
+  range, and the right edge then taken out (188 x 27) the vertical bar
+  alone, its page staying the range. Neo98 does the same now
+  (`DosVmLayout`, again only for a new size); before, it took the area
+  from the client area, no less than nothing, and showed both bars for
+  172 x 27.
 - **A size chosen in the toolbar's box.** Measured in Windows 98 SE and 95
   OSR2 with `tools/dos_window_fixture.c` ("box", "more"), at 640 x 480:
   WINOLDAP takes the item of the box when its list closes (CBN_CLOSEUP);
