@@ -365,6 +365,16 @@ struct Application::Win16Machine
     // of the global heap the LOGPEN or LOGBRUSH is shown in
     // (src/win16_gdi_entries.cpp).
     unsigned enum_procedure = 0, enum_type = 0, enum_gate = 0, enum_block = 0, enum_selector = 0;
+    // The enhanced metafiles of the 16-bit GDI: a word of this side for the
+    // native handle, which is wider (src/win16_gdi_entries.cpp).
+    static constexpr unsigned EnhancedWordBase = 0x7e01, EnhancedWords = 64;
+    unsigned enhanced_metafiles[EnhancedWords] = {};
+    // GDI.445 CreateDIBPatternBrush: the brush and the program's global
+    // block, which GetObject names in lbHatch.
+    struct DibBrush
+    {
+        unsigned brush = 0, global = 0;
+    } dib_brushes[16];
     // GDI.173 GetClipRgn: a region per context that follows its clip.
     struct ClipRegion
     {

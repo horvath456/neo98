@@ -8,6 +8,7 @@
 // GCP_RESULTS, the HANDLETABLE of words; the GDI handles are one space on
 // both sides. The frames are those of GDI.EXE (`retf` of each body); the
 // counts of the metafile entries are dwords there.
+#include "gdi.h"
 #include "win16_machine.h"
 #include <stdio.h>
 #include <string.h>
@@ -34,6 +35,39 @@ unsigned Application::Win16EnumObjectsGate(const unsigned *a)
     return 1;
 }
 
+// The word of a native enhanced metafile, made at its first sight, and the
+// native handle of a word (zero for none; `release` lets the word go, at
+// DeleteEnhMetaFile).
+unsigned Application::Win16EnhancedWord(unsigned native)
+{
+    if (!native || !win16.state)
+        return 0;
+    auto &table = win16.state->enhanced_metafiles;
+    for (unsigned i = 0; i < Win16Machine::EnhancedWords; ++i)
+        if (table[i] == native)
+            return Win16Machine::EnhancedWordBase + i;
+    for (unsigned i = 0; i < Win16Machine::EnhancedWords; ++i)
+        if (!table[i])
+        {
+            table[i] = native;
+            return Win16Machine::EnhancedWordBase + i;
+        }
+    Fail("The table of the 16-bit enhanced metafiles is full (64)");
+    return 0;
+}
+unsigned Application::Win16EnhancedNative(unsigned word, bool release)
+{
+    word &= 0xffff;
+    if (!win16.state || word < Win16Machine::EnhancedWordBase ||
+        word >= Win16Machine::EnhancedWordBase + Win16Machine::EnhancedWords)
+        return 0;
+    unsigned &slot = win16.state->enhanced_metafiles[word - Win16Machine::EnhancedWordBase];
+    const unsigned native = slot;
+    if (release)
+        slot = 0;
+    return native;
+}
+
 bool Application::Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words)
 {
     auto &machine = *win16.state;
@@ -54,6 +88,13 @@ bool Application::Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, u
     {
         words = 6;
         const unsigned procedure = frame.Long(2), type = frame.Word(4), data = frame.Long(0);
+        // Another type than OBJ_PEN and OBJ_BRUSH answers 1 without a call
+        // (measured with 7).
+        if (type != 1 && type != 2)
+        {
+            result = 1;
+            return true;
+        }
         if (!machine.enum_gate)
             machine.enum_gate = NewImport("GDI32.DLL", "__NEO98_Win16EnumObjects", 2);
         machine.enum_count = 0;
@@ -135,7 +176,9 @@ bool Application::Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, u
         return true;
     }
     case 188: // GetTextExtentEx(hdc, lpsz, cch, nMaxExtent, lpnFit, alpDx, wFlags):
-              // the extent as DX:AX, the fit and the widths as words
+              // measured in Windows 98 SE: the extent of the characters that
+              // fit, in DX:AX, their number, and the width of each character
+              // (not the running sum of the 32-bit entry); -1 for no limit.
     {
         words = 10;
         const unsigned dc = frame.Word(9), text = frame.Pointer(7), count = frame.Word(6);
@@ -144,18 +187,23 @@ bool Application::Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, u
         const unsigned block = scratch();
         if (!block)
             return false;
-        const unsigned size = block, fit = block + 8, widths = block + 16;
+        const unsigned size = block, fit = block + 8, sums = block + 16;
         const unsigned limit = count < 900 ? count : 900;
-        const unsigned a[] = {dc, text, limit, unsigned(maximum), fit16 ? fit : 0, widths16 ? widths : 0, size};
+        const unsigned a[] = {dc, text, limit, unsigned(maximum < 0 ? 0x7fffffff : maximum), fit, sums, size};
         if (!GdiApi("GetTextExtentExPointA", a))
             return true;
-        result = (Read32(size) & 0xffff) | (Read32(size + 4) & 0xffff) << 16;
-        const unsigned fitted = fit16 ? Read32(fit) : limit;
+        const unsigned fitted = Read32(fit) < limit ? Read32(fit) : limit;
+        const unsigned width = fitted ? Read32(sums + (fitted - 1) * 4) : 0;
+        result = (width & 0xffff) | (Read32(size + 4) & 0xffff) << 16;
         if (fit16)
             Win16Word(fit16, fitted);
         if (widths16)
-            for (unsigned i = 0; i < fitted && i < limit; ++i)
-                Win16Word(widths16 + i * 2, Read32(widths + i * 4));
+            for (unsigned i = 0, before = 0; i < fitted; ++i)
+            {
+                const unsigned sum = Read32(sums + i * 4);
+                Win16Word(widths16 + i * 2, sum - before);
+                before = sum;
+            }
         return true;
     }
     case 365: // RealizeDefaultPalette(hdc): the default palette back into a
@@ -173,20 +221,31 @@ bool Application::Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, u
             return true;
         const unsigned a[] = {Win16Linear(block->selector, 0), frame.Word(0)};
         result = GdiApi("CreateDIBPatternBrushPt", a);
+        if (result)
+        {
+            auto *slot = &machine.dib_brushes[0];
+            for (auto &entry : machine.dib_brushes)
+                if (!entry.brush || entry.brush == result || !Gdi::GetObjectType(entry.brush))
+                {
+                    slot = &entry;
+                    break;
+                }
+            *slot = {result, handle};
+        }
         return true;
     }
     case 490: // CloseEnhMetaFile(hdc)
     {
         words = 1;
         const unsigned a[] = {frame.Word(0)};
-        result = GdiApi("CloseEnhMetaFile", a);
+        result = Win16EnhancedWord(GdiApi("CloseEnhMetaFile", a));
         return true;
     }
     case 491: // CopyEnhMetaFile(hemf, lpszFile)
     {
         words = 3;
-        const unsigned a[] = {frame.Word(2), frame.Pointer(0)};
-        result = GdiApi("CopyEnhMetaFileA", a);
+        const unsigned a[] = {Win16EnhancedNative(frame.Word(2)), frame.Pointer(0)};
+        result = Win16EnhancedWord(GdiApi("CopyEnhMetaFileA", a));
         return true;
     }
     case 492: // CreateEnhMetaFile(hdcRef, lpszFile, lprc, lpszDesc)
@@ -213,26 +272,35 @@ bool Application::Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, u
     {
         words = 2;
         const unsigned a[] = {frame.Pointer(0)};
-        result = GdiApi("GetEnhMetaFileA", a);
+        result = Win16EnhancedWord(GdiApi("GetEnhMetaFileA", a));
         return true;
     }
     case 497: // GetEnhMetaFileBits(hemf, cbBuffer, lpbBuffer)
     case 498: // GetEnhMetaFileDescription(hemf, cchBuffer, lpszDesc)
-    case 499: // GetEnhMetaFileHeader(hemf, cbBuffer, lpemh)
+    case 499: // GetEnhMetaFileHeader(hemf, cbBuffer, lpemh): the 88 bytes of
+              // the header of Windows 95, without the pixel format and the
+              // size in micrometres (measured: 88 of a header of 108)
     {
         words = 5;
-        const unsigned a[] = {frame.Word(4), frame.Long(2), frame.Pointer(0)};
+        const unsigned bytes = ordinal == 499 && frame.Long(2) > 88 ? 88 : frame.Long(2);
+        const unsigned a[] = {Win16EnhancedNative(frame.Word(4)), bytes, frame.Pointer(0)};
         result = GdiApi(ordinal == 497   ? "GetEnhMetaFileBits"
                      : ordinal == 498 ? "GetEnhMetaFileDescriptionA"
                                       : "GetEnhMetaFileHeader",
                      a);
+        if (ordinal == 499 && result > 88)
+            result = 88;
         return true;
     }
     case 501: // GetEnhMetaFilePaletteEntries(hemf, cEntries, lppe)
     {
         words = 4;
-        const unsigned a[] = {frame.Word(3), frame.Word(2), frame.Pointer(0)};
+        const unsigned a[] = {Win16EnhancedNative(frame.Word(3)), frame.Word(2), frame.Pointer(0)};
         result = GdiApi("GetEnhMetaFilePaletteEntries", a);
+        // A metafile without a palette answers the error of the thunk, -1
+        // (measured with and without a buffer).
+        if (!result)
+            result = ~0u;
         return true;
     }
     case 502: // PolyBezier(hdc, lppt, cPoints)
@@ -251,29 +319,18 @@ bool Application::Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, u
         return true;
     }
     case 504: // PlayEnhMetaFileRecord(hdc, lpHandletable, lpEnhMetaRecord, nHandles):
-              // the table of words here
+              // GDI.EXE checks four bytes a handle, the table of GDI32
     {
         words = 7;
-        const unsigned table16 = frame.Pointer(4), count = frame.Long(0);
-        const unsigned block = scratch();
-        if (!block)
-            return false;
-        if (count > 900)
-            return true;
-        for (unsigned i = 0; i < count; ++i)
-            Write32(block + i * 4, table16 ? Win16Word(table16 + i * 2) : 0);
-        const unsigned a[] = {frame.Word(6), table16 ? block : 0, frame.Pointer(2), count};
+        const unsigned a[] = {frame.Word(6), frame.Pointer(4), frame.Pointer(2), frame.Long(0)};
         result = GdiApi("PlayEnhMetaFileRecord", a);
-        if (table16)
-            for (unsigned i = 0; i < count; ++i)
-                Win16Word(table16 + i * 2, Read32(block + i * 4));
         return true;
     }
     case 505: // SetEnhMetaFileBits(cbBuffer, lpData)
     {
         words = 4;
         const unsigned a[] = {frame.Long(2), frame.Pointer(0)};
-        result = GdiApi("SetEnhMetaFileBits", a);
+        result = Win16EnhancedWord(GdiApi("SetEnhMetaFileBits", a));
         return true;
     }
     case 506: // SetMetaRgn(hdc)

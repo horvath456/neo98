@@ -5514,6 +5514,11 @@ bool Application::Win16GetObject(const Win16Frame &frame, unsigned &result, unsi
         Win16Word(at + 2, Read32(scratch + 4) & 0xffff);
         Win16Word(at + 4, Read32(scratch + 4) >> 16);
         Win16Word(at + 6, Read32(scratch + 8));
+        // A brush of CreateDIBPatternBrush (GDI.445) names the program's
+        // global block in lbHatch, as GDI keeps it (src/win16_gdi_entries.cpp).
+        for (const auto &entry : win16.state->dib_brushes)
+            if (entry.brush && entry.brush == object)
+                Win16Word(at + 6, entry.global);
         break;
     case 50: // LOGFONT: five words, eight bytes, the face.
     {

@@ -2411,6 +2411,8 @@ private:
     unsigned Win16CompareGate(const unsigned *a);
     unsigned Win16EnumObjectsGate(const unsigned *a);
     bool Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words);
+    unsigned Win16EnhancedWord(unsigned native);
+    unsigned Win16EnhancedNative(unsigned word, bool release = false);
     unsigned Win16DrawStatusText(unsigned dc, unsigned rect, unsigned text, unsigned flags);
     unsigned Win16ShowHideMenuCtl(unsigned hwnd, unsigned id, unsigned info);
     // The property sheet of the 16-bit COMMCTRL, src/win16_property_sheet.cpp.
