@@ -492,6 +492,7 @@ private:
     unsigned MessageHook(int type, int code, unsigned wp, User::Message &);
     bool InputHook(const User::Message &, bool removed);
     void CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned other_thread);
+    bool CallWndHookPresent() const;
     bool CallWndProcReturnHooked();
     void CallWndProcReturnHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned result,
                                unsigned other_thread);

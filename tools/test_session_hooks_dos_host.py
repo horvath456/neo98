@@ -15,7 +15,9 @@ The port ran the hooks in no process without an x86 processor, and the DOS
 process has none until it loads an x86 module: no hook was called for the
 window, and none for the sheet, also after COMCTL32 had brought the
 processor. Now the hook DLL itself is the first x86 module of the DOS
-process, and the loop of the window runs WH_GETMESSAGE. A procedure the
+process, and the loop of the window runs WH_GETMESSAGE. A message sent to a
+field of the sheet (USER's own Edit) went straight to the control, past
+WH_CALLWNDPROC: its WM_SETFOCUS passed no hook. A procedure the
 hook puts before the window's own (SetWindowLongA when the window is
 activated) gets the window's messages and hands them on with
 CallWindowProcA; the port ran the procedure of the window as x86 code
@@ -105,6 +107,7 @@ def main():
         'WH_CALLWNDPROC: WM_INITDIALOG of the sheet': here(events('CALLWND', '#32770', None, '110')),
         'WH_CBT: the sheet is activated, a field of it gets the focus':
             here(events('CBT-ACTIVATE', '#32770', 'MS-DOS Prompt Properties')) and here(events('CBT-FOCUS', 'Edit')),
+        'WH_CALLWNDPROC: WM_SETFOCUS of the field': here(events('CALLWND', 'Edit', None, '7')),
         'WH_GETMESSAGE: the keys typed into the field':
             here(events('GETMSG', 'Edit', None, '100')) and here(events('GETMSG', 'Edit', None, '102')),
         "a procedure the hook put before the window's own gets its messages and hands them on":
