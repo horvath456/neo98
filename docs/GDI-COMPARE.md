@@ -127,6 +127,18 @@ answers them, all 11 cases of `EnumFontsA` the same:
 `EnumFontFamiliesExA` with `DEFAULT_CHARSET` lists a face once per character
 set it covers in Windows; Neo98 once (KNOWN-GAPS.md).
 
+## Headers of version 4 and 5
+
+A BITMAPINFO whose header is a `BITMAPV4HEADER` (108 bytes) or a
+`BITMAPV5HEADER` (124 bytes) has its colour table after the whole header,
+at `biSize`; the three masks of `BI_BITFIELDS` are the header's bytes 40 to
+51. `StretchDIBits`, `SetDIBitsToDevice`, `SetDIBits` and
+`CreateDIBSection` take the table there, and `GetDIBits` writes it there
+(`tools/program_walk_fixture.c`, measured in Windows 98 SE). Neo98 read it
+at 40, among the header's colour space fields: Kodak Imaging, which draws
+its pictures with a `BITMAPV5HEADER`, showed SETUP.BMP in orange and pink
+(`ReadDibFormat` and `WriteDibInfo`, `src/gdi_dib_api.inc`).
+
 ## GrayString and DrawState with an output procedure
 
 The 16-bit `GrayString` (USER.185) and `DrawState` with `DST_COMPLEX` or
