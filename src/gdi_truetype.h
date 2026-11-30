@@ -41,6 +41,9 @@ struct Face
     U first = 0, last = 0;      // dfFirstChar, dfLastChar of the entry
     U symbol_base = 0;          // F000h for a symbol cmap, else 0
     U glyphs = 0;               // maxp.numGlyphs
+    // OS/2 ulCodePageRange1 (version 1 and later; 0 for an older table): the
+    // character sets EnumFontFamiliesEx lists the face with.
+    U codepages = 0;
     // The 'gasp' table: up to its rangeMaxPPEM, the behaviour (bit 1
     // GASP_DOGRAY, the grey levels of font smoothing). No table: every size.
     unsigned short gasp[8][2] = {};

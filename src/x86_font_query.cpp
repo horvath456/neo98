@@ -93,21 +93,38 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
             // printer driver such as PSCRIPT does not carry.
             const bool printer=app.PrinterDC(dc);
             constexpr U DeviceRows=256;
-            Row*rows=new Row[(installed?installed:1)+(printer?DeviceRows:0)]();U*seen=new U[installed*2+2](),seen_count=0;
+            Row*rows=new Row[(installed?installed*14:1)+(printer?DeviceRows:0)]();U*seen=new U[installed*28+2](),seen_count=0;
             if(printer)count=app.PrintEnumDeviceFonts(dc,named?filter:nullptr,rows[0].bytes,DeviceRows);
             for(U i=0;i<installed;++i){
                 const auto&entry=*GdiFonts::At(i);const auto&font=entry.font;
                 if(printer&&entry.type!=GdiFonts::TrueType)continue;
                 char physical[32]{};Gdi::TEXTMETRICA metrics{};if(!font.FaceName(physical)||!Gdi::FontMetrics(font,&metrics))continue;
                 if(named&&!SameInstalledFace(filter,physical))continue;
-                if(mode==2&&charset!=1&&charset!=metrics.tmCharSet)continue;
                 bool repeated=false;
                 if(entry.type==GdiFonts::TrueType)for(U j=0;j<i;++j)if(GdiFonts::SameFace(GdiFonts::At(j)->file,entry.file))repeated=true;
                 if(repeated)continue;
                 // A raster and a TrueType face of one name (Symbol) are two
                 // families: Windows 98 lists both.
                 U atom=1;for(U j=0;j<i;++j){char other[32]{};if(GdiFonts::At(j)->type==entry.type&&GdiFonts::At(j)->font.FaceName(other)&&SameInstalledFace(physical,other)){atom=j+1;break;}atom=j+2;}
-                if(!named){if(!Win98FontQuery::FamilyCandidate(atom,metrics.tmCharSet,charset,mode!=2||charset==1,seen,seen_count))continue;seen[seen_count*2]=atom;seen[seen_count*2+1]=metrics.tmCharSet;++seen_count;}
+                const auto*outline=entry.type==GdiFonts::TrueType?entry.truetype:nullptr;
+                // EnumFontFamiliesEx lists a TrueType face once per character
+                // set its OS/2 code page ranges cover, in the order of GDI32's
+                // table of character sets (the one TranslateCharsetInfo
+                // reads, at 1F2C8h in GDI32.DLL 4.10.2222): ANSI, SHIFTJIS,
+                // HANGEUL, JOHAB, GB2312, CHINESEBIG5, HEBREW, ARABIC, GREEK,
+                // TURKISH, BALTIC, EASTEUROPE, RUSSIAN, THAI. Tahoma comes
+                // nine times, Arial eight, a symbol font once with its own
+                // set (measured on Windows 98 SE, tools/gdi_compare_fixture.c).
+                static const unsigned char table_sets[14]={0,128,129,130,134,136,177,178,161,162,186,238,204,222};
+                static const U table_bits[14]={1,0x20000,0x80000,0x200000,0x40000,0x100000,0x20,0x40,8,0x10,0x80,2,4,0x10000};
+                unsigned char sets[14];U set_count=0;
+                if(mode==2&&outline)for(U k=0;k<14;++k)if(outline->codepages&table_bits[k])sets[set_count++]=table_sets[k];
+                if(!set_count)sets[set_count++]=(unsigned char)metrics.tmCharSet;
+                const Gdi::TEXTMETRICA base=metrics;
+                for(U k=0;k<set_count;++k){
+                metrics=base;const U set=sets[k];
+                if(mode==2&&charset!=1&&charset!=set)continue;
+                if(!named){if(!Win98FontQuery::FamilyCandidate(atom,set,charset,mode!=2||charset==1,seen,seen_count))continue;seen[seen_count*2]=atom;seen[seen_count*2+1]=set;++seen_count;}
                 auto *p=rows[count++].bytes;auto put=[&](U at,U value){memcpy(p+at,&value,4);};
                 // Measured on Windows 98 SE (tools/gdi_compare_fixture.c): a
                 // TrueType face comes at an em of 32 units (Arial 36 pixels
@@ -115,7 +132,6 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 // 1Eh..FFh, default 1Fh and break 20h for a text font, the
                 // range from 1Fh for a symbol font; a raster face with its
                 // first character as the break character.
-                const auto*outline=entry.type==GdiFonts::TrueType?entry.truetype:nullptr;
                 if(outline)if(const auto*em=GdiTrueType::Realize(outline,-32,0,outline->weight,outline->italic,false,false)){
                     Gdi::TEXTMETRICA sized{};if(Gdi::FontMetrics(em->view,&sized)){
                         metrics=sized;
@@ -130,8 +146,14 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                         metrics.tmLastChar=(unsigned char)outline->last;
                         metrics.tmDefaultChar=(unsigned char)(metrics.tmFirstChar+1);
                         metrics.tmBreakChar=(unsigned char)(metrics.tmFirstChar+2);
+                        // EnumFontFamiliesEx widens the largest width by 87/256
+                        // of the cell height, in font units (all 13 faces of
+                        // the measurement: Tahoma 75 for 62, Marlett 43 for 32).
+                        if(mode==2){const long long units=(long long)outline->maximum*256+(long long)outline->cell*87;
+                            metrics.tmMaxCharWidth=int((units*32+(long long)em*128)/((long long)em*256));}
                     }
                 }
+                metrics.tmCharSet=(unsigned char)set;
                 if(!outline)metrics.tmBreakChar=metrics.tmFirstChar;
                 put(0,metrics.tmHeight);put(4,metrics.tmAveCharWidth);put(16,metrics.tmWeight);
                 p[20]=metrics.tmItalic;p[21]=metrics.tmUnderlined;p[22]=metrics.tmStruckOut;p[23]=metrics.tmCharSet;
@@ -167,6 +189,7 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 // character set ("Western", "Central European",...), string
                 // 1256 "Unknown" for a set without one.
                 if(mode==2)app.GdiScriptName(metrics.tmCharSet,reinterpret_cast<char*>(p+156),32);
+                }
             }
             delete[]seen;
             // The original loop accepts a successful empty snapshot and frees it.
