@@ -1577,6 +1577,11 @@ bool Application::Win16Machinery()
     InitializeThreadControl(0);
     Write32(teb + 0x30, Application::ProcessPage);
     Check(cpu->SetGateHook(GateBase, GateBase + GateRegionBytes - 1, Gate, this));
+    // On Linux x64 a gate is a jump into the host instead of a fault of its
+    // HLT, for 16-bit code as for 32-bit (tools/host_direct_cpu.inc,
+    // LearnGate16): the first call of a gate faults, the next ones do not.
+    if (cpu->Backend() == CpuBackend::Native && !trace_calls && !export_census)
+        Check(cpu->SetGateCodeExecution(true));
     Check(cpu->SetFaultHook(MemoryFaultHook, this));
     AddSliceHook();
     // A 16-bit program reaches DOS through INT 21h as well as through the

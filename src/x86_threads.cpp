@@ -46,6 +46,23 @@ unsigned long long Application::HostNow()
     return neo98_clock_us();
 #endif
 }
+// The turns of the threads are measured on every API call (DirectGate, Step,
+// Slice). On Linux x64 the processor traps RDTSC while guest code runs on the
+// thread, and a fine reading of CLOCK_MONOTONIC is then a system call (the
+// vDSO would read the TSC); it was some 7 per cent of the processor time of a
+// first start. CLOCK_MONOTONIC_COARSE is the same clock at the last tick of
+// the host's scheduler (1 to 4 ms), which the vDSO reads without the TSC:
+// a turn of 4 ms ends within a tick of its time, as on a busy host anyway.
+unsigned long long Application::TurnNow()
+{
+#if defined(__linux__) && !defined(__APPLE__)
+    timespec time = {};
+    clock_gettime(CLOCK_MONOTONIC_COARSE, &time);
+    return (unsigned long long)time.tv_sec * 1000000 + time.tv_nsec / 1000;
+#else
+    return HostNow();
+#endif
+}
 // The pause of the whole machine. pause_began is the host
 // time at which the machine stopped, zero while it runs; pause_total is the
 // sum of the pauses that are over. Both are read on every Now.
