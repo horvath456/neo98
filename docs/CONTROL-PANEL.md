@@ -194,10 +194,32 @@ drawn into a patch of the mode with the older ones it overlaps
 (`MoveModePointer`); before, such a mode had the pointer alone. In the
 seamless view the host's own pointer shows the cursor: Neo98 keeps the
 trail there by the same rule without drawing it (`AdvanceHostTrail`,
-`HostPointerTrail` in `src/user_cursor.inc`), and the X11 host shows each
-picture as a small window of its own over everything, shaped to the
-cursor's opaque pixels and transparent to the mouse
-(`tools/host_seamless_linux.h`); before, the seamless view had no trail.
+`HostPointerTrail` in `src/user_cursor.inc`), and the host shows it:
+
+- The X11 host (also under XWayland, the default in a Wayland session)
+  shows each picture as a small window of its own over everything, shaped
+  to the cursor's opaque pixels and transparent to the mouse
+  (`tools/host_seamless_linux.h`).
+- The native Wayland host (`SDL_VIDEODRIVER=wayland`) may not put a window
+  of its own at a place of the screen, nor does it know where its windows
+  lie. The pointer's picture is its own to draw, though, and may be larger
+  than a cursor: the pictures of the trail go into it around the hot spot,
+  oldest lowest, the pointer over them (`tools/host_seamless_wayland.h`).
+  The compositor shows it over everything and the mouse passes through it.
+  Between a move and the next picture the compositor carries the trail
+  along with the pointer for a frame, and a picture farther than 512 pixels
+  from the pointer is left out. As the trail is placed from the pointer in
+  the guest's coordinates, a trail that crosses from one window into
+  another lies where the guest has those windows, not where the compositor
+  put them.
+- The macOS host shows each picture as a small borderless window over the
+  guest's windows, transparent to the mouse, with the Mac cursor the
+  pointer had there, as the pointer itself shows it (`Trail` in
+  `tools/host_seamless.mm`, `seamless_trail` in `tools/neo98_host.cpp`).
+  This is written after the X11 host and has not yet been built or seen on
+  a Mac.
+
+Before, the seamless view had no trail.
 
 Before, `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS` answered `FALSE`
 and the trail could not be switched on.
@@ -490,8 +512,8 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 - "Smooth edges of screen fonts": at 8 pixels, where two glyphs of Arial
   overlap, three pixels are a level lighter or darker than in Windows; the
   extents of such text were not measured.
-- Pointer trails in the seamless view are shown by the X11 host only; the
-  seamless views of Wayland and macOS show none yet.
+- Pointer trails in the seamless view of macOS are written but not yet
+  built or seen on a Mac (above).
 - Neo98 answers the actions 2000h to 2005h as Windows 98 does (above), but
   has no lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`: a
   background process that calls `SetForegroundWindow` within the time after
@@ -523,6 +545,7 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
 | `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest, also in a mode of 16 bits per pixel; the Motion page switching the trail off and on |
 | `tools/test_seamless_trails_host.py` | the seamless view of the X11 host (under xvfb-run): four arrows behind a pointer XTEST moves, at places it passed, none at rest |
+| `tools/test_linux_wayland_trails.py` | the seamless view of the native Wayland host (in `tools/weston_session.py` under xvfb-run): the pointer's picture holds four arrows besides its own while XTEST moves the pointer, five arrows on Weston's screen at places it passed, one apart; at rest only the arrow; no X11 window |
 | `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |
 | `tools/test_control_animation_host.py` | the combo box's list sliding in down and up, the list box scrolling a page and a line in steps, each with the switches on, and at once with them off, as Windows 98 SE measured |
 | `tools/test_animation_host.py` | `DrawAnimatedRects` with "MinAnimate" on and off: the answers, the time, the caption's path sampled from a second thread; a popup menu sliding in and opening at once |
