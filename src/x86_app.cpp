@@ -6324,6 +6324,7 @@ unsigned Application::ContinueCreateWindow(bool resumed)
         switch (frame.d & 255u)
         {
         case 0:
+            User::AllowOwnerMeasure(hwnd);
             answer = call(1, hwnd, 0x81, 0, frame.b);
             break;
         case 1:
@@ -6655,6 +6656,7 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
         threads[current_thread].host_frames[threads[current_thread].host_frame_count - 1].data[1] = a[9];
         return ContinueCreateWindow(false);
     }
+    User::AllowOwnerMeasure(hwnd);
     if (!CallWindow(hwnd, 0x81, 0, create) || !User::IsWindow(hwnd))
     {
         if (User::IsWindow(hwnd)) { CallWindow(hwnd, 0x82); User::DestroyWindow(hwnd); }
@@ -9264,8 +9266,11 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         ProcessWinEvents(); // out-of-context WinEvents wait in the queue too (src/x86_win_event.cpp)
         {
             // The queue lost the foreground to another thread (SwitchForeground).
+            // A posted message this read takes comes first; the deactivation
+            // waits for a later read.
             unsigned by = 0, window = 0;
-            if (User::TakeQueueDeactivation(ThreadId(), by, window))
+            if (!User::PostedBeforeDeactivation(ThreadId(), a[1], a[2], a[3]) &&
+                User::TakeQueueDeactivation(ThreadId(), by, window))
                 DeactivateQueue(by, window);
             if (state == Failed || state == Exited) return 0;
         }

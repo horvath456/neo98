@@ -205,6 +205,8 @@ unsigned Application::WindowExportApi(ApiName name, const unsigned *a)
         // turns an identifier into a position and does not check the
         // answer; an item that is not there simply changes nothing.
         User::SetMenuFlags(a[1], a[2], (a[3] & 0x80) ? 0x80u : 0u, by_position, 0x80u);
+        User::PaintMenuBarItem(a[0], a[1], a[2], by_position);
+        if (state == Failed || state == Exited) return 0;
         User::DrawMenuBar(a[0]);
         // Windows 98 answers TRUE whatever happened.
         return 1;
