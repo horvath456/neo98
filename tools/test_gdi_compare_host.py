@@ -58,8 +58,8 @@ SKIP = []
 WIDEN = 'WidenPath and wide pens: Windows widens in 28.4 fixed point with its own pen polygons ' \
         '(GDI.EXE segments 33, 36 and 32), Neo98 with an outline of its own'
 GARBAGE = 'bytes Windows copies from beyond its own buffer'
-MONO = "the intermediate bitmap: Windows draws through USER's monochrome 320 by 18 bitmap, " \
-       'Neo98 through a colour bitmap of the item\'s size'
+LDATA = 'lData 1234h is no string: with the count or the extent missing Windows measures what lies ' \
+        'at that address in its process, Neo98 an empty string'
 KNOWN = {
     'rr 5x5 -6,6': 'a negative corner width with a corner higher than the rectangle: Windows makes the corner lower',
     'rr 6x6 -6,6': 'the same',
@@ -77,12 +77,7 @@ KNOWN = {
     'M9 fillrgn': "META_CREATEREGION carries Windows' object counter and " + GARBAGE,
     'M11 invertrgn': 'the same', 'M12 paintrgn': 'the same', 'M13 selectcliprgn': 'the same',
     'M14 selectobject-rgn': 'the same',
-    'EnumFontFamiliesExA default': 'DEFAULT_CHARSET lists a TrueType face once per character set it covers',
-    'GrayString?': MONO, 'GrayString?-pixels': MONO,
-    'DrawState1': MONO, 'DrawState2': MONO, 'DrawState3': MONO, 'DrawState4': MONO, 'DrawState6': MONO,
-    'DrawState8': MONO, 'DrawState10': MONO, 'DrawState1-pixels': MONO, 'DrawState2-pixels': MONO,
-    'DrawState3-pixels': MONO, 'DrawState4-pixels': MONO, 'DrawState6-pixels': MONO,
-    'DrawState8-pixels': MONO, 'DrawState10-pixels': MONO,
+    'GrayString1-pixels': LDATA, 'GrayString2': LDATA, 'GrayString2-pixels': LDATA,
     'magic *': 'the run starts at 32 bits per pixel and switches to 8; the display of Windows 98 under '
                'QEMU was at 8 bits from the start, its system palette another',
     'system before': 'the same', 'display *': 'the same',

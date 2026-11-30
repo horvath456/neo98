@@ -16,8 +16,8 @@ constexpr unsigned TypeMask = 7;
 constexpr unsigned TypeComplex = 0, TypeText = 1, TypePrefixText = 2;
 constexpr unsigned TypeIcon = 3, TypeBitmap = 4;
 constexpr unsigned CallbackBit = 8;      // a callback replaces the type
-constexpr unsigned StateUnion = 0x10, StateDisabled = 0x20;
-constexpr unsigned StateMono = 0x80, StateRight = 0x8000;
+constexpr unsigned StateUnion = 0x10, StateDisabled = 0x20, StateDefault = 0x40;
+constexpr unsigned StateMono = 0x80, StateShadowOnly = 0x100, StateRight = 0x8000;
 constexpr unsigned PatternBits = 0x170;  //
 // The two raster operations of the technique. ORs the gray pattern
 // into the monochrome image, so every second pixel turns into background, and
@@ -29,14 +29,17 @@ constexpr unsigned RopMaskThroughBrush = 0x00b8074a;
 constexpr unsigned ColorShadow = 16, ColorHilight = 20;
 } // namespace
 
-// The monochrome image becomes foreground where it is black: the
-// target keeps black text and white background around the blit, the brush
-// supplies the colour, and 00B8074Ah is PSDPxax.
+// The monochrome image becomes foreground where it is black: USER sets the
+// target's text colour to black and its background to white around the
+// blit, which turn the image's two values into the target's format, the
+// brush (none: the target's own) supplies the colour, and 00B8074Ah is
+// PSDPxax: the brush where the image is black, the target where it is white.
+// On a target with a palette the operation works on the indices, as GDI's.
 bool Application::DrawStateBlit(unsigned hdc, unsigned brush, unsigned mono,
                                 int x, int y, int cx, int cy)
 {
-    const unsigned old_background = Gdi::SetBkColor(hdc, 0);
-    const unsigned old_text = Gdi::SetTextColor(hdc, 0xffffff);
+    const unsigned old_text = Gdi::SetTextColor(hdc, 0);
+    const unsigned old_background = Gdi::SetBkColor(hdc, 0xffffff);
     const unsigned old_brush = brush ? Gdi::SelectObject(hdc, brush) : 0;
     const bool drawn = Gdi::BitBlt(hdc, x, y, cx, cy, mono, 0, 0, RopMaskThroughBrush);
     if (brush) Gdi::SelectObject(hdc, old_brush);
@@ -50,8 +53,9 @@ bool Application::DrawStateBlit(unsigned hdc, unsigned brush, unsigned mono,
 // gives it back afterwards, so nothing of it outlives the call.
 unsigned Application::HalftoneBrush(unsigned &pattern)
 {
-    const unsigned char bits[16] = {0xaa, 0, 0x55, 0, 0xaa, 0, 0x55, 0,
-                                    0xaa, 0, 0x55, 0, 0xaa, 0, 0x55, 0};
+    // USER's rows: 55h, then AAh (55h shifted by the row's lowest bit).
+    const unsigned char bits[16] = {0x55, 0, 0xaa, 0, 0x55, 0, 0xaa, 0,
+                                    0x55, 0, 0xaa, 0, 0x55, 0, 0xaa, 0};
     const unsigned memory = Allocate(sizeof bits);
     if (!memory) return 0;
     Store(memory, bits, sizeof bits);
@@ -155,19 +159,11 @@ unsigned Application::DrawStateApi(ApiName name, const unsigned *a)
         {
         case TypeComplex:
         {
-            // The procedure draws at (0, 0): on the target itself USER moves
-            // the viewport origin to (x, y) around the call (measured).
+            // The procedure draws at (0, 0); on the target itself USER has
+            // moved the viewport origin to (x, y) (measured).
             const unsigned arguments[] = {target, data, parameter,
                                           unsigned(cx), unsigned(cy)};
-            const bool moved = at_x || at_y;
-            const unsigned move[] = {target, unsigned(at_x), unsigned(at_y), 0};
-            if (moved)
-                GdiApi("OffsetViewportOrgEx", move);
-            const unsigned drawn = Call(callback, arguments, 5);
-            const unsigned back[] = {target, unsigned(-at_x), unsigned(-at_y), 0};
-            if (moved)
-                GdiApi("OffsetViewportOrgEx", back);
-            return drawn;
+            return Call(callback, arguments, 5);
         }
         case TypeText:
         case TypePrefixText:
@@ -213,63 +209,129 @@ unsigned Application::DrawStateApi(ApiName name, const unsigned *a)
         }
         }
     };
-    // without a pattern the item goes straight onto the target.
-    // DST_COMPLEX straight onto the target answers TRUE whatever the
-    // procedure answered (measured).
+    // Without a pattern the item goes onto the target with the viewport
+    // origin moved by (x, y) in device units, and the item is drawn at
+    // (0, 0); the answer is TRUE whatever the drawing answered (USER.EXE,
+    // and measured for DST_COMPLEX).
     if (!(flags & StateMono))
     {
-        const unsigned drawn = draw(hdc, x, y);
-        return type == TypeComplex || drawn ? 1u : 0u;
+        const unsigned move[] = {hdc, unsigned(x), unsigned(y), 0};
+        const unsigned back[] = {hdc, unsigned(-x), unsigned(-y), 0};
+        GdiApi("OffsetViewportOrgEx", move);
+        draw(hdc, 0, 0);
+        GdiApi("OffsetViewportOrgEx", back);
+        return 1;
     }
-    // Windows 98 builds a bitmap one pixel wider than the box, clears it to white
-    // and draws the item into it in black. The original makes that bitmap
-    // monochrome; NEO98's text provider draws on 32-bit surfaces only, so the
-    // intermediate is a compatible colour bitmap instead. The two raster
-    // operations do not care: the intermediate only ever holds black and
-    // white, and both operations treat those two the same way at either depth.
-    const unsigned mono = Gdi::CreateCompatibleDC(hdc);
-    if (!mono) { last_error = 8; return 0; }
-    const unsigned arguments[] = {hdc, unsigned(cx + 1), unsigned(cy)};
-    const unsigned bitmap = GdiApi("CreateCompatibleBitmap", arguments);
-    if (!bitmap) { Gdi::DeleteDC(mono); last_error = 8; return 0; }
-    const unsigned keep_bitmap = Gdi::SelectObject(mono, bitmap);
-    Gdi::PatBlt(mono, 0, 0, cx + 1, cy, RopWhiteness);     //
-    // Windows 98 copies the target's font over, so the image has the right shape.
-    const unsigned font = Gdi::GetCurrentObject(hdc, 6);
-    const unsigned keep_font = font ? Gdi::SelectObject(mono, font) : 0;
-    Gdi::SetTextColor(mono, 0);
-    Gdi::SetBkColor(mono, 0xffffff);
-    const unsigned drawn = draw(mono, 0, 0);
+    // Through a pattern USER draws the item into its own monochrome DC: a
+    // bitmap it makes at its start 40 average characters of the system font
+    // wide and two pixels higher than the font (320 by 18 at 96 dots per
+    // inch), and makes larger, never smaller, for an item that does not fit
+    // with one column to spare. When the larger one cannot be made the item
+    // is cut to the bitmap. The whole bitmap is cleared to white first, the
+    // DC gets the target's character extra and, for text and DST_COMPLEX,
+    // its font; black text on white, opaque. Windows keeps one such DC for
+    // the system; Neo98 one per process.
+    if (!GrayDC(cx + 1, cy))
+    {
+        if (!gray_dc) { last_error = 8; return 0; }
+        cx = gray_width - 1;
+        cy = gray_height;
+    }
+    const unsigned gray = gray_dc;
+    Gdi::PatBlt(gray, 0, 0, gray_width, gray_height, RopWhiteness);
+    Gdi::SetTextCharacterExtra(gray, Gdi::GetTextCharacterExtra(hdc));
+    unsigned keep_font = 0;
+    if (type <= TypePrefixText)
+        if (const unsigned font = Gdi::GetCurrentObject(hdc, 6))
+            keep_font = Gdi::SelectObject(gray, font);
+    const unsigned drawn = draw(gray, 0, 0);
+    // An output procedure may change the DC; USER puts back white
+    // background, black text, the black brush and the opaque mode after it.
+    if (type == TypeComplex)
+        GrayDefaults();
+    if (keep_font)
+        Gdi::SelectObject(gray, keep_font);
     // DSS_UNION ORs the checkerboard into the image, which drops every
     // second pixel of it.
     if (flags & StateUnion)
     {
         unsigned pattern = 0;
-        if (const unsigned gray = HalftoneBrush(pattern))
+        if (const unsigned halftone = HalftoneBrush(pattern))
         {
-            const unsigned keep_brush = Gdi::SelectObject(mono, gray);
-            Gdi::PatBlt(mono, 0, 0, cx, cy, RopPatternOr);
-            Gdi::SelectObject(mono, keep_brush);
-            Gdi::DeleteObject(gray);
+            const unsigned keep_brush = Gdi::SelectObject(gray, halftone);
+            Gdi::PatBlt(gray, 0, 0, cx, cy, RopPatternOr);
+            Gdi::SelectObject(gray, keep_brush);
+            Gdi::DeleteObject(halftone);
             Api("DeleteObject", &pattern);
         }
     }
-    bool result = false;
-    if (flags & StateDisabled)
+    const unsigned hilight = ColorHilight, shadow = ColorShadow;
+    if (flags & StateShadowOnly)
+        DrawStateBlit(hdc, Api("GetSysColorBrush", &shadow), gray, x, y, cx, cy);
+    else if (flags & StateDisabled)
     {
-        // The highlight one pixel down and right, the
-        // shadow on the spot, which is the embossed grey of a disabled item.
-        const unsigned hilight = ColorHilight, shadow = ColorShadow;
-        result = DrawStateBlit(hdc, Api("GetSysColorBrush", &hilight), mono, x + 1, y + 1, cx, cy);
-        result = DrawStateBlit(hdc, Api("GetSysColorBrush", &shadow), mono, x, y, cx, cy) && result;
+        // The highlight one pixel down and right, the shadow on the spot:
+        // the embossed grey of a disabled item.
+        DrawStateBlit(hdc, Api("GetSysColorBrush", &hilight), gray, x + 1, y + 1, cx, cy);
+        DrawStateBlit(hdc, Api("GetSysColorBrush", &shadow), gray, x, y, cx, cy);
+    }
+    else if (flags & StateDefault)
+    {
+        // DSS_DEFAULT makes the item bold: the image twice, the second a
+        // pixel to the right.
+        DrawStateBlit(hdc, brush, gray, x, y, cx, cy);
+        DrawStateBlit(hdc, brush, gray, x + 1, y, cx, cy);
     }
     else
-        result = DrawStateBlit(hdc, brush, mono, x, y, cx, cy);
-    if (font) Gdi::SelectObject(mono, keep_font);
-    Gdi::SelectObject(mono, keep_bitmap);
-    Api("DeleteObject", &bitmap);
-    Gdi::DeleteDC(mono);
-    return (result && drawn) ? 1u : 0u;
+        DrawStateBlit(hdc, brush, gray, x, y, cx, cy);
+    // The answer is what the drawing answered.
+    return drawn;
+}
+
+// USER's monochrome DC for DrawState, made at the first need and grown to
+// width by height when it is smaller. Answers false when the bitmap is
+// smaller and a larger one could not be made (or there is no DC at all).
+bool Application::GrayDC(int width, int height)
+{
+    if (!gray_dc)
+    {
+        const unsigned none[1] = {0};
+        const unsigned units = Api("GetDialogBaseUnits", none);
+        const unsigned screen = 0;
+        const unsigned dc = Gdi::CreateCompatibleDC(screen);
+        if (!dc) return false;
+        const unsigned arguments[] = {(units & 0xffff) * 40, (units >> 16) + 2, 1, 1, 0};
+        const unsigned bitmap = GdiApi("CreateBitmap", arguments);
+        if (!bitmap) { Gdi::DeleteDC(dc); return false; }
+        Gdi::SelectObject(dc, bitmap);
+        gray_dc = dc;
+        gray_bitmap = bitmap;
+        gray_width = int(arguments[0]);
+        gray_height = int(arguments[1]);
+        GrayDefaults();
+    }
+    if (width <= gray_width && height <= gray_height)
+        return true;
+    const unsigned arguments[] = {unsigned(width > gray_width ? width : gray_width),
+                                  unsigned(height > gray_height ? height : gray_height), 1, 1, 0};
+    const unsigned bitmap = GdiApi("CreateBitmap", arguments);
+    if (!bitmap) return false;
+    Gdi::SelectObject(gray_dc, bitmap);
+    Api("DeleteObject", &gray_bitmap);
+    gray_bitmap = bitmap;
+    gray_width = int(arguments[0]);
+    gray_height = int(arguments[1]);
+    return true;
+}
+
+// White background, black text, the black stock brush, opaque.
+void Application::GrayDefaults()
+{
+    const unsigned black_brush = 4;
+    Gdi::SetBkColor(gray_dc, 0xffffff);
+    Gdi::SetTextColor(gray_dc, 0);
+    Gdi::SelectObject(gray_dc, GdiApi("GetStockObject", &black_brush));
+    Gdi::SetBkMode(gray_dc, 2);
 }
 
 // USER is the kernel of TabbedTextOutA and GetTabbedTextExtentA. It

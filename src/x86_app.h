@@ -1450,6 +1450,11 @@ private:
     // src/x86_user_draw_state.cpp: DrawState, GrayString and the tabbed text.
     bool DrawStateBlit(unsigned hdc, unsigned brush, unsigned mono, int x, int y, int cx, int cy);
     unsigned HalftoneBrush(unsigned &pattern);
+    // USER's monochrome DC of DrawState and GrayString (x86_user_draw_state.cpp).
+    unsigned gray_dc = 0, gray_bitmap = 0;
+    int gray_width = 0, gray_height = 0;
+    bool GrayDC(int width, int height);
+    void GrayDefaults();
     unsigned DrawStateApi(ApiName, const unsigned *);
     unsigned TabbedTextApi(ApiName, const unsigned *);
     // src/x86_user_session.cpp: ExitWindowsEx and the registration entries.

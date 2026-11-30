@@ -85,8 +85,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
 | `WidenPath`, and the wide pens of `StrokePath`, `StrokeAndFillPath`, `Polyline`, `LineTo`, `RoundRect`, `Pie`, `Chord`, `Arc` and of a `PS_INSIDEFRAME` `Ellipse`: Neo98's outline is near GDI's, not the same (0 of 360 widened paths of the comparison have Windows' points; wide curves within a pixel) | GDI-COMPARE.md | widens in 28.4 fixed point with pen polygons of its own | programs that draw with wide pens; printing (a printer gets the widened path) | 2 |
-| `EnumFontFamiliesExA` with `DEFAULT_CHARSET` and no face lists each TrueType face once | `src/x86_font_query.cpp` | once per character set the face covers (Tahoma nine times, measured) | the Font dialog's script list | 2 |
-| GrayString and DrawState with DSS_DISABLED, DSS_UNION or DSS_MONO hand the output procedure a colour bitmap of the item's size | `src/x86_user_draw_state.cpp` | USER's monochrome bitmap of 320 by 18 pixels, and the result in the box differs (GDI-COMPARE.md) | programs that gray their own drawing | 3 |
 | CreateRoundRectRgn with a negative corner width and a corner higher than the rectangle | `src/gdi_region_brush.inc` | makes the corner lower (measured with -6, 6 at heights 2 to 5) | none found | 3 |
 | A journal record hook also hears the move USER makes at the pointer when a window of the top level appears elsewhere | `src/x86_app.cpp` (`PointerMoveInPlace`) | records the move after a window goes, not this one (HOOK-TYPES.md) | NetMeeting's whiteboard | 3 |
 | An NT system call through INT 2Eh, other interrupts from 32-bit code | `src/x86_interrupts.cpp` | the fault or the VxD's answer | none found | 3 |

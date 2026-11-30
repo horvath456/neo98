@@ -124,27 +124,53 @@ answers them, all 11 cases of `EnumFontsA` the same:
   `EnumFontFamiliesA` Windows leaves what was in its buffer (the test does
   not compare those bytes).
 
-`EnumFontFamiliesExA` with `DEFAULT_CHARSET` lists a face once per character
-set it covers in Windows; Neo98 once (KNOWN-GAPS.md).
+`EnumFontFamiliesExA` lists a TrueType face once per character set it
+covers, as Windows does: the sets are the bits of the code page ranges in
+the face's OS/2 table, in the order of GDI32's table of character sets (the
+one `TranslateCharsetInfo` reads): ANSI, the four East Asian sets, Hebrew,
+Arabic, Greek, Turkish, Baltic, Central European, Cyrillic, Thai. Tahoma
+comes nine times, Arial eight, Lucida Console five, a symbol font once with
+its own set; each record carries the set in `lfCharSet` and `tmCharSet` and
+its script name. A face given by name is listed the same way, a set other
+than `DEFAULT_CHARSET` picks its record. The largest width of the records is
+wider than `EnumFontFamiliesA`'s: by 87/256 of the cell height in font units
+(Tahoma 75 for 62 at an em of 32, Marlett 43 for 32; all 13 faces of the
+measurement).
 
 ## GrayString and DrawState with an output procedure
 
 The 16-bit `GrayString` (USER.185) and `DrawState` with `DST_COMPLEX` or
-another type and a procedure (USER.449) call the program's procedure now,
-Pascal, with its own lData (`Win16DrawStateToken`, `src/x86_app.cpp`); they
-stopped before (`tools/test_win16_draw_state_host.py`). Measured on the 32-bit side, which USER32 hands to the same
-USER code:
+another type and a procedure (USER.449) call the program's procedure,
+Pascal, with its own lData (`Win16DrawStateToken`, `src/x86_app.cpp`;
+`tools/test_win16_draw_state_host.py`). The 32-bit side, which USER32 hands
+to the same USER code, is drawn as USER.EXE draws it
+(`src/x86_user_draw_state.cpp`), and every case of the comparison is
+Windows' but where Windows reads lData 1234h as a string:
 
-- `DST_COMPLEX` straight onto the target calls the procedure with the
-  viewport origin moved to (x, y), and answers TRUE whatever the procedure
-  answers; without a procedure it answers FALSE with error 87.
+- Without a pattern bit the item goes onto the target with the viewport
+  origin moved by (x, y), drawn at (0, 0); the answer is TRUE whatever the
+  drawing answered. `DST_COMPLEX` without a procedure answers FALSE with
+  error 87.
 - With a procedure lData is read as a string only where the length or the
   extent is missing (Windows measures what lies there; Neo98 an empty
   string where nothing can be read).
-- Through the gray pattern the procedure gets USER's monochrome bitmap of
-  320 by 18 pixels, black on white, opaque, the target's font. Neo98's is a
-  colour bitmap of the item's size, its text provider draws on no
-  monochrome bitmap; the grayed result differs (KNOWN-GAPS.md).
+- Through a pattern bit (`DSS_UNION`, `DSS_DISABLED`, `DSS_DEFAULT`,
+  `DSS_MONO`) the item is drawn into USER's monochrome DC: a bitmap made 40
+  average characters of the system font wide and two pixels higher than the
+  font (320 by 18 at 96 dots per inch), made larger for an item that does
+  not fit with a column to spare, never smaller; cleared to white whole,
+  black text on white, opaque, the target's font (for text and
+  `DST_COMPLEX`) and character extra. After a procedure USER puts back the
+  colours, the black stock brush and the mode. Windows keeps one such DC
+  for the system, Neo98 one per process.
+- `DSS_UNION` ORs USER's checkerboard into the image (rows 55h, AAh).
+- The image goes onto the target through `PSDPxax` with the target's text
+  colour black and background white: the brush (none: the target's
+  selected brush) where the image is black. `DSS_DISABLED` draws the
+  highlight brush one pixel down and right, then the shadow brush on the
+  spot; `DSS_DEFAULT` the brush twice, the second a pixel to the right. On
+  a target with a palette the operation works on the palette indices, so a
+  red brush on the comparison's DIB fills the whole box.
 
 ## SetMagicColors
 
