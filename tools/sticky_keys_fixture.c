@@ -53,7 +53,9 @@ void mainCRTStartup(void)
 {
     STICKYKEYS sticky = {sizeof sticky};
     SystemParametersInfoA(SPI_GETSTICKYKEYS, sizeof sticky, &sticky, 0);
-    sticky.dwFlags = (sticky.dwFlags & ~SKF_STICKYKEYSON) | SKF_HOTKEYACTIVE | SKF_TRISTATE;
+    /* The hot key without its confirmation box (SKF_CONFIRMHOTKEY, which
+     * Setup sets; tools/test_access_confirm_host.py has the box). */
+    sticky.dwFlags = (sticky.dwFlags & ~(SKF_STICKYKEYSON | SKF_CONFIRMHOTKEY)) | SKF_HOTKEYACTIVE | SKF_TRISTATE;
     SystemParametersInfoA(SPI_SETSTICKYKEYS, sizeof sticky, &sticky, 0);
     WNDCLASSA wc = {0};
     wc.lpfnWndProc = procedure;

@@ -4,6 +4,7 @@
 
 SPI_SETSTICKYKEYS kept the settings of StickyKeys without acting on input.
 tools/sticky_keys_fixture.c starts with StickyKeys off, its hot key active
+without the confirmation box (tools/test_access_confirm_host.py has the box)
 and three states (SKF_TRISTATE), and keeps the characters it gets:
 
   hot key   Shift pressed five times turns StickyKeys on; "a" stays small

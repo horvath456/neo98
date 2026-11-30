@@ -117,27 +117,29 @@ code10f=1,0,61166,eeeeeeee,eeeeeeee,eeeeeeee,eeeeeeee
 MEASURE_DONE
 """
 # Where Neo98 differs, and why:
-# - the hot key of StickyKeys shows its confirmation box in Windows
-#   (SKF_CONFIRMHOTKEY) and turns StickyKeys on only once the box is
-#   answered; Neo98 shows no box and turns it on at once. The box was still
-#   open when the fixture pressed Shift without its registration, and
-#   Windows latched nothing then.
+# - the hot key of StickyKeys shows its confirmation box (SKF_CONFIRMHOTKEY,
+#   docs/ACCESSIBILITY.md), and StickyKeys stays off unless it is answered
+#   with OK. Here Esc answers it three seconds after the five presses of
+#   each hot key;
+#   under QEMU nothing answered it, and the box was still open when the
+#   fixture pressed Shift without its registration: Windows latched nothing
+#   then, while Neo98 latches Shift.
 # - Windows posts the state of MouseKeys once more, a second or more later,
 #   when Num Lock makes it inactive (2/11 before the features of the next
 #   step); Neo98 posts it once.
 # - control code 101h answers four numbers in Windows (30h, 2, 2, 1F4h) whose
 #   meaning was not found; Neo98 writes nothing.
-KNOWN_PREFIX = ('hotkey.', 'unregistered.shift=', 'mouse.no_indicator=', 'code101=')
+KNOWN_PREFIX = ('unregistered.shift=', 'mouse.no_indicator=', 'code101=')
 
 # The keys of each request of the fixture: the modifiers by their left or
 # right virtual key (keydown, keyup: the host gives them so from the state of
 # its modifiers), the others as SDL scancodes (USB usages), the way of a real
 # key, so that the keypad's keys come as the keypad's.
-SHIFT, RSHIFT, CTRL, RCTRL, ALT, RALT = 'a0', 'a1', 'a2', 'a3', 'a4', 'a5'
+SHIFT, RSHIFT, CTRL, RCTRL, ALT, RALT, ESC = 'a0', 'a1', 'a2', 'a3', 'a4', 'a5', '1b'
 A, KP_DIVIDE, KP_MULTIPLY, KP_MINUS, NUM_LOCK, KP_0, KP_PERIOD = 4, 84, 85, 86, 83, 98, 99
 KEYS = [[SHIFT], [SHIFT], [SHIFT], [RSHIFT], [A], [CTRL], [ALT], [A], [RCTRL], [A], [RALT], [A],
         [KP_MINUS], [KP_MULTIPLY], [KP_DIVIDE], [KP_0], [KP_PERIOD], [KP_MINUS], [KP_0], [KP_PERIOD],
-        [KP_DIVIDE], [NUM_LOCK], [NUM_LOCK], [SHIFT] * 5, [SHIFT] * 5, [SHIFT]]
+        [KP_DIVIDE], [NUM_LOCK], [NUM_LOCK], [SHIFT] * 5 + [None, ESC], [SHIFT] * 5 + [None, ESC], [SHIFT]]
 # The pictures the fixture asks for, after which request, and the small
 # bitmap of ACCSTAT.EXE the tray shows then: StickyKeys with nothing held,
 # Shift latched and locked (the indicator shows the two alike), MouseKeys
@@ -240,6 +242,9 @@ def main():
         steps.append(f'0:waitfile={folder}/K{request + 1}.REQ')
         at = 0.3
         for key in keys:
+            if key is None:  # a pause: the box of the hot key comes
+                at += 3
+                continue
             if isinstance(key, str):
                 steps += [f'{at:.1f}:keydown={key}', f'{at + 0.1:.1f}:keyup={key}']
             else:
