@@ -51,7 +51,7 @@ static_assert(offsetof(ucontext_t, uc_mcontext) + offsetof(mcontext_t, gregs) + 
 extern "C" void neo98_direct_enter(Neo98DirectFrame *);
 extern "C" const unsigned char neo98_direct_enter_end[];
 extern "C" void neo98_direct_finish();
-extern "C" const unsigned char neo98_direct_gate_start[], neo98_direct_gate_end[];
+extern "C" const unsigned char neo98_direct_gate_start[], neo98_direct_gate_end[], neo98_direct_gate16_entry[];
 extern "C" Neo98DirectFrame *neo98_direct_active_frame;
 extern "C" uint64_t neo98_direct_active_tid;
 extern "C" void neo98_direct_signal(int, siginfo_t *, void *);

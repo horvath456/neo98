@@ -60,6 +60,23 @@ static void Gate16(Cpu &cpu, unsigned address, void *context)
 {
     assert(address == Gates); ++*static_cast<unsigned *>(context); cpu.Stop();
 }
+// A 16-bit gate that returns as the 16-bit gates of Neo98 do: the far
+// return address from SS:SP, AX the number of the call. SP alone counts on a
+// 16-bit stack (the direct engine's IRETQ into one leaves the high word of
+// ESP to the host).
+struct Far16 { unsigned calls = 0, sentinel = 0; };
+static void FarGate16(Cpu &cpu, unsigned address, void *context)
+{
+    auto &seen = *static_cast<Far16 *>(context);
+    if (address == Gates + 0xff0) { ++seen.sentinel; cpu.Stop(); return; }
+    assert(address == Gates + 0x10);
+    unsigned cs = 0, ip = 0, sp = 0; okay(cpu.Get(Reg::Cs, cs)); okay(cpu.Get(Reg::Eip, ip)); okay(cpu.Get(Reg::Esp, sp));
+    assert((cs & ~3u) == 0x24 && ip == 0x10 && (sp & 0xffff) == 0xfec);
+    unsigned short frame[2]; okay(cpu.Read(0xb0000 + (sp & 0xffff), frame, sizeof frame));
+    assert(frame[0] == 8 && (frame[1] & ~3u) == 0x0c);
+    okay(cpu.Set(Reg::Esp, (sp & 0xffff0000u) | ((sp + 4) & 0xffff)));
+    okay(cpu.Set(Reg::Cs, frame[1])); okay(cpu.Set(Reg::Eip, frame[0])); okay(cpu.Set(Reg::Eax, ++seen.calls));
+}
 static unsigned Access(Cpu &cpu, unsigned opcode, unsigned address)
 {
     unsigned char code[] = {static_cast<unsigned char>(opcode), 0, 0, 0, 0};
@@ -569,7 +586,29 @@ int main(int argc, char **argv)
     okay(fast->Set(Reg::Cs, 0x0f)); okay(fast->Set(Reg::Ss, 0x1f)); okay(fast->Set(Reg::Esp, 0xff0));
     okay(fast->SetGateHook(Gates, Gates + 4095, Gate16, &gates16));
     okay(fast->Run(0, 0xfffffffeu)); assert(gates16 == 2);
-    okay(fast->Get(Reg::Ecx, got)); assert(got == 0); delete fast;
+    okay(fast->Get(Reg::Ecx, got)); assert(got == 0);
+    // 16-bit code calls a gate three times with the gate bodies executed
+    // (the Linux x64 direct engine turns the gate into a jump into the host
+    // after its first call). Each call sees the processor at the gate, the
+    // caller's far return address on top of SS:SP and nothing pushed below
+    // it.
+    const unsigned char calls16[] = {0xb9, 3, 0, 0x9a, 0x10, 0, 0x27, 0, 0xe2, 0xf9, 0xcb};
+    const unsigned char gate_halt = 0xf4;
+    okay(fast->Write(0x80000, calls16, sizeof calls16));
+    okay(fast->Write(Gates + 0x10, &gate_halt, 1)); okay(fast->Write(Gates + 0xff0, &gate_halt, 1));
+    const unsigned short sentinel16[] = {0xff0, 0x27}; okay(fast->Write(0xb0ff0, sentinel16, sizeof sentinel16));
+    const unsigned long long guard = 0x5555555555555555ull; okay(fast->Write(0xb0fe0, &guard, 8));
+    okay(fast->Set(Reg::Cs, 0x0f)); okay(fast->Set(Reg::Ss, 0x1f)); okay(fast->Set(Reg::Esp, 0xabcd0ff0));
+    Far16 far16; okay(fast->SetGateHook(Gates, Gates + 4095, FarGate16, &far16));
+    if (fast->SetGateCodeExecution(true) == CpuError::Ok)
+    {
+        okay(fast->Run(0, 0xfffffffeu));
+        assert(far16.calls == 3 && far16.sentinel == 1);
+        okay(fast->Get(Reg::Eax, got)); assert((got & 0xffff) == 3);
+        okay(fast->Get(Reg::Esp, got)); assert((got & 0xffff) == 0x0ff4);
+        unsigned long long below = 0; okay(fast->Read(0xb0fe0, &below, 8)); assert(below == guard);
+    }
+    delete fast;
     ProcessMappings();
     GateMappings();
     ThreeDNow();

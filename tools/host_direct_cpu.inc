@@ -2,6 +2,10 @@
 // Included after NativeCpu: register decoding and the Win98 segment model
 // are shared with the ptrace backend. Execution and low mappings are local.
 constexpr uint64_t DirectMinimum = 0x10000, DirectBridgeAddress = 0xfff00000;
+// The bridge's code in its first page, then one stub of 16 bytes for each of
+// the first Gate16Stubs gate slots: 16-bit code jumps to the stub of its slot
+// (DirectCpu::LearnGate16), which names the slot in R11.
+constexpr uint64_t Gate16Stubs = 8192, DirectBridgeBytes = 0x1000 + Gate16Stubs * 16;
 struct DirectBacking
 {
     int fd;
@@ -138,7 +142,7 @@ struct DirectArena
                 munmap(reinterpret_cast<void *>(DirectMinimum), AddressBytes - DirectMinimum);
             }
         } reservation{*this, {}};
-        auto *bridge = static_cast<unsigned char *>(mmap(reinterpret_cast<void *>(DirectBridgeAddress), Page,
+        auto *bridge = static_cast<unsigned char *>(mmap(reinterpret_cast<void *>(DirectBridgeAddress), DirectBridgeBytes,
                                                          PROT_READ | PROT_WRITE,
                                                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0));
         if (bridge == MAP_FAILED)
@@ -149,7 +153,21 @@ struct DirectArena
         memcpy(bridge, neo98_direct_gate_start, length);
         const auto finish = reinterpret_cast<uint64_t>(neo98_direct_finish);
         memcpy(bridge + length - 10, &finish, sizeof finish);
-        if (mprotect(bridge, Page, PROT_READ | PROT_EXEC))
+        // mov r11d, slot; jmp neo98_direct_gate16_entry
+        const uint64_t entry = DirectBridgeAddress + uint64_t(neo98_direct_gate16_entry - neo98_direct_gate_start);
+        for (uint64_t slot = 0; slot < Gate16Stubs; ++slot)
+        {
+            unsigned char *stub = bridge + Page + slot * 16;
+            const unsigned number = unsigned(slot);
+            const int distance = int(int64_t(entry) - int64_t(DirectBridgeAddress + Page + slot * 16 + 11));
+            stub[0] = 0x41;
+            stub[1] = 0xbb;
+            memcpy(stub + 2, &number, 4);
+            stub[6] = 0xe9;
+            memcpy(stub + 7, &distance, 4);
+            memset(stub + 11, 0xcc, 5);
+        }
+        if (mprotect(bridge, DirectBridgeBytes, PROT_READ | PROT_EXEC))
             return false;
         signal_number = unsigned(SIGRTMIN + 6);
         for (int signal : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS, int(signal_number)})
@@ -195,7 +213,7 @@ struct DirectArena
         // The arena owns this entire range. Replace its guest mappings in
         // two calls, preserving the shared transition code between them.
         owner = nullptr;
-        return Clear(DirectMinimum, DirectBridgeAddress) && Clear(DirectBridgeAddress + Page, AddressBytes);
+        return Clear(DirectMinimum, DirectBridgeAddress) && Clear(DirectBridgeAddress + DirectBridgeBytes, AddressBytes);
     }
 };
 DirectArena *direct_arena = nullptr;
@@ -437,6 +455,33 @@ class DirectCpu final : public NativeCpu
     // in a separate backing, reused across activations and invalidated on writes.
     std::shared_ptr<DirectBacking> gate_backing;
     PageBytes gate_ready;
+    // The gate slots 16-bit code calls, with the code selector it calls them
+    // through (0: not one). Their entry is a far jump of 16-bit code to the
+    // slot's stub of the bridge (66h EAh ptr16:32), which pushes nothing, in
+    // place of the far call of 32-bit code; the frame of the guest's own far
+    // call to the gate is what the 16-bit gate reads. A far call of 16-bit
+    // code cannot be the entry: its pushes to a 64-bit code segment go
+    // through ESP as a linear address, not through SS:SP. A slot is learned
+    // from its first call, which faults on the 32-bit form (Run); a slot
+    // called from both kinds of code faults for the other kind and is served
+    // as before.
+    std::vector<unsigned short> gate16;
+    unsigned Gate16(uint64_t address) const
+    {
+        const uint64_t slot = (address - gate_begin) / 16;
+        return address >= gate_begin && !((address - gate_begin) & 15) && slot < gate16.size() ? gate16[slot] : 0;
+    }
+    unsigned LearnGate16(unsigned address, unsigned selector)
+    {
+        const uint64_t slot = (uint64_t(address) - gate_begin) / 16;
+        if (!execute_gate_code || !InGate(address) || ((address - gate_begin) & 15) || slot >= Gate16Stubs ||
+            !selector || Gate16(address))
+            return CpuError::Ok;
+        if (gate16.size() <= slot)
+            gate16.resize(Gate16Stubs);
+        gate16[slot] = (unsigned short)selector;
+        return RefreshGates(address & ~(Page - 1), Page);
+    }
     std::atomic<pid_t> running_tid{0};
     bool return_gates = false;
     uint64_t entries = 0, direct_gates = 0, signals = 0, low_maps = 0;
@@ -464,7 +509,7 @@ class DirectCpu final : public NativeCpu
     bool ValidRange(unsigned address, unsigned size) const
     {
         return address >= DirectMinimum &&
-               (uint64_t(address) + size <= DirectBridgeAddress || address >= DirectBridgeAddress + Page);
+               (uint64_t(address) + size <= DirectBridgeAddress || address >= DirectBridgeAddress + DirectBridgeBytes);
     }
     bool GatePage(unsigned page) const
     {
@@ -488,7 +533,14 @@ class DirectCpu final : public NativeCpu
         const unsigned start = std::max(gate_begin, page * Page);
         const uint64_t end = std::min(uint64_t(gate_end) + 1, (page + 1) * uint64_t(Page));
         for (uint64_t address = start; address + 7 <= end; address += 8)
-            if (bytes[address] == 0xf4 || (return_gates && !((address - gate_begin) & 15) &&
+            if (bytes[address] == 0xf4 && Gate16(address) && address + 8 <= end)
+            {
+                unsigned char jump[] = {0x66, 0xea, 0, 0, 0, 0, 0x33, 0};
+                const unsigned target = unsigned(DirectBridgeAddress + Page + (address - gate_begin) / 16 * 16);
+                memcpy(jump + 2, &target, 4);
+                memcpy(out + address - uint64_t(page) * Page, jump, sizeof jump);
+            }
+            else if (bytes[address] == 0xf4 || (return_gates && !((address - gate_begin) & 15) &&
                                            (bytes[address] == 0xc2 || bytes[address] == 0xc3)))
             {
                 unsigned char bridge[] = {0x9a, 0, 0, 0, 0, 0x33, 0};
@@ -640,7 +692,7 @@ class DirectCpu final : public NativeCpu
             {
                 if (!bridge && begin > DirectBridgeAddress)
                 {
-                    keep(DirectBridgeAddress, DirectBridgeAddress + Page);
+                    keep(DirectBridgeAddress, DirectBridgeAddress + DirectBridgeBytes);
                     bridge = true;
                 }
                 keep(begin, end);
@@ -651,7 +703,7 @@ class DirectCpu final : public NativeCpu
                 ++b;
         }
         if (!bridge)
-            keep(DirectBridgeAddress, DirectBridgeAddress + Page);
+            keep(DirectBridgeAddress, DirectBridgeAddress + DirectBridgeBytes);
         keep(AddressBytes, AddressBytes);
         size_t a = 0, b = 0;
         uint64_t low = DirectMinimum;
@@ -901,6 +953,13 @@ class DirectCpu final : public NativeCpu
             bridge.segments[1] = saved[1] & 0xffff;
             bridge.ip = saved[0] - 7;
         }
+        unsigned slot16 = ~0u;
+        if (bridge.event == 4)
+        {
+            slot16 = unsigned(bridge.address);
+            if (slot16 >= gate16.size() || !gate16[slot16])
+                return CpuError::Exception;
+        }
         user_regs_struct r = {};
         r.rax = bridge.gpr[0];
         r.rcx = bridge.gpr[1];
@@ -920,6 +979,12 @@ class DirectCpu final : public NativeCpu
         r.gs = bridge.segments[5];
         state.fp = bridge.guest_fp;
         ApplyRegisters(r);
+        // At the gate, as a fault of its HLT would have left the processor.
+        if (slot16 != ~0u)
+        {
+            state.regs[Reg::Cs] = gate16[slot16];
+            state.regs[Reg::Eip] = gate_begin + slot16 * 16 - Base(gate16[slot16]);
+        }
         return CpuError::Ok;
     }
 
@@ -1087,6 +1152,8 @@ class DirectCpu final : public NativeCpu
         gate_context = context;
         layout_stale = true;
         gate_ready.Clear();
+        if (begin != old_begin || end != old_end)
+            gate16.clear();
         if (Arena().owner == this)
             for (const auto &map : mappings)
                 if ((uint64_t(map.address) <= end && uint64_t(map.address) + map.size > begin) ||
@@ -1353,7 +1420,7 @@ class DirectCpu final : public NativeCpu
                         ip, InstructionAddress(), (unsigned long long)bridge.event,
                         (unsigned long long)bridge.signal, (unsigned long long)bridge.trap,
                         state.regs[Reg::Esp], state.regs[Reg::Cs], state.regs[Reg::Ss], state.regs[Reg::Fs]);
-            if (bridge.event == 1)
+            if (bridge.event == 1 || bridge.event == 4)
             {
                 ++direct_gates;
                 service_gate = true;
@@ -1411,6 +1478,11 @@ class DirectCpu final : public NativeCpu
             unsigned char gate_opcode = 0;
             if (InGate(next) && (!execute_gate_code || (!Read(next, &gate_opcode, 1) && gate_opcode == 0xf4)))
             {
+                // 16-bit code came to the slot through the far call of
+                // 32-bit code, which faults there: the slot takes the jump.
+                if (execute_gate_code && !Bits32(state.regs[Reg::Cs]))
+                    if (unsigned error = LearnGate16(next, state.regs[Reg::Cs]))
+                        return error;
                 service_gate = true;
                 continue;
             }

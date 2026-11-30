@@ -129,13 +129,21 @@ taskbar comes after 17 to 26 seconds (with the load of the machine), with
 Linux x64 with the same drive; about 40 per cent of the time is then
 waiting of the programs. The files and the registry the jobs leave are the
 same as before, but for times and the numbers of temporary files. What is left
-of the processor is spread thin: the far calls of the 32-bit gates (1.6
-million) with the host's clock read at each one (`clock_gettime` is a
-system call while the guest's TSC is trapped), the starts of the programs
-(each section starts RUNDLL and RUNONCE and binds their modules), the
-change of the processor's state at each entry, and the 81,000 signals of
-the 16-bit gates that remain (a process of 16-bit code runs its gates as
-`hlt`, which faults).
+of the processor is spread thin: the far calls of the 32-bit gates (1.4
+million), the starts of the programs (each section starts RUNDLL and
+RUNONCE and binds their modules), the change of the processor's state at
+each entry, and the scheduler's look at every thread of every process
+(docs/PERFORMANCE.md).
+
+Two costs of the gates are gone since. Each call read the host's clock for
+the turn of its thread, a `clock_gettime` system call while the guest's TSC
+is trapped; the turns read the coarse clock of the vDSO now
+(`Application::TurnNow`). And the gates of 16-bit code were a fault of
+their `hlt` and a signal of the host each, 94,000 in the first logon; they
+are a far jump into the host now like those of 32-bit code, after a
+first call of each that faults (`LearnGate16` in
+`tools/host_direct_cpu.inc`), and 3,000 signals are left. The first logon
+of setup's drive takes about 9.8 s of the processor instead of 10.9 s.
 
 The numbers come from counting the calls of each gate in a build of the
 host made for that (an object of static storage cannot stay in the host:

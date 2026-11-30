@@ -69,6 +69,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | `LocalShrink` of another segment than DS | `src/ne_loader.cpp` | shrinks that heap | 16-bit programs | 3 |
 | An unmasked floating-point exception at `FWAIT` | `src/ne_loader.cpp` | delivers it to the program's handler | 16-bit programs | 3 |
 | INT 1Ah functions other than the clock, INT 21h functions, MSCDEX and DPMI calls the port does not carry | `src/ne_loader.cpp` | DOS and the DPMI host answer | 16-bit programs | 2 |
+| On Linux x64 the high word of ESP in 16-bit code on a 16-bit stack is what the host's stack pointer had: the direct engine enters the guest with IRETQ, which loads SP alone (`tools/host_direct_cpu.inc`, `neo98_direct_enter`); the 16-bit gates read SP alone | `tools/direct_bridge.S` | keeps the high word the program left there | 16-bit code that uses ESP on a 16-bit stack (none found that fails) | 3 |
 | SHELL.400 shows the Format dialog of a drive it can format | `src/win16_shell.cpp` | dialog 401 of SHELL.DLL with DSKMAINT's options | no drive here can be formatted (a floppy could) | 3 |
 
 ## 32-bit programs
@@ -93,6 +94,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | DirectX 3's DSOUND.DLL plays through its own emulation | DIRECTX-VERSIONS.md | the VxD interface of DSOUND 4.03 with a card's driver | 3 |
 | MS-DOS window: a PIF of 43 lines opens at another size (572 x 609 in Windows 98, not explained); a text area taken to no height by the keys of Size shows both scroll bars where Windows 98 shows the horizontal one | DOS-WINDOW-START.md | as the page says | 2 |
 | MS-DOS window, the DOS machine: EMS 4.0 details, measured (DEBUG's XS shows the handles and the mappable pages) (28 mappable pages with 24 of conventional memory, 15 alternate map register sets of 5Bh, 58h bytes for a map and 11 for a page, 255 handles, 5Ch and 5D00h, no data from the IOCTL read of EMMXXXX0; Neo98's driver answers as DOSBox's); 71A8h and 71AAh; the state of the mouse driver (0015h: 0228h bytes, Windows 01A3h); the box of a DOS box ended for a fault of Windows' own DOSMGR (an invalid page with "Faulting component") | DOS-WINDOW-MEMORY.md | as the page says | 3 |
+| Input typed ahead of a program that does not read it: the input queue of a process holds 256 packets (a key is two) and drops what comes on top without a sound (`EnqueueInput` in `src/x86_app.cpp`) | `tools/test_input_burst_host.py` | drops it too and beeps; the size of its system queue is not measured | 3 |
 | The gates of a process are not shared between processes (2 MB each) | HOST-MEMORY.md | (a cost of the host, not a behaviour) | 3 |
 
 ## Found by going through Windows 98's own programs
