@@ -435,7 +435,11 @@ Window *Find(HWND);
 // clipboard itself; a buffer shared by the session would come back holding
 // the bytes of that inner call. Each call therefore carries its own.
 bool CopyClipboard(HWND hwnd, TextEdit &e, unsigned *copied = nullptr) { if(copied)*copied=0;auto*w=Find(hwnd);if(w&&w->edit&&w->edit->PasswordCharacter())return false;if(e.SelectionStart()==e.SelectionEnd())return false; char text[TextEdit::Capacity]={}; const unsigned length=e.Copy(text); if(!length)return false; if(clipboard_text && clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,true,text,length)!=length)return false; if(copied)*copied=length; return IsWindow(hwnd); }
-bool ReadClipboard(HWND hwnd, char *text, unsigned size, unsigned &length) { length=0; if(clipboard_text)length=clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,false,text,size); return !hwnd || IsWindow(hwnd); }
+// The provider answers ~0u when the clipboard holds no CF_TEXT. Windows 98's
+// single-line EDIT deletes the selection all the same, a multiline one leaves
+// it (measured with files on the clipboard, as Explorer's Copy leaves them,
+// and with an empty clipboard, tools/shell_walk_fixture.c).
+bool ReadClipboard(HWND hwnd, char *text, unsigned size, unsigned &length, bool *present = nullptr) { length=0; bool any=false; if(clipboard_text){const unsigned got=clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,false,text,size); any=got!=~0u; length=any?got:0;} if(!any&&size)text[0]=0; if(present)*present=any; return !hwnd || IsWindow(hwnd); }
 
 unsigned Length(const char *s) { unsigned n = 0; if (s) while (s[n]) ++n; return n; }
 void Copy(char *d, const char *s, unsigned n) { unsigned i = 0; if (s) for (; i + 1 < n && s[i]; ++i) d[i] = s[i]; if (n) d[i] = 0; }
@@ -6044,7 +6048,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
     case 0xcd:e.ClearUndo();return 0;
     case 0x301:{unsigned copied=0;return CopyClipboard(h,e,&copied)?copied:0;}
     case 0x300:if(!readonly&&e.SelectionStart()!=e.SelectionEnd()){if(!CopyClipboard(h,e))return 0;changed=e.Erase(false);}break;
-    case 0x302:{if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;changed=input(text,length);}break;
+    case 0x302:{if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;bool present=false;if(!ReadClipboard(h,text,sizeof text,length,&present)||(!present&&(w->style&4)))return 0;changed=input(text,length);}break;
 
     case 0x303:if(!readonly&&e.SelectionStart()!=e.SelectionEnd())changed=e.Erase(true);break;
     case 0x304: case 0xc7:if(!readonly)changed=e.Undo();break;
@@ -6073,7 +6077,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         if(wp==1)e.SelectAll();
         else if(wp==3){CopyClipboard(h,e);}
         else if(wp==24){if(!readonly&&e.SelectionStart()!=e.SelectionEnd()&&CopyClipboard(h,e))changed=e.Erase(false);}
-        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;EditCaseFold(h,*w,text,length);changed=input(text,length);}
+        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;bool present=false;if(!ReadClipboard(h,text,sizeof text,length,&present)||(!present&&(w->style&4)))return 0;EditCaseFold(h,*w,text,length);changed=input(text,length);}
 
         else if(wp==26){if(!readonly)changed=e.Undo();}
         else if(wp==8){if(!readonly)changed=e.Erase(false);}
