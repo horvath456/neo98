@@ -884,8 +884,8 @@ inline unsigned Long(const unsigned char *p, unsigned at) { return Word(p, at) |
 // instead: this is a native provider that never enters the guest, and the
 // bytes are the same ones LoadResource would have handed over. The guest path
 // is implemented (src/x86_datafile.cpp).
-// One directory level: the entry for an integer id, or the first entry at all
-// when `any` is set, the way FindResource takes the first language it finds.
+// One directory level: the entry for an integer id, or the first entry with an
+// integer id when `any` is set.
 inline bool PeDirectoryEntry(const unsigned char *image, unsigned size, unsigned table, unsigned id,
                              bool any, unsigned &offset, bool &directory)
 {
@@ -948,7 +948,17 @@ inline bool PeResource(const unsigned char *image, unsigned size, unsigned heade
         return false;
     if (!PeDirectoryEntry(image, size, base + at, id, false, at, nested) || !nested)
         return false;
-    if (!PeDirectoryEntry(image, size, base + at, 0, true, at, nested) || nested)
+    // The language: FindResource's order (src/x86_resources.cpp), LANG_NEUTRAL,
+    // then English, then the first one in the directory. DirectX 9's DDRAW.DLL,
+    // D3D8.DLL and D3D9.DLL carry seventeen version resources and list Chinese
+    // (Taiwan) first; Windows 98 shows their English one (DxDiag's DirectX
+    // Files page, the Version page of the file's properties).
+    const unsigned languages = base + at;
+    if (!PeDirectoryEntry(image, size, languages, 0, false, at, nested) &&
+        !PeDirectoryEntry(image, size, languages, 0x409, false, at, nested) &&
+        !PeDirectoryEntry(image, size, languages, 0, true, at, nested))
+        return false;
+    if (nested)
         return false;
     if (base + at + 16 > size)
         return false;

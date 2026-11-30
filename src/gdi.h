@@ -154,7 +154,18 @@ struct DibLease {
     unsigned guest=0,bytes=0;unsigned char *host=nullptr;void *context=nullptr;
     void (*release)(void *,const DibLease &)=nullptr;
 };
-struct DibIO:BitmapIO { virtual bool AllocateDib(unsigned bytes,DibLease &)=0; };
+struct DibIO:BitmapIO {
+    virtual bool AllocateDib(unsigned bytes,DibLease &)=0;
+    // A DIB section in a file mapping (CreateDIBSection with hSection):
+    // GDI32 maps a view of the section for writing at the offset rounded
+    // down to 64 KB, and the bits are that view's bytes. MapSection answers
+    // the view's address or 0, UnmapSection gives a view back, SectionLease
+    // makes the lease of the bits at `bits` in the view at `view`, with host
+    // bytes every process sees.
+    virtual unsigned MapSection(unsigned section, unsigned offset){(void)section;(void)offset;Error(50);return 0;}
+    virtual void UnmapSection(unsigned view){(void)view;}
+    virtual bool SectionLease(unsigned bits,unsigned bytes,unsigned view,DibLease &){(void)bits;(void)bytes;(void)view;return false;}
+};
 bool IsStretchApi(ApiName);
 unsigned StretchApi(ApiName,const unsigned *,DibIO &);
 bool IsPaletteApi(ApiName);

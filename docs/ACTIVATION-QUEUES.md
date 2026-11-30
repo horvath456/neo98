@@ -279,6 +279,26 @@ Neo98 gave only a window without an owner or with `WS_EX_APPWINDOW` a
 button and named the top owner when it had one. Test:
 `tools/test_top_owner_host.py`.
 
+The full-screen state travels with the same message: USER tells the shell
+again (`lParam` 1, which SHELL turns into `HSHELL_RUDEAPPACTIVATED`) when
+the active window comes to cover the screen or stops covering it, and names
+the window by the same rule. DxDiag's DirectDraw and Direct3D tests in
+full-screen mode draw into a window without a style and without a size,
+owned by DxDiag's dialog; DirectDraw shows it and makes it cover the
+screen. Neo98 named that window itself (`User::RefreshShellActivation`, and
+the activation through `SetFocus`), Explorer's taskbar added a button for
+it, and the button stayed, empty or with the caption of the Direct3D 8 and
+9 device windows, after the window was gone. USER names the owner now; where the
+rule names nothing, the active window itself if it is visible, and none
+when it is hidden. DxDiag's window hides while it still covers the screen,
+so the change that ends the full screen comes with the window hidden, and
+naming it then left the same button. Measured in Windows 98 SE under QEMU
+with the same fixture: the taskbar has as many buttons at every step as
+before the test window was made. Test:
+`tools/test_ddraw_taskbar_host.py` with `tools/ddraw_taskbar_fixture.c`,
+which counts the items of the taskbar's tab control around an owned window
+taken for the exclusive full-screen level.
+
 ## A program started from the Run box
 
 A program that Explorer starts from Start > Run comes to the front, whether

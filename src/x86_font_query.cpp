@@ -81,6 +81,24 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
             if(!Gdi::SelectedFont(dc).data)return 0;
             char filter[32]{};if(face){const char*s=app.ReadString(face);if(app.state==Failed)return 0;U i=0;for(;i<31&&s[i];++i)filter[i]=s[i];if(s[i])return 1;}
             const bool named=face&&(mode!=2||filter[0]);
+            // A name no installed face has, that WIN.INI's [FontSubstitutes]
+            // gives another face for (MS Shell Dlg, Helv, Tms Rmn, Helvetica,
+            // Times): Windows 98 enumerates the other face. A raster face
+            // comes under the name asked for, every size in EnumFontsA and
+            // EnumFontFamiliesA and once in EnumFontFamiliesExA; a TrueType
+            // face under its own name, and EnumFontFamiliesExA lists nothing
+            // (measured with tools/program_walk_fixture.c). Internet
+            // Explorer's HTML dialogs look for "MS Shell Dlg" so and took a
+            // serif face without it.
+            char target[32]{};bool alias=false;
+            if(named){
+                bool installed=false;char physical[32]{};
+                for(U i=0;i<GdiFonts::Count()&&!installed;++i)
+                    installed=GdiFonts::At(i)->font.FaceName(physical)&&SameInstalledFace(filter,physical);
+                const char*other=GdiFonts::Substitute(filter);
+                alias=!installed&&other&&!SameInstalledFace(other,filter);
+                U i=0;for(const char*from=alias?other:filter;i<31&&from[i];++i)target[i]=from[i];
+            }
             // Every face of the catalogue (src/gdi_font_catalog.cpp): each size
             // of a raster family, one record per TrueType file with
             // TRUETYPE_FONTTYPE (4); GDI enumerates an outline face once, not
@@ -99,7 +117,8 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 const auto&entry=*GdiFonts::At(i);const auto&font=entry.font;
                 if(printer&&entry.type!=GdiFonts::TrueType)continue;
                 char physical[32]{};Gdi::TEXTMETRICA metrics{};if(!font.FaceName(physical)||!Gdi::FontMetrics(font,&metrics))continue;
-                if(named&&!SameInstalledFace(filter,physical))continue;
+                if(named&&!SameInstalledFace(target,physical))continue;
+                if(alias&&mode==2&&entry.type==GdiFonts::TrueType)continue;
                 if(mode==2&&charset!=1&&charset!=metrics.tmCharSet)continue;
                 bool repeated=false;
                 if(entry.type==GdiFonts::TrueType)for(U j=0;j<i;++j)if(GdiFonts::SameFace(GdiFonts::At(j)->file,entry.file))repeated=true;
@@ -107,7 +126,9 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 // A raster and a TrueType face of one name (Symbol) are two
                 // families: Windows 98 lists both.
                 U atom=1;for(U j=0;j<i;++j){char other[32]{};if(GdiFonts::At(j)->type==entry.type&&GdiFonts::At(j)->font.FaceName(other)&&SameInstalledFace(physical,other)){atom=j+1;break;}atom=j+2;}
-                if(!named){if(!Win98FontQuery::FamilyCandidate(atom,metrics.tmCharSet,charset,mode!=2||charset==1,seen,seen_count))continue;seen[seen_count*2]=atom;seen[seen_count*2+1]=metrics.tmCharSet;++seen_count;}
+                // EnumFontFamiliesExA lists a raster face once also when it is
+                // named (MS Sans Serif: one call, measured).
+                if(!named||mode==2){if(!Win98FontQuery::FamilyCandidate(atom,metrics.tmCharSet,charset,mode!=2||charset==1,seen,seen_count))continue;seen[seen_count*2]=atom;seen[seen_count*2+1]=metrics.tmCharSet;++seen_count;}
                 auto *p=rows[count++].bytes;auto put=[&](U at,U value){memcpy(p+at,&value,4);};
                 // Measured on Windows 98 SE (tools/gdi_compare_fixture.c): a
                 // TrueType face comes at an em of 32 units (Arial 36 pixels
@@ -141,6 +162,7 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 p[24]=outline?3:1;p[25]=2;p[26]=1;
                 p[27]=(unsigned char)((metrics.tmPitchAndFamily&0xf0)|(metrics.tmPitchAndFamily&1?2:1));
                 memcpy(p+28,physical,strlen(physical)+1);memcpy(p+188,&metrics,sizeof metrics);put(260,entry.type);
+                if(alias&&entry.type!=GdiFonts::TrueType){memset(p+28,0,32);memcpy(p+28,filter,strlen(filter)+1);}
                 // A TrueType file names its full name and its style (name IDs 4
                 // and 2), and NEWTEXTMETRIC carries NTM_ITALIC (1), NTM_BOLD
                 // (20h) or NTM_REGULAR (40h); COMMDLG's font dialog lists the

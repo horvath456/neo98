@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native listbox storage/ABI; original USER geometry and queries in win98_listbox.h.
 #include "user_draw.h"
+#include "win16_machine.h"
 #include "win98_listbox.h"
 #include "user_settings.h"
 #include "x86_app.h"
@@ -523,17 +524,18 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         // keeps the items of such a list as those of any list drawn by its
         // owner without strings, item data included, and answers
         // LB_SETCOUNT for it (below).
-        if (b.Owner() && !b.Variable())
-            measure(0, 0);
-        // a list that draws its own strings starts with the
-        // character height of the listbox DC's default font, and Windows 98 ends
-        // the creation with WM_SIZE, which applies the integral height with
-        // that item height. The default font of a Win98 DC is the System font
-        // (SYSTEM.INI [boot] fonts.fon, VGASYS.FON here, 16 pixels high), which
-        // a fresh DC of this port selects as well (Gdi::SetDefaultFont).
-        // Date/Time relies on the sequence: its AM/PM list of 31 pixels
-        // becomes 16 here and 13 after WM_SETFONT, inside the time box.
-        if (!b.Owner() || b.Variable())
+        // Every list starts with the character height of the listbox DC's
+        // default font, and Windows 98 ends the creation with WM_SIZE, which
+        // applies the integral height with that item height. The default
+        // font of a Win98 DC is the System font (SYSTEM.INI [boot]
+        // fonts.fon, VGASYS.FON here, 16 pixels high), which a fresh DC of
+        // this port selects as well (Gdi::SetDefaultFont). Date/Time relies
+        // on the sequence: its AM/PM list of 31 pixels becomes 16 here and
+        // 13 after WM_SETFONT, inside the time box. A list drawn by its owner
+        // offers that height in WM_MEASUREITEM and keeps it when the owner
+        // leaves the message alone, also after WM_SETFONT: Disk Cleanup's
+        // rows are 16 pixels high in a dialog of MS Sans Serif 8
+        // (tools/program_walk_fixture.c, measured in Windows 98 SE).
         {
             Gdi::TEXTMETRICA metrics{};
             const auto dc = Gdi::CreateCompatibleDC();
@@ -542,11 +544,17 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
             if (dc)
                 Gdi::DeleteDC(dc);
         }
+        if (b.Owner() && !b.Variable())
+            measure(0, 0);
         b.char_width = ListBox::CharWidth(0, system);
         integral();
         // Windows 98 ends the creation with WM_SIZE, which sets the scroll
-        // parameters: an empty list starts without its scroll bar.
+        // parameters: an empty list starts without its scroll bar, and one
+        // with WS_HSCROLL and no horizontal extent without that bar either
+        // (LBS_DISABLENOSCROLL keeps it, disabled; measured).
         b.Settle();
+        if ((b.style & 0x100000) && !(b.style & 0x200))
+            b.horizontal = unsigned(b.LimitHorizontal(int(b.horizontal)));
         return 0;
     case 2:
         b.deleting = true;
@@ -1582,7 +1590,22 @@ unsigned Application::DragListNotify(unsigned list, unsigned code)
     const unsigned at = Api("GetMessagePos", nullptr);
     const unsigned fields[4] = {code, list, unsigned(int(short(at))), unsigned(int(short(at >> 16)))};
     Store(info, fields, sizeof fields);
-    const unsigned answer = CallWindow(parent, DragListMessage(), User::ControlID(list), info);
+    // A parent of a 16-bit program gets the DRAGLISTINFO of the 16-bit
+    // COMMCTRL, four words, behind a far pointer.
+    const unsigned procedure_of[] = {parent, (unsigned)-4};
+    unsigned handle = 0, lparam = info;
+    if (win16.state && Win16IsMark(Api("GetWindowLongA", procedure_of)))
+        if ((handle = Win16GlobalAlloc(0x42, 8)))
+            if (Win16Block *block = Win16GlobalBlock(handle))
+            {
+                const unsigned base = Win16Linear(block->selector, 0);
+                for (unsigned i = 0; i < 4; ++i)
+                    Win16Word(base + i * 2, fields[i] & 0xffff);
+                lparam = block->selector << 16;
+            }
+    const unsigned answer = CallWindow(parent, DragListMessage(), User::ControlID(list), lparam);
+    if (handle)
+        Win16GlobalFree(handle);
     Free(info);
     return answer;
 }

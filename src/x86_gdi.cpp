@@ -278,6 +278,20 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
             Application &app;
             explicit Memory(Application &a) : app(a) {}
             bool AllocateDib(unsigned bytes,Gdi::DibLease &lease) override {return app.AllocateSessionDib(bytes,lease);}
+            unsigned MapSection(unsigned section, unsigned offset) override
+            {
+                const unsigned map[5] = {section, 2 /* FILE_MAP_WRITE */, 0, offset, 0};
+                return app.Api("MapViewOfFile", map);
+            }
+            void UnmapSection(unsigned view) override
+            {
+                const unsigned unmap[1] = {view};
+                app.Api("UnmapViewOfFile", unmap);
+            }
+            bool SectionLease(unsigned bits, unsigned bytes, unsigned view, Gdi::DibLease &lease) override
+            {
+                return app.SectionDibLease(bits, bytes, view, lease);
+            }
             bool Read(unsigned p, void *data, unsigned size) override { return app.virtual_memory.Access(p, size, false) && app.Read(p, data, size); }
             bool Write(unsigned p, const void *data, unsigned size) override
             {
@@ -1018,6 +1032,36 @@ bool Application::AllocateSessionDib(unsigned bytes, Gdi::DibLease &lease)
 #endif
     free(storage);
     return false;
+}
+// CreateDIBSection with a section: the bits are the bytes of the view GDI
+// mapped, which Windows 98 puts in the shared arena and Neo98 in a block of
+// the session (docs/FILE-MAPPINGS.md), so one set of host bytes stands for
+// them in every process. DirectShow's video renderer makes its samples this
+// way (a mapping of the paging file and a DIB section on it), and Windows
+// Media Player and ActiveMovie play no video without it. A view outside the
+// session arena (larger than one of its blocks) has no such bytes; GDI then
+// answers no bitmap.
+bool Application::SectionDibLease(unsigned bits, unsigned bytes, unsigned view, Gdi::DibLease &lease)
+{
+    (void)view;
+    if (!bits || !bytes || !MappingViewContaining(bits)) return false;
+    unsigned char *host = SessionHostBytes(bits, bytes);
+    if (!host) return false;
+    lease = {bits, bytes, host, this, ReleaseSectionDib};
+    return true;
+}
+// DeleteObject gives GDI's view back. In a process other than the one that
+// created the bitmap the view stays until that process ends.
+void Application::ReleaseSectionDib(void *context, const Gdi::DibLease &lease)
+{
+    auto &app = *static_cast<Application *>(context);
+    if (User::CurrentProcess() && User::CurrentProcess() != app.process_id) return;
+    if (app.state == Failed || app.state == Exited) return;
+    if (const unsigned view = app.MappingViewContaining(lease.guest))
+    {
+        const unsigned unmap[1] = {view};
+        app.Api("UnmapViewOfFile", unmap);
+    }
 }
 bool Application::AllocateDibLease(unsigned bytes,Gdi::DibLease &lease)
 {

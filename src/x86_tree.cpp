@@ -493,6 +493,50 @@ unsigned Application::CommonMessage(unsigned hwnd, unsigned message,
       refresh();
       return 1;
   }
+  case 0x1115:
+  {
+      // TVM_SORTCHILDRENCB(fRecurse, TV_SORTCB): the children of hParent in
+      // the order of the program's compare(lParam1, lParam2, lParamSort).
+      if (!lp)
+          return 0;
+      const unsigned parent = Read32(lp) ? Read32(lp) : TreeModel::Model::Root;
+      struct Context
+      {
+          Application *app;
+          TreeModel::Model *model;
+          unsigned procedure, parameter;
+      } context = {this, &m, Read32(lp + 4), Read32(lp + 8)};
+      if (!context.procedure)
+          return 0;
+      auto *p = m.Find(parent);
+      if (parent != TreeModel::Model::Root && !p)
+          return 0;
+      unsigned *head = p ? &p->node.first : &m.first, items[512], count = 0;
+      for (unsigned h = *head; h && count < 512; h = m.Get(h).next)
+          items[count++] = h;
+      if (!count)
+          return 0;
+      bool sorted = NativeSort::Sort(items, count, &context,
+                                     [](void *pointer, unsigned a, unsigned b)
+                                     {
+                                         auto &c = *static_cast<Context *>(pointer);
+                                         auto *left = c.model->Find(a), *right = c.model->Find(b);
+                                         if (!left || !right)
+                                             return 0;
+                                         unsigned args[] = {left->parameter, right->parameter, c.parameter};
+                                         return (int)c.app->Call(c.procedure, args, 3);
+                                     });
+      if (!sorted)
+          return 0;
+      *head = items[0];
+      for (unsigned n = 0; n < count; ++n)
+          m.Find(items[n])->node.next = n + 1 < count ? items[n + 1] : 0;
+      refresh();
+      return 1;
+  }
+  case 0x1112: // TVM_CREATEDRAGIMAGE: no drag image of an item is made here
+  case 0x1117: // TVM_GETISEARCHSTRING: no search by typing is under way
+    return 0;
   case 0x110c:
   case 0x110d: {
     unsigned data[10];
