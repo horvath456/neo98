@@ -1603,6 +1603,13 @@ private:
     void DsoundVxdTrace(unsigned code, unsigned in, unsigned bytes, unsigned result);
     bool DsoundVxdFormat(unsigned address, Sound::Format &format);
     void FreeDsoundVxd();
+    // src/x86_drwatson.cpp: \\.\DRWATSON.VXD, the VxD of Dr. Watson.
+    bool DrWatsonVxdOpen();
+    unsigned DrWatsonVxdControl(const unsigned *);
+    void DrWatsonRelease();
+    bool DrWatsonFault(unsigned code, const unsigned *context, unsigned exception_record, const char *text);
+    // The EXCEPTION_RECORD of the fault FaultBox shows, for Dr. Watson.
+    unsigned fault_exception_record = 0;
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
     struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
     QuartzRing quartz_rings[8];
