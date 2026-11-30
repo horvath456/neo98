@@ -134,7 +134,9 @@ tick puts the button back (6) and sends the window `WM_NCACTIVATE` with the
 state it has. Measured in Windows 98 SE with
 `tools/foreground_flash_fixture.c` through `RegisterShellHook`: the ticks
 come every 550 ms there (the blink time of 500 ms in the 55 ms ticks of its
-timer), every 500 ms in Neo98. Neo98 built no flash
+timer), every 500 ms in Neo98, whose timer rests while the button waits lit
+and runs again when the program reads its messages with the foreground, so
+that a waiting button keeps no machine from going idle. Neo98 built no flash
 (`Application::FlashRefusedForeground`, `User::NotifyTaskbarFlash`); test:
 `tools/test_foreground_flash_host.py`.
 

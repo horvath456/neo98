@@ -424,6 +424,26 @@ void Application::FlashRefusedForeground(unsigned hwnd)
     const unsigned set[] = {root, FlashTimerId, caret_blink, FlashTimerProcedure};
     if (Api("SetTimer", set)) state->running = true;
 }
+// A message read of this process: a button that stays lit for a refused
+// SetForegroundWindow is put back at the next tick once the program has the
+// foreground, as Windows' timer would find it; the timer runs again for it.
+void Application::FlashRefusedWait()
+{
+    const unsigned front = User::WindowProcess(User::GetForegroundWindow());
+    if (!front || front != process_id) return;
+    for (auto &record : flash_states)
+        if (record.hwnd && record.refused && !record.running && !record.count)
+        {
+            if (flash_waiting) --flash_waiting;
+            if (!User::IsWindow(record.hwnd)) { record = FlashState{}; continue; }
+            const unsigned set[] = {record.hwnd, FlashTimerId, caret_blink, FlashTimerProcedure};
+            if (Api("SetTimer", set)) record.running = true;
+        }
+    if (!flash_waiting) return;
+    flash_waiting = 0;
+    for (const auto &record : flash_states)
+        if (record.hwnd && record.refused && !record.running) ++flash_waiting;
+}
 // The tick of the timer Windows 98 set. In Win98 the timer procedure lives in
 // USER, so DispatchMessage calls it and the program never sees WM_TIMER.
 void Application::FlashTick(unsigned hwnd)
@@ -445,6 +465,16 @@ void Application::FlashTick(unsigned hwnd)
         --state->count;
         state->active = !state->active;
         User::NotifyTaskbarFlash(hwnd, state->active);
+        // The count is used: the button stays lit, and the timer stops until
+        // the program has the foreground (FlashRefusedWait), so that a
+        // waiting button does not keep the machine from going idle.
+        if (!state->count && state->running)
+        {
+            const unsigned kill[] = {hwnd, FlashTimerId};
+            Api("KillTimer", kill);
+            state->running = false;
+            ++flash_waiting;
+        }
         return;
     }
     unsigned record[5] = {sizeof record, hwnd, state->flags | FlashTimer, state->count, 0};

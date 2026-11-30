@@ -9207,6 +9207,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(GetMessageA) API(PeekMessageA)
     {
         User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
+        if (flash_waiting) FlashRefusedWait();
         const bool fresh = TakeFresh();
         input_idle = true; // WaitForInputIdle: the process has reached its message loop
         unsigned settings = 0;

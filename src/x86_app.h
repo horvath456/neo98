@@ -1383,6 +1383,9 @@ private:
     unsigned FlashWindowEx(unsigned info);
     void FlashTick(unsigned hwnd);
     void FlashRefusedForeground(unsigned hwnd);
+    void FlashRefusedWait();
+    // Buttons lit for a refused SetForegroundWindow whose timer waits.
+    unsigned flash_waiting = 0;
     unsigned ArrangeApi(ApiName, const unsigned *);
     // src/x86_window_exports.cpp: the USER32 window exports the import rounds
     // left out, from AnimateWindow to the MDI, dialog and property thunks.
