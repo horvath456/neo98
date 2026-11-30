@@ -167,6 +167,19 @@ python3 neo98.py run --gpu none
 
 The window uses GTK and SDL 2 under X11 or XWayland.
 
+Native Wayland output (`SDL_VIDEODRIVER=wayland`) remains a deprecated
+choice. Its test, `tools/test_linux_wayland.py`, needs a Wayland session;
+`tools/weston_session.py` gives it one without a desktop: Weston, drawing
+into the X server of `DISPLAY`, whose pointer (moved with XTEST) and
+keyboard are Weston's. With `--fetch`, a Debian or Ubuntu system without
+Weston gets it and the libraries it lacks unpacked into `build/weston`,
+without root:
+
+```sh
+xvfb-run -a -s "-screen 0 1280x1024x24" python3 tools/weston_session.py --fetch -- \
+    build/analysis-venv/bin/python tools/test_linux_wayland.py
+```
+
 `--gpu none` leaves out 3D graphics. For 3D, install the Vulkan packages as
 well and drop `--gpu none`; Vulkan is the default on Linux:
 
