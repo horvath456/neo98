@@ -335,7 +335,8 @@ struct Machine
             snprintf(why, bytes, "%s thread %u, the multimedia thread, is in the middle of a turn", a.program_name, index);
             return false;
         }
-        if (eip == 0x71000f10 || eip == 0x71000f30 || eip == Application::CloseProgramThread)
+        if (eip == 0x71000f10 || eip == 0x71000f30 || eip == Application::CloseProgramThread ||
+            eip == Application::AccessConfirmThread)
         {
             if (eip == Application::CloseProgramThread && frames && a.SavedCloseProgramThread(index)) return true;
             snprintf(why, bytes, "%s thread %u is a thread of the port that keeps its state on the host stack (%08x)",

@@ -728,6 +728,9 @@ struct InputPacket
     unsigned char state[256] = {};
 };
 void* InputContext(const InputPacket&);
+// A key straight into the queue of a window's thread, past the routing (the
+// confirmation box of the accessibility hot keys while it holds the others).
+bool PostKeyInput(const InputPacket &, unsigned hwnd);
 // The window under the point of a mouse packet, as a journal record hook
 // names it.
 HWND PacketWindow(const InputPacket &);

@@ -6618,6 +6618,10 @@ static bool PostInput(const InputPacket &p, HWND h, unsigned m, unsigned wp, uns
         event.state[i] = p.state[i];
     return true;
 }
+bool PostKeyInput(const InputPacket &p, unsigned hwnd)
+{
+    return p.kind == 1 && IsWindow(hwnd) && PostInput(p, hwnd, p.message, p.key, p.parameter);
+}
 void BeginControlCapture(HWND);
 bool TrackMouseLeave(HWND h,bool enable){auto*w=Find(h);if(!w)return false;w->track_mouse_leave=enable;return true;}
 void QueryMouseTrack(unsigned &flags,HWND &window,unsigned &hover_time)
