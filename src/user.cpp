@@ -4127,9 +4127,10 @@ bool StartPermission(unsigned pid) { auto *p = Process(pid); return p && (p->fla
 // used theirs: a process behind the one in front that starts a thread for
 // a window brings that window to the front. A thread that never uses USER
 // renews nothing
-// (measured in Windows 98 SE, tools/foreground_system_fixture.c). A key or
-// button press takes the permission from every process again
-// (NoteInputPress).
+// (measured in Windows 98 SE, tools/foreground_system_fixture.c). The first
+// thread of a process has its queue from the start (Application's start
+// marks it), so its first read renews nothing. A key or button press takes
+// the permission from every process again (NoteInputPress).
 void InitThreadInput(unsigned thread, unsigned pid)
 {
     auto *slot = QueueSlot(thread, true);

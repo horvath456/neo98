@@ -89,7 +89,18 @@ a copy of A, shows a window.
 - USER sets up the input of a thread when the thread first needs its queue
   (a window, a message read or a wait for messages), and gives its process
   the one-time start permission again then, also when the process has other
-  threads. A thread that never uses USER gives nothing.
+  threads. A thread that never uses USER gives nothing. The first thread of
+  a process has its queue from the start: its first message read renews
+  nothing. Measured with `tools/queue_start_fixture.c`
+  (`tools/test_queue_start_host.py`): after a second thread's window took
+  the foreground, a window of the first thread is active in its thread but
+  not in front; a third thread's window comes to the front. Neo98 set up the
+  first thread's queue at its first read too, and its window came to the
+  front; in `tools/frame_direct_fixture.c` a popup of the first thread so
+  took the foreground, and the pass its queue kept from handing it back
+  brought the next window to the front at its creation, which then got no
+  `WM_NCACTIVATE` from `SetForegroundWindow` (`test_frame_direct_host`'s
+  three caption checks).
 - A `SetForegroundWindow` the lock refuses activates the window in the
   caller's own queue and answers `FALSE` all the same.
 

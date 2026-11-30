@@ -3966,6 +3966,15 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
     }
     if(!User::AttachProcess(process_id,this)){Fail("Desktop process capacity exhausted");return false;}
     user_initialized = true;User::BindTask(process_id,threads[0].id);
+    // The first thread of a process has its queue from the start, as the
+    // task Windows 9x makes for every process does: its first message read
+    // later renews nothing (User::InitThreadInput). Only threads the program
+    // starts set theirs up at their first use. tools/frame_direct_fixture.c,
+    // measured in Windows 98 SE: a second thread's window takes the start's
+    // permission, and a popup the first thread shows after it does not come
+    // to the front, so the window the first thread then makes foreground with
+    // SetForegroundWindow gets WM_NCACTIVATE there.
+    User::InitThreadInput(threads[0].id, process_id);
     const auto subsystem = image.SubsystemVersion();
     if (!InitializeUserProviders(((subsystem >> 8) & 0xff00) | (subsystem & 255)))
         return false;
