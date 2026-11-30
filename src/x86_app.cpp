@@ -9282,6 +9282,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             }
         }
         ServeOpenRequests(recorded); // a file the person opened in the Finder (src/x86_host_open.cpp)
+        ServeAccessibilityStart(); // the status indicators (src/x86_accessibility.inc)
         if (recorded) PopHostFrame();
         if (settings) Free(settings);
         ServeHostClipboard(); // what the person copied on the Mac (src/host_clipboard.h)

@@ -39,7 +39,9 @@ void mainCRTStartup(void)
     const int slow = lstrcmpA(command + lstrlenA(command) - 4, "slow") == 0;
     FILTERKEYS filter = {sizeof filter};
     SystemParametersInfoA(SPI_GETFILTERKEYS, sizeof filter, &filter, 0);
-    filter.dwFlags |= FKF_FILTERKEYSON;
+    // Without its status indicator: ACCSTAT.EXE, which the indicator
+    // starts, would outlive this program and keep the session running.
+    filter.dwFlags = (filter.dwFlags | FKF_FILTERKEYSON) & ~FKF_INDICATOR;
     filter.iWaitMSec = slow ? 1000 : 0;
     filter.iBounceMSec = slow ? 0 : 1500;
     SystemParametersInfoA(SPI_SETFILTERKEYS, sizeof filter, &filter, 0);

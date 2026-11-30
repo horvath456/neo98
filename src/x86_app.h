@@ -1363,6 +1363,9 @@ private:
     void StickyRelease(bool all);
     bool MouseKey(unsigned key, bool extended, bool down, bool repeat);
     bool FilterKey(User::InputPacket &packet, bool down, bool repeat);
+    // \\.\enable, the device the status indicators (ACCSTAT.EXE) read.
+    unsigned EnableVxdControl(const unsigned *);
+    void ServeAccessibilityStart();
     bool ApplyAppearanceScheme(const char *name);
     void HighContrastScheme(bool on);
     bool WriteSystemProfile(const char *section, const char *key, const char *value);
