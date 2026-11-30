@@ -119,6 +119,30 @@ loops of menus and dialogs). `WH_DEBUG`, `WH_FOREGROUNDIDLE` and
 `WH_HARDWARE` are set as in Windows and not called (`WH_HARDWARE` is not
 called by Windows 98 for a 32-bit program either).
 
+## The WinEvents USER raises
+
+`SetWinEventHook` hooks hear what programs raise with `NotifyWinEvent` and
+what USER raises itself (`src/x86_win_event.cpp`). Magnifier follows the
+pointer, the focus and the caret by them (its MAG_HOOK.DLL sets an
+in-context hook for all events). Measured in Windows 98 SE with an
+out-of-context hook (`tools/shell_walk_fixture.c`):
+
+| What happens | Events (object, child) |
+| --- | --- |
+| the mouse moves the pointer, also through `mouse_event` | `EVENT_OBJECT_LOCATIONCHANGE` of no window, `OBJID_CURSOR`; none for `SetCursorPos` |
+| a caret is created, shown, moved, hidden, destroyed | `EVENT_OBJECT_CREATE`, `SHOW`, `LOCATIONCHANGE`, `HIDE`, `DESTROY` of its window, `OBJID_CARET` |
+| an edit gets the focus | `EVENT_OBJECT_FOCUS`, then its caret's `CREATE`, `LOCATIONCHANGE`, `SHOW` |
+| a character typed into an edit | the caret's `HIDE`, `LOCATIONCHANGE`, `SHOW`, then `EVENT_OBJECT_VALUECHANGE` of `OBJID_CLIENT` |
+| the focus leaves an edit | the caret's `HIDE` and `DESTROY`, then the `FOCUS` of the next window |
+| a window is created, shown, moved, renamed, hidden, destroyed | `CREATE`, `SHOW` with `EVENT_SYSTEM_FOREGROUND` and the focus, `LOCATIONCHANGE`, `NAMECHANGE`, `HIDE`, `DESTROY` |
+
+The pointer's event is raised in the thread that takes the move from its
+queue (a mouse of the host is no thread of a program), the one of
+`mouse_event` in its caller; the hiding of the caret around a paint raises
+none. Not raised yet: the `CREATE` of a child window, the
+`VALUECHANGE` of an edit created with text, and the caret's `HIDE` and
+`SHOW` around `EM_SETSEL` (`docs/KNOWN-GAPS.md`).
+
 ## Tests
 
 `tools/test_hook_types_host.py` runs `tools/hook_types_fixture.c` and
@@ -127,3 +151,5 @@ order and the structures of both window procedure hooks for a message of
 the thread, of another thread, a dispatched one, `CallWindowProc`,
 `CreateWindowEx` and a dialog, the shell events of five kinds of windows,
 and the journal lines as Neo98 answers them today.
+
+`tools/test_shell_walk_host.py` compares the WinEvents above with Windows 98 SE.

@@ -39,6 +39,9 @@ struct Environment {
  virtual bool BarAlign(U window)=0;          // window class byte [[window+0x24]+9] & 0x10
  virtual bool ColumnGap(U window)=0;         // window byte [window+0x2e] & 0x40
  virtual void MeasureOwner(U window,W id,U data,Size&)=0; // WM_MEASUREITEM
+ // Whether the owner can be asked now; an item not asked stays unmeasured
+ // (bitmap_width 0xffff) and is measured at the next layout.
+ virtual bool OwnerReady(U){return true;}
  virtual void DrawOwner(U window,const Draw&)=0;          // WM_DRAWITEM
 };
 // USER. The original masks only AL, which equals a 16-bit &~7.
@@ -47,10 +50,13 @@ inline S Scale(Environment&e,S v){const S c=e.BorderX();return S(S(S(S(S(v+e.Edg
 // is recomputed only while they still hold the 0xffff sentinel. The original
 // leaves MEASUREITEMSTRUCT.itemWidth uninitialized on the stack; the native
 // provider passes zero.
-inline void MeasureOwnerItem(Environment&e,U window,Item&i){
- if(i.bitmap_width!=0xffff)return;
- Size s{0,e.ItemHeight()};e.MeasureOwner(window,i.id,i.data,s);
+inline Size MeasureOwnerItem(Environment&e,U window,Item&i){
+ if(i.bitmap_width!=0xffff)return {S(i.bitmap_width),S(i.bitmap_height)};
+ Size s{0,e.ItemHeight()};
+ if(!e.OwnerReady(window))return s;
+ e.MeasureOwner(window,i.id,i.data,s);
  i.bitmap_width=W(s.cx);i.bitmap_height=W(s.cy);
+ return {S(i.bitmap_width),S(i.bitmap_height)};
 }
 // USER. Measures one item and returns the original's owner-draw
 // answer. Owner-draw items skip the text, check-column and bitmap accounting.
@@ -59,8 +65,8 @@ inline bool MeasureItem(Environment&e,Menu&m,Item&i,U window,bool popup,Size&out
  const bool bold=(i.state&0x1000)!=0;if(bold)e.SelectMenuFont(true);
  bool measured=false;
  if(i.type&0x100){
-  MeasureOwnerItem(e,window,i);content=S(i.bitmap_width);
-  if(popup){height=S(i.bitmap_height);content=S(content+S(e.TextPad()*2));}
+  const Size owner=MeasureOwnerItem(e,window,i);content=owner.cx;
+  if(popup){height=owner.cy;content=S(content+S(e.TextPad()*2));}
   measured=true;
  }else if(i.bitmap){
   const W b=i.bitmap;
@@ -68,14 +74,16 @@ inline bool MeasureItem(Environment&e,Menu&m,Item&i,U window,bool popup,Size&out
   else if(b==2||b==3||(b>=5&&b<=7))content=e.SystemBitmapWidth();
   else if(b>=8&&b<=11)content=e.MdiBitmapWidth(b);
   else{
-   if(b==0xffff)MeasureOwnerItem(e,window,i);
+   Size bitmap{};
+   if(b==0xffff)bitmap=MeasureOwnerItem(e,window,i);
    else{
     if(i.bitmap_width==0xffff){Size s{};e.BitmapSize(b,s);i.bitmap_width=W(s.cx);i.bitmap_height=W(s.cy);}
+    bitmap={S(i.bitmap_width),S(i.bitmap_height)};
     if(!popup){width_extra=1;height_extra=1;}
    }
-   content=S(i.bitmap_width);
-   if(popup)height=S(i.bitmap_height);
-   else{const S v=S(S(i.bitmap_height)+width_extra);if(v>height)height=v;content=S(content+height_extra);}
+   content=bitmap.cx;
+   if(popup)height=bitmap.cy;
+   else{const S v=S(bitmap.cy+width_extra);if(v>height)height=v;content=S(content+height_extra);}
   }
   if(S(m.scroll)<content)m.scroll=W(content); // USER, the check/bitmap column accumulator
  }

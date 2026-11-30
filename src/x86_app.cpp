@@ -5982,6 +5982,16 @@ void Application::MouseButtons(int x, int y, unsigned buttons, const Gdi::POINT 
     // USER: the position the mouse driver reports stays inside the
     // ClipCursor rectangle.
     User::ConfinePointer(x, y);
+    // USER raises EVENT_OBJECT_LOCATIONCHANGE of the pointer (OBJID_CURSOR,
+    // no window) when the mouse moves it, also by mouse_event, not when a
+    // program places it (measured, tools/shell_walk_fixture.c). It is raised
+    // in the thread that takes the move (InputHook).
+    // mouse_event raises it in its caller.
+    if (!dinput_warping && (x != mouse_x || y != mouse_y) && User::WinEventListening())
+    {
+        if (injected_input && HasProcessor()) WinEventNotify(0x800b, 0, 0xfffffff7u, 0, false);
+        else cursor_event_pending = true;
+    }
     mouse_x = x;
     mouse_y = y;
     auto packet = User::CaptureMouse(x, y, buttons, SystemTime());
@@ -6332,6 +6342,7 @@ unsigned Application::ContinueCreateWindow(bool resumed)
         switch (frame.d & 255u)
         {
         case 0:
+            User::AllowOwnerMeasure(hwnd);
             answer = call(1, hwnd, 0x81, 0, frame.b);
             break;
         case 1:
@@ -6663,6 +6674,7 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
         threads[current_thread].host_frames[threads[current_thread].host_frame_count - 1].data[1] = a[9];
         return ContinueCreateWindow(false);
     }
+    User::AllowOwnerMeasure(hwnd);
     if (!CallWindow(hwnd, 0x81, 0, create) || !User::IsWindow(hwnd))
     {
         if (User::IsWindow(hwnd)) { CallWindow(hwnd, 0x82); User::DestroyWindow(hwnd); }
@@ -9272,8 +9284,11 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         ProcessWinEvents(); // out-of-context WinEvents wait in the queue too (src/x86_win_event.cpp)
         {
             // The queue lost the foreground to another thread (SwitchForeground).
+            // A posted message this read takes comes first; the deactivation
+            // waits for a later read.
             unsigned by = 0, window = 0;
-            if (User::TakeQueueDeactivation(ThreadId(), by, window))
+            if (!User::PostedBeforeDeactivation(ThreadId(), a[1], a[2], a[3]) &&
+                User::TakeQueueDeactivation(ThreadId(), by, window))
                 DeactivateQueue(by, window);
             if (state == Failed || state == Exited) return 0;
         }
@@ -9344,9 +9359,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         if (found)
         {
-            // A drop of a 16-bit program of another process to a 32-bit
-            // window (CarryDrop); a 16-bit window takes it where it is
-            // delivered (Win16CarriedDrop).
+            // A drop of another process to a 32-bit window (CarryDrop); a
+            // 16-bit window takes it where it is delivered
+            // (Win16CarriedDrop).
             if (message.message == 0x233 && !Win16IsMark(User::Procedure(message.hwnd)))
                 message.wparam = Win32CarriedDrop(message.wparam);
             Store(a[0], &message, sizeof message);

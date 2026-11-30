@@ -378,6 +378,7 @@ unsigned TakeQueueActivation(unsigned thread);
 bool HasQueueActivation(unsigned thread);
 void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window);
 bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window);
+bool PostedBeforeDeactivation(unsigned thread, unsigned filter, unsigned minimum, unsigned maximum);
 // The foreground goes to a window that is no window of the guest
 // (Application::HostActivation); the queue that had it deactivates its window
 // when its thread next reads the queue.
@@ -649,6 +650,8 @@ bool SetMenuDefault(HMENU, unsigned item, bool by_position);
 HMENU GetMenu(HWND);
 bool SetMenu(HWND, HMENU, bool layout = true);
 bool DrawMenuBar(HWND, bool layout=true);
+void PaintMenuBarItem(HWND, HMENU, unsigned item, bool by_position);
+void AllowOwnerMeasure(HWND);
 int DrawMenuBarTemp(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU menu, Gdi::HFONT font); // USER
 HMENU SystemMenuRoot(HWND);
 bool SetSystemMenuRoot(HWND, HMENU);

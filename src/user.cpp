@@ -95,6 +95,9 @@ struct Window {
     // icon header named when it was set.
     unsigned image = 0, image_type = 0; int image_width = 0, image_height = 0;
     bool ready = false, shell_announced = false, track_mouse_leave = false, wait_paint_observed=false;
+    // The window has heard WM_NCCREATE: its owner-drawn menu items may be
+    // measured (MenuOwnerEnvironment::OwnerReady).
+    bool owner_measure = false;
     bool track_mouse_hover=false,hover_pending=false;
     unsigned hover_time=0,hover_started=0,hover_serial=0;
     int hover_x=0,hover_y=0;
@@ -201,7 +204,7 @@ struct Window {
     RectRegion frame_update;
     bool internal_paint = false;
     unsigned leases = 0, lease_capacity = 0, class_style = 0;
-    struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; };
+    struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; bool through_lock = false; bool flags_clip = false; };
     Lease *lease = nullptr;
 };
 using MenuItem=Win98Menu::Item;
@@ -211,6 +214,7 @@ Win98Menu::State menu_state;
 Window windows[MaxWindows], desktop; Win98ClassStore::Store class_store;
 bool PendingOwnerBars();
 unsigned ServeOwnerBars(HWND only=0);
+unsigned ServeFrameOwnerBar(HWND h,const Gdi::RECT &part,int activation=-1);
 void PaintOwnerBarItem(const Window&,Gdi::POINT,const Gdi::RECT&);
 void ReleaseOwnerBar(HWND);
 void ReleaseRetiredMenu(HMENU);
@@ -383,8 +387,9 @@ unsigned locked_process = 0, locked_thread = 0;
 // Track attempted drawing into locked windows in screen coordinates. Windows
 // 98 LockWindowUpdate creates a saved-pixel record and collects drawing
 // bounds per DCE. On DCE release/reuse or unlock, intersect those bounds with
-// the window and remove the affected area from the saved record. Ignore
-// DCX_LOCKWINDOWUPDATE DCs. Unlock invalidates the accumulated area with
+// the window and remove the affected area from the saved record, also what a
+// DCX_LOCKWINDOWUPDATE DC drew (measured: COMCTL32's drag image is gone
+// after the unlock, tools/shell_walk_fixture.c). Unlock invalidates the accumulated area with
 // RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN. If the rectangle list fills, use
 // its bounding rectangle.
 constexpr unsigned LockSumCapacity = 32;
@@ -434,7 +439,11 @@ Window *Find(HWND);
 // clipboard itself; a buffer shared by the session would come back holding
 // the bytes of that inner call. Each call therefore carries its own.
 bool CopyClipboard(HWND hwnd, TextEdit &e, unsigned *copied = nullptr) { if(copied)*copied=0;auto*w=Find(hwnd);if(w&&w->edit&&w->edit->PasswordCharacter())return false;if(e.SelectionStart()==e.SelectionEnd())return false; char text[TextEdit::Capacity]={}; const unsigned length=e.Copy(text); if(!length)return false; if(clipboard_text && clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,true,text,length)!=length)return false; if(copied)*copied=length; return IsWindow(hwnd); }
-bool ReadClipboard(HWND hwnd, char *text, unsigned size, unsigned &length) { length=0; if(clipboard_text)length=clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,false,text,size); return !hwnd || IsWindow(hwnd); }
+// The provider answers ~0u when the clipboard holds no CF_TEXT. Windows 98's
+// single-line EDIT deletes the selection all the same, a multiline one leaves
+// it (measured with files on the clipboard, as Explorer's Copy leaves them,
+// and with an empty clipboard, tools/shell_walk_fixture.c).
+bool ReadClipboard(HWND hwnd, char *text, unsigned size, unsigned &length, bool *present = nullptr) { length=0; bool any=false; if(clipboard_text){const unsigned got=clipboard_text(CallbackContext(clipboard_context,hwnd),hwnd,false,text,size); any=got!=~0u; length=any?got:0;} if(!any&&size)text[0]=0; if(present)*present=any; return !hwnd || IsWindow(hwnd); }
 
 unsigned Length(const char *s) { unsigned n = 0; if (s) while (s[n]) ++n; return n; }
 void Copy(char *d, const char *s, unsigned n) { unsigned i = 0; if (s) for (; i + 1 < n && s[i]; ++i) d[i] = s[i]; if (n) d[i] = 0; }
@@ -768,7 +777,14 @@ static void ExposeFrame(Window &w, const Gdi::RECT *exposed, unsigned count, con
     // combo box's) gets WM_NCPAINT for what comes into view as well, with
     // that region (measured in Windows 98 SE and 95 OSR2 with a subclassed
     // combo box, tools/control_frame_fixture.c).
-    if (!any && count && !w.client.left && !w.client.top && w.client.right == w.width && w.client.bottom == w.height)
+    // So does a window of the top level for a part of its client area alone:
+    // Windows 98 invalidates what a window that goes uncovers with RDW_FRAME,
+    // which owes the frame message for a rectangle in the client as well
+    // (measured with tools/owner_bar_fixture.c, a popup hidden over the
+    // client area; Windows 95 OSR2 sends none there).
+    const bool top_level = !(w.style & 0x40000000u);
+    if (!any && count &&
+        (top_level || (!w.client.left && !w.client.top && w.client.right == w.width && w.client.bottom == w.height)))
         for (unsigned i = 0; i < count; ++i)
         {
             const auto &r = exposed[i];
@@ -1978,7 +1994,11 @@ static unsigned FrameSignature(HWND h, const Window &w)
     if (const auto *m = (w.nonclient_flags & 1) ? FindMenu(w.menu) : nullptr)
         for (unsigned i = 0; i < m->count && i < w.menu_items; ++i)
         {
-            mix(m->items[i].state & ~0x80u); mix(m->items[i].type); mix(m->items[i].bitmap); mix(m->items[i].data);
+            // The states are not part of it: an item greyed, checked or
+            // enabled is drawn so with the next paint of the bar, which
+            // EnableMenuItem does not ask for (Windows 98 SE and 95 OSR2,
+            // tools/owner_bar_fixture.c); a program calls DrawMenuBar.
+            mix(m->items[i].type); mix(m->items[i].bitmap); mix(m->items[i].data);
             for (const char *t = MenuText(m->items[i]); *t; ++t) mix(unsigned(char(*t)));
             rect(w.menu_item[i]);
         }
@@ -2026,10 +2046,20 @@ static void PaintVisibleFrame(HWND h, Window &w, unsigned region, bool keep = tr
 // painted now, in that thread, and it is the frame the composition keeps.
 // Any other window gets its frame from the composition. A locked window
 // (LockWindowUpdate) draws nothing; its release invalidates the frame.
-static void DefaultFramePaint(HWND h, unsigned region)
+// activation: for WM_NCACTIVATE, its wParam (0 or 1); -1 for WM_NCPAINT.
+static void DefaultFramePaint(HWND h, unsigned region, int activation = -1)
 {
     auto *w = Find(h);
     if (!w || !ThreadFrame(h, *w) || !ShowsTree(h) || rendering || Locked(h)) return;
+    // The owner-drawn items of the menu bar hear WM_DRAWITEM first, all of
+    // them whatever the region, as USER draws the whole bar within this
+    // paint (Windows 98 SE and 95 OSR2, tools/owner_bar_fixture.c: also for
+    // a WM_NCPAINT of the caption alone).
+    if (w->nonclient_flags & 1)
+    {
+        if (ServeFrameOwnerBar(h, w->menu_bar, activation) && !(w = Find(h))) return;
+        if (!ThreadFrame(h, *w) || !ShowsTree(h) || Locked(h)) return;
+    }
     PaintVisibleFrame(h, *w, region);
     dirty = true;
 }
@@ -2039,10 +2069,19 @@ static void DefaultFramePaint(HWND h, unsigned region)
 // and 98: what a program drew into its caption stays). For a window whose
 // thread paints its frame; the composition paints the others' anyway. part
 // is in window coordinates.
-static void PaintFramePart(HWND h, Window &w, const Gdi::RECT &part)
+static void PaintFramePart(HWND h, Window &frame, const Gdi::RECT &part)
 {
-    if (!ThreadFrame(h, w) || !ShowsTree(h) || rendering || Locked(h)) return;
+    if (!ThreadFrame(h, frame) || !ShowsTree(h) || rendering || Locked(h)) return;
     if (part.right <= part.left || part.bottom <= part.top) return;
+    // An owner-drawn item of the bar there hears WM_DRAWITEM (USER draws
+    // the item it selects); the callback may change or destroy the window.
+    Window *record = &frame;
+    if ((frame.nonclient_flags & 1) && ServeFrameOwnerBar(h, part))
+    {
+        record = Find(h);
+        if (!record || !ThreadFrame(h, *record) || !ShowsTree(h) || Locked(h)) return;
+    }
+    Window &w = *record;
     const auto p = Origin(w);
     const auto region = Gdi::CreateRegionRect(p.x + part.left, p.y + part.top, p.x + part.right, p.y + part.bottom);
     if (!region) return;
@@ -2265,6 +2304,7 @@ void PaintWindow(HWND h, Window &w)
     if (!Find(h)) return;
     PaintSiblings(h);
 }
+unsigned edit_message_depth=0;HWND value_event_window=0;
 void Changed(HWND h, Window &w, bool modified = true)
 {
     w.modified = modified; dirty = true;
@@ -2284,7 +2324,10 @@ void Changed(HWND h, Window &w, bool modified = true)
         if(parent){if(edit_notify)edit_notify(CallbackContext(edit_notify_context,parent),parent,command,h);
             else PostMessage(parent,0x111,command,h);} // Standalone native USER provider.
     }
-
+    // EVENT_OBJECT_VALUECHANGE of the control's client, after the caret's
+    // events of a typed character (measured): EditMessage raises it once it
+    // has moved the caret.
+    if(Find(h)){if(edit_message_depth)value_event_window=h;else RaiseWinEvent(0x800e,h,0xfffffffcu,0,true);}
 }
 }
 
@@ -2923,6 +2966,9 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
     return 0;
 }
 bool CreationPending(HWND h) { const auto *w = Find(h); return w && !w->ready; }
+// WM_NCCREATE goes to the window: from now on USER may ask it for the sizes
+// of its owner-drawn menu items, as in the WM_NCCALCSIZE of its creation.
+void AllowOwnerMeasure(HWND h) { if (auto *w = Find(h)) w->owner_measure = true; }
 void SwapCreationBounds(HWND h, Gdi::RECT &rect)
 {
     auto *w = Find(h); if (!w || w->ready) return;
@@ -4114,6 +4160,21 @@ void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window)
 {
     if (auto *slot = QueueSlot(thread, by != 0)) { slot->deactivate_by = by; slot->deactivate_for = window; }
 }
+// A message posted to the thread, one the read takes (filter, minimum,
+// maximum), comes before the deactivation, whether it was posted before or
+// after the switch: USER hands it out first and deactivates the queue's
+// window at a later read, before a WM_PAINT (measured in Windows 98 SE and
+// 95 OSR2, tools/post_deactivation_fixture.c).
+bool PostedBeforeDeactivation(unsigned thread, HWND filter, unsigned minimum, unsigned maximum)
+{
+    auto *slot = QueueSlot(thread, false);
+    if (!slot || !slot->deactivate_by) return false;
+    for (unsigned i = 0; i < queued; ++i)
+        if (!input_events[i].genuine && input_events[i].target == thread && (!filter || queue[i].hwnd == filter) &&
+            ((!minimum && !maximum) || (queue[i].message >= minimum && queue[i].message <= maximum)))
+            return true;
+    return false;
+}
 bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window)
 {
     auto *slot = QueueSlot(thread, false);
@@ -4658,7 +4719,10 @@ Gdi::HDC GetDCEx(HWND h,unsigned flags)
             else return 0;
         }
     }
-    return Acquire(h,*w,false,selection,(flags&1)!=0);
+    // DCX_LOCKWINDOWUPDATE: the DC draws into a window LockWindowUpdate
+    // holds, as COMCTL32's drag image does over the window the shell locked.
+    // Without DCX_USESTYLE the window's WS_CLIPCHILDREN does not clip.
+    return Acquire(h,*w,false,selection,(flags&1)!=0,(flags&0x400u)!=0,!(flags&0x10000u));
 }
 // USER with DCX_WINDOW: the origin on the window corner, the clip the
 // visible region of the whole window.
@@ -5751,7 +5815,7 @@ unsigned DefaultMessage(HWND h, unsigned msg, unsigned wp, unsigned lp)
             w->frame_on = wp != 0;
             dirty = true;
         }
-        DefaultFramePaint(h, 1);
+        DefaultFramePaint(h, 1, wp != 0);
         return 1;
     }
     if (msg == 0x85) { DefaultFramePaint(h, wp); return 0; }
@@ -5900,9 +5964,16 @@ namespace { unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned
 // asks GetCaretPos right after WM_CHAR gets the new place.
 unsigned EditMessage(HWND h, unsigned msg, unsigned wp, unsigned lp)
 {
+    ++edit_message_depth;
     const unsigned result = EditMessageBody(h, msg, wp, lp);
+    --edit_message_depth;
     if (auto *w=Find(h)) EditVerticalBar(*w);
     if (focus == h && caret_draw && IsEdit(h)) caret_draw(CallbackContext(caret_context, h), h, 0);
+    if (!edit_message_depth && value_event_window) {
+        const HWND changed = value_event_window;
+        value_event_window = 0;
+        if (Find(changed)) RaiseWinEvent(0x800e, changed, 0xfffffffcu, 0, true);
+    }
     return result;
 }
 namespace {
@@ -6040,7 +6111,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
     case 0xcd:e.ClearUndo();return 0;
     case 0x301:{unsigned copied=0;return CopyClipboard(h,e,&copied)?copied:0;}
     case 0x300:if(!readonly&&e.SelectionStart()!=e.SelectionEnd()){if(!CopyClipboard(h,e))return 0;changed=e.Erase(false);}break;
-    case 0x302:{if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;changed=input(text,length);}break;
+    case 0x302:{if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;bool present=false;if(!ReadClipboard(h,text,sizeof text,length,&present)||(!present&&(w->style&4)))return 0;changed=input(text,length);}break;
 
     case 0x303:if(!readonly&&e.SelectionStart()!=e.SelectionEnd())changed=e.Erase(true);break;
     case 0x304: case 0xc7:if(!readonly)changed=e.Undo();break;
@@ -6069,7 +6140,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         if(wp==1)e.SelectAll();
         else if(wp==3){CopyClipboard(h,e);}
         else if(wp==24){if(!readonly&&e.SelectionStart()!=e.SelectionEnd()&&CopyClipboard(h,e))changed=e.Erase(false);}
-        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;EditCaseFold(h,*w,text,length);changed=input(text,length);}
+        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;bool present=false;if(!ReadClipboard(h,text,sizeof text,length,&present)||(!present&&(w->style&4)))return 0;EditCaseFold(h,*w,text,length);changed=input(text,length);}
 
         else if(wp==26){if(!readonly)changed=e.Undo();}
         else if(wp==8){if(!readonly)changed=e.Erase(false);}
@@ -6187,6 +6258,20 @@ bool DrawMenuBar(HWND h, bool layout)
         ServeOwnerBars(h);
     }
     return true;
+}
+// HiliteMenuItem draws the item of the bar at once in the calling thread:
+// an owner-drawn one hears WM_DRAWITEM for itself alone (Windows 98 SE and
+// 95 OSR2, tools/owner_bar_fixture.c). For a window whose thread paints its
+// frame; the composition draws the others' bars anyway.
+void PaintMenuBarItem(HWND h,HMENU menu,unsigned item,bool position)
+{
+    auto *w=Find(h);const auto *m=FindMenu(menu);
+    if(!w||!m||w->menu!=menu||!(w->nonclient_flags&1))return;
+    unsigned index=item;
+    if(!position)for(index=0;index<m->count&&m->items[index].id!=item;++index){}
+    if(index>=m->count||index>=w->menu_items||index>=48)return;
+    const Gdi::RECT box=w->menu_item[index];
+    PaintFramePart(h,*w,box);
 }
 HMENU GetSubMenu(HMENU h,unsigned index){if(!IsMenu(h))return 0;return Win98Menu::Submenu(menu_environment,h,index);}
 unsigned SetMenuFlags(HMENU h,unsigned item,unsigned flags,bool position,unsigned mask){if(!IsMenu(h))return ~0u;auto result=Win98Menu::ChangeFlags(menu_environment,h,item,Win98Menu::W((flags&~0x400u)|(position?0x400:0)),mask);dirty=true;return result;}

@@ -238,8 +238,8 @@ void Application::ProcessSentMessages(bool activations){
    // window procedure hooks of this thread stay out, as for a dispatched one.
    const bool outer=dispatching_posted;
    dispatching_posted=true;
-   // A drop of a 16-bit program of another process to a 32-bit window
-   // (CarryDrop); a 16-bit window takes it where it is delivered.
+   // A drop of another process to a 32-bit window (CarryDrop); a 16-bit
+   // window takes it where it is delivered.
    const unsigned wp=r->message==0x233&&!Win16IsMark(User::Procedure(r->hwnd))?Win32CarriedDrop(r->wp):r->wp;
    result=Send(r->hwnd,r->message,wp,r->lp);
    dispatching_posted=outer;
@@ -324,8 +324,9 @@ unsigned Application::SendFromNative(unsigned hwnd,unsigned message,unsigned wp,
 }
 unsigned Application::SendCrossProcess(unsigned hwnd,unsigned message,unsigned wp,unsigned lp,unsigned timeout,unsigned flags,bool*completed){
  const unsigned tail=TakeTail();
- // A drop to a 16-bit window travels as a copy (src/win16_windows_entries.inc).
- if(message==0x233)wp=CarryDrop(hwnd,wp);
+ // A drop to a window of another process travels as a copy
+ // (src/win16_windows_entries.inc).
+ if(message==0x233)wp=CarryDrop(hwnd,wp,true);
  auto*other=static_cast<Application*>(User::ProcessContextOf(User::WindowProcess(hwnd)));
  if(!other||other==this){last_error=50;return 0;}
  const unsigned receiver_process=other->process_id;
