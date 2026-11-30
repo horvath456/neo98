@@ -4,7 +4,7 @@
 #include <string.h>
 namespace X86 {
 struct Application::CaretEnvironment{
-    Application&app;unsigned task=0;
+    Application&app;unsigned task=0;bool quiet=false;
     unsigned CurrentTask(){return task?task:app.ThreadId();}
     unsigned OwnerTask(unsigned h){return User::WindowThread(h);}
     bool SameProcess(unsigned h){return User::IsWindow(h);}
@@ -18,7 +18,11 @@ struct Application::CaretEnvironment{
     // USER: the caret is inverted on the screen through a DC of its
     // window; drawing it a second time takes it away again.
     void Draw(const Win98Caret::State&s){app.XorCaret(s);}
-    bool Accessibility(){return false;}void Notify(unsigned,unsigned){}
+    // USER raises the caret's WinEvents (OBJID_CARET) for its window
+    // (measured, tools/shell_walk_fixture.c); Magnifier follows the text
+    // being edited by them.
+    bool Accessibility(){return !quiet&&User::WinEventListening();}
+    void Notify(unsigned event,unsigned owner){app.WinEventNotify(event,owner,0xfffffff8u,0,true);}
     unsigned BorderWidth(){return User::SystemSettings().Word(0x2e8);}
     unsigned BorderHeight(){return User::SystemSettings().Word(0x2ea);}
     void BitmapReference(unsigned h,bool add){Gdi::ReferenceCaretBitmap(h,add);}
@@ -118,6 +122,10 @@ unsigned Application::DrawCaret(unsigned hwnd,unsigned dc){
         Gdi::POINT p{};unsigned height=0;bool selected=false;
         if(User::EditCaretInfo(hwnd,p,height,selected)){
             if(caret.height!=height){EditCaret(hwnd,true);}
+            // The EDIT procedure hides its caret, moves it and shows it again
+            // (the WinEvents of the caret say so, measured).
+            else if(caret_edit_shown&&!selected&&(caret.x!=(unsigned(p.x)&65535)||caret.y!=(unsigned(p.y)&65535))){
+                Win98Caret::Hide(e,caret);Win98Caret::Position(e,caret,p.x,p.y);Win98Caret::Show(e,caret);}
             else {Win98Caret::Position(e,caret,p.x,p.y);
                 if(selected&&caret_edit_shown){Win98Caret::Hide(e,caret);caret_edit_shown=false;}
                 else if(!selected&&!caret_edit_shown){Win98Caret::Show(e,caret);caret_edit_shown=true;}}
@@ -133,7 +141,9 @@ unsigned Application::DrawCaret(unsigned hwnd,unsigned dc){
 // the wrong way round.
 bool Application::CaretPaintBracket(unsigned hwnd,bool hide){
     if(!caret.owner||caret.owner!=hwnd)return false;
-    CaretEnvironment e{*this,User::WindowThread(hwnd)};
+    // USER's own hiding around a paint raises no WinEvent (measured: the
+    // EDIT's paint after its caret was shown adds none).
+    CaretEnvironment e{*this,User::WindowThread(hwnd),true};
     if(hide)Win98Caret::Hide(e,caret);else Win98Caret::Show(e,caret);
     return true;
 }

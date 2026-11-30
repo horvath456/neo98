@@ -2270,6 +2270,7 @@ void PaintWindow(HWND h, Window &w)
     if (!Find(h)) return;
     PaintSiblings(h);
 }
+unsigned edit_message_depth=0;HWND value_event_window=0;
 void Changed(HWND h, Window &w, bool modified = true)
 {
     w.modified = modified; dirty = true;
@@ -2289,7 +2290,10 @@ void Changed(HWND h, Window &w, bool modified = true)
         if(parent){if(edit_notify)edit_notify(CallbackContext(edit_notify_context,parent),parent,command,h);
             else PostMessage(parent,0x111,command,h);} // Standalone native USER provider.
     }
-
+    // EVENT_OBJECT_VALUECHANGE of the control's client, after the caret's
+    // events of a typed character (measured): EditMessage raises it once it
+    // has moved the caret.
+    if(Find(h)){if(edit_message_depth)value_event_window=h;else RaiseWinEvent(0x800e,h,0xfffffffcu,0,true);}
 }
 }
 
@@ -5908,9 +5912,16 @@ namespace { unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned
 // asks GetCaretPos right after WM_CHAR gets the new place.
 unsigned EditMessage(HWND h, unsigned msg, unsigned wp, unsigned lp)
 {
+    ++edit_message_depth;
     const unsigned result = EditMessageBody(h, msg, wp, lp);
+    --edit_message_depth;
     if (auto *w=Find(h)) EditVerticalBar(*w);
     if (focus == h && caret_draw && IsEdit(h)) caret_draw(CallbackContext(caret_context, h), h, 0);
+    if (!edit_message_depth && value_event_window) {
+        const HWND changed = value_event_window;
+        value_event_window = 0;
+        if (Find(changed)) RaiseWinEvent(0x800e, changed, 0xfffffffcu, 0, true);
+    }
     return result;
 }
 namespace {

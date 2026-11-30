@@ -1630,6 +1630,9 @@ private:
     // mouse_event with MOUSEEVENTF_MOVE: USER takes a move even to the point the
     // pointer is at already (WM_MOUSEMOVE and WM_SETCURSOR, measured).
     bool injected_move = false;
+    // The mouse moved the pointer; the thread that takes the move raises
+    // its WinEvent (InputHook).
+    static bool cursor_event_pending;
     // The thread of the parent that started this process, until when the
     // parent's thread goes first at most, and the parent's count of calls
     // at the start (HeldByStarter).
