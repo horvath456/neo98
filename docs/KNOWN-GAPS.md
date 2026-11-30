@@ -86,7 +86,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Rank |
 | --- | --- | --- | --- |
-| Pointer trails in the seamless view of Wayland and macOS (the X11 host shows them) | CONTROL-PANEL.md | draws them | 2 |
+| Pointer trails in the seamless view of macOS (the X11 and the Wayland host show them) | CONTROL-PANEL.md | draws them | 2 |
 | Paint's sizing handles around the picture are black, Windows 98 draws them navy (000080h) at 256 colours | GDI-COMPARE.md | navy handles | 3 |
 | The `WM_NCPAINT` of a window uncovered by a window that goes (`ShowWindow(SW_HIDE)`, `DestroyWindow`) passes the part of the window that came into view | FRAME-PAINT.md | the whole box of the window that went, also beyond the window uncovered (`tools/frame_region_fixture.c`, `pos.uncover`) | 3 |
 | The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi (`DrawMenuBarTemp` already draws as Windows there) | CONTROL-PANEL.md | as measured | 3 |
