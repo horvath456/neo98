@@ -23,6 +23,9 @@ no sound.
   nonetflix on a Kodi without the Netflix add-on, Netflix still stands in
              the catalogue and says what is missing when it opens
   nokodi a computer without Kodi: the program says so
+  state (Linux) the machine is saved with Media Center 98 open in the
+             Netflix folder and loaded in a new host, against a new test
+             Kodi: its window stands, and a double click opens TV Shows
   window (Mac) the video plays inside the window: the host says so,
              and the program paints the video area in the key colour that
              the host replaces with Kodi's window (ScreenCaptureKit, which
@@ -50,6 +53,7 @@ no sound.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -62,7 +66,7 @@ import test_kodi_server  # noqa: E402
 import win98_c  # noqa: E402
 
 OWN_C = None
-PARTS = ('catalog', 'browse', 'endless', 'dialogs', 'shortcut', 'nonetflix', 'nokodi', 'window', 'compositor', 'screen')
+PARTS = ('catalog', 'browse', 'endless', 'dialogs', 'shortcut', 'nonetflix', 'nokodi', 'window', 'compositor', 'screen', 'state')
 CLASS = 'NEO98MediaCenter'
 LINK = r'C:\WINDOWS\Start Menu\Programs\Accessories\Entertainment\Media Center 98.lnk'
 # The window asks for the default place, and USER's counter of default
@@ -129,9 +133,12 @@ def red(path):
     return sum(1 for i in range(0, len(pixels), 3) if pixels[i] == 0xd0 and pixels[i + 1] == 0x10 and pixels[i + 2] == 0x10)
 
 
-def host(out, name, steps, program, kodi, drive=None, command=None, seconds=40, window=False, profiles=False, driver=None, start_delay=0.1):
+def host(out, name, steps, program, kodi, drive=None, command=None, seconds=40, window=False, profiles=False, driver=None, start_delay=0.1,
+         options=()):
     """One run of the GUI host: (exit code, log text, calls of the test Kodi).
-    driver(server) runs on a thread of its own while the host runs."""
+    driver(server) runs on a thread of its own while the host runs; program
+    None starts none (a machine out of --state-load); options go on the
+    command line as they are."""
     run = out / name
     shutil.rmtree(run, ignore_errors=True)
     run.mkdir(parents=True)
@@ -187,8 +194,9 @@ def host(out, name, steps, program, kodi, drive=None, command=None, seconds=40, 
         env.update(NEO98_HOST_DEADLINE=str(seconds), NEO98_SETTINGS_DIR=str(run / 'settings'))
     else:
         line += ['--time-limit', str(seconds)]
-    line += ['--exe', program]
-    line += ['--drive-c', str(drive), '--registry', str(drive) + '.registry']
+    if program:
+        line += ['--exe', program]
+    line += ['--drive-c', str(drive), '--registry', str(drive) + '.registry', *options]
     if command:
         line += ['--command', command]
     try:
@@ -376,7 +384,7 @@ def main():
     # starts Media Center 98 through START.EXE, and the Mac host does not end when
     # START.EXE does.
     program_open = (lambda text: 'NEO98 HOST media ' in text) if mac else (lambda text: f'NEO98 Linux input wait={CLASS}' in text)
-    for part in args.only or [p for p in PARTS if not (mac and p in ('screen', 'shortcut', 'compositor')) and not (not mac and p == 'window')]:
+    for part in args.only or [p for p in PARTS if not (mac and p in ('screen', 'shortcut', 'compositor', 'state')) and not (not mac and p == 'window')]:
         if part == 'catalog':
             code, text, calls, run = host(out, part, [wait, '4:shot={out}/top.png', '5:menu=quit'], r'C:\WINDOWS\MEDIACTR.EXE', 'netflix')
             check('catalog: the window of Media Center 98 opens', program_open(text))
@@ -539,6 +547,25 @@ def main():
             median = rates[len(rates) // 2] if rates else 0
             check(f"compositor: Kodi's pictures reach the window at least 57 times a second ({median} in the middle of {rates})", median >= 57)
             check('compositor: the host ends cleanly and Kodi with it', code == 0 and 'compositor client left' in text)
+        elif part == 'state':
+            state = out / 'state' / 'machine.state'
+            shutil.rmtree(state.parent, ignore_errors=True)
+            state.parent.mkdir(parents=True)
+            save = [wait, f'3:dblclick={spot(COLUMNS[0], ROW)}', '6:tops=1', '6.5:pause=1', '6.6:wstate=save', '8:menu=quit']
+            code, text, calls, run = host(out, 'state-save', save, r'C:\WINDOWS\MEDIACTR.EXE', 'netflix', options=['--state-save', str(state)])
+            check('state: the machine is saved with Media Center 98 in the Netflix folder',
+                  folders(text)[1:2] == ['plugin://plugin.video.netflix/'] and
+                  re.search(r'^NEO98 HOST state saved \S+ bytes=\d+', text, re.M) is not None and code == 0)
+            load = ['1:tops=1', '1.5:pause=0', f'3:dblclick={spot(COLUMNS[1], ROW)}', '6:shot={out}/loaded.png', '7:menu=quit']
+            code, text, calls, run = host(out, 'state-load', load, None, 'netflix', options=['--state-load', str(state)])
+            check('state: the state loads in a new host and the window of Media Center 98 stands',
+                  re.search(r'^NEO98 HOST state loaded \S+ ms=[\d.]+ end-pointers=0$', text, re.M) is not None and
+                  re.search(r'^NEO98 HOST top id=\w+ visible=1 .* class=NEO98MediaCenter title=Media Center 98$', text, re.M) is not None)
+            check('state: a double click opens TV Shows from the new Kodi, and its posters show',
+                  'plugin://plugin.video.netflix/directory/tvshows/' in folders(text) and
+                  any(c['method'] == 'Files.GetDirectory' for c in calls) and
+                  (run / 'loaded.png').exists() and red(run / 'loaded.png') >= 90 * 90)
+            check('state: the host ends cleanly', code == 0)
         elif part == 'nokodi':
             code, text, calls, run = host(out, part, [wait, '4:menu=quit'], r'C:\WINDOWS\MEDIACTR.EXE', 'none')
             check('nokodi: the program opens and the host says Kodi is missing',
