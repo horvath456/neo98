@@ -35,6 +35,8 @@ constexpr int SpError = -1, SpAppAbort = -2, SpUserAbort = -3;
 // JOB+0 flags of GDI.EXE: an EMF job, a job written to a file with _lwrite,
 // a file that belongs to a spooler job (NNNNN.SPL).
 constexpr unsigned JobEmf = 1, JobFile = 2, JobSpoolFile = 4;
+// DC+100h bit 4: the DC plays a journal for SPOOL32 (fwType 10000h).
+constexpr unsigned DocEmfOutput = 0x0004;
 constexpr unsigned HeapShared = 0x04000000, HeapZero = 8;
 bool SameName(const char *a, const char *b)
 {
@@ -670,8 +672,12 @@ unsigned Application::PrintClassifyPort(const char *port)
     return answer;
 }
 
-// OPENJOB, GDI with StartSpoolJob.
-int Application::PrintOpenJob(unsigned output, unsigned title, unsigned hdc)
+// OPENJOB, GDI with StartSpoolJob (segment 8, 298Ah). The driver's
+// OPENJOB has no data type and asks for "RAW"; GDI's own StartDoc of an EMF
+// document asks for "EMF". A DC that SPOOL32 plays a journal into (fwType
+// 10000h, DC+100h bit 4) writes into the spooler's job of the journal:
+// StartDocPrinter of level 2 with dwMode 2 and the JobId of DC+102h.
+int Application::PrintOpenJob(unsigned output, unsigned title, unsigned hdc, const char *datatype)
 {
     if (!print_jobs)
         print_jobs = new PrintJobs;
@@ -731,15 +737,23 @@ int Application::PrintOpenJob(unsigned output, unsigned title, unsigned hdc)
     }
     if (dc && dc->job)
         return finish(release(SpError)); // the DC already has a job
-    // DOC_INFO_1 of 32 bits: document, output, datatype "RAW".
-    const unsigned info = scratch, printer_slot = scratch + 0x10, device_text = scratch + 0x20,
-                   datatype = scratch + 0x130;
-    PutString(datatype, "RAW");
+    // DOC_INFO_1 of 32 bits: document, output, datatype; DOC_INFO_2 adds
+    // dwMode and JobId.
+    const unsigned info = scratch, printer_slot = scratch + 0x18, device_text = scratch + 0x20,
+                   type = scratch + 0x130;
+    PutString(type, datatype ? datatype : "RAW");
     Write32(info, title);
     Write32(info + 4, 0);
-    Write32(info + 8, datatype);
+    Write32(info + 8, type);
     bool ok;
     unsigned level = 1;
+    if (dc && (dc->document & DocEmfOutput))
+    {
+        job->flags = JobEmf;
+        level = 2;
+        Write32(info + 0xc, 2);
+        Write32(info + 0x10, dc->spool_job_id);
+    }
     if (dc && dc->device[0])
     {
         Write32(info + 4, output);
@@ -976,6 +990,41 @@ int Application::PrintCloseJob(unsigned handle)
 }
 
 unsigned Application::PrintAbortProcedure(PrintDc &dc) { return dc.abort_procedure; }
+
+// The file of a job that writes one (segment 8, 32CEh): the spooler's
+// NNNNN.SPL of an EMF document.
+bool Application::PrintSpoolFileName(unsigned handle, char *name, unsigned capacity)
+{
+    PrintJob *job = PrintJobOf(handle);
+    if (!job || !(job->flags & JobFile) || !job->name[0])
+        return false;
+    snprintf(name, capacity, "%s", job->name);
+    return true;
+}
+
+// The DC a job asks QUERYABORT about (job+2): ResetDC of an EMF document
+// leaves the job with the DC that goes.
+void Application::PrintJobKeepDc(unsigned handle, unsigned hdc)
+{
+    if (PrintJob *job = PrintJobOf(handle))
+        job->hdc = hdc;
+}
+
+// WRITESPOOL of the journal's bytes from Neo98's side.
+int Application::PrintJournal(unsigned handle, const void *data, unsigned bytes)
+{
+    const unsigned block = Allocate(bytes ? bytes : 4);
+    if (!block)
+        return SpError;
+    Store(block, data, bytes);
+    const int result = PrintWriteSpool(handle, block, bytes);
+    Free(block);
+    return result;
+}
+int Application::PrintJournalFrom(unsigned handle, unsigned data, unsigned bytes)
+{
+    return PrintWriteSpool(handle, data, bytes);
+}
 
 void Application::FreePrintSpool()
 {
