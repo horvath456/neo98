@@ -204,16 +204,20 @@ unsigned Application::Win16TimeSetEvent(unsigned delay, unsigned resolution, uns
     slot->win16 = true;
     return slot->number;
 }
-// MMSYSTEM.603 timeKillEvent: VTD's function 6 with the number in CX.
+// MMSYSTEM.603 timeKillEvent: VTD's function 6 with the number in CX. A
+// number that is no timer answers TIMERR_NOCANDO (97), zero
+// MMSYSERR_NODRIVER (6) (measured; a one-shot that has fired is gone).
 unsigned Application::Win16TimeKillEvent(unsigned number)
 {
+    if (!number)
+        return 6;
     for (auto &timer : armed)
     {
-        if (timer.process != this || !timer.win16 || timer.number != number || !number) continue;
+        if (timer.process != this || !timer.win16 || timer.number != number) continue;
         timer = MultimediaTimer{};
         return 0;
     }
-    return 11;
+    return 97;
 }
 // A process drops its timers and its thread record. A timeBeginPeriod it did
 // not end stays in force, as in VTD.

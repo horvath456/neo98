@@ -877,8 +877,7 @@ bool Application::Win16MultimediaCall(unsigned ordinal, const Win16Frame &frame,
     case 503: // waveInGetErrorText(error, text, bytes)
     {
         words = 4;
-        const unsigned a[] = {frame.Word(3), frame.Pointer(1), frame.Word(0)};
-        result = Api("waveInGetErrorTextA", a);
+        result = Win16ErrorText("waveInGetErrorTextA", frame.Word(3), frame.Pointer(1), frame.Word(0));
         return true;
     }
     case 504: case 505: case 506: case 507: case 508: case 509: case 510: case 511: case 512: case 513: case 514:

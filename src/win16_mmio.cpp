@@ -93,7 +93,7 @@ void Application::Win16MmioInfoOut(unsigned slot, unsigned native, unsigned info
                 procedure = bridge.procedure;
     put32(0x08, procedure);
     put16(0x0c, Read32(native + ErrorRet));
-    put16(0x0e, win16.state->task);
+    put16(0x0e, 0); // measured: not the task of the program
     put32(0x10, Read32(native + BufferSize));
     put32(0x14, Win16MmioFar(slot, Read32(native + Buffer)));
     put32(0x18, Win16MmioFar(slot, Read32(native + Next)));
@@ -501,11 +501,34 @@ bool Application::Win16MmioCall(unsigned ordinal, const Win16Frame &frame, unsig
         result = Api("mmioFlush", flush);
         return true;
     }
-    case 1220: // mmioStringToFOURCC(sz, wFlags)
+    case 1220: // mmioStringToFOURCC(sz, wFlags): four characters, blanks
+               // past the end; MMIO_TOUPPER makes a character from 80h up
+               // zero (measured: "a\xe4b" gives 'A', 0, 'B', ' '), the
+               // others upper case.
     {
         words = 3;
-        const unsigned convert[] = {frame.Pointer(1), frame.Word(0)};
-        result = Api("mmioStringToFOURCCA", convert);
+        const unsigned text = frame.Pointer(1), flags = frame.Word(0);
+        if (!text)
+            return true;
+        unsigned value = 0;
+        bool ended = false;
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            unsigned char ch = 0x20;
+            if (!ended)
+            {
+                Read(text + i, &ch, 1);
+                if (!ch)
+                {
+                    ended = true;
+                    ch = 0x20;
+                }
+                else if (flags & 0x10)
+                    ch = ch >= 0x80 ? 0 : (unsigned char)toupper(ch);
+            }
+            value |= unsigned(ch) << (8 * i);
+        }
+        result = value;
         return true;
     }
     case 1221: // mmioInstallIOProc(fccIOProc, pIOProc, dwFlags): the list of
@@ -563,9 +586,12 @@ bool Application::Win16MmioCall(unsigned ordinal, const Win16Frame &frame, unsig
     {
         words = 6;
         const unsigned native = Win16MmioNative(frame.Word(5));
-        if (!native)
-            return true;
         const unsigned message = frame.Word(4);
+        // MMSYSTEM hands the IO procedure only the messages from 8000h up and
+        // answers zero to every other (measured: MMIOM_USER and MMIOM_SEEK
+        // answer 0).
+        if (!native || message < 0x8000)
+            return true;
         unsigned first = frame.Long(2), second = frame.Long(0);
         // The pointers of the messages the native procedures read.
         if (message == 0 || message == 1 || message == 3 || message == 5 || message == 6)
@@ -608,6 +634,10 @@ bool Application::Win16MmioCall(unsigned ordinal, const Win16Frame &frame, unsig
         }
         const unsigned rename[] = {frame.Pointer(6), frame.Pointer(4), info, frame.Long(0)};
         result = Api("mmioRenameA", rename);
+        // The DOS procedure of the 16-bit side answers the error of DOS: a
+        // file that is not there is 2 (measured), not MMIOERR_FILENOTFOUND.
+        if (result == 0x101)
+            result = 2;
         if (info)
             Free(info);
         return true;

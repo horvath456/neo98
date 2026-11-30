@@ -291,8 +291,10 @@ bool Application::Win16DriverCall(unsigned ordinal, const Win16Frame &frame, uns
     {
         words = 8;
         const unsigned message = frame.Word(4);
-        result = message == DrvLoad || message == DrvEnable || message == DrvClose || message == DrvDisable ||
-                         message == DrvFree || message == 9 || message == 10
+        // The driver handle zero answers 0 (measured through MMSYSTEM's
+        // DrvDefDriverProc with DRV_LOAD).
+        result = frame.Word(5) && (message == DrvLoad || message == DrvEnable || message == DrvClose ||
+                                   message == DrvDisable || message == DrvFree || message == 9 || message == 10)
                      ? 1u
                      : 0u;
         return true;

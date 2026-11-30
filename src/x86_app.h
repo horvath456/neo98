@@ -2247,6 +2247,7 @@ private:
     unsigned Win16Caps(const char *native, unsigned device, unsigned target, unsigned bytes, unsigned native_bytes,
                        const unsigned short (*map)[3], unsigned count);
     void Win16FreeMidi();
+    unsigned Win16ErrorText(const char *native, unsigned error, unsigned target, unsigned bytes);
     // The 16-bit side of the multimedia timer (src/x86_mm_timer.cpp): the
     // timers whose callback is a far procedure of a 16-bit program.
     unsigned Win16TimeSetEvent(unsigned delay, unsigned resolution, unsigned procedure, unsigned user,

@@ -30,6 +30,7 @@
 #include "user.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 namespace X86
 {
 namespace
@@ -69,7 +70,9 @@ unsigned Application::Win16Caps(const char *native, unsigned device, unsigned ta
 {
     if (!bytes)
         return 0;
-    if (!target || !virtual_memory.Access(target, bytes, true))
+    // IsBadWritePtr of KRNL386 passes a null pointer (measured: a device
+    // that is not there answers MMSYSERR_BADDEVICEID for a null buffer).
+    if (target && !virtual_memory.Access(target, bytes, true))
         return InvalidParameter;
     const unsigned scratch = Win16Scratch();
     if (!scratch)
@@ -88,7 +91,37 @@ unsigned Application::Win16Caps(const char *native, unsigned device, unsigned ta
         if (map[i][1] + map[i][2] > size)
             size = map[i][1] + map[i][2];
     }
-    Store(target, narrow, bytes < size ? bytes : size);
+    if (target)
+        Store(target, narrow, bytes < size ? bytes : size);
+    return 0;
+}
+
+// The error texts of MMSYSTEM: a size of zero answers zero, a null buffer
+// too (IsBadWritePtr of a null pointer is FALSE in KRNL386, and nothing is
+// written), then the text of the native entry behind "MMSYSTEMnnn ", the
+// number the 16-bit MMSYSTEM puts in front of each, cut to the buffer
+// (measured: "MMSYSTEM000 The specified command was carried out.").
+unsigned Application::Win16ErrorText(const char *native, unsigned error, unsigned target, unsigned bytes)
+{
+    if (!bytes || !target)
+        return 0;
+    if (!virtual_memory.Access(target, bytes, true))
+        return InvalidParameter;
+    const unsigned scratch = Win16Scratch();
+    if (!scratch)
+        return NoMemory;
+    const unsigned a[] = {error, scratch, 512};
+    const unsigned result = Api(native, a);
+    if (result)
+        return result;
+    // The text itself is at most 111 characters (measured: the texts of
+    // WAVERR_BADFORMAT and MIDIERR_NOMAP end there in a buffer of 128).
+    char text[600], body[112];
+    snprintf(body, sizeof body, "%s", ReadString(scratch));
+    snprintf(text, sizeof text, "MMSYSTEM%03u %s", error & 0xffff, body);
+    const unsigned length = (unsigned)strlen(text) < bytes - 1 ? (unsigned)strlen(text) : bytes - 1;
+    text[length] = 0;
+    Store(target, text, length + 1);
     return 0;
 }
 
@@ -124,56 +157,51 @@ bool Application::Win16MultimediaMoreCall(unsigned ordinal, const Win16Frame &fr
         return true;
 
     // ------------------------------------------------------------- aux
+    // The aux entries take device numbers only, FFFFh among them (no
+    // mapper: measured MMSYSERR_BADDEVICEID), and a null buffer passes
+    // IsBadWritePtr of KRNL386 (measured: the device's error, not
+    // MMSYSERR_INVALPARAM).
     case 351: // auxGetDevCaps(device, caps, bytes)
+    {
         words = 4;
-        result = Win16Caps("auxGetDevCapsA", Device(frame.Word(3)), frame.Pointer(1), frame.Word(0), 48, AuxCaps,
+        result = Win16Caps("auxGetDevCapsA", frame.Word(3), frame.Pointer(1), frame.Word(0), 48, AuxCaps,
                            sizeof AuxCaps / sizeof AuxCaps[0]);
         return true;
-    case 352: // auxGetVolume(device, lpdwVolume): IsBadWritePtr of four bytes first
+    }
+    case 352: // auxGetVolume(device, lpdwVolume)
     {
         words = 3;
         const unsigned target = frame.Pointer(0);
-        if (!target || !virtual_memory.Access(target, 4, true))
+        if (target && !virtual_memory.Access(target, 4, true))
         {
             result = InvalidParameter;
             return true;
         }
-        const unsigned a[] = {Device(frame.Word(2)), target};
+        const unsigned scratch = target ? 0 : Win16Scratch();
+        const unsigned a[] = {frame.Word(2), target ? target : scratch};
         result = Api("auxGetVolume", a);
         return true;
     }
     case 353: // auxSetVolume(device, dwVolume)
     {
         words = 3;
-        const unsigned a[] = {Device(frame.Word(2)), frame.Long(0)};
+        const unsigned a[] = {frame.Word(2), frame.Long(0)};
         result = Api("auxSetVolume", a);
         return true;
     }
     case 354: // auxOutMessage(device, message, dw1, dw2)
     {
         words = 6;
-        const unsigned a[] = {Device(frame.Word(5)), frame.Word(4), frame.Long(2), frame.Long(0)};
+        const unsigned a[] = {frame.Word(5), frame.Word(4), frame.Long(2), frame.Long(0)};
         result = Api("auxOutMessage", a);
         return true;
     }
 
     // ------------------------------------------------------------- wave
-    case 403: // waveOutGetErrorText(error, text, bytes): a size of zero
-              // answers zero, then IsBadWritePtr, then the text.
-    {
+    case 403: // waveOutGetErrorText(error, text, bytes)
         words = 4;
-        const unsigned bytes = frame.Word(0), target = frame.Pointer(1);
-        if (!bytes)
-            return true;
-        if (!target || !virtual_memory.Access(target, bytes, true))
-        {
-            result = InvalidParameter;
-            return true;
-        }
-        const unsigned a[] = {frame.Word(3), target, bytes};
-        result = Api("waveOutGetErrorTextA", a);
+        result = Win16ErrorText("waveOutGetErrorTextA", frame.Word(3), frame.Pointer(1), frame.Word(0));
         return true;
-    }
     case 413: // waveOutGetPitch(hWaveOut, lpdw)
     case 417: // waveOutGetPlaybackRate(hWaveOut, lpdw)
     {
@@ -291,7 +319,9 @@ bool Application::Win16MultimediaMoreCall(unsigned ordinal, const Win16Frame &fr
         return true;
     case 604: // timeGetDevCaps(lpCaps, wSize): a size below four answers
               // TIMERR_STRUCT, a buffer IsBadWritePtr refuses
-              // MMSYSERR_INVALPARAM, then wPeriodMin and wPeriodMax as words.
+              // MMSYSERR_INVALPARAM (a null one passes, and nothing is
+              // written), then wPeriodMin and wPeriodMax as words: 1 and
+              // FFFFh (measured).
     {
         words = 3;
         const unsigned bytes = frame.Word(0), target = frame.Pointer(1);
@@ -300,7 +330,9 @@ bool Application::Win16MultimediaMoreCall(unsigned ordinal, const Win16Frame &fr
             result = TimerStruct;
             return true;
         }
-        if (!target || !virtual_memory.Access(target, bytes, true))
+        if (!target)
+            return true;
+        if (!virtual_memory.Access(target, bytes, true))
         {
             result = InvalidParameter;
             return true;
@@ -313,7 +345,7 @@ bool Application::Win16MultimediaMoreCall(unsigned ordinal, const Win16Frame &fr
         if (!result)
         {
             Win16Word(target, Read32(scratch));
-            Win16Word(target + 2, Read32(scratch + 4));
+            Win16Word(target + 2, 0xffff);
         }
         return true;
     }
@@ -330,7 +362,14 @@ bool Application::Win16MultimediaMoreCall(unsigned ordinal, const Win16Frame &fr
     case 703: // mciGetDeviceID(lpstrName)
     {
         words = 2;
-        const unsigned a[] = {frame.Pointer(0)};
+        // "all" is MCI_ALL_DEVICE_ID (measured: FFFFh).
+        const unsigned name = frame.Pointer(0);
+        if (name && !strcasecmp(ReadString(name), "all"))
+        {
+            result = 0xffff;
+            return true;
+        }
+        const unsigned a[] = {name};
         result = Api("mciGetDeviceIDA", a) & 0xffff;
         return true;
     }
@@ -444,20 +483,10 @@ bool Application::Win16MidiCall(unsigned ordinal, const Win16Frame &frame, unsig
         return true;
     case 203: // midiOutGetErrorText(error, text, bytes)
     case 303: // midiInGetErrorText
-    {
         words = 4;
-        const unsigned bytes = frame.Word(0), target = frame.Pointer(1);
-        if (!bytes)
-            return true;
-        if (!target || !virtual_memory.Access(target, bytes, true))
-        {
-            result = InvalidParameter;
-            return true;
-        }
-        const unsigned a[] = {frame.Word(3), target, bytes};
-        result = Api(name("midiOutGetErrorTextA", "midiInGetErrorTextA"), a);
+        result = Win16ErrorText(name("midiOutGetErrorTextA", "midiInGetErrorTextA"), frame.Word(3), frame.Pointer(1),
+                                frame.Word(0));
         return true;
-    }
     case 204: // midiOutOpen(lphMidiOut, device, dwCallback, dwInstance, dwFlags)
     case 304: // midiInOpen
     case 251: // midiStreamOpen(lphStream, lpuDeviceID, cMidi, dwCallback, dwInstance, fdwOpen)
@@ -480,11 +509,15 @@ bool Application::Win16MidiCall(unsigned ordinal, const Win16Frame &frame, unsig
             Fail(text);
             return false;
         }
-        if (!output || !virtual_memory.Access(output, 2, true))
+        // A null handle pointer passes IsBadWritePtr; a failed open leaves
+        // the handle zero (measured).
+        if (output && !virtual_memory.Access(output, 2, true))
         {
             result = InvalidParameter;
             return true;
         }
+        if (output)
+            Win16Word(output, 0);
         Win16Machine::MidiStream *slot = nullptr;
         unsigned index = 0;
         for (unsigned i = 0; i < Win16Machine::MidiStreams && !slot; ++i)
@@ -523,6 +556,14 @@ bool Application::Win16MidiCall(unsigned ordinal, const Win16Frame &frame, unsig
         }
         if (result)
             return true;
+        if (!output)
+        {
+            // Opened with nowhere to put the handle: the device goes again.
+            const unsigned close[] = {Read32(scratch)};
+            Api(stream ? "midiStreamClose" : name("midiOutClose", "midiInClose"), close);
+            result = InvalidParameter;
+            return true;
+        }
         *slot = Win16Machine::MidiStream{MidiWordBase + index, Read32(scratch), callback, instance,
                                          flags & CallbackMask, input, stream};
         Win16Word(output, slot->word);
@@ -588,6 +629,16 @@ bool Application::Win16MidiCall(unsigned ordinal, const Win16Frame &frame, unsig
         return true;
     }
     auto *stream = stream_of(first);
+    // midiOutUnprepareHeader and midiOutLongMsg look at the header before a
+    // handle that is not zero: an unprepared one answers 0 and
+    // MIDIERR_UNPREPARED (measured with the handle 1234h).
+    if (!stream && (first & 0xffff) && (ordinal == 207 || ordinal == 307 || ordinal == 209))
+        if (const unsigned header = frame.Pointer(1); header && virtual_memory.Access(header, 0x1c, false) &&
+                                                       !(Read32(header + 16) & 2))
+        {
+            result = ordinal == 209 ? 0x40 : 0;
+            return true;
+        }
     if (!stream)
     {
         result = InvalidHandle;
@@ -984,6 +1035,7 @@ bool Application::Win16MixerCall(unsigned ordinal, const Win16Frame &frame, unsi
             result = InvalidParameter;
             return true;
         }
+        Win16Word(output, 0); // measured: zero after a failed open
         Win16Machine::MixerHandle *slot = nullptr;
         unsigned index = 0;
         for (unsigned i = 0; i < Win16Machine::MixerHandles && !slot; ++i)
@@ -1110,6 +1162,14 @@ bool Application::Win16MixerCall(unsigned ordinal, const Win16Frame &frame, unsi
         words = 5;
         const unsigned block = frame.Pointer(2), flags = frame.Long(0);
         if (!block || !virtual_memory.Access(block, 24, true))
+        {
+            result = InvalidParameter;
+            return true;
+        }
+        // The sizes come before the object: a structure below 24 bytes, a
+        // MIXERCONTROL below 148 or details of no size answer
+        // MMSYSERR_INVALPARAM also for a mixer that is not there (measured).
+        if (Read32(block) < 24 || (ordinal == 807 ? Read32(block + 16) < 148 : !Read32(block + 16)))
         {
             result = InvalidParameter;
             return true;

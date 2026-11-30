@@ -2242,8 +2242,10 @@ bool Application::MciHelperCall(unsigned ordinal, const Win16Frame &frame, unsig
     {
         words = 8;
         const unsigned message = frame.Word(4);
-        result = message == 1 || message == 2 || message == 4 || message == 5 || message == 6 || message == 9 ||
-                         message == 10
+        // USER's DefDriverProc answers 0 for the driver handle zero (measured
+        // with DRV_LOAD).
+        result = frame.Word(5) && (message == 1 || message == 2 || message == 4 || message == 5 || message == 6 ||
+                                   message == 9 || message == 10)
                      ? 1u
                      : 0u;
         return true;
