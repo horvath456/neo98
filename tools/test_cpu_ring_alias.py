@@ -46,7 +46,9 @@ def python_unicorn():
 
 def build(name, sources, flags, link):
     binary = OUT / name
-    subprocess.run(['clang++', '-std=c++20', '-O1', '-g', *flags, *(str(ROOT / s) for s in sources), *link,
+    # NEO98_RUNTIME_CONTENT: the tables come from the drive at run time, as in
+    # the hosts, so a public checkout without build/generated builds it too.
+    subprocess.run(['clang++', '-std=c++20', '-O1', '-g', '-DNEO98_RUNTIME_CONTENT', *flags, *(str(ROOT / s) for s in sources), *link,
                     '-o', str(binary)], cwd=ROOT, env=neo98.tool_environment(), check=True)
     return binary
 
@@ -56,7 +58,9 @@ def runs():
     if sys.platform == 'linux' and platform.machine() in ('x86_64', 'AMD64'):
         native = ['src/jit_memory.cpp', 'tools/host_native_cpu.cpp', 'tools/direct_bridge.S']
         library = python_unicorn()
-        if not library:
+        # Unicorn's headers come with the tree the macOS and ARM64 builds
+        # fetch; a Linux x64 checkout may have the Python package without them.
+        if not library or not (ROOT / 'third_party/unicorn/include/unicorn/unicorn.h').is_file():
             binary = build('ring-alias-native', [*CORE, *native], ['-DNEO98_NO_UNICORN'], ['-ldl', '-pthread'])
             return [(f'native {mode}', binary, {'NEO98_NATIVE_MODE': mode}) for mode in ('ptrace', 'direct')]
         link = [str(library), '-Wl,-rpath,' + str(library.parent), '-ldl', '-pthread']
