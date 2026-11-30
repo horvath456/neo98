@@ -5026,7 +5026,10 @@ int main(int real_argc, char **real_argv)
         // SDL_VIDEODRIVER=dummy that must not touch the user's screen.
         // Actions in canvas pixels, the pixels of the screenshots:
         // move=x,y click=x,y dblclick=x,y rclick=x,y down=x,y up=x,y shot=path,
-        // and motion=x,y for an SDL motion event in window points.
+        // and motion=x,y for an SDL motion event in window points. The point
+        // of move, click, dblclick, rclick, down and up may name a window,
+        // x,y@CLASS|TITLE (or x,y@CLASS): x,y from the top left of that
+        // visible window when the step runs.
         // wait=x,y,rrggbb holds the script until the canvas pixel x,y shows
         // that colour (each channel within 48); the steps after it count from
         // the moment it did, so a script waits for a program's screen instead
@@ -5085,6 +5088,8 @@ int main(int real_argc, char **real_argv)
                         else if (s.action == "key" || s.action == "keydown" || s.action == "keyup") s.x = (int)strtol(value.c_str(), nullptr, 16);
                         else if (sscanf(value.c_str(), "%d,%d", &s.x, &s.y) != 2) continue;
                         if (s.action == "motion") s.path = value; // optional x,y,dx,dy: a queued SDL sample
+                        else if (const size_t at_sign = value.find('@'); at_sign != std::string::npos)
+                            s.path = value.substr(at_sign + 1); // X,Y@CLASS|TITLE: from that window's top left
                         steps.push_back(s);
                     }
                 }
@@ -5785,7 +5790,31 @@ int main(int real_argc, char **real_argv)
                     }
                     continue;
                 }
-                int mx = s.x, my = s.y;
+                // A point X,Y@CLASS|TITLE (or X,Y@CLASS) is X,Y from the top
+                // left of that visible window when the step runs, as in the
+                // Linux host (tools/host_input_linux.h): a window placed by
+                // USER's default rule lies where the windows before it put it.
+                int px = s.x, py = s.y;
+                if (!s.path.empty()) {
+                    unsigned anchor = 0;
+                    if (const auto bar = s.path.find('|'); bar != std::string::npos) {
+                        const std::string klass = s.path.substr(0, bar), title = s.path.substr(bar + 1);
+                        anchor = User::FindWindow(klass.empty() ? nullptr : klass.c_str(), title.empty() ? nullptr : title.c_str());
+                        if (anchor && !User::IsVisible(anchor)) anchor = 0;
+                    } else {
+                        unsigned handles[User::WindowCapacity], count = 0;
+                        if (User::WindowSnapshot(0, handles, User::WindowCapacity, count))
+                            for (unsigned i = 0; i < count && !anchor; ++i) {
+                                char klass[256] = {};
+                                User::GetClassName(handles[i], klass, sizeof klass);
+                                if (s.path == klass && User::IsVisible(handles[i])) anchor = handles[i];
+                            }
+                    }
+                    Gdi::RECT frame{};
+                    if (anchor && User::GetWindowRect(anchor, &frame)) { px += frame.left; py += frame.top; }
+                    else printf("NEO98 HOST input %s: no window %s\n", s.action.c_str(), s.path.c_str());
+                }
+                int mx = px, my = py;
                 CanvasToGuest(mx, my);
                 const unsigned button = s.action == "rclick" ? 2 : 1;
                 const int presses = s.action == "dblclick" ? 2 : s.action == "move" ? 0 : 1;
@@ -5795,7 +5824,7 @@ int main(int real_argc, char **real_argv)
                 if (s.action == "down" || s.action == "up" || (s.action == "move" && held)) {
                     if (s.action != "move") held = s.action == "down" ? 1 : 0;
                     a->MouseButtons(mx, my, held);
-                    printf("NEO98 HOST input %s %d,%d\n", s.action.c_str(), s.x, s.y);
+                    printf("NEO98 HOST input %s %d,%d\n", s.action.c_str(), px, py);
                     fflush(stdout);
                     last_input_time = std::chrono::steady_clock::now();
                     pacing.Input();
@@ -5806,7 +5835,7 @@ int main(int real_argc, char **real_argv)
                     a->MouseButtons(mx, my, button);
                     a->MouseButtons(mx, my, 0);
                 }
-                printf("NEO98 HOST input %s %d,%d\n", s.action.c_str(), s.x, s.y);
+                printf("NEO98 HOST input %s %d,%d\n", s.action.c_str(), px, py);
                 fflush(stdout);
                 last_input_time = std::chrono::steady_clock::now();
                 pacing.Input();
