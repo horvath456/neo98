@@ -9264,8 +9264,11 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         ProcessWinEvents(); // out-of-context WinEvents wait in the queue too (src/x86_win_event.cpp)
         {
             // The queue lost the foreground to another thread (SwitchForeground).
+            // A posted message this read takes comes first; the deactivation
+            // waits for a later read.
             unsigned by = 0, window = 0;
-            if (User::TakeQueueDeactivation(ThreadId(), by, window))
+            if (!User::PostedBeforeDeactivation(ThreadId(), a[1], a[2], a[3]) &&
+                User::TakeQueueDeactivation(ThreadId(), by, window))
                 DeactivateQueue(by, window);
             if (state == Failed || state == Exited) return 0;
         }

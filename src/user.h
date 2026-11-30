@@ -378,6 +378,7 @@ unsigned TakeQueueActivation(unsigned thread);
 bool HasQueueActivation(unsigned thread);
 void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window);
 bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window);
+bool PostedBeforeDeactivation(unsigned thread, unsigned filter, unsigned minimum, unsigned maximum);
 // The foreground goes to a window that is no window of the guest
 // (Application::HostActivation); the queue that had it deactivates its window
 // when its thread next reads the queue.

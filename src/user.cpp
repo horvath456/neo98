@@ -4114,6 +4114,21 @@ void PostQueueDeactivation(unsigned thread, unsigned by, unsigned window)
 {
     if (auto *slot = QueueSlot(thread, by != 0)) { slot->deactivate_by = by; slot->deactivate_for = window; }
 }
+// A message posted to the thread, one the read takes (filter, minimum,
+// maximum), comes before the deactivation, whether it was posted before or
+// after the switch: USER hands it out first and deactivates the queue's
+// window at a later read, before a WM_PAINT (measured in Windows 98 SE and
+// 95 OSR2, tools/post_deactivation_fixture.c).
+bool PostedBeforeDeactivation(unsigned thread, HWND filter, unsigned minimum, unsigned maximum)
+{
+    auto *slot = QueueSlot(thread, false);
+    if (!slot || !slot->deactivate_by) return false;
+    for (unsigned i = 0; i < queued; ++i)
+        if (!input_events[i].genuine && input_events[i].target == thread && (!filter || queue[i].hwnd == filter) &&
+            ((!minimum && !maximum) || (queue[i].message >= minimum && queue[i].message <= maximum)))
+            return true;
+    return false;
+}
 bool TakeQueueDeactivation(unsigned thread, unsigned &by, unsigned &window)
 {
     auto *slot = QueueSlot(thread, false);

@@ -410,24 +410,37 @@ that runs for the old foreground's own request (`SetForegroundWindow` on a
 window of another thread) deactivates that queue's window from the switch,
 as before. Test: `tools/test_foreground_deferred_host.py`.
 
-A message posted to the old foreground's window before the switch comes
-first. Measured in Windows 98 SE and 95 OSR2 with
-`tools/paint_deactivation_fixture.c`: A in front, with the focus in an edit
-field and an owner-drawn menu bar, invalidates the field and reads its
-messages; while the field paints (its `WM_CTLCOLOREDIT` to A's window) B
-posts `WM_APP` to A's window and shows its own window, which takes the
-foreground. A's next read hands out `WM_APP`, and only after it A's window
-hears `WM_NCACTIVATE(FALSE)` and `WM_ACTIVATE(WA_INACTIVE)`. Neo98 paints its
-controls inside `GetMessage` and `PeekMessage` (`ServeControlPaints`): when
-the read painted something (a menu bar drawn by its owner among them) it
-looks for a posted message again, which here gives Windows' order. A read
-that starts with both waiting takes the deactivation first
-([KNOWN-GAPS.md](KNOWN-GAPS.md)). A program closed with a posted `WM_CLOSE`
-just before another takes the foreground therefore destroys a window that
-is still the active one of its queue: `DestroyWindow` hands the activation
-on and sets the queue's focus to NULL, with `HCBT_SETFOCUS` for no window,
-in the program's thread although another thread is in front. Test:
-`tools/test_paint_deactivation_host.py`.
+A message posted to the old foreground's window comes before the
+deactivation, whether it was posted before or after the switch. Measured in
+Windows 98 SE and 95 OSR2, which answer alike:
+
+- `tools/paint_deactivation_fixture.c`: A in front, with the focus in an
+  edit field and an owner-drawn menu bar, invalidates the field and reads
+  its messages; while the field paints (its `WM_CTLCOLOREDIT` to A's window)
+  B posts `WM_APP` to A's window and shows its own window, which takes the
+  foreground. A's next read hands out `WM_APP`, and only after it A's
+  window hears `WM_NCACTIVATE(FALSE)` and `WM_ACTIVATE(WA_INACTIVE)`.
+- `tools/post_deactivation_fixture.c`: A in front stops reading its
+  messages; B posts `WM_APP` to A's window and calls `SetForegroundWindow`
+  on its own window, in this order or the other, and A reads again, with
+  `GetMessage` or with `PeekMessage(PM_REMOVE)`, with and without a paint
+  pending. In all eight cases A's window hears `WM_APP` first, then the
+  deactivation, then `WM_PAINT` (orders PNA and PNAW).
+
+Neo98 took the deactivation at the start of every read, before it looked at
+the posted messages (order NAP), unless the read had painted controls in
+between (`ServeControlPaints`), which gave Windows' order in the first case
+only. Now a read that finds a posted message it takes, of the right window
+and range, leaves the deactivation for a later read
+(`User::PostedBeforeDeactivation`, `GetMessage` and `PeekMessage` in
+`src/x86_app.cpp`); a read without one deactivates first, before input and
+paint, as before. A program closed with a posted `WM_CLOSE` just before or
+after another takes the foreground therefore destroys a window that is
+still the active one of its queue: `DestroyWindow` hands the activation on
+and sets the queue's focus to NULL, with `HCBT_SETFOCUS` for no window, in
+the program's thread although another thread is in front. Tests:
+`tools/test_paint_deactivation_host.py`, `tools/test_post_deactivation_host.py`
+(12 checks).
 
 ## Hot keys and a program that does not read its messages
 
