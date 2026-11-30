@@ -3607,6 +3607,35 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         if (!block)
             block = Win16ImageBlock(frame.Word(0));
         result = block ? block->size : 0;
+        // An automatic data segment carries its whole 64 KiB here so that
+        // the local heap grows in place (Win16Place); KRNL386 allocates the
+        // size the header asks for, data, heap and stack, and enlarges it
+        // when the heap grows. GlobalSize answers that: 24E0h for a program
+        // of 3C2h bytes of data, a heap of 100h and a stack of 2000h, 940h
+        // for CTL3DV2.DLL (measured in Windows 98 SE,
+        // tools/installer_entries_win16_fixture.asm). The LibEntry of the
+        // AOL 2.5 setup's UNZIP.DLL keeps the low word of it as the end of
+        // its data; 10000h made that 0, and its first copy faulted.
+        if (block && block->segment)
+            for (unsigned i = 0; i < machine.module_count; ++i)
+            {
+                const auto &m = machine.modules[i];
+                if (!m.instance || m.instance != block->selector || !m.instance_bytes)
+                    continue;
+                unsigned used = m.instance_bytes;
+                // A heap that grew past the end: its tail sentinel, ten
+                // bytes, is the last thing in the segment.
+                const unsigned base = Win16Linear(m.instance, 0), heap = Win16Word(base + 6);
+                if (heap && heap + 12 <= block->size)
+                {
+                    const unsigned end = Win16Word(base + heap + 10) + 10;
+                    if (end > used && end <= block->size)
+                        used = end;
+                }
+                const unsigned rounded = Win98NeTask::RoundSize(used);
+                result = rounded < block->size ? rounded : block->size;
+                break;
+            }
         return true;
     }
     case 21:  // GlobalHandle(selector): DX:AX is handle:selector.

@@ -10,9 +10,11 @@ WM_CTLCOLOR); asks GetVDMPointer32W for pointers into DS and CS, past the
 limit of DS, in real mode and with selectors that name nothing; looks up
 entries of KERNEL by the names of KRNL386.EXE against their ordinals; and
 looks up an entry of CTL3DV2.DLL by the instance LoadLibrary gave, by the
-module GetModuleHandle gave and by the entry's code selector. Its lines
-were measured in Windows 98 SE under QEMU and are those below; the run here,
-on a copy of drive C:, must give the same lines.
+module GetModuleHandle gave and by the entry's code selector; and asks
+GlobalSize of its own automatic data segment and of the library's. Its
+lines were measured in Windows 98 SE under QEMU (Windows 95 OSR2 gives the
+same) and are those below; the run here, on a copy of drive C:, must give
+the same lines.
 
     build/analysis-venv/bin/python tools/test_win16_installer_entries_host.py [--no-build]
 """
@@ -51,6 +53,7 @@ EXPECTED98 = [
     'name GETTEMPDRIVE=1',
     'name NoSuchEntry=0',
     'library loaded=1 differ=1 module=1 instance=1 segment=1',
+    'size program=24e0 library=940',
     'done',
     'MEASURE_DONE',
 ]

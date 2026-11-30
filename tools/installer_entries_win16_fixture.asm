@@ -13,7 +13,9 @@
 ; name     GetProcAddress of KERNEL by the names of KRNL386.EXE, against
 ;          the same entry by its ordinal;
 ; library  GetProcAddress of a library (CTL3DV2.DLL) by its module handle,
-;          by its instance handle and by a code selector of it.
+;          by its instance handle and by a code selector of it;
+; size     GlobalSize of the program's automatic data segment and of the
+;          library's.
 ;
 ; Every line goes to C:\INSTENT.TXT and, when it opens, to COM1; the last
 ; is MEASURE_DONE (the same program measures the real Windows). The New
@@ -319,6 +321,14 @@ code_start:
         call equal_entry
         mov [l_segment], ax
         push word [lib_instance]
+        API 1, 20                       ; GlobalSize of the library's data
+        mov [size_library], ax
+        mov [size_library + 2], dx
+        push ds
+        API 1, 20                       ; GlobalSize of the program's data
+        mov [size_program], ax
+        mov [size_program + 2], dx
+        push word [lib_instance]
         API 1, 96                       ; FreeLibrary
         push word [l_segment]
         push word [l_instance]
@@ -331,6 +341,18 @@ code_start:
         push word line
         API 2, 420                      ; wsprintf
         add sp, 18
+        mov si, line
+        call put
+        push word [size_library + 2]
+        push word [size_library]
+        push word [size_program + 2]
+        push word [size_program]
+        push ds
+        push word f_size
+        push ds
+        push word line
+        API 2, 420                      ; wsprintf
+        add sp, 16
         mov si, line
         call put
 
@@ -468,6 +490,8 @@ l_differ dw 0
 l_found  dw 0
 l_instance dw 0
 l_segment dw 0
+size_program dd 0
+size_library dd 0
 ; A modeless dialog: WS_POPUP DS_MODALFRAME, not visible, no controls.
 template:
         dd 0x80000080
@@ -499,6 +523,7 @@ f_dlgproc db 'dlgproc read=%d set=%d reread=%d restore=%d calls1=%d calls2=%d ca
 f_vdm    db 'vdm sp=%d ds=%lx beyond=%lx cs=%lx real=%lx wrap=%lx gdt=%lx null=%lx freed=%lx', 13, 10, 0
 f_name   db 'name %s=%d', 13, 10, 0
 f_library db 'library loaded=%d differ=%d module=%d instance=%d segment=%d', 13, 10, 0
+f_size   db 'size program=%lx library=%lx', 13, 10, 0
 s_done   db 'done', 13, 10, 0
 s_measured db 'MEASURE_DONE', 13, 10, 0
 line     times 200 db 0
