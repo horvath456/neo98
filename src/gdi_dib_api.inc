@@ -360,7 +360,13 @@ struct DeviceTranslation {
     for (unsigned i = 0; i < entries; ++i)
       slots[i] = (unsigned short)Slot(Win98DibColor::ToColor(format, 0x100 + format.palette, format.depth, format.rgb565, i));
   }
-  // the colour is looked up by its upper five bits per channel.
+  // the colour is looked up by its upper five bits per channel. With the
+  // default palette the table holds only the sixteen VGA colours (entries 8
+  // to 11, the four colours Windows adds to them, are never taken), each
+  // cell the colour nearest to its lower edge, the later on a tie: an 8-bit
+  // display under QEMU, a 24-bit DIB section blitted into a bitmap of the
+  // display (tools/image_list_colors_fixture.c), as GetDIBits makes 4 bits
+  // (Win98DibRaster::VgaIndex).
   unsigned Inverse(unsigned color) {
     static unsigned char cache[32768];
     static bool known[32768];
@@ -372,6 +378,19 @@ struct DeviceTranslation {
     if (owner != palette || signature != sum) { memset(known, 0, sizeof known); owner = palette; signature = sum; }
     const unsigned r = (color & 255) >> 3, g = ((color >> 8) & 255) >> 3, b = ((color >> 16) & 255) >> 3;
     const unsigned key = (r << 10) | (g << 5) | b;
+    if (!known[key] && palette->stock && palette->count == 20) {
+      unsigned best = ~0u, index = 0;
+      for (unsigned i = 0; i < 20; ++i) {
+        if (i >= 8 && i < 12) continue;
+        const unsigned c = palette->entries[i].color;
+        const int dr = int(r << 3) - int(c & 255), dg = int(g << 3) - int((c >> 8) & 255),
+                  db = int(b << 3) - int((c >> 16) & 255);
+        const unsigned d = unsigned(dr * dr + dg * dg + db * db);
+        if (d <= best) { best = d; index = i; }
+      }
+      cache[key] = (unsigned char)(palette->entries[index].mapping[1] & mask);
+      known[key] = true;
+    }
     if (!known[key]) {
       cache[key] = (unsigned char)Slot((r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16);
       known[key] = true;
@@ -547,7 +566,18 @@ bool BlitDib(Context &context, DibFormat &format, const DibEng::Bitmap &source,
           else if (source.depth <= 8)
             color = DibColor(format, source, px, py);
           else
-            color = swap(Win98DibRaster::To32(DibEng::ReadPixel(source, px, py), source.depth, format.rgb565));
+            // DIBENG looks a colour of more than eight bits up in an inverse
+            // table of five bits per channel: each cell holds the entry
+            // nearest to the cell's centre, the earlier one on a tie, so the
+            // low three bits change nothing. Windows 98 SE under QEMU, every
+            // cell into 4- and 8-bit DIB sections with the VGA table, odd
+            // tables and the halftone palette, by BitBlt, StretchBlt and
+            // SetDIBits (tools/image_list_colors_fixture.c). Rounding to
+            // the nearest entry outright took black for 404040h and dark
+            // yellow for 80FF00h; COMCTL32 adds every picture to a 16-colour
+            // image list this way.
+            color = (swap(Win98DibRaster::To32(DibEng::ReadPixel(source, px, py), source.depth, format.rgb565)) &
+                     0xf8f8f8) + 0x040404;
           pixel = nearest_index(color);
         } else if (target.depth == 1 && mono_key) {
           if (source.depth <= 8)
