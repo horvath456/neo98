@@ -379,6 +379,10 @@ Neo98 does so with the guest's `CharUpperBuff` (`ES_LOWERCASE` with
 `CharLowerBuff`). The password box of a screen saver has the style
 ([CONTROL-PANEL.md](CONTROL-PANEL.md), Display, Screen Saver).
 
+`WM_PASTE` and Ctrl+V with no text on the clipboard (files that Explorer
+copied, or nothing): a single-line edit deletes its selection all the same, a
+multiline edit leaves its text (measured, [DRAG-AND-DROP.md](DRAG-AND-DROP.md)).
+
 ## The list view's search by typing
 
 A list view answers `WM_CHAR` with a search (`ListView_OnChar` of COMCTL32
