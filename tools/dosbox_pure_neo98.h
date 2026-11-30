@@ -27,6 +27,7 @@
 struct Neo98DbpEntry
 {
     char name[13] = {};            // the 8.3 name
+    char long_name[256] = {};      // the long name (INT 21h AX=71xxh), as the volume spells it
     unsigned attributes = 0, size = 0, date = 0, time = 0;
 };
 struct Neo98DbpFiles

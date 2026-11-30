@@ -2181,6 +2181,7 @@ bool KeptEntry(const Volume::Entry &entry, Neo98DbpEntry &out)
     const char *name = entry.alias[0] ? entry.alias : entry.name;
     if (strlen(name) > 12) return false;
     for (unsigned i = 0; name[i]; ++i) out.name[i] = char(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+    snprintf(out.long_name, sizeof out.long_name, "%s", entry.name);
     out.attributes = entry.attributes & 0x3f;
     out.size = entry.size;
     out.date = entry.times[2].date;

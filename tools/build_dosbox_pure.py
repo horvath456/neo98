@@ -1570,6 +1570,12 @@ def patch_console_resume(text):
 
 def patch_dos_resume(text):
     text = replace_once(text, '#include "dosbox.h"\n', '#include "dosbox.h"\n#include "neo98_resume.h"\n')
+    # The long file names of a DOS box of Windows 98 (neo98_files.inc).
+    text = replace_once(text, '''	case 0x71:					/* Unknown probably 4dos detection */
+''', '''	case 0x71:					/* Unknown probably 4dos detection */
+		if (DBP_Neo98Lfn()) break; // NEO98: long file names
+''')
+    text = replace_once(text, '#include "neo98_resume.h"\n', '#include "neo98_resume.h"\nbool DBP_Neo98Lfn(); // NEO98: neo98_files.inc\n')
     text = replace_once(text, '\t\t\tBit8u read=0;Bit8u c;Bit16u n=1;\n', '''\t\t\tBit8u read=0;Bit8u c=0;Bit16u n=1;
             Neo98ResumeFrame neo98_frame(0x500, [&](DBPArchive& ar, bool apply) {
                 auto address = data; auto room = free; auto used = read; auto character = c; auto amount = n;
