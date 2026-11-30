@@ -13,4 +13,4 @@ IMPORTS={'KERNEL32':{'ExitProcess':4,'GetLastError':0,'SetLastError':4,'OutputDe
                   'CopyEnhMetaFileA':8,'GetEnhMetaFileBits':12,'SetEnhMetaFileBits':8,'GetWinMetaFileBits':20,'SetWinMetaFileBits':16,
                   'GetEnhMetaFileHeader':12,'GetEnhMetaFilePaletteEntries':12,
                   'GetEnhMetaFileDescriptionA':12,'PlayEnhMetaFile':12,
-                  'PlayEnhMetaFileRecord':16,'EnumEnhMetaFile':20,'gdiPlaySpoolStream':20}}
+                  'PlayEnhMetaFileRecord':16,'EnumEnhMetaFile':20,'gdiPlaySpoolStream':24}}

@@ -49,6 +49,11 @@ struct Launch
     char environment[1100] = {};
     // Initial size of the Screen page in text rows; 0 keeps the mode.
     unsigned lines = 0;
+    // MS-DOS mode (a PIF with flPrgInit 8): Windows' WIN.COM ends the
+    // machine as `exit` of its first shell does, and Windows comes back.
+    bool dos_mode = false;
+    // "Prevent MS-DOS-based programs from detecting Windows" (flPrgInit 4).
+    bool hide_windows = false;
     // "Fast pasting" of the Misc page.
     bool fast_paste = true;
     // The options of the machine the PIF's own pages set, "name=value"

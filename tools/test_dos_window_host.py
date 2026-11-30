@@ -20,17 +20,25 @@ tools/dos_window_fixture.c measures, with a DOS program of its own
 - more: the notifications of the box WINOLDAP takes, Auto chosen, a window
   asked to be larger than the screen, the place a window leaves in its PIF;
 - lines: at 1024 x 768, a PIF of 50 lines;
-- dossize: tools/dos_resize_fixture.c's keys of Size;
+- dossize: tools/dos_resize_fixture.c's keys of Size (the text area taken
+  to no height shows the horizontal bar alone, made wider the vertical one);
 - maxplace: the place a window keeps in a PIF of its own when it closes as
-  it opened, maximized, and restored, and the window it opens again.
+  it opened, maximized, and restored, and the window it opens again;
+- rows: at 1024 x 768 PIFs of 25, 43 and 50 lines with Auto and the raster
+  sizes 8 x 12 and 6 x 8, at 640 x 480 of 43 and 50 lines with Auto: the
+  window as it opens, the rows and the answers to INT 2Fh AX=1600h and 160Ah
+  the program finds (a PIF of 43 lines gives 50 rows), and the WIN group the
+  window leaves in its PIF.
 
 EXPECTED holds the lines of Windows 98 SE (docs/DOS-WINDOW-START.md).
 Windows 95 OSR2 answered the same for everything compared here but the
 keys of Size of the MS-DOS window (its width stays). Not compared: the win
 part (its PIFs are never written, as PIFMGR keeps nothing of a WIN group a
 program writes), the box's Auto after a list the fixture left open, and
-the 43 lines of "lines" (unexplained in Windows 98: a text area 34 pixels
-higher than its text).
+the 43 lines of "lines" ("rows" compares them: 50 rows in the cell chosen
+for 43), and the windows of 43 and 50 lines with Auto at 640 x 480 (Windows
+98 opened both 492 x 459 with 6 x 8, a choice not explained yet; only what
+their program finds is compared).
 
     build/analysis-venv/bin/python tools/test_dos_window_host.py [--no-build] [part ...]
 """
@@ -61,7 +69,7 @@ DESKTOP = (640, 480)
 # windows of one part move USER's sequence of default places for the next,
 # so where a window's place comes from that sequence only its size is
 # compared ('size'); 'full' compares the place too.
-PARTS = ('track', 'place', 'box', 'cap', 'more', 'lines', 'dossize', 'maxplace')
+PARTS = ('track', 'place', 'box', 'cap', 'more', 'lines', 'dossize', 'maxplace', 'rows')
 # Windows 98 SE (tools/dos_window_fixture.c under QEMU at 640 x 480, the
 # work area 452 high; cap and lines at 1024 x 768): the line, and what of it
 # is compared.
@@ -102,8 +110,38 @@ EXPECTED = {
     'more.keep0.again': ('full', '40,30,452,289 client 404x232 bars none box Auto'),
     'more.keep1.after': ('text', 'nofile'),
     'lines.l50.open': ('size', '110,110,762,569 client 644x432 bars none box Auto'),
+    'rows.R25A.open': ('size', '110,110,762,469 client 644x332 grab 0,28,644,332 grabh 0,0 grabv 0,0 grabstyle 50000000 box "^Auto",fffe zoomed 0'),
+    'rows.R25A.program': ('text', 'rows 25 cols 80 char 16 mode 3 font 25x16 1600 2564 160a 0 1034 3'),
+    'rows.R25A.after': ('group', '38:3,0,80,25,640,300,652,359,22,0,1,-1,-1,-1,-1,110,110,762,469'),
+    'rows.R25F.open': ('size', '132,132,784,491 client 644x332 grab 0,28,644,332 grabh 0,0 grabv 0,0 grabstyle 50000000 box "| 8|x|12",0 zoomed 0'),
+    'rows.R25F.program': ('text', 'rows 25 cols 80 char 16 mode 3 font 25x16 1600 2564 160a 0 1034 3'),
+    'rows.R25F.after': ('group', '38:3,0,80,25,640,300,652,359,22,0,1,-1,-1,-1,-1,132,132,784,491'),
+    'rows.R25S.open': ('size', '154,154,646,413 client 484x232 grab 0,28,484,232 grabh 0,0 grabv 0,0 grabstyle 50000000 box "| 6|x| 8",18 zoomed 0'),
+    'rows.R25S.program': ('text', 'rows 25 cols 80 char 16 mode 3 font 25x16 1600 2564 160a 0 1034 3'),
+    'rows.R25S.after': ('group', '38:3,0,80,25,480,200,492,259,22,0,1,-1,-1,-1,-1,154,154,646,413'),
+    'rows.R43A.open': ('size', '176,137,748,746 client 564x582 grab 0,28,564,582 grabh 0,100 grabv 0,515 grabstyle 50000000 box "^Auto",fffe zoomed 0'),
+    'rows.R43A.program': ('text', 'rows 50 cols 80 char 8 mode 3 font 50x8 1600 2564 160a 0 1034 3'),
+    'rows.R43A.after': ('group', '38:3,0,80,50,560,550,572,609,22,0,1,-1,-1,-1,-1,176,137,748,746'),
+    'rows.R43F.open': ('size', '0,0,668,565 client 660x538 grab 0,28,660,538 grabh 0,100 grabv 0,599 grabstyle 50200000 box "| 8|x|12",0 zoomed 0'),
+    'rows.R43F.program': ('text', 'rows 50 cols 80 char 8 mode 3 font 50x8 1600 2564 160a 0 1034 3'),
+    'rows.R43F.after': ('group', '38:3,0,80,50,640,506,668,565,22,0,1,-1,-1,-1,-1,0,0,668,565'),
+    'rows.R43S.open': ('size', '22,22,514,481 client 484x432 grab 0,28,484,432 grabh 0,100 grabv 0,515 grabstyle 50000000 box "| 6|x| 8",18 zoomed 0'),
+    'rows.R43S.program': ('text', 'rows 50 cols 80 char 8 mode 3 font 50x8 1600 2564 160a 0 1034 3'),
+    'rows.R43S.after': ('group', '38:3,0,80,50,480,400,492,459,22,0,1,-1,-1,-1,-1,22,22,514,481'),
+    'rows.R50A.open': ('size', '44,44,696,503 client 644x432 grab 0,28,644,432 grabh 0,100 grabv 0,599 grabstyle 50000000 box "^Auto",fffe zoomed 0'),
+    'rows.R50A.program': ('text', 'rows 50 cols 80 char 8 mode 3 font 50x8 1600 2564 160a 0 1034 3'),
+    'rows.R50A.after': ('group', '38:3,0,80,50,640,400,652,459,22,0,1,-1,-1,-1,-1,44,44,696,503'),
+    'rows.R50F.open': ('size', '66,66,734,631 client 660x538 grab 0,28,660,538 grabh 0,100 grabv 0,599 grabstyle 50200000 box "| 8|x|12",0 zoomed 0'),
+    'rows.R50F.program': ('text', 'rows 50 cols 80 char 8 mode 3 font 50x8 1600 2564 160a 0 1034 3'),
+    'rows.R50F.after': ('group', '38:3,0,80,50,640,506,668,565,22,0,1,-1,-1,-1,-1,66,66,734,631'),
+    'rows.R50S.open': ('size', '88,88,580,547 client 484x432 grab 0,28,484,432 grabh 0,100 grabv 0,599 grabstyle 50000000 box "| 6|x| 8",18 zoomed 0'),
+    'rows.R50S.program': ('text', 'rows 50 cols 80 char 8 mode 3 font 50x8 1600 2564 160a 0 1034 3'),
+    'rows.R50S.after': ('group', '38:3,0,80,50,480,400,492,459,22,0,1,-1,-1,-1,-1,88,88,580,547'),
+    'rows.R43V.program': ('text', 'rows 50 cols 80 char 8 mode 3 font 50x8 1600 2564 160a 0 1034 3'),
+    'rows.R50V.program': ('text', 'rows 50 cols 80 char 8 mode 3 font 50x8 1600 2564 160a 0 1034 3'),
     'dossize.key.left': ('size', '160,0,492,234 client 324x207 bars none box Auto'),
     'dossize.key.bottom': ('size', '160,0,332,126 client 164x99 bars both box Auto'),
+    'dossize.key.bottom2': ('size', '160,0,332,27 client 164x0 bars across box Auto'),
     'dossize.key.grow': ('size', '160,0,348,27 client 180x0 bars down box Auto'),
     'dossize.key.growdown': ('size', '160,0,332,159 client 164x132 bars none box Auto'),
     'maxplace.unmoved': ('text', 'size 967 vmm 428 win 3 0 80 25 480 250 492 309 22 0 1 -1 -1 -1 -1 0 0 492 309'),
@@ -155,6 +193,8 @@ def compared(mode, line):
     """The part of a line that is compared."""
     if mode == 'text':
         return line
+    if mode == 'group':  # a WIN group without the place the window had
+        return line.split(',')[:15] if line else None
     w = parse(line)
     if w is None:
         return None

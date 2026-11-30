@@ -483,6 +483,9 @@ class Machine
         snprintf(state->prelude, sizeof state->prelude, "%s", launch.prelude);
         snprintf(state->environment, sizeof state->environment, "%s", launch.environment);
         state->lines = launch.lines;
+        state->dos_mode = launch.dos_mode;
+        state->hide_windows = launch.hide_windows;
+        state->windows_again = false;
         close_acknowledged_seen = close_cancelled_seen = 0;
         state->paste_fast = launch.fast_paste;
         state->paste_rate = 1;
@@ -1833,6 +1836,14 @@ class Machine
                      state->windows_arguments, state->windows_directory);
                 std::lock_guard<std::mutex> guard(lock);
                 windows.push_back({state->windows_program, state->windows_arguments, state->windows_directory, state->windows_wait});
+            }
+            // `win` in MS-DOS mode: the machine ends there, as after `exit`.
+            if (state->windows_again && !state->finished)
+            {
+                Logf("DOSVM windows again");
+                exit_code = 0;
+                finished = true;
+                break;
             }
             if (state->finished)
             {

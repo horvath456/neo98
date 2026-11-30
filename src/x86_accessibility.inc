@@ -226,6 +226,7 @@ void AccessSave(unsigned index)
 struct StickyState
 {
     unsigned latched = 0, locked = 0, alone = 0, shifts = 0;
+    unsigned right = 0; // by bit: the modifier was latched with its right key
     unsigned vk[3] = {0xa0, 0xa2, 0xa4}, scan[3] = {0x2a, 0x1d, 0x38};
 } sticky_state;
 constexpr unsigned StickyIndex = 3, StickyOn = 1, StickyHotKey = 4, StickyHotKeySound = 0x10,
@@ -234,11 +235,12 @@ unsigned StickyBit(unsigned key)
 {
     return key == 0x10 ? 1 : key == 0x11 ? 2 : key == 0x12 ? 4 : 0;
 }
-// MouseKeys: the button the keypad clicks (1 left, 2 right, 3 both), and the
-// key that moves the pointer and since when.
+// MouseKeys: the button the keypad clicks (1 left, 2 right, 3 both), the
+// buttons 0 (Ins) holds down, and the key that moves the pointer and since
+// when.
 struct MouseKeysState
 {
-    unsigned button = 1, key = 0, since = 0;
+    unsigned button = 1, held = 0, key = 0, since = 0;
 } mouse_keys_state;
 constexpr unsigned MouseKeysIndex = 2, MouseKeysOn = 1, MouseKeysModifiers = 0x40, MouseKeysNumbers = 0x80;
 // FilterKeys: when each key went up last (BounceKeys) and whether its press
@@ -266,6 +268,150 @@ void StickyTone(unsigned frequency)
     if (access_state.values[StickyIndex][1] & StickyAudible)
         Sound::Speaker::Tone(frequency, 60);
 }
+
+// \\.\enable, the device of the accessibility VxD (ENABLE, with ENABLE2.VXD
+// of Windows 98), which the status indicators ACCSTAT.EXE live on. Measured
+// in Windows 98 SE under QEMU with tools/enable_vxd_fixture.c, and read out
+// of ENABLE2.VXD and ACCSTAT.EXE (docs/ACCESSIBILITY.md). A program
+// registers a window and a message with control code 104h ({1, window,
+// message}; {0, ...} lets go) and gets, posted:
+//   wParam 0  the features, at every SPI_SET of StickyKeys, MouseKeys and
+//             FilterKeys: the dword of control code 103h (EnableFeatures)
+//   wParam 1  the modifiers StickyKeys holds, when they change (EnableSticky)
+//   wParam 2  the button MouseKeys clicks and the buttons it holds
+//             (EnableMouse), when they change, at each Num Lock and when the
+//             first feature goes on
+// Control code 103h answers both dwords {modifiers, features}. When a
+// feature goes on with its ShowStatusIndicator flag, Windows starts
+// ACCSTAT.EXE once; ACCSTAT ends itself when wParam 0 says no feature with
+// the flag is left.
+constexpr unsigned EnableSticky = 1, EnableMouse = 0x40, EnableFilter = 0x100, EnableAny = 0x4000,
+                   EnableTold = 0x8000, EnableStarted = 0x10000, EnableIndicator = 0x20,
+                   EnableInactive = 0x10, EnableListeners = 8;
+struct EnableDevice
+{
+    unsigned features = 0, sticky = 0, mouse = 0;
+    // What the indicator of MouseKeys shows of Num Lock (EnableNumLock), and
+    // Num Lock as the keys turned it since the first feature went on.
+    bool mouse_active = true, numlock = false;
+    // ACCSTAT.EXE is to start at the next message request of a program
+    // (Application::ServeAccessibilityStart).
+    bool start = false;
+    unsigned listeners[EnableListeners][2] = {};
+} enable_device;
+void EnablePost(unsigned wparam, unsigned lparam)
+{
+    for (const auto &listener : enable_device.listeners)
+        if (listener[0] && User::IsWindow(listener[0]))
+            User::PostMessage(listener[0], listener[1], wparam, lparam);
+}
+// The modifiers as ENABLE2.VXD counts them: Shift 1, Ctrl 2 and Alt 4, and
+// beside each where it came from: Shift 8 from the left key and 40h from the
+// right one, Ctrl 10h and 80h, Alt 20h and 100h, the side six bits higher
+// when the modifier is locked. A Ctrl or an Alt of the right side stands six
+// bits higher latched too (2002h, 4004h), as the VxD has it.
+unsigned EnableStickyBits()
+{
+    const auto &k = sticky_state;
+    unsigned bits = 0;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        const unsigned bit = 1u << i;
+        if (!((k.latched | k.locked) & bit))
+            continue;
+        const bool right = (k.right & bit) != 0;
+        unsigned side = (8u << i) << (right ? 3 : 0);
+        if ((k.locked & bit) || (i && right))
+            side <<= 6;
+        bits |= bit | side;
+    }
+    return bits;
+}
+// MouseKeys moves the pointer with the digits of the keypad while Num Lock
+// is on with MKF_REPLACENUMBERS, else while it is off (Application::MouseKey).
+bool MouseKeysActive(bool numlock)
+{
+    return ((access_state.values[MouseKeysIndex][1] & MouseKeysNumbers) != 0) == numlock;
+}
+// The button MouseKeys clicks (1 left, 2 right, 3 both), the buttons it
+// holds that it would click (8 left, 4 right), 10h while Num Lock makes the
+// keypad digits.
+unsigned EnableMouseBits()
+{
+    const auto &m = mouse_keys_state;
+    unsigned bits = m.button & 3;
+    if ((m.held & 1) && bits != 2) bits |= 8;
+    if ((m.held & 2) && bits != 1) bits |= 4;
+    return bits | (enable_device.mouse_active ? 0 : EnableInactive);
+}
+// Posts what changed of the modifiers and of MouseKeys.
+void EnableNotify()
+{
+    auto &d = enable_device;
+    const unsigned sticky = EnableStickyBits();
+    if (sticky != d.sticky)
+    {
+        d.sticky = sticky;
+        EnablePost(1, sticky);
+    }
+    if (!(access_state.values[MouseKeysIndex][1] & MouseKeysOn))
+        return;
+    const unsigned mouse = EnableMouseBits();
+    if (mouse != d.mouse)
+    {
+        d.mouse = mouse;
+        EnablePost(2, mouse);
+    }
+}
+// StickyKeys, MouseKeys or FilterKeys were set, by SystemParametersInfo or
+// by a hot key. The message carries the new features with the other bits as
+// they were; then the features are on (4000h), the VxD has heard of them
+// since it started (8000h), and ACCSTAT.EXE was asked to start (10000h)
+// until none is on any more.
+void EnableFeaturesChanged()
+{
+    auto &d = enable_device;
+    const auto &s = access_state;
+    const unsigned sticky = s.values[StickyIndex][1], mouse = s.values[MouseKeysIndex][1],
+                   filter = s.values[FilterIndex][1];
+    const unsigned features = (sticky & StickyOn ? EnableSticky : 0) | (mouse & MouseKeysOn ? EnableMouse : 0) |
+                              (filter & FilterOn ? EnableFilter : 0);
+    EnablePost(0, features | (d.features & (EnableAny | EnableTold | EnableStarted)));
+    const bool first = features && !(d.features & EnableAny);
+    d.features = features | EnableTold | (features ? EnableAny | (d.features & EnableStarted) : 0);
+    if (first)
+    {
+        d.numlock = (User::GetKeyState(0x90) & 1) != 0;
+        d.mouse_active = MouseKeysActive(d.numlock);
+        d.mouse = EnableMouseBits();
+        EnablePost(2, d.mouse);
+    }
+    const bool indicator = ((sticky & StickyOn) && (sticky & EnableIndicator)) ||
+                           ((mouse & MouseKeysOn) && (mouse & EnableIndicator)) ||
+                           ((filter & FilterOn) && (filter & EnableIndicator));
+    if (indicator && !(d.features & EnableStarted))
+    {
+        d.features |= EnableStarted;
+        d.start = true;
+    }
+}
+// Num Lock: it turns at the press; when it goes up the VxD posts the state
+// of MouseKeys each time, and its indicator shows MouseKeys as it was before
+// this press (measured: on, on, off over two presses from Num Lock off).
+void EnableNumLock(bool down)
+{
+    auto &d = enable_device;
+    if (down)
+    {
+        d.numlock = !d.numlock;
+        return;
+    }
+    if (!(access_state.values[MouseKeysIndex][1] & MouseKeysOn))
+        return;
+    d.mouse_active = MouseKeysActive(!d.numlock);
+    d.mouse = EnableMouseBits();
+    EnablePost(2, d.mouse);
+}
 } // namespace
 
 // StickyKeys (SKF_STICKYKEYSON): Shift, Ctrl or Alt pressed and released
@@ -287,6 +433,8 @@ bool Application::StickyKey(User::InputPacket &packet, bool down, bool repeat, b
     auto &k = sticky_state;
     unsigned &flags = s.values[StickyIndex][1];
     const unsigned bit = packet.kind == 1 ? StickyBit(packet.key) : 0;
+    // \\.\enable hears of the modifiers once the key is through.
+    struct Notify { ~Notify() { EnableNotify(); } } notify;
     if (packet.kind == 1 && down && !repeat)
     {
         k.shifts = packet.key == 0x10 ? k.shifts + 1 : 0;
@@ -300,6 +448,7 @@ bool Application::StickyKey(User::InputPacket &packet, bool down, bool repeat, b
                     Sound::Speaker::Tone((flags & StickyOn) ? 1600 : 400, 150);
                 if (!(flags & StickyOn))
                     StickyRelease(true);
+                EnableFeaturesChanged();
                 k.alone = 0;
                 return false;
             }
@@ -344,6 +493,9 @@ bool Application::StickyKey(User::InputPacket &packet, bool down, bool repeat, b
             return false;
         }
         k.latched |= bit;
+        // Right Shift by its scan code, right Ctrl and Alt by the extended flag.
+        const bool right = bit == 1 ? ((packet.parameter >> 16) & 0xff) == 0x36 : (packet.parameter & 0x01000000) != 0;
+        k.right = (k.right & ~bit) | (right ? bit : 0);
         const unsigned index = bit == 1 ? 0 : bit == 2 ? 1 : 2;
         k.vk[index] = 0xa0 + 2 * index;
         k.scan[index] = (packet.parameter >> 16) & 255;
@@ -360,6 +512,7 @@ bool Application::StickyKey(User::InputPacket &packet, bool down, bool repeat, b
             if (flags & StickyHotKeySound)
                 Sound::Speaker::Tone(400, 150);
             StickyRelease(true);
+            EnableFeaturesChanged();
             return false;
         }
     }
@@ -421,6 +574,7 @@ bool Application::MouseKey(unsigned key, bool extended, bool down, bool repeat)
         return false;
     if (!down)
         return true;
+    struct Notify { ~Notify() { EnableNotify(); } } notify; // \\.\enable
     Gdi::POINT p{};
     User::CursorPosition(&p);
     const unsigned buttons = User::PhysicalMouseButtons();
@@ -451,9 +605,15 @@ bool Application::MouseKey(unsigned key, bool extended, bool down, bool repeat)
     if (digit == 11 || digit == 12 || digit == 13)
         m.button = digit == 11 ? 1 : digit == 12 ? 3 : 2;
     else if (digit == 0)
+    {
+        m.held |= chosen;
         MouseButtons(p.x, p.y, buttons | chosen);
+    }
     else if (digit == 10)
+    {
+        m.held &= ~chosen;
         MouseButtons(p.x, p.y, buttons & ~chosen);
+    }
     else
         for (int i = digit == 14 ? 2 : 1; i > 0; --i)
         {
@@ -563,6 +723,7 @@ void Application::AccessibilityHotKey(const User::InputPacket &packet, bool down
         flags ^= on;
         if (flags & HotKeySound)
             Sound::Speaker::Tone((flags & on) ? 1600 : 400, 150);
+        EnableFeaturesChanged();
     };
     if (packet.key == 0x90 && down && !repeat && User::PhysicalKeyDown(0xa4) && User::PhysicalKeyDown(0xa0))
         toggle(s.values[MouseKeysIndex][1], MouseKeysOn);
@@ -607,12 +768,15 @@ void Application::StickyRelease(bool all)
                 up.message = 0x101;
             EnqueueInput(up);
         }
+    EnableNotify();
 }
 
 // ToggleKeys: a high tone when a lock key turns its light on, a low one when
 // it turns it off.
 void Application::AccessibilityKey(unsigned key, bool down, bool repeat)
 {
+    if (key == 0x90 && !repeat)
+        EnableNumLock(down); // the indicator of MouseKeys
     if (!down || repeat || (key != 0x14 && key != 0x90 && key != 0x91))
         return;
     const auto &s = AccessLoaded();
@@ -886,5 +1050,92 @@ unsigned Application::AccessibilityParameters(const unsigned *a)
     // call returns.
     if (action == 0x43 && ((before ^ s.values[index][1]) & 1))
         HighContrastScheme((s.values[index][1] & 1) != 0);
+    // StickyKeys turned off lets the modifiers it holds go at once, as the
+    // VxD does: control code 103h answers none held afterwards.
+    if (index == StickyIndex && (before & StickyOn) && !(s.values[index][1] & StickyOn))
+        StickyRelease(true);
+    // FilterKeys, MouseKeys and StickyKeys tell the status indicators.
+    if (index == FilterIndex || index == MouseKeysIndex || index == StickyIndex)
+        EnableFeaturesChanged();
     return changed();
+}
+
+// \\.\enable (EnableDevice above). The VxD writes no count of bytes, and
+// writes the eight bytes of 103h whatever the size of the output.
+unsigned Application::EnableVxdControl(const unsigned *a)
+{
+    // a: handle, code, in, in bytes, out, out bytes, returned, overlapped
+    AccessLoaded();
+    auto &d = enable_device;
+    const unsigned in = a[2], out = a[4];
+    switch (a[1])
+    {
+    case 0x100: // the version, 4.00
+        if (out && virtual_memory.Access(out, 4, true)) Write32(out, 0x400);
+        return 0;
+    case 0x102:
+        if (out && virtual_memory.Access(out, 4, true)) Write32(out, d.features);
+        return 0;
+    case 0x103:
+        if (out && virtual_memory.Access(out, 8, true))
+        {
+            Write32(out, EnableStickyBits());
+            Write32(out + 4, d.features);
+        }
+        return 0;
+    case 0x104:
+    {
+        if (!in || !virtual_memory.Access(in, 12, false)) return 0;
+        const unsigned on = Read32(in), window = Read32(in + 4), message = Read32(in + 8);
+        unsigned *free = nullptr;
+        for (auto &listener : d.listeners)
+        {
+            if (listener[0] == window)
+            {
+                listener[0] = listener[1] = 0;
+                if (!free) free = listener;
+            }
+            else if (!listener[0] && !free)
+                free = listener;
+        }
+        if (on && window && free)
+        {
+            free[0] = window;
+            free[1] = message;
+        }
+        return 0;
+    }
+    default: // 101h answers four numbers of its own, not followed here
+        return 0;
+    }
+}
+// ACCSTAT.EXE of the Windows folder, started for a feature that went on
+// with its indicator, at the next message request of any program: the VxD
+// asks the shell to start it, a moment after the feature went on.
+void Application::ServeAccessibilityStart()
+{
+    auto &d = enable_device;
+    if (!d.start || state == Failed || state == Exited)
+        return;
+    d.start = false;
+    const unsigned buffer = Allocate(300);
+    if (!buffer)
+        return;
+    const unsigned directory[] = {buffer, 260};
+    const unsigned length = Api("GetWindowsDirectoryA", directory);
+    if (length && length < 260)
+    {
+        char command[300];
+        snprintf(command, sizeof command, "%s\\ACCSTAT.EXE", ReadString(buffer));
+        Store(buffer, command, unsigned(strlen(command)) + 1);
+        const unsigned exec[] = {buffer, 1};
+        const unsigned started = Api("WinExec", exec);
+        if (log)
+        {
+            char text[360];
+            snprintf(text, sizeof text, "ACCESSIBILITY started %s answer=%u", command, started);
+            log(text);
+        }
+    }
+    Free(buffer);
 }

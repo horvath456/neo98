@@ -64,6 +64,14 @@ struct Application::PrintDc
     bool emf_datatype = false, band_active = false, band_reset = false;
     char page_file[260] = {};
     int band[4] = {};
+    // EMF spooling (segment 8, 23B8h to 2714h): the DEVMODE the driver
+    // merged at CreateDC (DC+DAh), which the journal carries; the number of
+    // the next page's STP record (DC+D6h); a DEVMODE changed by
+    // SETCOPYCOUNT since the last record (DC+100h bit 80h); and in SPOOL32
+    // the spooler's job a DC plays into (DC+102h, SetDCInfo index 3).
+    PrintBlock full_devmode;
+    unsigned page_number = 0, spool_job_id = 0;
+    bool devmode_changed = false;
 };
 // The records EnumDFonts is filling right now (src/x86_print_draw.cpp).
 struct Application::PrintEnumSink

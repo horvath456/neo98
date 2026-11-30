@@ -22,6 +22,13 @@
  *
  * Every line goes into C:\QTZVXD\RESULT.TXT and to COM1, the last
  * "MEASURE_DONE": the same program measures the real Windows under QEMU.
+ *
+ * QTZVXD.EXE state (Neo98 only, tools/test_quartz_vxd_host.py): a ring of
+ * sixteen pages, the size QUARTZ.DLL asks for, with a mark in its first
+ * half, and a window titled "QtzRing ready" while the machine is saved. A
+ * key in the window, after the state was loaded in another host, checks
+ * the ring and frees it:
+ *   state=mark,low-to-high,high-to-low,state-after-free  (C:\QTZVXD\STATE.TXT)
  */
 #include <windows.h>
 
@@ -74,6 +81,67 @@ static void ring(HANDLE device, DWORD pages)
     line(text);
 }
 
+static DWORD state_ring;
+static HANDLE state_device;
+static LRESULT CALLBACK state_procedure(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_KEYDOWN && state_ring)
+    {
+        volatile unsigned char *p = (volatile unsigned char *)state_ring; // the halves alias: no reordering
+        const DWORD size = 16 * 4096;
+        char text[100];
+        DWORD returned = 0, n;
+        MEMORY_BASIC_INFORMATION info;
+        int mark = p[size + 300] == 0x3c, low, high;
+        HANDLE file;
+        p[500] = 0x77;
+        low = p[size + 500] == 0x77;
+        p[2 * size - 20] = 0x99;
+        high = p[size - 20] == 0x99;
+        DeviceIoControl(state_device, 2, &state_ring, 4, 0, 0, &returned, 0);
+        ZeroMemory(&info, sizeof info);
+        VirtualQuery((void *)p, &info, sizeof info);
+        wsprintfA(text, "state=%d,%d,%d,%lx\r\n", mark, low, high, info.State);
+        file = CreateFileA("C:\\QTZVXD\\STATE.TXT", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+        WriteFile(file, text, lstrlenA(text), &n, 0);
+        CloseHandle(file);
+        state_ring = 0;
+        PostQuitMessage(0);
+    }
+    return DefWindowProcA(w, m, wp, lp);
+}
+static void state_case(void)
+{
+    WNDCLASSA wc;
+    MSG msg;
+    DWORD pages = 16, returned = 0;
+    HWND window;
+    CreateDirectoryA("C:\\QTZVXD", 0);
+    state_device = CreateFileA("\\\\.\\QUARTZ.VXD", GENERIC_WRITE, FILE_SHARE_WRITE, 0, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, 0);
+    DeviceIoControl(state_device, 1, &pages, 4, &state_ring, 4, &returned, 0);
+    if (state_ring && state_ring != 0xffffffffu)
+        ((unsigned char *)state_ring)[300] = 0x3c;
+    else
+        state_ring = 0;
+    ZeroMemory(&wc, sizeof wc);
+    wc.lpfnWndProc = state_procedure;
+    wc.hInstance = GetModuleHandleA(0);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = "QtzRing";
+    RegisterClassA(&wc);
+    window = CreateWindowExA(0, "QtzRing", state_ring ? "QtzRing ready" : "QtzRing failed",
+                             WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, 300, 200, 0, 0, wc.hInstance, 0);
+    SetForegroundWindow(window);
+    SetFocus(window);
+    while (GetMessageA(&msg, 0, 0, 0) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+    ExitProcess(0);
+}
+
 void mainCRTStartup(void)
 {
     char text[100];
@@ -81,6 +149,9 @@ void mainCRTStartup(void)
     DWORD value = 0, returned = 0, pages = 1;
     unsigned short small = 0;
     BOOL ok;
+    const char *command = GetCommandLineA();
+    if (lstrlenA(command) >= 5 && !lstrcmpA(command + lstrlenA(command) - 5, "state"))
+        state_case();
     CreateDirectoryA("C:\\QTZVXD", 0);
     out = CreateFileA("C:\\QTZVXD\\RESULT.TXT", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
     serial = CreateFileA("COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);

@@ -76,6 +76,17 @@ and 98 alike (`tools/cbt_create_fixture.c`). The hook may refuse it, and the
 box then fails. Neo98 made the list past the hook; it calls the hook now
 with that `CREATESTRUCT` (`src/x86_combobox.cpp`).
 
+The list closes when the box loses the focus, also when the focus goes from
+the box's edit field to the box itself: with the list of a `CBS_DROPDOWN`
+box dropped down and the focus in its field, the mnemonic of the box's
+label (`IsDialogMessage` sets the focus on the box, which hands it back to
+its field) closes the list in Windows 98 SE. A `CBS_DROPDOWNLIST` box that
+has the focus already keeps its list open, as it does while a mnemonic
+presses a button elsewhere. Neo98's box kept the list open whenever the
+focus stayed inside the box; it closes now unless the focus goes into the
+list. Measured with `tools/sheet_mnemonic_fixture.c`
+([PROPERTY-SHEET-KEYS.md](PROPERTY-SHEET-KEYS.md)).
+
 ## The field
 
 A `CBS_DROPDOWN` or `CBS_SIMPLE` box makes its field after its list, through

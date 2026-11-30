@@ -261,7 +261,7 @@ const ApiSpec specs[] = {{"NEO98TOUCH.DLL", "Neo98TouchGetCaps", 3},
 {"GDI32.DLL", "PlayEnhMetaFile", 3},
 {"GDI32.DLL", "PlayEnhMetaFileRecord", 4},
 {"GDI32.DLL", "EnumEnhMetaFile", 5},
-{"GDI32.DLL", "gdiPlaySpoolStream", 5},
+{"GDI32.DLL", "gdiPlaySpoolStream", 6},
                          {"GDI32.DLL", "CreateRectRgn", 4},
                          {"GDI32.DLL", "CreatePolygonRgn", 3},
                          {"GDI32.DLL", "CreateRectRgnIndirect", 1},
@@ -9282,6 +9282,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             }
         }
         ServeOpenRequests(recorded); // a file the person opened in the Finder (src/x86_host_open.cpp)
+        ServeAccessibilityStart(); // the status indicators (src/x86_accessibility.inc)
         if (recorded) PopHostFrame();
         if (settings) Free(settings);
         ServeHostClipboard(); // what the person copied on the Mac (src/host_clipboard.h)

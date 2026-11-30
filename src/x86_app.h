@@ -1363,6 +1363,9 @@ private:
     void StickyRelease(bool all);
     bool MouseKey(unsigned key, bool extended, bool down, bool repeat);
     bool FilterKey(User::InputPacket &packet, bool down, bool repeat);
+    // \\.\enable, the device the status indicators (ACCSTAT.EXE) read.
+    unsigned EnableVxdControl(const unsigned *);
+    void ServeAccessibilityStart();
     bool ApplyAppearanceScheme(const char *name);
     void HighContrastScheme(bool on);
     bool WriteSystemProfile(const char *section, const char *key, const char *value);
@@ -1632,7 +1635,6 @@ private:
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
     struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
     QuartzRing quartz_rings[8];
-    static bool QuartzVxdOpen();
     unsigned QuartzVxdControl(const unsigned *);
     unsigned QuartzRingAllocate(unsigned pages);
     bool QuartzRingFree(unsigned base);
@@ -2151,6 +2153,7 @@ private:
     unsigned DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     void DosVmFit(int &width, int &height, unsigned picture_width, unsigned picture_height);
     void DosVmAsk(int &width, int &height);
+    void DosVmWindowsFolder(char (&out)[260]);
     void DosVmLayout();
     void DosVmRepaint();
     void FreeDosVm();
@@ -2865,7 +2868,21 @@ private:
     PrintJob *PrintJobOf(unsigned handle);
     bool PrintQueryAbort(unsigned hdc);
     unsigned PrintClassifyPort(const char *port);
-    int PrintOpenJob(unsigned output, unsigned title, unsigned hdc);
+    int PrintOpenJob(unsigned output, unsigned title, unsigned hdc, const char *datatype = nullptr);
+    int PrintJournal(unsigned job, const void *data, unsigned bytes);
+    int PrintJournalFrom(unsigned job, unsigned data, unsigned bytes);
+    int PrintSpoolStartDoc(PrintDc &, unsigned name, unsigned output);
+    void PrintSpoolDevmode(PrintDc &, bool always);
+    int PrintSpoolStartPage(PrintDc &);
+    int PrintSpoolEndPage(PrintDc &);
+    int PrintSpoolEndDoc(PrintDc &);
+    int PrintSpoolAbortDoc(PrintDc &);
+    bool PrintSpoolFileName(unsigned job, char *name, unsigned capacity);
+    void PrintJobKeepDc(unsigned job, unsigned hdc);
+    unsigned PrintPlaySpoolStream(const unsigned *a);
+    int PrintPlayJournal(unsigned printer, unsigned port, unsigned job_id, unsigned records, unsigned count_slot,
+                         unsigned &hdc);
+    void PrintFullDevmode(PrintDc &, unsigned device, unsigned port);
     int PrintStartSpoolPage(unsigned handle);
     bool PrintFlushJob(PrintJob &job);
     int PrintWriteSpool(unsigned handle, unsigned data, unsigned bytes);
@@ -2882,7 +2899,7 @@ private:
     void PrintResetDc(PrintDc &);
     bool PrintRecordPage(PrintDc &);
     void PrintDropPage(PrintDc &);
-    int PrintPlayBands(PrintDc &, unsigned page);
+    int PrintPlayBands(PrintDc &, unsigned page, bool spooler = false);
     bool PrintRecording(unsigned hdc);
     int PrinterStartDoc(PrintDc &, unsigned docinfo);
     int PrinterStartPage(PrintDc &);
@@ -2968,6 +2985,7 @@ private:
     unsigned PrinterSetupApi(unsigned ordinal, const unsigned *a);
     bool Win16OwnsGate(unsigned gate) const;
     bool Win16Transition(Import &);
+    unsigned Win16TempFileName(unsigned drive, unsigned prefix, unsigned unique, unsigned buffer);
     unsigned Win16GlobalReAlloc(unsigned handle, unsigned size, unsigned flags);
     unsigned Win16LoadNamedLibrary(const char *name);
     // A module handle of our side. Above every selector of the LDT, so it is

@@ -35,30 +35,115 @@ The page records in Neo98's enhanced metafile recorder
 page of a printer needs; the player plays a page on past a record the driver
 cannot draw.
 
-A printer whose data type is EMF on a port the spooler serves (LPT1:, COM1:)
-spools its pages as metafiles on Windows 98 (StartDoc of segment 8 from 23B8h,
-the conditions at 113Ah: data type EMF, the port, C1_EMF_COMPLIANT, fwType,
-the scaling of an old program), and SPOOL32 plays them into the printer.
-Neo98 does not build that: such a document bands in the program and the
-spooler gets what the driver writes, as Windows 98 does with the spool
-setting RAW. On `FILE:` and on a port that is a file name GDI never spools
-EMF, and the document bands in the program on Windows 98 as well.
+## EMF spooling
 
-What Windows 98 SE does there (measured with Generic / Text Only on LPT1:
-and the printer paused, `tools/print_jobs_fixture.c`, part `spool`): the job
-has the data type EMF, two pages and 387 bytes; EndPage answers 1 (2 when
-the program bands); the abort procedure is called at StartPage as well. The
-spool file is a journal: `1A 1B 1B "Spool"`, the words 0005h and 0200h, the
-size of the DEVMODE (DCh) and the DEVMODE with the driver's extra bytes
-("MSUD"), then records of a tag of three letters, the version byte 2 and
-the record's size (a dword): `STD` (two dwords 10h and 1Dh, the document's
-name), per page `STP` (two words, the page's number from 0 and another,
-and a dword), `FTM` (the name of the page's enhanced metafile, a temporary
-file `C:\WINDOWS\TEMP\~EMFxxxx.TMP`), `ENP`, and `END` at the end. SPOOL32's
-print processor hands the journal to GDI32's `gdiPlaySpoolStream`, which
-Neo98 answers with error 50. A document of the data type RAW (lpszDatatype)
-is spooled as the driver's bytes (4 for the two empty pages of the
-text-only printer).
+A printer whose spool data type is EMF (Generic / Text Only and the other
+UNIDRV printers, as the Add Printer wizard leaves them) on a port the spooler
+serves (LPT1:, COM1:) does not band in the program. StartDoc (segment 8,
+113Ah) takes this path when the data type is EMF, the output is such a port,
+fwType has neither DI_ROPS_READ_DESTINATION nor GDI's own bits, the driver
+is C1_EMF_COMPLIANT and a program of Windows 3.10 is not one that scales.
+On `FILE:`, on a port that is a file name, with lpszDatatype other than
+"EMF" (fwType 20000h), and for a printer whose data type is RAW, the
+document goes to the driver in the program as before (PSCRIPT's printers
+are RAW).
+
+The program's side (`src/x86_print_document.cpp`, GDI.EXE segment 8):
+
+- CreateDC keeps the printer's whole DEVMODE (1216h): for a driver of
+  Windows 4.0 or later, or an EMF printer's C1_EMF_COMPLIANT driver, it asks
+  the driver's ExtDeviceMode for the size and then for the DEVMODE made
+  from the program's (DM_COPY | DM_MODIFY), and keeps it at DC+DAh.
+- StartDoc (23B8h) calls OpenJob with the data type "EMF" instead of the
+  driver's STARTDOC: an image of Windows 4.0 gets AddJob and writes the
+  spooler's `SPOOL\PRINTERS\NNNNN.SPL` itself. Into it goes the journal: the
+  signature `1A 1B 1B "Spool"`, the DEVMODE record, and `STD`. A document
+  without a name is "Untitled". Any failure answers SP_ERROR.
+- StartPage (24F6h) writes the DEVMODE again if SETCOPYCOUNT changed it,
+  calls STARTSPOOLPAGE and writes `STP`, then records the page into a
+  metafile on the printer DC as the banding path does. The file is KERNEL's
+  `GetTempFileName(GetTempDrive(0), "EMF", 0)` (1336h): `~EMFxxxx.TMP` in
+  the temporary folder, four hexadecimal digits from the DOS time (the
+  16-bit form, not GetTempFileNameA's).
+- EndPage (25CAh) closes the page's metafile into that file, writes `FTM`
+  with its name and `ENP`, and answers what ENDSPOOLPAGE answers (1): the
+  spooler counts the page. The file stays for SPOOL32.
+- EndDoc (26D4h) writes `END` and closes the job; the driver never sees the
+  document in the program. AbortDoc (2678h) ends a page still recording,
+  has `gdiPlaySpoolStream(NULL, NULL, journal, 0, NULL, NULL)` delete the
+  page files the journal names, and deletes the job.
+
+The journal: records of a tag of three letters, the version byte 2 and the
+record's size, header included (a dword). The DEVMODE record is `05 00 00
+02`, the size and the DEVMODE with the driver's extra bytes (DCh bytes for
+the text-only printer, "MSUD" in them). `STD`: the offsets 10h of the name
+and of the output after it, the document's name and the output if the
+program named one. `STP`: the page's number from 0 (a word), the word 2 and
+a dword 0. `FTM`: the page file's name. `ENP` and `END`: the header alone.
+
+SPOOL32's side: SPOOLSS's print processor (WinPrint, in SPOOLSS.DLL) opens
+the job with StartDocPrinter of level 2 and `dwMode` 3, reads it with
+ReadPrinter in pieces of 4 KB and hands each to GDI32's
+`gdiPlaySpoolStream(lpPrinter, lpPort, lpData, JobId, lpcbData, hdc)` (six
+arguments, `ret 18h`), with the DC the previous call answered, starting
+with none. The call (GDI32 73E1h, 7587h; `PrintPlaySpoolStream`) checks
+the signature in the first piece, plays records until an `ENP`, `END`, a
+record that does not fit or a failure, and gives back in `*lpcbData` the
+bytes it took; SPOOLSS hands the rest over again with the next piece.
+
+- DEVMODE: kept for the `STD` of the same call (ResetDC once there is a DC).
+- `STD`: CreateDC(NULL, printer, NULL, DEVMODE), GDI.EXE's SetDCInfo(hdc,
+  3, JobId) (DC+102h), StartDoc with fwType 30001h. The driver's OPENJOB
+  sees fwType 10000h (DC+100h bit 4) and calls StartDocPrinter of level 2
+  with `dwMode` 2 and that JobId: the driver's bytes go into the job being
+  printed, to the port.
+- `STP` and `ENP`: StartPage and EndPage. `FTM`: GetEnhMetaFile of the
+  page file and GDI.EXE's band loop (4E0h) with the flag 1: the page bands
+  in SPOOL32 exactly as in a program (the same NEXTBAND, the same
+  playback), the abort procedure is GDI's own, and EndPage then answers 1
+  without NEWFRAME.
+- `END`: EndDoc and DeleteDC.
+- After a call that played, the page files of the records it took are
+  deleted (74C0h): a page's file goes once the page is printed. A failure
+  aborts the document, deletes the DC and the page file of the record.
+  Without `lpcbData` the data is a journal file; without
+  `lpPrinter` the call only deletes the page files the journal names and
+  answers TRUE (the cleanup of a cancelled job, which SPOOLSS and AbortDoc
+  ask for).
+
+Windows 95 OSR2's GDI32 has the same call and the same records.
+`NEO98_TRACE_PRINT` is not needed for the log line `PRINT journal TAG size`
+of each record SPOOL32 plays.
+
+ResetDC between the pages of an EMF document makes the new DC write its
+DEVMODE record before its first `STP` and number its pages from 0 again;
+the job keeps the DC it was opened with, so the abort procedure is not
+called any more in that document.
+
+Measured on Windows 98 SE under QEMU (30 November 2026, one boot,
+`tools/print_jobs_fixture.c` parts `spool` and `despool`, Generic / Text
+Only on LPT1: as the Add Printer wizard leaves it), and so in Neo98
+(`tools/test_print_jobs_host.py`, 31 of 31):
+
+- With the printer paused, the document of two pages is a job of the data
+  type EMF, two pages and 387 bytes; the journal is byte for byte Windows'
+  (the page files' names masked), the DEVMODE record included. EndPage
+  answers 1, the abort procedure is called at StartPage (STARTSPOOLPAGE and
+  WRITESPOOL), for each record EndPage and EndDoc write, as Windows does
+  (2, 5, 7, 10 and 11 calls). The same document with lpszDatatype "RAW"
+  bands in the program, EndPage answers 2 and the job is the driver's 4
+  bytes. The document with ResetDC between its pages is 607 bytes, with the
+  second DEVMODE record.
+- Printed, the job of the data type EMF stays in the queue while SPOOL32
+  prints it and goes; the two pages in a device font reach LPT1: as 178
+  bytes, the same bytes as the same document of the data type RAW, which
+  bands in the program (EndPage answers 89 there, the driver's last NEXTBAND
+  answer). Neo98 writes the same bytes, on LPT1: and on COM1:, as it did
+  when it banded such a document in the program. No `~EMF` file is left in
+  the temporary folder.
+- Not compared: the spooler's shadow file `NNNNN.SHD` holds the logon and
+  the computer name, which the machine of the measurement had and Neo98
+  leaves empty (docs/KNOWN-GAPS.md).
 
 ## Drawing on a printer
 
@@ -173,7 +258,6 @@ answers itself from the font's outline metrics; Neo98 answers 0.
 
 ## Not built
 
-- EMF spooling to the spooler (above).
 - GDI.EXE's `dm` calls (201 to 220), WriteDialog (242), GetFontData (311)
   and EngineExtTextOut (314), which PSCRIPT and UNIDRV import; none of the
   printing above reaches them (docs/KNOWN-GAPS.md).
