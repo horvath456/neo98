@@ -523,17 +523,18 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         // keeps the items of such a list as those of any list drawn by its
         // owner without strings, item data included, and answers
         // LB_SETCOUNT for it (below).
-        if (b.Owner() && !b.Variable())
-            measure(0, 0);
-        // a list that draws its own strings starts with the
-        // character height of the listbox DC's default font, and Windows 98 ends
-        // the creation with WM_SIZE, which applies the integral height with
-        // that item height. The default font of a Win98 DC is the System font
-        // (SYSTEM.INI [boot] fonts.fon, VGASYS.FON here, 16 pixels high), which
-        // a fresh DC of this port selects as well (Gdi::SetDefaultFont).
-        // Date/Time relies on the sequence: its AM/PM list of 31 pixels
-        // becomes 16 here and 13 after WM_SETFONT, inside the time box.
-        if (!b.Owner() || b.Variable())
+        // Every list starts with the character height of the listbox DC's
+        // default font, and Windows 98 ends the creation with WM_SIZE, which
+        // applies the integral height with that item height. The default
+        // font of a Win98 DC is the System font (SYSTEM.INI [boot]
+        // fonts.fon, VGASYS.FON here, 16 pixels high), which a fresh DC of
+        // this port selects as well (Gdi::SetDefaultFont). Date/Time relies
+        // on the sequence: its AM/PM list of 31 pixels becomes 16 here and
+        // 13 after WM_SETFONT, inside the time box. A list drawn by its owner
+        // offers that height in WM_MEASUREITEM and keeps it when the owner
+        // leaves the message alone, also after WM_SETFONT: Disk Cleanup's
+        // rows are 16 pixels high in a dialog of MS Sans Serif 8
+        // (tools/program_walk_fixture.c, measured in Windows 98 SE).
         {
             Gdi::TEXTMETRICA metrics{};
             const auto dc = Gdi::CreateCompatibleDC();
@@ -542,11 +543,17 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
             if (dc)
                 Gdi::DeleteDC(dc);
         }
+        if (b.Owner() && !b.Variable())
+            measure(0, 0);
         b.char_width = ListBox::CharWidth(0, system);
         integral();
         // Windows 98 ends the creation with WM_SIZE, which sets the scroll
-        // parameters: an empty list starts without its scroll bar.
+        // parameters: an empty list starts without its scroll bar, and one
+        // with WS_HSCROLL and no horizontal extent without that bar either
+        // (LBS_DISABLENOSCROLL keeps it, disabled; measured).
         b.Settle();
+        if ((b.style & 0x100000) && !(b.style & 0x200))
+            b.horizontal = unsigned(b.LimitHorizontal(int(b.horizontal)));
         return 0;
     case 2:
         b.deleting = true;
