@@ -5259,9 +5259,21 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
     }
     case 516: // GetVDMPointer32W(vp, fMode): the flat address of a 16:16 pointer
     {
-        words = 4;
-        const unsigned pointer = frame.Long(2);
-        result = pointer >> 16 ? selectors.Linear(pointer) : 0;
+        // KRNL386 takes the far pointer and the word fMode (`retf 6`, fMode
+        // on top). fMode 0 is a real mode address, segment times 16 plus
+        // offset. Otherwise the selector has to name a present code or
+        // data descriptor of the LDT, and the answer is its base plus the
+        // offset, without a look at the limit; anything else answers 0.
+        // The Wise installers' WISE0001.DLL hands its strings to KERNEL32
+        // through it.
+        words = 3;
+        const unsigned pointer = frame.Long(1), selector = pointer >> 16;
+        if (!frame.Word(0))
+            result = selector * 16 + (pointer & 0xffff);
+        else if (const auto *entry = (selector & 4) && (selector & ~7u) ? selectors.At(selector) : nullptr)
+            result = entry->base + (pointer & 0xffff);
+        else
+            result = 0;
         return true;
     }
     case 627: // IsBadFlatReadWritePtr(pointer, bytes, write)
