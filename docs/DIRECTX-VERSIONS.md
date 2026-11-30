@@ -53,3 +53,27 @@ the pitch of 800 x 600 x 32 is 800; a locked primary surface has the real
 one, 3200. A display driver with a DirectDraw HAL hands in its own table:
 Windows 95 OSR2 with the Cirrus driver under QEMU answers 1280 for
 640 x 480 x 16 and 1920 for 24 bits, the locked primary the same.
+
+## The DirectX Files page of DxDiag
+
+DxDiag lists the version and the language of every DirectX file, read with
+`GetFileVersionInfo` and `VerQueryValue("\VarFileInfo\Translation")`. The
+files of DirectX 9.0c (`DDRAW.DLL`, `D3D8.DLL`, `D3D9.DLL`, `DPMODEMX.DLL`
+and others) carry seventeen version resources, one per language, and list
+Chinese (Taiwan) first. `VERSION.DLL` hands a PE file to its 32-bit half,
+which finds the resource with `FindResource`: LANG_NEUTRAL, then English,
+then the first language of the directory, so Windows 98 shows "English".
+Neo98 answers that lookup without entering the guest
+(`src/win98_version_info.h`, `PeResource`) and took the first language,
+"Chinese"; it takes FindResource's order now, as `src/x86_resources.cpp`
+does. The Version page of a file's properties shows the same language.
+Test: `tools/test_version_language_native.py`.
+
+A DirectX 9.0c whose files were copied into `WINDOWS\SYSTEM` without its
+setup, as `tools/dx9_tree.py` does for the driver tests, has none of the
+COM registrations of DirectPlay 8, DirectMusic's script and wave objects and
+DirectInput 8. DxDiag then starts with "Problem getting network info,
+result code = 0x80040154 (Class not registered)" and its Music, Input and
+Network pages report registry errors; the setup (or `regsvr32` of the DLLs
+that export `DllRegisterServer`) registers them, and DxDiag finds no
+problem after that.
