@@ -780,17 +780,19 @@ unsigned PathApi(ApiName name, const unsigned *a, BitmapIO &io) {
         points[first + i] = {int(pair[0]), int(pair[1])};
     }
     const unsigned total = first + count;
-    // Each cubic starts at the previous end point.
-    for (unsigned base = 0; ok && base + 3 < total; base += 3) {
-      Win98PenLine::Point line[2];
-      Win98GdiPath::Point previous = points[base];
+    // Each cubic starts at the previous end point. The flattened curves are
+    // drawn as one polyline, so a styled pen's pattern and a wide pen's joins
+    // run on along the curve as in Windows 98.
+    std::vector<Win98PenLine::Point> line;
+    if (ok && total)
+      line.push_back(PenDevicePoint(dc.current, unsigned(points[0].x), unsigned(points[0].y)));
+    for (unsigned base = 0; ok && base + 3 < total; base += 3)
       ok = Win98GdiPath::Curve(points + base, [&](Win98GdiPath::Point q) {
-        line[0] = PenDevicePoint(dc.current, unsigned(previous.x), unsigned(previous.y));
-        line[1] = PenDevicePoint(dc.current, unsigned(q.x), unsigned(q.y));
-        previous = q;
-        return DrawPenPolyline(dc, line, 2, io);
+        line.push_back(PenDevicePoint(dc.current, unsigned(q.x), unsigned(q.y)));
+        return true;
       });
-    }
+    if (ok && line.size() >= 2)
+      ok = DrawPenPolyline(dc, line.data(), unsigned(line.size()), io);
     if (ok && total) {
       dc.current.position.x = points[total - 1].x;
       dc.current.position.y = points[total - 1].y;

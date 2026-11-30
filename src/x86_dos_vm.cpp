@@ -257,6 +257,8 @@ struct Application::DosVmState
     // top left cell; with Shift they mark from where it was. A block marked
     // by the mouse makes the title "Select - " (WINOLDAP's string E006h).
     int mark_x = 0, mark_y = 0;
+    // The mouse message the window handles now came from its text area.
+    bool from_grab = false;
     bool mouse_selection = false;
     unsigned text_columns = 0, text_rows = 0;
     unsigned sound = 0; // the mixer source of the machine's sound
@@ -3315,7 +3317,8 @@ char *Application::DosVmClipboardGet(unsigned hwnd)
 // otherwise); the data is the clipboard's as USER gives it, CF_OEMTEXT made
 // of CF_TEXT and the other way round; a size is that of the block in the
 // global heap of Windows, rounded up to 32 bytes, and the data fills it, its
-// end zero; compact answers 00FF0000h; 170Ah answers GetDeviceCaps of the
+// end zero; compact answers GlobalCompact's largest free block (00FF0000h at
+// most); 170Ah answers GetDeviceCaps of the
 // display.
 void Application::DosVmClipboardCall(DosVm::ClipboardCall &call)
 {
@@ -3382,9 +3385,17 @@ void Application::DosVmClipboardCall(DosVm::ClipboardCall &call)
         call.ax = 1;
         break;
     case 0x09:
-        call.ax = 0;
-        call.dx = 0xff;
+    {
+        // WINOLDAP calls KERNEL's GlobalCompact with SI:CX: the largest free
+        // block of the global heap, at most KRNL386's limit of a block
+        // (00FF0000h, what Windows 98 answers with memory to spare).
+        unsigned total = 0, largest = 0;
+        HeapFree(total, largest);
+        const unsigned answer = largest > 0x00ff0000u ? 0x00ff0000u : largest;
+        call.ax = answer & 0xffff;
+        call.dx = answer >> 16;
         break;
+    }
     case 0x0a:
     {
         const unsigned screen[] = {0};
@@ -4041,6 +4052,9 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         // the scale it shows the picture at. In a window Win98 maps the
         // pointer to the DOS screen the same way, the DOS cursor follows the
         // Windows pointer over the client area.
+        // Handed on by the text area (ttyGrab), or sent to the window itself.
+        const bool forwarded = d && d->from_grab;
+        if (d) d->from_grab = false;
         if (!d || !d->session) return 0;
         const int x = (short)(lp & 0xffff), y = (short)(lp >> 16);
         // The toolbar and the game both hit HTCLIENT. USER's hit-test cache
@@ -4067,6 +4081,12 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             if (cx < 0) cx = 0; if (cy < 0) cy = 0;
             if (cx >= (int)d->text_columns) cx = (int)d->text_columns - 1;
             if (cy >= (int)d->text_rows) cy = (int)d->text_rows - 1;
+            // WINOLDAP's text area is a window of its own (ttyGrab): a click
+            // or a move posted to the window itself, over the text, marks
+            // nothing; one posted to the text area marks as the mouse does
+            // (measured in Windows 98 SE).
+            if ((message == 0x0201 || message == 0x0200 || message == 0x0202) && !forwarded)
+                return 0;
             if (message == 0x0201)
             {
                 d->selecting = true; d->selected = true; d->mouse_selection = true;
@@ -4270,6 +4290,8 @@ unsigned Application::DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned
         if (d && d->window && d->grab == hwnd)
         {
             const int x = (short)(lp & 0xffff) + d->scroll_x, y = (short)(lp >> 16) + d->scroll_y + d->Strip();
+            // Whether the mouse of the system brought it (Mark takes no other).
+            if (message <= 0x0202) d->from_grab = true;
             GiveTail(tail);
             return DosVmWindowMessage(d->window, message, wp, ((unsigned)y & 0xffff) << 16 | ((unsigned)x & 0xffff));
         }

@@ -524,6 +524,12 @@ void SetPointerTrails(unsigned length);
 unsigned PointerTrails();
 void PointerTrailTick(unsigned now);
 void ForgetPointerTrail(void *leaving);
+// Where the host shows the pointer itself (the seamless view), the trail
+// is the host's to show: the pictures behind the pointer, oldest first, each
+// the place of the hot spot, the cursor and the process whose table holds
+// it. Answers their count; serial changes whenever they change.
+struct HostTrailImage { int x, y; unsigned shape; void *context; };
+unsigned HostPointerTrail(HostTrailImage *out, unsigned capacity, unsigned &serial);
 // A move the clip forces is routed at once, or with moved_x/moved_y given,
 // handed back to the caller to queue as input.
 bool ClipPointer(const Gdi::RECT *, int *moved_x = nullptr, int *moved_y = nullptr);

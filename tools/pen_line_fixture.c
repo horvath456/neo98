@@ -25,7 +25,7 @@ void run_pen_line_test(void){
  check(SaveDC(dc)==1&&SelectObject(dc,oldpen)==pen&&DeleteObject(pen)&&GetObjectA(pen,16,info)==16&&RestoreDC(dc,-1)&&SelectObject(dc,oldpen)==pen&&DeleteObject(pen),9225);
  // Selected stock pens are available through the same drawing provider.
  U nullpen=GetStockObject(8),black=GetStockObject(7),white=GetStockObject(6);check(nullpen&&black&&white&&DeleteObject(black)&&GetObjectA(black,0,0)==16&&SelectObject(dc,nullpen)==oldpen,9226);check(MoveToEx(dc,0,12,0)&&LineTo(dc,20,12)&&!bits[12*32],9227);check(SelectObject(dc,white)==nullpen&&MoveToEx(dc,1,12,0)&&LineTo(dc,3,12)&&bits[12*32+1]==0xffffff&&!bits[12*32+3],9228);check(SelectObject(dc,oldpen)==white,9229);
- // Wide strokes: a wide pen strokes with round caps and joins instead of failing.
+ // Wide strokes: GDI's wide line (a square pen up to 5 pixels) instead of failing.
  // Width 4 at x=10 covers 8..11 (top-left rule), width 3 at y=15 covers 14..16.
  for(U i=0;i<1024;++i)bits[i]=0;pen=CreatePen(0,4,0x00ff00);check(pen&&SelectObject(dc,pen)==oldpen,9232);
  check(MoveToEx(dc,10,20,0)&&LineTo(dc,10,28),9233);for(U x=6;x<14;++x)check(bits[24*32+x]==((x>=8&&x<12)?0x00ff00:0),9234);

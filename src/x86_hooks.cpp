@@ -708,6 +708,16 @@ void Application::CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, 
     MessageHook(4, 0, other_thread, scratch);
     Free(scratch);
 }
+// Whether a WH_CALLWNDPROC or WH_CALLWNDPROCRET hook is set in this process
+// or for the session (without bringing the session's hooks in).
+bool Application::CallWndHookPresent() const
+{
+    for (const auto &slot : hooks)
+        if (slot.handle && (slot.record.type == 4 || slot.record.type == 12)) return true;
+    for (const auto &hook : session_hooks)
+        if (hook.id && (hook.type == 4 || hook.type == 12)) return true;
+    return false;
+}
 // WH_CALLWNDPROCRET runs after the window procedure of a sent message has
 // returned, with wParam as for WH_CALLWNDPROC; lParam points to a
 // CWPRETSTRUCT (lResult, lParam, wParam, message, hwnd). The answer of the

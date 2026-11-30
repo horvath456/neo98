@@ -75,7 +75,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
-| A wide pen drawn directly: `Polyline`, `LineTo`, `RoundRect`, `Pie`, `Chord`, `Arc` and a `PS_INSIDEFRAME` `Ellipse` with a pen wider than a pixel draw within a pixel of Windows, not the same (WidenPath, StrokePath and StrokeAndFillPath are Windows') | GDI-COMPARE.md | the same pixels for every cap and join of the pen | programs that draw with wide pens | 2 |
 | CreateRoundRectRgn with a negative corner width and a corner higher than the rectangle | `src/gdi_region_brush.inc` | makes the corner lower (measured with -6, 6 at heights 2 to 5) | none found | 3 |
 | A journal record hook also hears the move USER makes at the pointer when a window of the top level appears elsewhere | `src/x86_app.cpp` (`PointerMoveInPlace`) | records the move after a window goes, not this one (HOOK-TYPES.md) | NetMeeting's whiteboard | 3 |
 | An NT system call through INT 2Eh, other interrupts from 32-bit code | `src/x86_interrupts.cpp` | the fault or the VxD's answer | none found | 3 |
@@ -84,7 +83,8 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Rank |
 | --- | --- | --- | --- |
-| Pointer trails in the seamless view, where the host's own pointer shows | CONTROL-PANEL.md | draws them | 2 |
+| Pointer trails in the seamless view of Wayland and macOS (the X11 host shows them) | CONTROL-PANEL.md | draws them | 2 |
+| Paint's sizing handles around the picture are black, Windows 98 draws them navy (000080h) at 256 colours | GDI-COMPARE.md | navy handles | 3 |
 | A child of a window that `SetWindowPos` resizes hears `WM_NCPAINT` (the whole client of a window without `CS_HREDRAW`/`CS_VREDRAW` is invalidated with its children) | FRAME-PAINT.md | the subclassed edit field of `tools/owner_bar_fixture.c` hears none when its parent gets 40 pixels narrower or wider | 2 |
 | The `wParam` of the `WM_NCPAINT` of `SetWindowPos`: 1 for `SWP_FRAMECHANGED` (`DrawMenuBar`, a resize, `SetMenu`), the uncovered region for a window brought to the top | FRAME-PAINT.md | a region with the box of the window (of the old one after a resize) for the first; 1 for Notepad brought to the top over a part another window covered (`tools/owner_bar_fixture.c`) | 3 |
 | A window with the focus in an edit field reads no message while it waits: `tools/owner_bar_fixture.c` reads none in 2 s | FRAME-PAINT.md | reads 3 in 2 s, Notepad's hooks pass 6 in 3 s (not identified; the caret's blink is likely) | 3 |
@@ -95,7 +95,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | The table of loaded locales has no limit | LOCALES.md | about 64 locales per process, then `GetLocaleInfoA` answers nothing for a new one | 3 |
 | A 32-bit program started by a 16-bit one: the word that stands for its module is no selector of a module database, which cannot be read | PROGRAM-START-ERRORS.md | the selector of the 16-bit module database ("NE", the flags 8030h, the version at 3Eh) | 3 |
 | DirectX 3's DSOUND.DLL plays through its own emulation | DIRECTX-VERSIONS.md | the VxD interface of DSOUND 4.03 with a card's driver | 3 |
-| MS-DOS window: `compact` of the clipboard answers 00FF0000h; the property sheet opens from the system menu; a field's `WM_SETFOCUS` passes no `WH_CALLWNDPROC`; marking works with posted clicks; a PIF of 43 lines opens at another size (572 x 609 in Windows 98, not explained); a text area taken to no height by the keys of Size shows both scroll bars where Windows 98 shows the horizontal one | DOS-WINDOW-CLIPBOARD.md, DOS-WINDOW-HOOKS.md, DOS-WINDOW-START.md, DOS-WINDOW-MENU.md | as the page says | 2 |
+| MS-DOS window: a PIF of 43 lines opens at another size (572 x 609 in Windows 98, not explained); a text area taken to no height by the keys of Size shows both scroll bars where Windows 98 shows the horizontal one | DOS-WINDOW-START.md | as the page says | 2 |
 | MS-DOS window, the DOS machine: EMS 4.0 details, measured (DEBUG's XS shows the handles and the mappable pages) (28 mappable pages with 24 of conventional memory, 15 alternate map register sets of 5Bh, 58h bytes for a map and 11 for a page, 255 handles, 5Ch and 5D00h, no data from the IOCTL read of EMMXXXX0; Neo98's driver answers as DOSBox's); 71A8h and 71AAh; the state of the mouse driver (0015h: 0228h bytes, Windows 01A3h); the box of a DOS box ended for a fault of Windows' own DOSMGR (an invalid page with "Faulting component") | DOS-WINDOW-MEMORY.md | as the page says | 3 |
 | The gates of a process are not shared between processes (2 MB each) | HOST-MEMORY.md | (a cost of the host, not a behaviour) | 3 |
 

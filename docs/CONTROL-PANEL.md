@@ -192,8 +192,12 @@ A mode that goes converted into the host's frame (another size or depth,
 a DirectDraw mode of a program's) gets its trail as well: each picture is
 drawn into a patch of the mode with the older ones it overlaps
 (`MoveModePointer`); before, such a mode had the pointer alone. In the
-seamless view the host's own pointer shows the cursor, and there is no
-trail.
+seamless view the host's own pointer shows the cursor: Neo98 keeps the
+trail there by the same rule without drawing it (`AdvanceHostTrail`,
+`HostPointerTrail` in `src/user_cursor.inc`), and the X11 host shows each
+picture as a small window of its own over everything, shaped to the
+cursor's opaque pixels and transparent to the mouse
+(`tools/host_seamless_linux.h`); before, the seamless view had no trail.
 
 Before, `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS` answered `FALSE`
 and the trail could not be switched on.
@@ -483,8 +487,8 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 - "Smooth edges of screen fonts": at 8 pixels, where two glyphs of Arial
   overlap, three pixels are a level lighter or darker than in Windows; the
   extents of such text were not measured.
-- Pointer trails are not drawn in the seamless view, where the host's own
-  pointer shows the cursor.
+- Pointer trails in the seamless view are shown by the X11 host only; the
+  seamless views of Wayland and macOS show none yet.
 - Neo98 answers the actions 2000h to 2005h as Windows 98 does (above), but
   has no lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`: a
   background process that calls `SetForegroundWindow` within the time after
@@ -515,6 +519,7 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_menu_temp_host.py` | `DrawMenuBarTemp` with the menu fonts of the High Contrast schemes: metrics, extents, answer and picture, as Windows 98 SE drew them |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
 | `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest, also in a mode of 16 bits per pixel; the Motion page switching the trail off and on |
+| `tools/test_seamless_trails_host.py` | the seamless view of the X11 host (under xvfb-run): four arrows behind a pointer XTEST moves, at places it passed, none at rest |
 | `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |
 | `tools/test_control_animation_host.py` | the combo box's list sliding in down and up, the list box scrolling a page and a line in steps, each with the switches on, and at once with them off, as Windows 98 SE measured |
 | `tools/test_animation_host.py` | `DrawAnimatedRects` with "MinAnimate" on and off: the answers, the time, the caption's path sampled from a second thread; a popup menu sliding in and opening at once |

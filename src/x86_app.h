@@ -354,6 +354,8 @@ class Application final : private Pe32::AddressSpace
     // False when the guest shows no pointer.
     static bool HostPointer(unsigned &identifier, unsigned &handle, int &width, int &height, int &hot_x, int &hot_y,
                             unsigned *argb, unsigned capacity);
+    static bool HostCursorPicture(void *context, unsigned cursor, unsigned &identifier, unsigned &handle, int &width,
+                                  int &height, int &hot_x, int &hot_y, unsigned *argb, unsigned capacity);
     // The program a window of the guest belongs to, for a host that shows
     // every program with an entry of its own (the Dock):
     // the process, its program name, and the icon of the window as ARGB rows
@@ -492,6 +494,7 @@ private:
     unsigned MessageHook(int type, int code, unsigned wp, User::Message &);
     bool InputHook(const User::Message &, bool removed);
     void CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned other_thread);
+    bool CallWndHookPresent() const;
     bool CallWndProcReturnHooked();
     void CallWndProcReturnHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned result,
                                unsigned other_thread);

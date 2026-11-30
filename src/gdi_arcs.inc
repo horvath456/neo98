@@ -117,11 +117,36 @@ unsigned ArcApi(ApiName name, const unsigned *a, BitmapIO &io) {
     return 0;
   }
   ShapeSink sink{*dc, io};
-  // A wide pen draws the curve's outline wide (DrawPenPolyline) around the
-  // brush's interior. GDI.EXE widens the curve's path instead; the outline
-  // is near, not the same (docs/GDI-COMPARE.md).
-  if (!sink.Prepare(flags != 1, true))
+  // A wide pen: RoundRect draws GDI's ring of two contours (WideShape),
+  // Arc, Pie and Chord their outline with GDI's wide line (DrawPenPolyline)
+  // around the brush's interior. A PS_INSIDEFRAME pen keeps a RoundRect
+  // inside the rectangle by itself; the others shrink the rectangle by half
+  // the pen on every side first.
+  if (!sink.Prepare(flags != 1, true, true))
     return 0;
+  const auto *pen = Find(dc->current.pen, PenObject);
+  int pen_width = Win98PenWidth::Device(pen->pen.width_x, dc->current.mapping.viewport_extent.x,
+                                        dc->current.mapping.window_extent.x, dc->current.mapping.shifts.x);
+  if (pen_width < 0)
+    pen_width = -pen_width;
+  const bool wide = Win98PenLine::RealizedStyle(pen->pen) != 5 && pen_width > 1;
+  const bool inside_frame = wide && pen->pen.style == 6;
+  if (wide && rounded)
+    return WideShape(sink, r, gap_x, gap_y, pen_width, inside_frame, [gap_x, gap_y](Point *out, U room, Rect box) {
+      return RoundVertices(out, room, box, gap_x, gap_y);
+    });
+  if (inside_frame) {
+    const int half = int(unsigned(pen_width) >> 1);
+    r.left += half;
+    r.top += half;
+    r.right -= half;
+    r.bottom -= half;
+    width = r.right - r.left;
+    height = r.bottom - r.top;
+    if (width <= 0 || height <= 0)
+      return 1;
+    capacity = U(width + height + 32);
+  }
   DibTemporary memory;
   if (!memory.Allocate((capacity + 1) * sizeof(Point))) {
     io.Error(8);

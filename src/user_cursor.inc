@@ -45,12 +45,28 @@ TrailImage trail_drawn[TrailCapacity];       // what of them is in the published
 unsigned trail_drawn_count = 0;
 bool trail_moved = false;                    // the pointer moved since the last tick
 unsigned trail_tick = 0;                     // the guest time of the last tick
+// The seamless view: the host shows the pointer, and the trail with it
+// (HostPointerTrail). The place, cursor and process of the pointer at the
+// last move, and a serial of the trail for the host.
+bool host_trail_known = false;
+int host_trail_x = 0, host_trail_y = 0;
+unsigned host_trail_shape = 0, host_trail_serial = 0;
+void *host_trail_context = nullptr;
 } // namespace
 
 void SetCursorProvider(void *context, CursorDraw draw) { cursor_context = context; cursor_draw = draw; }
 void SetCursorTokenProvider(CursorToken provider) { cursor_token = provider; }
 void SetQueueCursorProvider(QueueCursor provider) { queue_cursor = provider; }
-void ShowPointer(bool on) { if (cursor_composited != on) { cursor_composited = on; MovePointer(); } }
+void ShowPointer(bool on)
+{
+    if (cursor_composited == on) return;
+    // The trail starts again where the pointer is drawn the other way.
+    cursor_composited = on;
+    trail_count = 0;
+    host_trail_known = false;
+    ++host_trail_serial;
+    MovePointer();
+}
 bool PointerComposited() { return cursor_composited; }
 unsigned SetPointerShape(unsigned cursor)
 {
@@ -289,7 +305,9 @@ void ForgetPointerTrail(void *leaving)
     unsigned kept = 0;
     for (unsigned i = 0; i < trail_count; ++i)
         if (trail[i].context != leaving) trail[kept++] = trail[i];
+    if (kept != trail_count) ++host_trail_serial;
     trail_count = kept;
+    if (host_trail_context == leaving) host_trail_known = false;
 }
 // The tick of the trail, called with the guest's time once a turn: every 55
 // ms a trail behind a pointer that has not moved since the tick before loses
@@ -302,10 +320,51 @@ void PointerTrailTick(unsigned now)
     if (trail_moved) { trail_moved = false; return; }
     for (unsigned i = 1; i < trail_count; ++i) trail[i - 1] = trail[i];
     --trail_count;
+    ++host_trail_serial;
     MovePointer();
+}
+unsigned HostPointerTrail(HostTrailImage *out, unsigned capacity, unsigned &serial)
+{
+    serial = host_trail_serial;
+    if (cursor_composited) return 0;
+    unsigned n = 0;
+    for (unsigned i = 0; i < trail_count && n < capacity; ++i)
+        if (trail[i].context) out[n++] = {trail[i].x, trail[i].y, trail[i].shape, trail[i].context};
+    return n;
+}
+// Where the pointer is not drawn into the frame, a move leaves the picture
+// where the pointer was as the newest of the trail, as the driver does; the
+// host shows the trail (HostPointerTrail).
+void AdvanceHostTrail()
+{
+    const bool want = !cursor_composited && trail_length > 1 && PointerVisible();
+    if (!want)
+    {
+        if (!cursor_composited && (trail_count || host_trail_known)) { trail_count = 0; ++host_trail_serial; }
+        host_trail_known = false;
+        return;
+    }
+    void *context = cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context);
+    if (host_trail_known && (host_trail_x != mouse_x || host_trail_y != mouse_y))
+    {
+        if (trail_count == trail_length - 1)
+        {
+            for (unsigned i = 1; i < trail_count; ++i) trail[i - 1] = trail[i];
+            --trail_count;
+        }
+        trail[trail_count++] = {host_trail_x, host_trail_y, host_trail_shape, host_trail_context};
+        trail_moved = true;
+        ++host_trail_serial;
+    }
+    host_trail_known = true;
+    host_trail_x = mouse_x;
+    host_trail_y = mouse_y;
+    host_trail_shape = cursor_shape;
+    host_trail_context = context;
 }
 void MovePointer()
 {
+    AdvanceHostTrail();
     if (!published_frame || !framebuffer || rendering) return;
     // A pending scanout already owns the next frame. Its materialization
     // draws the current cursor after converting the current screen bytes;

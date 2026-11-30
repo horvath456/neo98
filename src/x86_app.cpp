@@ -6091,9 +6091,17 @@ unsigned Application::SendDispatch(unsigned hwnd, unsigned message, unsigned wp,
     if(message==0xc||message==0xd||message==0xe){GiveTail(tail);return CallWindow(hwnd,message,wp,lp);}
     if(User::CommonControl(hwnd)==6||User::Procedure(hwnd)==0x71000189){GiveTail(tail);return CallWindow(hwnd,message,wp,lp);}
     // An EDIT superclass or subclass owns its window procedure just like
-    // any other window. Only the native procedure may bypass CallWindow.
+    // any other window. Only the native procedure may bypass CallWindow, and
+    // only while no WH_CALLWNDPROC or WH_CALLWNDPROCRET hook waits for a sent
+    // message (a field of a dialog that gets the focus passes them in
+    // Windows 98). A dispatched message is the posted one itself: what the
+    // control sends from there is sent again.
     if (User::IsEdit(hwnd) && (!User::Procedure(hwnd)||User::Procedure(hwnd)==0x71000021))
+    {
+        if (dispatching_posted) dispatching_posted = false;
+        else if (CallWndHookPresent()) { GiveTail(tail); return CallWindow(hwnd, message, wp, lp); }
         return Edit(hwnd, message, wp, lp);
+    }
     GiveTail(tail);
     return CallWindow(hwnd, message, wp, lp);
 }

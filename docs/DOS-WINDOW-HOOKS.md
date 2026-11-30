@@ -37,16 +37,17 @@ that first module (`SyncSessionHooks`, `src/x86_hooks.cpp`); the loop of
 the window runs `WH_GETMESSAGE` after each message, as the native modal
 loops do.
 
-Not the same:
-
-- The property sheet opens from the system menu's Properties and from the
-  button of the toolbar ([DOS-WINDOW-MENU.md](DOS-WINDOW-MENU.md)).
-- `WM_SETFOCUS` to a field of the sheet passes no `WH_CALLWNDPROC`; the
-  `WH_CBT` focus event comes.
+A message sent to a field of the sheet, a control of USER's own Edit
+class, went straight to the control's code past `WH_CALLWNDPROC`, so the
+field's `WM_SETFOCUS` passed no hook; it passes the hooks now whenever one of
+`WH_CALLWNDPROC` or `WH_CALLWNDPROCRET` is set, as in Windows (in every
+process, not only the MS-DOS window's). The sheet opens from the system
+menu's Properties and from the button of the toolbar, as in Windows
+([DOS-WINDOW-MENU.md](DOS-WINDOW-MENU.md)).
 
 ## Tests
 
 `tools/test_session_hooks_dos_host.py` runs the two programs on a copy of
-the pristine drive C: and checks every row of the table but the last
-`WM_SETFOCUS`, all in the process of the window (9 checks; before, no hook
-was called in the DOS process).
+the pristine drive C: and checks every row of the table, all in the process
+of the window (11 checks; before, no hook was called in the DOS process, and
+the field's `WM_SETFOCUS` passed none).
