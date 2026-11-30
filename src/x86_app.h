@@ -2939,6 +2939,7 @@ private:
     unsigned PrinterSetupApi(unsigned ordinal, const unsigned *a);
     bool Win16OwnsGate(unsigned gate) const;
     bool Win16Transition(Import &);
+    unsigned Win16TempFileName(unsigned drive, unsigned prefix, unsigned unique, unsigned buffer);
     unsigned Win16GlobalReAlloc(unsigned handle, unsigned size, unsigned flags);
     unsigned Win16LoadNamedLibrary(const char *name);
     // A module handle of our side. Above every selector of the LDT, so it is

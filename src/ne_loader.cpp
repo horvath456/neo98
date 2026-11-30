@@ -4970,27 +4970,9 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
     case 97: // GetTempFileName(drive, prefix, unique, buffer): a name in the
              // temporary folder (TF_FORCEDRIVE, 80h, names a drive instead:
              // its root). The answer is the number in the name.
-    {
         words = 6;
-        const unsigned drive = frame.Word(5) & 0xff, prefix = frame.Pointer(3), unique = frame.Word(2), buffer = frame.Pointer(0);
-        const unsigned path = Allocate(260);
-        result = 0;
-        if (!path || !buffer) { if (path) Free(path); return true; }
-        if (drive & 0x80)
-        {
-            const char root[4] = {(char)(drive & 0x7f ? (drive & 0x7f) : 'C'), ':', '\\', 0};
-            Store(path, root, sizeof root);
-        }
-        else
-        {
-            const unsigned a[] = {260, path};
-            if (!Api("GetTempPathA", a)) Store(path, "C:\\", 4);
-        }
-        const unsigned a[] = {path, prefix, unique, buffer};
-        result = Api("GetTempFileNameA", a) & 0xffff;
-        Free(path);
+        result = Win16TempFileName(frame.Word(5) & 0xff, frame.Pointer(3), frame.Word(2), frame.Pointer(0));
         return true;
-    }
     case 144: // CreateDirectory(path, security)
     case 145: // RemoveDirectory(path)
     case 146: // DeleteFile(path)
@@ -8618,5 +8600,89 @@ unsigned Application::Win16LoadLibrary(const char *path, const unsigned char *by
     memcpy(copy, bytes, length);
     Win16Module *module = Win16Place(path, copy, length, true, error);
     return module ? module->handle : 0;
+}
+// KERNEL.97, GetTempFileName(drive, prefix, unique, buffer).
+// KRNL386 builds the name itself (segment 3, 3508h), in the form of
+// Windows 3.1, not that of GetTempFileNameA: the folder, "\~", up to
+// three letters of the prefix, the number as four hexadecimal digits
+// with its leading zeros, and ".TMP" (GDI's page metafiles are
+// ~EMF1B03.TMP). Without a number it takes the DOS time (CX xor DX,
+// never 0), creates the file as a new one and counts up while the
+// name exists.
+unsigned Application::Win16TempFileName(unsigned drive, unsigned prefix, unsigned unique, unsigned buffer)
+{
+    const unsigned path = Allocate(0x120);
+    unsigned result = 0;
+    if (!path || !buffer)
+    {
+        if (path) Free(path);
+        return 0;
+    }
+    char folder[0x110] = {};
+    if (drive & 0x80)
+        snprintf(folder, sizeof folder, "%c:\\", drive & 0x7f ? char(drive & 0x7f) : 'C');
+    else
+    {
+        const unsigned a[] = {260, path};
+        if (Api("GetTempPathA", a)) snprintf(folder, sizeof folder, "%s", ReadString(path));
+        else snprintf(folder, sizeof folder, "C:\\");
+    }
+    size_t length = strlen(folder);
+    if (length && folder[length - 1] == '\\') folder[--length] = 0;
+    char stem[4] = {};
+    if (prefix)
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            unsigned char c = 0;
+            if (!Read(prefix + i, &c, 1) || !c) break;
+            stem[i] = char(c);
+        }
+    unsigned number = unique;
+    if (!number)
+    {
+        const unsigned time = Allocate(16);
+        if (time)
+        {
+            const unsigned a[] = {time};
+            Api("GetLocalTime", a);
+            unsigned short t[8] = {};
+            Read(time, t, sizeof t);
+            Free(time);
+            const unsigned cx = unsigned(t[4]) << 8 | t[5], dx = unsigned(t[6]) << 8 | (t[7] / 10);
+            number = (cx ^ dx) & 0xffff;
+        }
+    }
+    for (;;)
+    {
+        if (!(number & 0xffff)) number = 1;
+        char name[0x120];
+        snprintf(name, sizeof name, "%s\\~%s%04X.TMP", folder, stem, number & 0xffff);
+        PutString(path, name);
+        if (unique)
+        {
+            result = number & 0xffff;
+            break;
+        }
+        // INT 21h 5B00h, create a new file.
+        const unsigned create[] = {path, 0x40000000u, 0, 0, 1, 0x80, 0};
+        const unsigned file = Api("CreateFileA", create);
+        if (file != ~0u)
+        {
+            const unsigned close[] = {file};
+            Api("CloseHandle", close);
+            result = number & 0xffff;
+            break;
+        }
+        if (last_error != 80 && last_error != 183)
+        {
+            result = 0;
+            break;
+        }
+        ++number;
+    }
+    const char *made = ReadString(path);
+    PutString(buffer, made ? made : "");
+    Free(path);
+    return result;
 }
 } // namespace X86
