@@ -55,9 +55,6 @@ SKIP = []
 # Items that may differ from Windows 98, by pattern, with the reason
 # (docs/GDI-COMPARE.md). A known item that matches is reported, not failed:
 # one pattern covers cases of which some come out the same.
-WIDE = 'a wide pen drawn directly (Polyline, LineTo, the outline of RoundRect, Pie and a PS_INSIDEFRAME ' \
-       'Ellipse): Windows draws it the same for every cap and join, not through the widened path; Neo98 ' \
-       'with a stroker of its own'
 GARBAGE = 'bytes Windows copies from beyond its own buffer'
 LDATA = 'lData 1234h is no string: with the count or the extent missing Windows measures what lies ' \
         'at that address in its process, Neo98 an empty string'
@@ -66,7 +63,6 @@ KNOWN = {
     'rr 6x6 -6,6': 'the same',
     'rr 3x2 -6,6': 'the same',
     'rr 2x5 -6,6': 'the same',
-    'direct *': WIDE, 'direct-pen* *': WIDE, 'RoundRect-w? *': WIDE, 'Pie-w? *': WIDE, 'Ellipse-in? *': WIDE,
     'M5 brush-pattern': GARBAGE + ' (the padding of the DIB rows)',
     'M6 brush-dib': GARBAGE + ' (16 bytes after the packed DIB)',
     'M7 font': GARBAGE + ' (after the face name)',

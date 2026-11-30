@@ -5,7 +5,7 @@ Windows 98 SE under QEMU and in Neo98, and `tools/test_gdi_compare_host.py`
 compares what it writes, item by item, with what Windows wrote (one boot, 29
 November 2026, 640 by 480 at 8 bits per pixel). `tools/gdi_compare_windows98.txt`
 keeps a digest of every item of Windows' answer; the test names the items that
-may still differ (KNOWN) and why. The state: 1975 of the 2212 items are the same;
+may still differ (KNOWN) and why. The state: 2179 of the 2212 items are the same;
 the rest are the cases below.
 
 ## Regions
@@ -46,9 +46,10 @@ The 448 measured regions are the same but four.
 
 ## Wide pens and WidenPath
 
-Ellipse, RoundRect, Pie, Chord and Arc with a thin pen, Ellipse and
-Rectangle with a wide solid pen, and FillRgn of the regions are the same to
-the pixel. `WidenPath`, `StrokePath` and `StrokeAndFillPath` are too: all
+Ellipse, RoundRect, Pie, Chord and Arc with a thin or a wide pen (a
+`PS_INSIDEFRAME` one too), lines and polylines with a wide pen, and FillRgn
+of the regions are the same to the pixel (the 252 items of wide pens drawn
+directly among them). `WidenPath`, `StrokePath` and `StrokeAndFillPath` are too: all
 360 widened paths have Windows' points, all 144 regions of them, and the
 432 strokes of the comparison are Windows' pixels.
 
@@ -89,12 +90,55 @@ outline in WINDING mode with a brush of the pen's colour; `StrokeAndFillPath`
 fills the interior first, closes every figure, flattens the curves (in 28.4)
 and strokes the same way, its thin pen also along the closing edges.
 
-What is not the same: a wide pen drawn directly (Polyline, LineTo, and the
-outlines of RoundRect, Pie and a `PS_INSIDEFRAME` Ellipse). Windows draws
-those the same for every cap and join, not through the widened path; Neo98
-with a stroker of its own, within a pixel (KNOWN-GAPS.md). A path in a
-mapping that is not the identity is widened from the whole device pixels
-of its points, where Windows keeps their fractions.
+A wide pen drawn directly (Polyline, LineTo, PolylineTo, PolyPolyline,
+PolyBezier and the outlines of Arc, Pie and Chord) does not go through the
+widened path: GDI.EXE has a wide line of its own
+(`src/win98_gdi_wide_line.h`), the same for every cap and join of the pen:
+
+- The pen is a polygon of 16 vertices: up to 5 pixels wide a square (four
+  vertices at each corner, the bottom right one at half the width rounded,
+  the top left one the width before it), wider a 16-gon of radius w/2 with
+  its vertices at 11.25 + 22.5k degrees (a table of radius 10000 scaled by
+  w/20000, rounded half away from zero; the opposite vertices on the axes
+  lie exactly the width apart).
+- Each segment gets one of 16 directions: from the signs of its offsets,
+  whether x or y is the larger, and whether the smaller is more than half
+  the larger. A segment without length goes down.
+- The polyline is swept into one polygon: at each point the outline turns
+  from the direction before to the one after. On the side the turn goes to
+  (up to half a circle) it takes the pen's vertices between the two
+  directions, on the other side the opposite vertices of the two only. The
+  start and the end turn half a circle, which makes round (or, for the
+  square, square) caps. The second side is appended backwards.
+- The polygon is filled in WINDING mode with the pen's colour (a
+  `PS_INSIDEFRAME` pen with a brush of its colour, which may dither) and the
+  ROP2, so every pixel of one call is written once; two LineTo calls that
+  meet are two polygons.
+
+A PolyBezier is flattened and drawn as one polyline (Neo98 drew every
+flattened segment as a line of its own, so a dashed pen started its pattern
+again on each and a wide pen got caps at every step). An Arc, Pie or Chord
+with a wide `PS_INSIDEFRAME` pen shrinks its rectangle by half the pen
+(rounded down) on every side first; Neo98 refused those with error 50.
+
+Ellipse and RoundRect with a wide pen are a ring of two contours of GDI's
+own shape vertices: the inner one the rectangle shrunk by half the pen (the
+larger half at the top left), filled with the brush (where the corner
+ellipse vanishes but the straight parts do not, the rectangle is filled),
+the outer one that rectangle grown by the whole pen, the two filled as one
+polygon in ALTERNATE mode with the pen's nearest colour. A
+`PS_INSIDEFRAME` pen shrinks the rectangle by the whole pen for the inner
+contour, moves the vertices of both contours by a pixel quarter by quarter
+and inserts two points into each (the outer contour stays inside the
+rectangle), and fills with a brush of its colour. Neo98 drew the RoundRect
+with its wide line around the brush and the `PS_INSIDEFRAME` Ellipse as a
+solid one in a shrunk rectangle, a pixel off in places.
+
+What is still not the same: a path in a mapping that is not the identity is
+widened from the whole device pixels of its points, where Windows keeps
+their fractions. GDI's wide line takes a pen width in x and one in y from
+the DC; Neo98 takes the one in x for both, the same where the mapping
+scales x and y alike.
 
 ## Metafile records
 
