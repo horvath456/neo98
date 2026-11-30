@@ -586,7 +586,7 @@ private:
     // The session-wide arena: one set of host bytes at one guest address in
     // every process of the session. Implemented in src/x86_session_arena.cpp.
     struct SessionBlock;
-    static SessionBlock session_blocks[96];
+    static SessionBlock session_blocks[Win98SessionArena::BlockCapacity];
     static Win98SessionArena::Plan session_plan;
     static Application *session_processes[Win98SessionArena::HolderCapacity];
     // Whether the session can take one more process.
