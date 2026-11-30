@@ -8,7 +8,8 @@ password has been successfully changed"), switches on ScreenSaveUsePassword,
 starts the saver with "/s", moves the pointer and answers PASSWORD.CPL's box
 first with a wrong password, then with the right one. Measured with the same
 program in Windows 98 SE under QEMU (WINDOWS98, the lines without the state
-of SPI_GETSCREENSAVERRUNNING, an action of later versions). The password is
+of SPI_GETSCREENSAVERRUNNING, which tools/test_saver_running_host.py
+compares). The password is
 stored as ScreenSave_Data, the hex of its capitals in the saver's cipher;
 the box of the saver takes what is typed in capitals too, its field has
 ES_UPPERCASE, and USER turns every text such a field takes in, typed or set,

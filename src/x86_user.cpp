@@ -490,11 +490,14 @@ unsigned Application::SystemParametersService(const unsigned *a)
     if (a[0] == 0x0f || a[0] == 0x11 || a[0] == 0x51 || a[0] == 0x52 || a[0] == 0x55 || a[0] == 0x56 ||
         a[0] == 0x61)
         return ScreenSaveParameters(a);
-    // SPI_GETSCREENSAVERRUNNING (114): whether a screen saver runs, the flag
-    // SPI_SETSCREENSAVERRUNNING sets.
+    // SPI_GETSCREENSAVERRUNNING (114) of Windows 98 SE answers TRUE and 0,
+    // measured under QEMU with tools/saver_running_fixture.c: before and
+    // after SPI_SCREENSAVERRUNNING (61h) set its flag, and while Flying
+    // Windows ran, started by DefWindowProc for SC_SCREENSAVE, with /s, and
+    // by USER after the wait. The flag of 61h is not what it reads.
     if (a[0] == 0x72)
     {
-        const unsigned running = User::SystemSettings().saver_running ? 1 : 0;
+        const unsigned running = 0;
         if (!a[2] || !virtual_memory.Access(a[2], 4, true)) { last_error = 87; return 0; }
         return Store(a[2], &running, 4);
     }
