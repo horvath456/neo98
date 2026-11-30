@@ -3608,6 +3608,16 @@ void Application::BindUserProviders()
     User::SetEditWordBreak(this,[](void*p,unsigned procedure,const char*text,unsigned current,unsigned length,unsigned code){
         return static_cast<Application*>(p)->EditWordBreak(procedure,text,current,length,code);
     });
+    User::SetEditCase(this,[](void*p,char*text,unsigned count,bool lower){
+        auto&app=*static_cast<Application*>(p);
+        if(app.state==Failed||app.state==Exited||!count)return;
+        const unsigned block=app.Allocate(count);
+        if(!block)return;
+        app.Store(block,text,count);
+        const unsigned arguments[]={block,count};
+        if(app.Api(lower?"CharLowerBuffA":"CharUpperBuffA",arguments)==count)app.Read(block,text,count);
+        app.Free(block);
+    });
     User::SetCaptureNotify(this,[](void*p,unsigned old,unsigned next){
         auto&app=*static_cast<Application*>(p);if(app.state==Failed||app.state==Exited||!User::IsWindow(old))return;
         auto*fiber=app.threads[app.current_thread].fiber;
@@ -5338,6 +5348,20 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
     {
         GiveTail(tail);
         return Win16Deliver(procedure, arguments[0], arguments[1], arguments[2], arguments[3]);
+    }
+    // The output procedure of a 16-bit GrayString (hdc, lpData, nCount) or
+    // DrawState (hdc, lData, wData, cx, cy), both Pascal.
+    if (procedure == Win16DrawStateToken && count == 5 && win16_draw_state_procedure)
+    {
+        const unsigned data = win16_draw_state_data;
+        if (win16_draw_state_gray)
+        {
+            const unsigned push[] = {arguments[0] & 0xffff, data >> 16, data & 0xffff, arguments[2] & 0xffff};
+            return Win16CallPascal(win16_draw_state_procedure, push, 4, ~0u) & 0xffff;
+        }
+        const unsigned push[] = {arguments[0] & 0xffff, data >> 16, data & 0xffff, arguments[2] & 0xffff,
+                                 arguments[3] & 0xffff, arguments[4] & 0xffff};
+        return Win16CallPascal(win16_draw_state_procedure, push, 6, ~0u) & 0xffff;
     }
     // A hook procedure of the 16-bit side: code, wParam, lParam.
     if (Win16IsMark(procedure) && count == 3)
@@ -7986,14 +8010,15 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(IsWindowEnabled)return User::IsEnabled(a[0]);
     API(GetSysColor)
     {
-        // The same classic table the implemented frame-control body reads.
-        const unsigned *colors = Win98Frame::SystemColors();
+        // The classic table the implemented frame-control body reads, or
+        // the caller's colours of SetSysColorsTemp.
+        const unsigned *colors = Win98Frame::SystemColorAnswers();
         // USER32 answers 0 for an index below 0 or from 29 on and
         // does not touch the last error.
         if (a[0] >= Win98Frame::ColorCount)
             return 0;
         unsigned c = colors[a[0]];
-        return Gdi::RGB(c >> 16, c >> 8, c);
+        return Gdi::RGB(c >> 16, c >> 8, c) | (c & 0xff000000);
     }
     API(GetSysColorBrush)
     {
@@ -9308,6 +9333,11 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         if (found)
         {
+            // A drop of a 16-bit program of another process to a 32-bit
+            // window (CarryDrop); a 16-bit window takes it where it is
+            // delivered (Win16CarriedDrop).
+            if (message.message == 0x233 && !Win16IsMark(User::Procedure(message.hwnd)))
+                message.wparam = Win32CarriedDrop(message.wparam);
             Store(a[0], &message, sizeof message);
             MessageHook(3, 0, get || (a[4] & 1), a[0]);
             if (state == Failed || !Read(a[0], &message, sizeof message))

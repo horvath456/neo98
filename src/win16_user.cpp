@@ -1465,6 +1465,101 @@ unsigned Application::Win16GdiWords(unsigned ordinal, const char *&name)
     const auto *table = Win16U::GdiOrdinals(count);
     return Win16U::WordsOf(table, count, ordinal, name);
 }
+// USER's data segment as far as MSISYS.OCX reads it through MapSL: the
+// table of hook chains at 102Eh, a HOOK record of 14h bytes per hook from
+// 1100h ('HK', the next of its chain, the type, the procedure, the queue,
+// flags 2 for a module named by an atom, the atom), the queue of each from
+// 2000h (its task's module at 2), the module names of the atoms from 3000h.
+// The queues are words of their own above the selectors (FD00h on); MapSL
+// answers them too (Win16UserDataPointer).
+namespace
+{
+constexpr unsigned UserDataBytes = 0x6000, UserHookTable = 0x102e, UserHooks = 0x1100, UserQueues = 0x2000,
+                   UserHookNames = 0x3000, UserHookCapacity = 64, UserQueueWord = 0xfd00, UserHookAtom = 0xc000;
+}
+unsigned Application::Win16UserDataPointer(unsigned pointer)
+{
+    if (!win16.state)
+        return 0;
+    const unsigned selector = pointer >> 16, offset = pointer & 0xffff;
+    const char *name = Win16SystemModuleName(selector);
+    const bool user = name && !strcmp(name, "USER");
+    const bool queue = selector >= UserQueueWord && selector < UserQueueWord + UserHookCapacity;
+    if (!user && !queue)
+        return 0;
+    auto &machine = *win16.state;
+    if (!machine.user_data)
+    {
+        machine.user_data = Allocate(UserDataBytes);
+        if (!machine.user_data)
+            return 0;
+        unsigned char zero[256] = {};
+        for (unsigned at = 0; at < UserDataBytes; at += sizeof zero)
+            Store(machine.user_data + at, zero, sizeof zero);
+    }
+    if (queue)
+        return machine.user_data + UserQueues + 0x10 * (selector - UserQueueWord) + (offset & 0x0f);
+    return offset < UserDataBytes ? machine.user_data + offset : 0;
+}
+void Application::Win16UserHooks()
+{
+    const unsigned base = Win16UserDataPointer(Win16SystemModule("USER") << 16);
+    if (!base)
+        return;
+    unsigned char zero[256] = {};
+    for (unsigned at = UserHookTable; at < UserDataBytes; at += sizeof zero)
+        Store(base + at, zero, at + sizeof zero <= UserDataBytes ? sizeof zero : UserDataBytes - at);
+    static_assert(UserHookCapacity * 0x14 <= UserQueues - UserHooks, "the hooks fit before the queues");
+    HookCensusRow rows[UserHookCapacity];
+    const unsigned count = HookCensus(rows, UserHookCapacity);
+    unsigned heads[14] = {};
+    for (unsigned k = 0; k < count; ++k)
+    {
+        const auto &row = rows[k];
+        const unsigned record = UserHooks + 0x14 * k, chain = unsigned(row.type + 1);
+        Win16Word(base + record, 0x4b48);
+        Win16Word(base + record + 2, heads[chain]);
+        heads[chain] = record;
+        Win16Word(base + record + 4, unsigned(row.type) & 0xffff);
+        Win16Word(base + record + 0x0a, UserQueueWord + k);
+        Win16Word(base + record + 0x0c, 2);
+        Win16Word(base + record + 0x0e, UserHookAtom + k);
+        // The queue's task: the module of the program that owns the hook.
+        Application *owner = row.owner;
+        unsigned module = 0;
+        if (owner == this && win16.state->module_count && !win16.state->hosted)
+            module = win16.state->modules[0].handle;
+        else if (owner && owner->win16.state && !owner->win16.state->hosted && owner->win16.state->module_count)
+            module = Win16ForeignModule(owner->win16.state->modules[0].name, owner->win16.state->modules[0].path);
+        else if (owner)
+        {
+            char name[16] = {};
+            const char *leaf = owner->program_name;
+            for (const char *p = leaf; *p; ++p)
+                if (*p == '\\' || *p == '/' || *p == ':') leaf = p + 1;
+            for (unsigned n = 0; n < 8 && leaf[n] && leaf[n] != '.'; ++n)
+                name[n] = char(leaf[n] >= 'a' && leaf[n] <= 'z' ? leaf[n] - 32 : leaf[n]);
+            module = name[0] ? Win16ForeignModule(name, owner->program_name) : 0;
+        }
+        Win16Word(base + UserQueues + 0x10 * k + 2, module);
+        char path[128] = {};
+        snprintf(path, sizeof path, "%s", row.module);
+        Store(base + UserHookNames + 0x80 * k, path, sizeof path);
+    }
+    for (unsigned i = 0; i < 14; ++i)
+        Win16Word(base + UserHookTable + 2 * i, heads[i]);
+}
+unsigned Application::Win16UserHookModule(unsigned atom, unsigned buffer)
+{
+    const unsigned base = Win16UserDataPointer(Win16SystemModule("USER") << 16);
+    if (!base || !buffer || atom < UserHookAtom || atom >= UserHookAtom + UserHookCapacity)
+        return 0;
+    char path[128] = {};
+    Read(base + UserHookNames + 0x80 * (atom - UserHookAtom), path, sizeof path - 1);
+    const unsigned length = (unsigned)strlen(path);
+    Store(buffer, path, length + 1);
+    return length;
+}
 bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsigned &result, unsigned &words)
 {
     // The installable driver entries (src/win16_driver.cpp).
@@ -3148,12 +3243,28 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     case 143: { const unsigned a[] = {}; result = Api("CountClipboardFormats", a); return true; }
     case 144: { const unsigned a[] = {arg(0)}; result = Api("EnumClipboardFormats", a); return true; }
     case 216: // UserSeeUserDo(request, first, second, third), USER
-        // MSISYS asks for the version while exporting its system page.
-        // The other requests need USER's local heap or private data.
-        if (arg(0) != 16) return false;
+        // Request 16 answers where USER keeps its table of hook chains: DX 1
+        // and AX the offset 102Eh in its data segment, whose words from
+        // there are the heads of the chains of the hooks -1 to 12 (USER.EXE
+        // answers these constants). MSISYS.OCX of MSINFO32 reads the table
+        // and each hook through MapSL of USER's handle for its "System
+        // Hooks"; that view of USER's data is built here from the hooks of
+        // the session (Win16UserHooks). Request 14 names the module of a
+        // hook from the atom the record carries. The other requests need
+        // USER's local heap.
         words = 4;
-        result = 0x0001102e;
-        return true;
+        if (arg(0) == 16)
+        {
+            Win16UserHooks();
+            result = 0x0001102e;
+            return true;
+        }
+        if (arg(0) == 14)
+        {
+            result = Win16UserHookModule(arg(1), pointer(2));
+            return true;
+        }
+        return false;
     case 257: // GetNextDriver(HDRVR, DWORD flags)
         // USER's legacy driver chain has no modules here: the display,
         // sound and input providers are native. MSISYS.OCX walks this list
@@ -3216,11 +3327,29 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         result = Win16LoadBitmap(arg(0), id, label);
         return true;
     }
-    case 224: // GetWindowTask: a task is a process here, and the thread of the
-              // window is what a 16-bit program compares against its own task.
+    case 224: // GetWindowTask: the task of the window's thread. A window of
+              // this process answers the task GetCurrentTask does (the task of
+              // a thread of mmThreadCreate for its windows), a window of
+              // another process the word its task has in TOOLHELP's list
+              // (Win16ForeignTask), which TaskFindHandle knows.
     {
         const unsigned a[] = {arg(0), 0};
-        result = Api("GetWindowThreadProcessId", a);
+        const unsigned thread = Api("GetWindowThreadProcessId", a);
+        const unsigned process = User::WindowProcess(arg(0));
+        result = 0;
+        if (!thread)
+            return true;
+        if (process && process != process_id)
+        {
+            result = Win16ForeignTask(process);
+            return true;
+        }
+        result = machine.task;
+        for (const auto &record : machine.hosted_threads)
+            if (record.thread == thread && record.task)
+                result = record.task;
+        if (machine.hosted && result == machine.task && thread != machine.task_thread)
+            result = thread & 0xffff;
         return true;
     }
     case 228:
@@ -4715,6 +4844,25 @@ unsigned Application::Win16ClassInfoInto(unsigned instance, unsigned klass, unsi
 // The module a resource call names. An instance of zero and an instance this
 // run does not know both fall back to the program itself, the way KRNL386
 // resolves a module handle with GetExePtr.
+// The file of a module of this process or of our side by its handle or
+// instance, as GetModuleFileName names it.
+bool Application::Win16InstancePath(unsigned instance, char *path, unsigned capacity)
+{
+    if (!win16.state || !instance)
+        return false;
+    if (Win16SystemModulePath(instance, path, capacity))
+        return true;
+    for (unsigned i = 0; i < win16.state->module_count; ++i)
+    {
+        const auto &m = win16.state->modules[i];
+        if (m.handle && (m.handle == instance || m.instance == instance))
+        {
+            snprintf(path, capacity, "%s", m.path);
+            return true;
+        }
+    }
+    return false;
+}
 Application::Win16Module *Application::Win16ModuleOf(unsigned instance)
 {
     auto &machine = *win16.state;

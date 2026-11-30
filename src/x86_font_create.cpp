@@ -125,9 +125,10 @@ unsigned Application::FontCreateApi(ApiName name,const unsigned*a){
     // ( scales the em); a raster face keeps its own width, the
     // choice GDI's mapper would weigh with its width penalty. Escapement and
     // orientation are supported for quarter-turn TrueType text below.
+    // Windows 9x ignores lfOrientation: a font whose orientation differs
+    // from its escapement is made and draws along the escapement.
     const int escapement=static_cast<short>(Win98FontCreate::Word(logical+4));
-    const int orientation=static_cast<short>(Win98FontCreate::Word(logical+6));
-    if(escapement%900 || (orientation && orientation!=escapement)){
+    if(escapement%900){
         free(logical);last_error=50;return 0;
     }
     const int width=static_cast<short>(Win98FontCreate::Word(logical+2));

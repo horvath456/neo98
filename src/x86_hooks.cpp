@@ -3,6 +3,8 @@
 #include "x86_app.h"
 #include "arm64_cpu.h"
 #include "win98_cbt_hooks.h"
+#include "win16_machine.h"
+#include "user.h"
 #include <stdio.h>
 #include <string.h>
 namespace X86
@@ -293,6 +295,63 @@ void Application::SyncSessionHooks()
             }
     }
     session_hooks_busy = false;
+}
+// The hooks of the whole session for System Information's "System Hooks"
+// (UserSeeUserDo 16 and 14), each with its process and its module. USER's
+// table of chains holds only the hooks of the whole system; a hook of a task
+// or a thread is in its queue's own table and not listed (measured: two
+// hooks of a 16-bit task and one of a 32-bit thread, and the page lists
+// none). MSISYS itself leaves out the shell hook of Explorer.
+unsigned Application::HookCensus(HookCensusRow *rows, unsigned capacity)
+{
+    unsigned count = 0;
+    const auto module_of = [](Application *app, unsigned procedure, char *path, unsigned size) {
+        path[0] = 0;
+        if (app->win16.state && !app->win16.state->hosted && app->win16.state->module_count)
+        {
+            snprintf(path, size, "%s", app->win16.state->modules[0].path);
+            return;
+        }
+        for (const auto &m : app->modules)
+            if (m.handle && m.pe && procedure >= m.handle && procedure - m.handle < m.pe->SizeOfImage())
+            {
+                snprintf(path, size, "%s", m.path);
+                return;
+            }
+        snprintf(path, size, "%s", app->program_name);
+    };
+    // A hook of the global chain of a process that no hook of the session
+    // stands behind (the session's are listed once, below).
+    const unsigned processes = User::ProcessContextCount();
+    for (unsigned p = 0; p < processes && count < capacity; ++p)
+    {
+        auto *app = static_cast<Application *>(User::ProcessContextAt(p));
+        if (!app || app->state == Exited || app->state == Failed)
+            continue;
+        for (const auto &slot : app->hooks)
+        {
+            if (!slot.handle || count == capacity || slot.record.task || slot.record.type < -1 || slot.record.type > 12)
+                continue;
+            bool mirror = false;
+            for (const auto &m : app->session_hook_mirrors)
+                mirror = mirror || (m.session && m.local == slot.handle);
+            if (mirror)
+                continue;
+            auto &row = rows[count++];
+            row.type = slot.record.type;
+            row.owner = app;
+            module_of(app, slot.record.procedure, row.module, sizeof row.module);
+        }
+    }
+    for (const auto &hook : session_hooks)
+        if (hook.id && hook.owner && count < capacity && hook.type >= -1 && hook.type <= 12)
+        {
+            auto &row = rows[count++];
+            row.type = hook.type;
+            row.owner = hook.owner;
+            snprintf(row.module, sizeof row.module, "%s", hook.module);
+        }
+    return count;
 }
 // The process ends: the hooks it set for the session end with it.
 void Application::RemoveSessionHooks()

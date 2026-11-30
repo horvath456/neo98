@@ -25,6 +25,15 @@ struct Application::List
              foreground = 0, first = 0, row_height = 18;
     // LVM_SETCALLBACKMASK: the states the owner keeps itself.
     unsigned callback_mask = 0;
+    // The search by typing (IncrementSearchString of COMCTL32): the letters
+    // typed so far, the time of the last one's message, and whether the
+    // search has beeped since it began.
+    struct Search
+    {
+        char text[256] = {};
+        unsigned length = 0, time = 0;
+        bool failed = false;
+    } search;
     struct Hold
     {
         List &list;
@@ -260,8 +269,14 @@ unsigned Application::ListMoreMessage(List &list, unsigned message, unsigned wp,
     case 0x1017: // LVM_EDITLABEL: no label is edited in place here
     case 0x1018: // LVM_GETEDITCONTROL
     case 0x1021: // LVM_CREATEDRAGIMAGE: no drag image is made
-    case 0x1034: // LVM_GETISEARCHSTRING: no search by typing
         return 0;
+    case 0x1034: // LVM_GETISEARCHSTRING(0, psz): the letters of the search
+                 // by typing so far, none outside one (measured: 0)
+        if (!list.search.length)
+            return 0;
+        if (lp)
+            Store(lp, list.search.text, list.search.length + 1);
+        return list.search.length;
     case 0x1022: // LVM_GETVIEWRECT(0, RECT): the rows together
     {
         if (!lp)
@@ -1036,8 +1051,130 @@ unsigned Application::ListMessage(unsigned hwnd, unsigned message, unsigned wp, 
         }
         return 0;
     }
-    case 0x102:
+    case 0x102: // WM_CHAR: the search by typing
+    {
+        // COMCTL32's ListView_OnChar, and that of the 16-bit COMMCTRL for its
+        // class SysListView, which keeps one search for all its list views in
+        // its data segment. A character of the same search continues it when
+        // its message's time is at most 1000 ms after the last one's
+        // (GetMessageTime); otherwise it begins a new one. A new search looks
+        // after the focused item, a longer one from it on (the focused item
+        // matched its beginning), each to the end and on from the top
+        // (LVFI_STRING | LVFI_SUBSTRING | LVFI_WRAP, the beginning of the
+        // label without regard to case). The item found gets the focus and
+        // the selection alone; when none is found the search beeps once. A
+        // space alone selects the focused item; a control character or one
+        // typed with CONTROL ends the search.
+        static List::Search shared;
+        char name[32] = {};
+        User::GetClassName(hwnd, name, sizeof name);
+        const bool commctrl = !strcmp(name, "SysListView");
+        auto &search = commctrl ? shared : list->search;
+        unsigned focus = ~0u;
+        for (unsigned n = 0; n < list->count; ++n)
+            if (item_at(n) && (item_at(n)->state & 1))
+            {
+                focus = n;
+                break;
+            }
+        if (!list->count || focus == ~0u)
+            return 0;
+        const auto reset = [&] {
+            search.length = 0;
+            search.failed = false;
+        };
+        const unsigned character = wp & 0xff, control = 0x11;
+        if (character < 0x20 || (Api("GetKeyState", &control) & 0x8000))
+        {
+            reset();
+            return 0;
+        }
+        const unsigned now = Api("GetMessageTime", nullptr);
+        if (now - search.time > 1000)
+            reset();
+        const bool fresh = !search.length;
+        search.time = now;
+        if (search.length + 1 < sizeof search.text)
+        {
+            search.text[search.length++] = char(character);
+            search.text[search.length] = 0;
+        }
+        if (search.length == 1 && search.text[0] == ' ')
+        {
+            set_state(focus, 2, 2);
+            reset();
+            return 0;
+        }
+        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+        const auto find = [&](unsigned after, const char *wanted, unsigned length) {
+            for (unsigned k = 1; k <= list->count && list->hwnd; ++k)
+            {
+                const unsigned i = (after + k) % list->count;
+                char text[256];
+                ListText(*list, i, 0, text, sizeof text);
+                unsigned n = 0;
+                while (n < length && text[n] && lower(text[n]) == lower(wanted[n]))
+                    ++n;
+                if (n == length)
+                    return i;
+            }
+            return ~0u;
+        };
+        bool same = true;
+        for (unsigned n = 1; n < search.length; ++n)
+            same = same && search.text[n] == search.text[0];
+        const unsigned start = fresh ? focus : (focus + list->count - 1) % list->count;
+        unsigned found;
+        if (!commctrl)
+        {
+            // One letter typed again and again goes from item to item that
+            // begins with it.
+            found = same ? find(focus, search.text + search.length - 1, 1) : find(start, search.text, search.length);
+        }
+        else
+        {
+            found = find(start, search.text, search.length);
+            if (found == ~0u && search.length > 1 && same)
+            {
+                // A letter typed again that no label continues: a new search
+                // with the letter alone.
+                reset();
+                return ListMessage(hwnd, message, wp, lp);
+            }
+            if (found != ~0u && search.length > 1 && same)
+            {
+                // The label that begins with the letters, or the next one
+                // that begins with the letter, whichever comes first after
+                // the focused item.
+                const unsigned next = find(focus, search.text + search.length - 1, 1);
+                unsigned a = found, b = next;
+                if (a < focus)
+                    a += list->count;
+                if (focus > b)
+                    b += list->count;
+                if (a > b && focus < b)
+                    a = b;
+                found = a % list->count;
+            }
+        }
+        if (!list->hwnd)
+            return 0;
+        if (found == ~0u)
+        {
+            if (!search.failed)
+            {
+                search.failed = true;
+                const unsigned beep = 0;
+                Api("MessageBeep", &beep);
+            }
+            return 0;
+        }
+        for (unsigned n = 0; n < list->count && list->hwnd; ++n)
+            set_state(n, n == found ? 3 : 0, 3);
+        if (list->hwnd)
+            ListMessage(hwnd, 0x1013, found, 0);
         return 0;
+    }
     case 0x115: // WM_VSCROLL
     {
         const unsigned rows = page_rows();

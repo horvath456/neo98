@@ -38,6 +38,10 @@ struct Application::MetafileSlot
     unsigned bytes = 0, capacity = 0;
     unsigned objects = 0, max_record = 0;
     unsigned object_handles[MetafileObjects] = {};
+    // The pen, brush, font, palette and region (clip) last selected: GDI
+    // does not delete an object selected into the recording DC, and writes no
+    // META_DELETEOBJECT for it (measured, tools/gdi_compare_fixture.c).
+    unsigned selected[5] = {};
     char file[260] = {};
     // For enhanced metafiles, create the header when closing.
     unsigned records = 0, device[2] = {}, millimeters[2] = {};
@@ -205,8 +209,7 @@ constexpr const char *MustRecordNames[] = {
     "InvertRect",     "DrawFocusRect",   "TextOutW",        "ExtTextOutW",
     "FillRgn",        "FrameRgn",        "InvertRgn",       "PaintRgn",
     "SelectClipRgn",  "ExtSelectClipRgn","SetPixel",        "SetPixelV",
-    "SelectPalette",  "RealizePalette",  "AnimatePalette",  "SetPaletteEntries",
-    "ResizePalette",  "PolyBezier",      "PolyBezierTo",    "PolylineTo",
+    "SelectPalette",  "RealizePalette",  "PolyBezier",      "PolyBezierTo",    "PolylineTo",
     "PolyPolyline",   "PolyPolygon",     "Polygon",         "Polyline",
     "TextOutA",       "ExtTextOutA",     "SetWorldTransform","ModifyWorldTransform",
     "SetGraphicsMode","SetTextJustification","SetTextCharacterExtra","LineTo",
@@ -229,6 +232,11 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
         for (auto &open : metafiles->entries)
             if (open.used && open.recording)
                 for (unsigned i = 0; i < MetafileObjects; ++i)
+                {
+                    if (!open.enhanced && a[0] &&
+                        (open.selected[0] == a[0] || open.selected[1] == a[0] || open.selected[2] == a[0] ||
+                         open.selected[3] == a[0] || open.selected[4] == a[0]))
+                        break;
                     if (open.object_handles[i] == a[0])
                     {
                         const unsigned short index = (unsigned short)i;
@@ -240,6 +248,7 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
                         else MetafileWrite(open, Win98Metafile::DeleteObject, &index, 1);
                         open.object_handles[i] = 0;
                     }
+                }
         return false;
     }
     auto *entry = RecordingMetafile(a[0]);
@@ -270,6 +279,8 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
     if(API_IS(name,"BeginPath") || API_IS(name,"EndPath") || API_IS(name,"AbortPath") ||
        API_IS(name,"CloseFigure") || API_IS(name,"FillPath") || API_IS(name,"StrokePath"))
     { result=0;return true; }
+    if (MetafileRecordMore(e, name, a, result))
+        return true;
     // Records with fixed parameter lists.
     for (unsigned i = 0; i < Win98Metafile::TableCount; ++i)
     {
@@ -285,22 +296,37 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
     {
     case API_ID("StretchBlt"):
     {
-        // GDI -> : META_DIBSTRETCHBLT embeds the entire
-        // source bitmap, omitting its HDC from the reversed WORD arguments.
-        // rounds the DDB depth to 1/4/8/24; Windows 98 builds BI_RGB.
+        // (BitBlt is MetafileRecordMore's, as META_DIBBITBLT.)
+        // GDI : META_DIBSTRETCHBLT (StretchBlt) and META_DIBBITBLT (BitBlt)
+        // embed the entire source bitmap as a DIB, omitting its HDC from the
+        // reversed WORD arguments; without a source the HDC's WORD stays and
+        // there is no DIB. GDI rounds the DDB depth to 1/4/8/24 and builds
+        // BI_RGB (measured in Windows 98 SE, tools/metafile_bitmap_fixture.c:
+        // a bitmap of the display of 16 bits per pixel goes as 24 bits).
         result = 0;
-        const unsigned short parameters[] = {
-            (unsigned short)a[10], (unsigned short)(a[10] >> 16),
-            (unsigned short)a[9], (unsigned short)a[8],
-            (unsigned short)a[7], (unsigned short)a[6],
-            (unsigned short)a[5], (unsigned short)a[4],
-            (unsigned short)a[3], (unsigned short)a[2], (unsigned short)a[1]};
-        if (!a[5] || a[5] == a[0]) {
-            result = MetafileWrite(e, 0x0b41, parameters, 11);
+        const bool stretch = API_IS(name, "StretchBlt");
+        const unsigned function = stretch ? 0x0b41 : 0x0940;
+        const unsigned source = a[5], rop = stretch ? a[10] : a[8];
+        unsigned short parameters[11];
+        unsigned count = 0;
+        parameters[count++] = (unsigned short)rop;
+        parameters[count++] = (unsigned short)(rop >> 16);
+        if (stretch)
+            parameters[count++] = (unsigned short)a[9], parameters[count++] = (unsigned short)a[8];
+        parameters[count++] = (unsigned short)a[7];
+        parameters[count++] = (unsigned short)a[6];
+        const unsigned source_word = count;
+        parameters[count++] = (unsigned short)source;
+        parameters[count++] = (unsigned short)a[4];
+        parameters[count++] = (unsigned short)a[3];
+        parameters[count++] = (unsigned short)a[2];
+        parameters[count++] = (unsigned short)a[1];
+        if (!source || source == a[0]) {
+            result = MetafileWrite(e, function, parameters, count);
             return true;
         }
-        const unsigned bitmap = Gdi::GetCurrentObject(a[5], 7);
-        if (Gdi::GetObjectType(a[5]) != 10) return true;
+        const unsigned bitmap = Gdi::GetCurrentObject(source, 7);
+        if (Gdi::GetObjectType(source) != 10) return true;
         unsigned object[6] = {};
         const unsigned query_buffer = Allocate(sizeof object);
         if (!query_buffer) return true;
@@ -319,23 +345,24 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
             last_error = 8;
             return true;
         }
+        const unsigned head = (count - 1) * 2;  // the parameters without the source's WORD
         const unsigned bytes = info + unsigned(pixel_bytes);
         const unsigned scratch = Allocate(bytes);
-        auto *payload = static_cast<unsigned char *>(calloc(1, 20 + bytes));
+        auto *payload = static_cast<unsigned char *>(calloc(1, head + bytes));
         if (!scratch || !payload) {
             if (scratch) Free(scratch);
             free(payload);
             last_error = 8;
             return true;
         }
-        memcpy(payload, parameters, 12);
-        memcpy(payload + 12, parameters + 7, 8);
-        Put32(payload + 20, 40); Put32(payload + 24, width);
-        Put32(payload + 28, height); Put16(payload + 32, 1); Put16(payload + 34, depth);
-        const unsigned extract[] = {a[5], bitmap, 0, height, scratch + info, scratch, 0};
-        if (Store(scratch, payload + 20, bytes) &&
-            GdiApi("GetDIBits", extract) == height && Read(scratch, payload + 20, bytes))
-            result = MetafileWrite(e, 0x0b41, reinterpret_cast<unsigned short *>(payload), (20 + bytes) / 2);
+        memcpy(payload, parameters, source_word * 2);
+        memcpy(payload + source_word * 2, parameters + source_word + 1, (count - source_word - 1) * 2);
+        Put32(payload + head, 40); Put32(payload + head + 4, width);
+        Put32(payload + head + 8, height); Put16(payload + head + 12, 1); Put16(payload + head + 14, depth);
+        const unsigned extract[] = {source, bitmap, 0, height, scratch + info, scratch, 0};
+        if (Store(scratch, payload + head, bytes) &&
+            GdiApi("GetDIBits", extract) == height && Read(scratch, payload + head, bytes))
+            result = MetafileWrite(e, function, reinterpret_cast<unsigned short *>(payload), (head + bytes) / 2);
         free(payload);
         Free(scratch);
         return true;
@@ -450,45 +477,386 @@ void Application::MetafileUnsupported(ApiName name, bool enhanced)
 unsigned Application::MetafileSelect(MetafileSlot &e, unsigned dc, unsigned object)
 {
     const unsigned type = Gdi::GetObjectType(object);
-    if (type != 1 && type != 2 && type != 6)
+    if (!type)
+        return 0; // no object: nothing recorded
+    if (type != 1 && type != 2 && type != 6 && type != 8)
     {
-        Fail("SelectObject on a metafile DC supports pens, brushes and fonts only");
+        Fail("SelectObject on a metafile DC supports pens, brushes, fonts and regions only");
         return 0;
     }
-    unsigned index = MetafileObjects;
+    const int slot = MetafileObjectSlot(e, object, type);
+    if (slot < 0)
+        return 0;
+    const unsigned index = unsigned(slot);
+    const unsigned short word = (unsigned short)index;
+    if (!MetafileWrite(e, Win98Metafile::SelectObject, &word, 1))
+        return 0;
+    e.selected[type == 1 ? 0 : type == 2 ? 1 : type == 6 ? 2 : 4] = object;
+    if (type == 8)
+        return 2; // SIMPLEREGION; the region stays the recording's
+    const unsigned previous = Gdi::SelectObject(dc, object);
+    // A caller may keep the initial stock object after CloseMetaFile destroys
+    // this private recording DC. Return the process stock brush, whose lifetime
+    // does not depend on that DC.
+    return type == 2 && Gdi::IsPrivateDefault(previous) ? stock[0] : previous;
+}
+
+// The slot of an object in the recording's object table, its creation
+// record written the first time (the lowest free slot, as GDI takes it).
+int Application::MetafileObjectSlot(MetafileSlot &e, unsigned object, unsigned type)
+{
     for (unsigned i = 0; i < MetafileObjects; ++i)
         if (e.object_handles[i] == object)
+            return int(i);
+    unsigned index = MetafileObjects;
+    for (unsigned i = 0; i < MetafileObjects; ++i)
+        if (!e.object_handles[i])
         {
             index = i;
             break;
         }
     if (index == MetafileObjects)
     {
-        for (unsigned i = 0; i < MetafileObjects; ++i)
-            if (!e.object_handles[i])
-            {
-                index = i;
-                break;
-            }
-        if (index == MetafileObjects)
-        {
-            last_error = 8;
-            return 0;
-        }
-        if (!MetafileCreateRecord(e, object, type))
-            return 0;
-        e.object_handles[index] = object;
-        if (index + 1 > e.objects)
-            e.objects = index + 1;
+        last_error = 8;
+        return -1;
     }
-    const unsigned short word = (unsigned short)index;
-    if (!MetafileWrite(e, Win98Metafile::SelectObject, &word, 1))
+    if (!MetafileCreateRecord(e, object, type))
+        return -1;
+    e.object_handles[index] = object;
+    if (index + 1 > e.objects)
+        e.objects = index + 1;
+    return int(index);
+}
+
+// META_CREATEREGION: GDI's region object as the file keeps it, a header of
+// eleven words (next, type 6, the object's count, its size in bytes, the
+// scans, the largest scan, the box) and the scans (count of edges, top,
+// bottom, the edges, the count again). The size counts eight bytes after the
+// scans that Windows copies from beyond its object; here they are zero.
+bool Application::MetafileRegionRecord(MetafileSlot &e, unsigned region)
+{
+    const unsigned query[] = {region, 0, 0};
+    const unsigned bytes = GdiApi("GetRegionData", query);
+    if (!bytes || bytes > 0x10000)
+        return false;
+    const unsigned scratch = Allocate(bytes);
+    if (!scratch)
+        return false;
+    const unsigned fetch[] = {region, bytes, scratch};
+    auto *data = static_cast<unsigned char *>(malloc(bytes));
+    const bool ok = data && GdiApi("GetRegionData", fetch) == bytes && Read(scratch, data, bytes);
+    Free(scratch);
+    if (!ok)
+    {
+        free(data);
+        return false;
+    }
+    const unsigned count = Get32(data + 8);
+    auto *parm = new unsigned short[11 + count * 6 + 4]();
+    unsigned words = 11, scans = 0, widest = 0;
+    for (unsigned i = 0; i < count;)
+    {
+        const unsigned char *r = data + 32 + i * 16;
+        const unsigned top = Get32(r + 4), bottom = Get32(r + 12);
+        const unsigned start = words++;
+        parm[words++] = (unsigned short)top;
+        parm[words++] = (unsigned short)bottom;
+        unsigned edges = 0;
+        for (; i < count && Get32(data + 32 + i * 16 + 4) == top && Get32(data + 32 + i * 16 + 12) == bottom; ++i)
+        {
+            parm[words++] = (unsigned short)Get32(data + 32 + i * 16);
+            parm[words++] = (unsigned short)Get32(data + 32 + i * 16 + 8);
+            edges += 2;
+        }
+        parm[start] = (unsigned short)edges;
+        parm[words++] = (unsigned short)edges;
+        if (edges > widest)
+            widest = edges;
+        ++scans;
+    }
+    words += 4;
+    parm[1] = 6;
+    parm[4] = (unsigned short)(words * 2);
+    parm[5] = (unsigned short)scans;
+    parm[6] = (unsigned short)widest;
+    for (unsigned i = 0; i < 4; ++i)
+        parm[7 + i] = (unsigned short)Get32(data + 16 + i * 4);
+    free(data);
+    const bool written = MetafileWrite(e, 0x06ff, parm, words);
+    delete[] parm;
+    return written;
+}
+
+// A packed DIB of the program's BITMAPINFO and `rows` scan lines of its
+// bits, as META_STRETCHDIB and META_SETDIBTODEV carry it.
+unsigned Application::MetafilePackedDib(unsigned info, unsigned bits, unsigned rows, unsigned usage,
+                                        unsigned char *&out)
+{
+    out = nullptr;
+    unsigned char header[40] = {};
+    if (!info || !Read(info, header, 16))
         return 0;
-    const unsigned previous = Gdi::SelectObject(dc, object);
-    // A caller may keep the initial stock object after CloseMetaFile destroys
-    // this private recording DC. Return the process stock brush, whose lifetime
-    // does not depend on that DC.
-    return type == 2 && Gdi::IsPrivateDefault(previous) ? stock[0] : previous;
+    const unsigned size = Get32(header);
+    if (size < 12 || size > 124 || !Read(info, header, size < 40 ? size : 40))
+        return 0;
+    const bool core = size == 12;
+    const unsigned width = core ? Get16(header + 4) : Get32(header + 4);
+    const unsigned depth = core ? Get16(header + 10) : Get16(header + 14);
+    const unsigned compression = core ? 0 : Get32(header + 16);
+    const unsigned used = core ? 0 : Get32(header + 32);
+    const unsigned colors = used ? used : depth <= 8 ? 1u << depth : 0;
+    // Measured in Windows 98 SE (tools/metafile_bitmap_fixture.c): a DIB of
+    // BI_BITFIELDS is not recorded, and after the bits of a DIB of 32 bits
+    // GDI copies a DWORD more.
+    if (!core && compression == 3)
+        return 0;
+    const unsigned table = colors * (usage == 1 ? 2 : core ? 3 : 4);
+    const unsigned long long stride = ((unsigned long long)width * depth + 31) / 32 * 4;
+    const unsigned long long pixels = compression == 1 || compression == 2 ? Get32(header + 20) : stride * rows;
+    const unsigned extra = !core && depth == 32 ? 4 : 0;
+    if (pixels > MetafileLimit || size + table + pixels + extra > MetafileLimit)
+        return 0;
+    const unsigned total = size + table + unsigned(pixels) + extra;
+    out = static_cast<unsigned char *>(calloc(1, total + 1));
+    if (!out || !Read(info, out, size + table) || (pixels && !Read(bits, out + size + table, unsigned(pixels))))
+    {
+        free(out);
+        out = nullptr;
+        return 0;
+    }
+    return total;
+}
+
+// The bitmap of a memory DC as a DIB of 1, 4, 8 or 24 bits per pixel, as
+// META_DIBBITBLT and META_DIBSTRETCHBLT carry it.
+unsigned Application::MetafileSourceDib(unsigned source, unsigned char *&out)
+{
+    out = nullptr;
+    if (Gdi::GetObjectType(source) != 10)
+        return 0;
+    const unsigned bitmap = Gdi::GetCurrentObject(source, 7);
+    unsigned object[6] = {};
+    const unsigned query_buffer = Allocate(sizeof object);
+    if (!query_buffer)
+        return 0;
+    const unsigned query[] = {bitmap, sizeof object, query_buffer};
+    const bool queried = GdiApi("GetObjectA", query) == sizeof object && Read(query_buffer, object, sizeof object);
+    Free(query_buffer);
+    if (!queried)
+        return 0;
+    const unsigned width = object[1], height = object[2];
+    const unsigned source_depth = (object[4] & 65535) * (object[4] >> 16);
+    const unsigned depth = source_depth <= 1 ? 1 : source_depth <= 4 ? 4 : source_depth <= 8 ? 8 : 24;
+    const unsigned colors = depth <= 8 ? 1u << depth : 0;
+    const unsigned info = 40 + colors * 4;
+    const unsigned long long pixel_bytes = ((static_cast<unsigned long long>(width) * depth + 31) / 32) * 4 * height;
+    if (!width || !height || pixel_bytes + info + 26 > MetafileLimit)
+    {
+        last_error = 8;
+        return 0;
+    }
+    const unsigned bytes = info + unsigned(pixel_bytes);
+    const unsigned scratch = Allocate(bytes);
+    out = static_cast<unsigned char *>(calloc(1, bytes));
+    if (!scratch || !out)
+    {
+        if (scratch)
+            Free(scratch);
+        free(out);
+        out = nullptr;
+        last_error = 8;
+        return 0;
+    }
+    Put32(out, 40);
+    Put32(out + 4, width);
+    Put32(out + 8, height);
+    Put16(out + 12, 1);
+    Put16(out + 14, depth);
+    const unsigned extract[] = {source, bitmap, 0, height, scratch + info, scratch, 0};
+    const bool ok = Store(scratch, out, bytes) && GdiApi("GetDIBits", extract) == height && Read(scratch, out, bytes);
+    Free(scratch);
+    if (!ok)
+    {
+        free(out);
+        out = nullptr;
+        return 0;
+    }
+    return bytes;
+}
+
+// Records Windows 98 writes beyond the fixed table, and the calls it does not
+// record (all measured, tools/gdi_compare_fixture.c).
+bool Application::MetafileRecordMore(MetafileSlot &e, ApiName name, const unsigned *a, unsigned &result)
+{
+    const auto word = [](unsigned v) { return (unsigned short)v; };
+    switch (name.id)
+    {
+    case API_ID("FloodFill"):
+    {
+        // FloodFill is ExtFloodFill with FLOODFILLBORDER.
+        const unsigned short parm[] = {0, word(a[3]), word(a[3] >> 16), word(a[2]), word(a[1])};
+        result = MetafileWrite(e, 0x0548, parm, 5);
+        return true;
+    }
+    case API_ID("Escape"):
+    {
+        // META_ESCAPE: the escape, the byte count and the bytes (MFCOMMENT,
+        // NEWFRAME and every other escape alike).
+        const unsigned count = a[2] & 0xffff;
+        auto *parm = new unsigned short[2 + (count + 1) / 2]();
+        parm[0] = word(a[1]);
+        parm[1] = word(count);
+        bool ok = !count || (a[3] && Read(a[3], parm + 2, count));
+        result = ok && MetafileWrite(e, 0x0626, parm, 2 + (count + 1) / 2);
+        delete[] parm;
+        return true;
+    }
+    case API_ID("FrameRgn"):
+    case API_ID("PolyPolyline"):
+    case API_ID("PolyBezier"):
+    case API_ID("PolyBezierTo"):
+    case API_ID("PolylineTo"):
+        // No record: Windows 98 leaves the metafile as it was.
+        result = 0;
+        return true;
+    case API_ID("FillRgn"):
+    case API_ID("InvertRgn"):
+    case API_ID("PaintRgn"):
+    {
+        const int region = MetafileObjectSlot(e, a[1], 8);
+        if (region < 0)
+        {
+            result = 0;
+            return true;
+        }
+        if (API_IS(name, "FillRgn"))
+        {
+            const int brush = MetafileObjectSlot(e, a[2], 2);
+            const unsigned short parm[] = {word(unsigned(region)), word(unsigned(brush))};
+            result = brush >= 0 && MetafileWrite(e, 0x0228, parm, 2);
+            return true;
+        }
+        const unsigned short parm[] = {word(unsigned(region))};
+        result = MetafileWrite(e, API_IS(name, "InvertRgn") ? 0x012a : 0x012b, parm, 1);
+        return true;
+    }
+    case API_ID("SelectClipRgn"):
+    case API_ID("ExtSelectClipRgn"):
+    {
+        // The region becomes the selected one (META_SELECTOBJECT); no
+        // region selects nothing.
+        if (API_IS(name, "ExtSelectClipRgn") && a[2] != 5)
+        {
+            result = 0;
+            return true;
+        }
+        if (!a[1])
+        {
+            result = 1;
+            return true;
+        }
+        result = MetafileSelect(e, a[0], a[1]);
+        return true;
+    }
+    case API_ID("SelectPalette"):
+    {
+        const int slot = MetafileObjectSlot(e, a[1], 5);
+        if (slot < 0)
+        {
+            result = 0;
+            return true;
+        }
+        const unsigned short parm[] = {word(unsigned(slot))};
+        const unsigned previous = e.selected[3];
+        if (!MetafileWrite(e, 0x0234, parm, 1))
+        {
+            result = 0;
+            return true;
+        }
+        e.selected[3] = a[1];
+        const unsigned stock[] = {15};
+        result = previous ? previous : GdiApi("GetStockObject", stock);
+        return true;
+    }
+    case API_ID("RealizePalette"):
+        result = MetafileWrite(e, 0x0035, nullptr, 0) ? 0 : ~0u;
+        return true;
+    case API_ID("BitBlt"):
+    {
+        // BitBlt(dc, x, y, width, height, source, x, y, rop) as META_DIBBITBLT:
+        // with a source its bitmap as a DIB, without one the raster operation
+        // alone and a reserved word.
+        if (!a[5] || a[5] == a[0])
+        {
+            const unsigned short parm[] = {word(a[8]), word(a[8] >> 16), word(a[7]), word(a[6]), 0,
+                                           word(a[4]), word(a[3]), word(a[2]), word(a[1])};
+            result = MetafileWrite(e, 0x0940, parm, 9);
+            return true;
+        }
+        unsigned char *dib = nullptr;
+        const unsigned bytes = MetafileSourceDib(a[5], dib);
+        result = 0;
+        if (!bytes)
+            return true;
+        auto *parm = new unsigned short[8 + (bytes + 1) / 2]();
+        const unsigned short head[] = {word(a[8]), word(a[8] >> 16), word(a[7]), word(a[6]),
+                                       word(a[4]), word(a[3]), word(a[2]), word(a[1])};
+        memcpy(parm, head, sizeof head);
+        memcpy(parm + 8, dib, bytes);
+        result = MetafileWrite(e, 0x0940, parm, 8 + (bytes + 1) / 2);
+        delete[] parm;
+        free(dib);
+        return true;
+    }
+    case API_ID("StretchDIBits"):
+    case API_ID("SetDIBitsToDevice"):
+    {
+        // StretchDIBits(dc, x, y, width, height, x, y, width, height, bits,
+        // info, usage, rop) as META_STRETCHDIB with every scan line of the
+        // DIB; SetDIBitsToDevice(dc, x, y, width, height, x, y, start,
+        // lines, bits, info, usage) as META_SETDIBTODEV with its lines.
+        const bool stretch = API_IS(name, "StretchDIBits");
+        unsigned rows = a[8];
+        if (stretch)
+        {
+            unsigned char header[12] = {};
+            int height = 0;
+            if (Read(a[10], header, 12))
+                height = Get32(header) == 12 ? int(Get16(header + 6)) : int(Get32(header + 8));
+            rows = unsigned(height < 0 ? -height : height);
+        }
+        unsigned char *dib = nullptr;
+        const unsigned bytes = MetafilePackedDib(a[10], a[9], rows, a[11], dib);
+        result = 0;
+        if (!bytes)
+            return true;
+        unsigned short head[11];
+        unsigned count;
+        if (stretch)
+        {
+            const unsigned short values[] = {word(a[12]), word(a[12] >> 16), word(a[11]), word(a[8]), word(a[7]),
+                                             word(a[6]), word(a[5]), word(a[4]), word(a[3]), word(a[2]), word(a[1])};
+            memcpy(head, values, sizeof values);
+            count = 11;
+        }
+        else
+        {
+            const unsigned short values[] = {word(a[11]), word(a[8]), word(a[7]), word(a[6]), word(a[5]),
+                                             word(a[4]), word(a[3]), word(a[2]), word(a[1])};
+            memcpy(head, values, sizeof values);
+            count = 9;
+        }
+        auto *parm = new unsigned short[count + (bytes + 1) / 2]();
+        memcpy(parm, head, count * 2);
+        memcpy(parm + count, dib, bytes);
+        result = MetafileWrite(e, stretch ? 0x0f43 : 0x0d33, parm, count + (bytes + 1) / 2) ? a[8] : 0;
+        delete[] parm;
+        free(dib);
+        return true;
+    }
+    default:
+        return false;
+    }
 }
 
 // Creation records use LOGPEN16 (10 bytes), LOGBRUSH16 (8 bytes) and
@@ -497,15 +865,38 @@ bool Application::MetafileCreateRecord(MetafileSlot &e, unsigned object, unsigne
 {
     if(type==2)
     {
-        const unsigned bytes=Gdi::PatternBrushDib(object,nullptr,0);
+        // A pattern brush and a DIB pattern brush both go out as
+        // META_DIBCREATEPATTERNBRUSH: BS_PATTERN with the bitmap as a DIB
+        // (biSizeImage 0), BS_DIBPATTERN with the program's packed DIB.
+        unsigned usage=0;
+        unsigned bytes=Gdi::PatternBrushDib(object,nullptr,0),style=3;
+        if(!bytes&&(bytes=Gdi::DibPatternBrushData(object,nullptr,0,usage))!=0)style=5;
         if(bytes)
         {
-            auto *payload=new unsigned short[(bytes+4)/2];
-            payload[0]=3;payload[1]=0; // BS_PATTERN, DIB_RGB_COLORS
-            const bool ok=Gdi::PatternBrushDib(object,reinterpret_cast<unsigned char *>(payload+2),bytes)==bytes &&
-                          MetafileWrite(e,0x142,payload,(bytes+4)/2);
+            auto *payload=new unsigned short[(bytes+5)/2]();
+            payload[0]=(unsigned short)style;payload[1]=(unsigned short)usage;
+            auto *dib=reinterpret_cast<unsigned char *>(payload+2);
+            const bool copied=style==3?Gdi::PatternBrushDib(object,dib,bytes)==bytes
+                                       :Gdi::DibPatternBrushData(object,dib,bytes,usage)==bytes;
+            if(style==3)Put32(dib+20,0);
+            const bool ok=copied&&MetafileWrite(e,0x142,payload,(bytes+5)/2);
             delete[] payload;return ok;
         }
+    }
+    if(type==8)return MetafileRegionRecord(e,object);
+    if(type==5)
+    {
+        // META_CREATEPALETTE: version 300h, the count, the entries.
+        const unsigned scratch=Allocate(256*4+4);
+        if(!scratch){last_error=8;return false;}
+        const unsigned count_query[]={object,2,scratch};
+        unsigned short count=0;
+        bool ok=GdiApi("GetObjectA",count_query)==2&&Read(scratch,&count,2)&&count<=256;
+        unsigned short parm[2+512]={0x300,count};
+        const unsigned entries[]={object,0,count,scratch};
+        ok=ok&&(!count||(GdiApi("GetPaletteEntries",entries)==count&&Read(scratch,parm+2,count*4u)));
+        Free(scratch);
+        return ok&&MetafileWrite(e,0x00f7,parm,2+count*2u);
     }
     const unsigned scratch = Allocate(64);
     if (!scratch)
@@ -533,7 +924,11 @@ bool Application::MetafileCreateRecord(MetafileSlot &e, unsigned object, unsigne
         parm[2] = (unsigned short)Get32(raw + 8);
         parm[3] = (unsigned short)Get32(raw + 12);
         parm[4] = (unsigned short)(Get32(raw + 12) >> 16);
-        words = 5;
+        // GDI writes the pen's record from its object, one word longer
+        // than LOGPEN16: 0022h for a cosmetic pen, the join and the end cap
+        // for a geometric one (bevel and square 000Ch; measured).
+        parm[5] = (unsigned short)Gdi::PenRecordWord(object);
+        words = 6;
     }
     else if (type == 2) // LOGBRUSH32: style, color, hatch
     {
@@ -553,7 +948,15 @@ bool Application::MetafileCreateRecord(MetafileSlot &e, unsigned object, unsigne
         for (unsigned i = 0; i < 8; ++i)
             out[10 + i] = raw[20 + i];
         memcpy(out + 18, raw + 28, 32);
-        words = 25;
+        // The face takes its length and a terminator, rounded up to a word,
+        // and one word more (Arial: 8 bytes; Windows leaves what its buffer
+        // held after the terminator, here zero).
+        unsigned length = 0;
+        while (length < 31 && out[18 + length])
+            ++length;
+        for (unsigned i = 18 + length; i < 50; ++i)
+            out[i] = 0;
+        words = 9 + ((length + 3) & ~1u) / 2;
     }
     return MetafileWrite(e, function, parm, words);
 }
@@ -603,20 +1006,36 @@ unsigned Application::MetafilePolyPolygon(MetafileSlot &e, const unsigned *a)
         }
         total += counts[i];
     }
-    const unsigned words = 1 + polygons + total * 2;
+    // GDI32 packs the polygons as for CreatePolyPolygonRgn: a polygon whose
+    // last point is not its first gets the first once more (measured).
+    const unsigned words = 1 + polygons + (total + polygons) * 2;
     auto *parm = new unsigned short[words];
     parm[0] = (unsigned short)polygons;
-    for (unsigned i = 0; i < polygons; ++i)
-        parm[1 + i] = (unsigned short)counts[i];
     bool ok = true;
-    for (unsigned i = 0; ok && i < total; ++i)
+    unsigned packed = 0, source = 0;
+    for (unsigned k = 0; ok && k < polygons; ++k)
     {
-        int point[2];
-        ok = Read(a[1] + i * 8, point, sizeof point);
-        parm[1 + polygons + i * 2] = (unsigned short)point[0];
-        parm[2 + polygons + i * 2] = (unsigned short)point[1];
+        int first[2] = {}, point[2] = {};
+        for (unsigned i = 0; ok && i < counts[k]; ++i, ++source)
+        {
+            ok = Read(a[1] + source * 8, point, sizeof point);
+            if (!i)
+                memcpy(first, point, sizeof first);
+            parm[1 + polygons + packed * 2] = (unsigned short)point[0];
+            parm[2 + polygons + packed * 2] = (unsigned short)point[1];
+            ++packed;
+        }
+        unsigned count = counts[k];
+        if (ok && count && (point[0] != first[0] || point[1] != first[1]))
+        {
+            parm[1 + polygons + packed * 2] = (unsigned short)first[0];
+            parm[2 + polygons + packed * 2] = (unsigned short)first[1];
+            ++packed;
+            ++count;
+        }
+        parm[1 + k] = (unsigned short)count;
     }
-    const unsigned result = ok && MetafileWrite(e, Win98Metafile::PolyPolygon, parm, words);
+    const unsigned result = ok && MetafileWrite(e, Win98Metafile::PolyPolygon, parm, 1 + polygons + packed * 2);
     delete[] parm;
     return result;
 }
@@ -904,7 +1323,7 @@ unsigned Application::MetafilePlayRecord(unsigned dc, unsigned handles, unsigned
         const unsigned char *dib = parm + 20;
         const unsigned header = Get32(dib), depth = Get16(dib + 14);
         if (header != 40 || Get16(dib + 12) != 1 || Get32(dib + 16) != 0 ||
-            (depth != 1 && depth != 4 && depth != 8 && depth != 24 && depth != 32)) return 0;
+            (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32)) return 0;
         const unsigned colors = depth <= 8 ? (Get32(dib + 32) ? Get32(dib + 32) : 1u << depth) : 0;
         if (colors > 256) return 0;
         const unsigned info = header + colors * 4, bytes = words * 2 - 20;
@@ -922,6 +1341,54 @@ unsigned Application::MetafilePlayRecord(unsigned dc, unsigned handles, unsigned
                 unsigned(Signed16(Get16(parm + 6))), unsigned(Signed16(Get16(parm + 4))),
                 scratch + info, scratch, 0, Get32(parm)};
             result = GdiApi("StretchDIBits", args);
+        }
+        Free(scratch);
+        return result && result != ~0u;
+    }
+    case 0x0940: // META_DIBBITBLT
+    case 0x0f43: // META_STRETCHDIB
+    case 0x0d33: // META_SETDIBTODEV
+    {
+        // The DIB after the reversed WORD arguments: its header, the colour
+        // table (indices with DIB_PAL_COLORS) and the bits.
+        const unsigned arguments = function == 0x0940 ? 8 : function == 0x0f43 ? 11 : 9;
+        if (function == 0x0940 && words == 9) {
+            // No source: the operation of the pattern alone.
+            const unsigned args[] = {dc, unsigned(Signed16(Get16(parm + 16))), unsigned(Signed16(Get16(parm + 14))),
+                unsigned(Signed16(Get16(parm + 12))), unsigned(Signed16(Get16(parm + 10))), Get32(parm)};
+            return GdiApi("PatBlt", args);
+        }
+        if (words < arguments + 20) return 0;
+        const unsigned char *dib = parm + arguments * 2;
+        const unsigned header = Get32(dib), depth = Get16(dib + 14);
+        if (header != 40 || Get16(dib + 12) != 1 || Get32(dib + 16) != 0 ||
+            (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32)) return 0;
+        const unsigned usage = function == 0x0f43 ? Get16(parm + 4) : function == 0x0d33 ? Get16(parm) : 0;
+        const unsigned colors = depth <= 8 ? (Get32(dib + 32) ? Get32(dib + 32) : 1u << depth) : 0;
+        if (colors > 256) return 0;
+        const unsigned info = header + ((colors * (usage == 1 ? 2 : 4) + 3) & ~3u), bytes = (words - arguments) * 2;
+        if (info > bytes) return 0;
+        const unsigned scratch = Allocate(bytes);
+        if (!scratch) return 0;
+        unsigned result = 0;
+        if (Store(scratch, dib, bytes)) {
+            auto at = [&](unsigned offset) { return unsigned(Signed16(Get16(parm + offset))); };
+            if (function == 0x0d33) {
+                const unsigned args[] = {dc, at(16), at(14), at(12), at(10), at(8), at(6), Get16(parm + 4),
+                                         Get16(parm + 2), scratch + info, scratch, usage};
+                result = GdiApi("SetDIBitsToDevice", args);
+            } else if (function == 0x0f43) {
+                const unsigned args[] = {dc, at(20), at(18), at(16), at(14), at(12), at(10), at(8), at(6),
+                                         scratch + info, scratch, usage, Get32(parm)};
+                result = GdiApi("StretchDIBits", args);
+            } else {
+                // WMF blits keep bitmap coordinates: StretchDIBits measures
+                // y from the bottom of that bitmap.
+                const unsigned args[] = {dc, at(14), at(12), at(10), at(8), at(6),
+                    unsigned(int(Get32(dib + 8)) - Signed16(Get16(parm + 4)) - Signed16(Get16(parm + 8))),
+                    at(10), at(8), scratch + info, scratch, 0, Get32(parm)};
+                result = GdiApi("StretchDIBits", args);
+            }
         }
         Free(scratch);
         return result && result != ~0u;

@@ -412,15 +412,6 @@ KNOWN = {
         ('box=Format|Button:2:OK|Static:10:\xff\\x04\\x7f|Static:65535:This drive cannot be formatted.',
          'there is no floppy drive A: here; the Format dialog of a drive that can be formatted is not ported'),
     'format 0=fffffffe': ('format 0=fffffffd', 'no drive A: here'),
-    'meta=1,played=*: 2fa:9:1@12345678 12d:4:1 41b:7:1 214:5:1 213:5:1 209:5:1':
-        ('meta=1,played=*: 2fa:8:1@12345678 12d:4:1 41b:7:1 214:5:1 213:5:1 209:5:1',
-         'GDI writes META_CREATEPENINDIRECT with a word more (9 words, the last 0022h)'),
-    'meta.record=09000000fa02000001000000ff0000002200':
-        ('meta.record=08000000fa02000001000000ff0000000400', 'the same pen record'),
-    'meta.stop=0: 2fa:9:1@0 12d:4:1': ('meta.stop=0: 2fa:8:1@0 12d:4:1', 'the same pen record'),
-    'meta32=1: 2fa:9:1:00000001000000ff00000022 12d:4:1:0000 41b:7:1:0028001e00020001 209:5:1:000000ff':
-        ('meta32=1: 2fa:8:1:00000001000000ff0000 12d:4:1:0000 41b:7:1:0028001e00020001 209:5:1:000000ff',
-         'the same pen record of GDI32'),
     'shgfi.usefile=1,icon=0,index=0,attr=0,name=,type=XYZ File':
         ('shgfi.usefile=1,icon=0,index=0,attr=0,name=,type=',
          "SHELL32's SHGetFileInfoA leaves the type of an unregistered extension empty here"),
@@ -433,8 +424,6 @@ KNOWN = {
         ('ioctl 2,866=0:00000000000000000000000000000000', 'the drives here have no block driver'),
     'sector 2,0=0000:eb58904d5357494e342e310002082000':
         ('sector 2,0=0207:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'the drives here have no sectors'),
-    'taskqueue=1,priority=0,master=1':
-        ('taskqueue=0,priority=0,master=0', 'GetTaskQueue and GlobalMasterHandle answer 0 here (rank 2)'),
     'codeinfo=5:4b0cdc2d5651dc2dbe170500':
         ('codeinfo=0:000000000000000000000000', 'USER is of our side here and has no file segments'),
 }

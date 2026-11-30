@@ -62,12 +62,14 @@ void run_gdi_region_brush_test(void) {
   check(GetGraphicsMode(dc) == 1 && GetGraphicsMode(0) == 1, 16005);
 
   /* CreateEllipticRgn and its indirect form share the vertex kernel. The
-     region of a 21 by 21 box contains its centre and misses its corner. */
+     region of a 21 by 21 box contains its centre and misses its corner; it
+     ends a pixel inside the box on the right and at the bottom, as on
+     Windows 98 SE (measured, tools/gdi_compare_fixture.c). */
   U ellipse = CreateEllipticRgn(10, 10, 31, 31);
   check(ellipse != 0, 16006);
   int box[4] = {0, 0, 0, 0};
   check(GetRgnBox(ellipse, box) == 3, 16007);
-  check(box[0] == 10 && box[1] == 10 && box[2] == 31 && box[3] == 31, 16008);
+  check(box[0] == 10 && box[1] == 10 && box[2] == 30 && box[3] == 30, 16008);
   check(PtInRegion(ellipse, 20, 20) && !PtInRegion(ellipse, 10, 10), 16009);
   int rect[4] = {31, 31, 10, 10};
   U indirect = CreateEllipticRgnIndirect(rect);
@@ -85,7 +87,7 @@ void run_gdi_region_brush_test(void) {
         16013);
   U round = CreateRoundRectRgn(4, 4, 20, 14, 6, 6);
   check(round != 0 && GetRgnBox(round, other) == 3, 16014);
-  check(other[0] == 4 && other[1] == 4 && other[2] == 20 && other[3] == 14,
+  check(other[0] == 4 && other[1] == 4 && other[2] == 19 && other[3] == 13,
         16015);
   check(PtInRegion(round, 12, 5) && !PtInRegion(round, 4, 4), 16016);
 

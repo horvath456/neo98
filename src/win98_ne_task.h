@@ -66,13 +66,17 @@ constexpr unsigned InstanceHeap = 0x06, InstanceAtoms = 0x08, InstanceStackTop =
 // the margin InitTask leaves above the lowest usable stack word.
 constexpr unsigned InstanceStackMargin = 0x96;
 
-// The task data. GetExePtr walks the chain and reads the
-// instance and module fields; GetTaskQueue reads the queue, and
-// IsTask compares the signature. The remaining words are
-// left at zero rather than guessed.
-constexpr unsigned TaskNext = 0x00, TaskPdb = 0x02, TaskStackSegment = 0x04, TaskStackPointer = 0x06,
-                   TaskEvents = 0x08, TaskInstance = 0x1c, TaskModule = 0x1e, TaskQueue = 0x20,
-                   TaskSignature = 0xfa;
+// The task data, at the places of KRNL386's task database: SS:SP of the
+// task at 2 (TOOLHELP's StackTraceFirst and TaskGetCSIP read the frame
+// there), the event count PostEvent raises and WaitEvent lowers at 6, the
+// priority byte SetPriority moves at 8, the flags at 16h (10h a Win32
+// task, 40h a DOS procedure of GetSetKernelDOSProc), the PDB at 60h.
+// GetExePtr walks the chain and reads the instance and module fields;
+// GetTaskQueue reads the queue, and IsTask compares the signature. The
+// remaining words are left at zero rather than guessed.
+constexpr unsigned TaskNext = 0x00, TaskStackPointer = 0x02, TaskStackSegment = 0x04, TaskEvents = 0x06,
+                   TaskPriority = 0x08, TaskFlags = 0x16, TaskInstance = 0x1c, TaskModule = 0x1e,
+                   TaskQueue = 0x20, TaskPdb = 0x60, TaskSignature = 0xfa;
 constexpr unsigned TaskSignatureValue = 0x4454; // "TD"
 constexpr unsigned TaskBytes = 0x210;
 

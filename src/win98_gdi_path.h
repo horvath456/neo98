@@ -12,6 +12,7 @@ namespace Win98GdiPath {
 // The three path state bits stored in the DC.
 constexpr unsigned Open = 1;             // BeginPath ran, EndPath did not
 constexpr unsigned Curved = 2;           // the path still holds Bezier records
+constexpr unsigned Moved = 4;            // a MoveTo since the last point: the next line starts a figure
 constexpr unsigned CounterClockwise = 4; // SetArcDirection(AD_COUNTERCLOCKWISE)
 // The point types Win32 hands back through GetPath.
 constexpr unsigned char CloseFigureType = 1, LineToType = 2, BezierToType = 4,

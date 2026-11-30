@@ -130,6 +130,7 @@ var User::(anonymous namespace)::common_context auto             # a process
 var User::(anonymous namespace)::clipboard_context auto          # a process
 var User::(anonymous namespace)::metadata_context auto           # a process
 var User::(anonymous namespace)::edit_word_context auto          # a process
+var User::(anonymous namespace)::edit_case_context auto          # a process
 var User::(anonymous namespace)::menu_context auto               # a process
 var User::(anonymous namespace)::menu_owner_context auto         # a process
 var User::(anonymous namespace)::frame_context auto              # a process

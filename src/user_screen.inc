@@ -175,8 +175,8 @@ bool BuildScreen(int width, int height, int depth)
     scanout_stride = 0;
     Gdi::SetDisplayCaps(width, height, depth);
     // Reload system colors after a mode change. Indexed modes use the nearest
-    // fixed palette colors.
-    Win98Frame::RefreshSystemColors(depth <= 8, system_colour_listener);
+    // fixed palette colors, 16 bits the nearest of theirs.
+    Win98Frame::RefreshSystemColors(depth, system_colour_listener);
     Gdi::SetDisplayColors(screen_surface.colors, depth <= 8 ? (1u << depth) : 256u);
     // Resize the host image with the desktop, or with an application mode
     // when SetHostFrameFollowsMode is enabled.

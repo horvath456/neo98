@@ -23,7 +23,10 @@ unsigned ScrollState(HWND h,unsigned op,unsigned bar,Win98Scroll::Info*info,unsi
   if(!w->scroll_allocated){w->scroll={};w->scroll.bars[0].maximum=w->scroll.bars[1].maximum=0;w->scroll_allocated=true;}
   auto&record=w->scroll.bars[bar==1];
   if(op==0){unsigned tracked=0;bool tracking=ScrollTrackPosition(h,bar,tracked);return Win98Scroll::Query(record,*info,tracking,tracked);}
-  if(op==1){unsigned visible=0,result=0;bool changed=Win98Scroll::Update(record,*info,visible,result);if(changed&&(value&65535))dirty=true;return result;}
+  if(op==1){unsigned visible=0,result=0;bool changed=Win98Scroll::Update(record,*info,visible,result);
+   // A redraw is drawn even when nothing changed (SetScrollPos(50) at
+   // the range of 0 to 0 draws the track and thumb anew).
+   (void)changed;if((value&65535)&&!PaintControlTrack(h,*w))dirty=true;return result;}
   if(op==3){if(value&~3u)return 0;bool changed=Win98Scroll::Enable(w->scroll,bar,value);if(changed)dirty=true;return changed;}
   return 0;
  }

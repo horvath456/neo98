@@ -307,13 +307,23 @@ void SetFontProvider(Gdi::HFONT (*)(int height));
 // USER SetOneSysColor writes one entry of that table. The colour is
 // stored the way the table holds it, 00RRGGBB.
 bool SetSystemColor(unsigned index, unsigned colour);
-// USER: on a display with a palette every colour except
-// COLOR_BACKGROUND, the three border and workspace colours and COLOR_INFOBK
-// is the nearest colour the default palette has (GetNearestColor), so the 3-D
-// edges stay solid. After a mode change the table follows the new display;
-// `changed` hears every entry whose shown colour moved (COLORREF), for the
-// system brushes.
-void RefreshSystemColors(bool palette, void (*changed)(unsigned index, unsigned colorref));
+// SetSysColorsTemp: GetSysColor answers the caller's colour as given
+// (00RRGGBB, a flag of PALETTERGB in the high byte kept), while USER's own
+// drawing fills with the colour of the caller's brush for the index. The
+// Appearance page hands its scheme's colours and brushes it made of the
+// nearest colours the display shows, all but those of COLOR_SCROLLBAR,
+// COLOR_BACKGROUND, the two border colours, COLOR_APPWORKSPACE, COLOR_INFOBK
+// and 25: its gradients dither, its faces do not.
+bool SetTemporarySystemColor(unsigned index, unsigned answer, unsigned drawn);
+// What GetSysColor answers (00RRGGBB).
+const unsigned *SystemColorAnswers();
+// USER: on a display with a palette or of 16 bits per pixel every colour
+// except COLOR_BACKGROUND, the three border and workspace colours and
+// COLOR_INFOBK is the nearest colour the display has (GetNearestColor), so
+// the 3-D edges stay solid where the others dither. After a mode change the
+// table follows the new display (its bits per pixel); `changed` hears every
+// entry whose shown colour moved (COLORREF), for the system brushes.
+void RefreshSystemColors(unsigned depth, void (*changed)(unsigned index, unsigned colorref));
 
 // Replay of the retained original results; zero when every vector matches.
 unsigned OriginalSelfTest();

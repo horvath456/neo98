@@ -294,8 +294,10 @@ unsigned Application::ThunkBridgeApi(ApiName name,const unsigned *a){
  API_CASE("UnMapSLFixArray"){
   for(unsigned i=0;i<a[0];++i)selectors.Unfix(Read32(a[1]+4*i));return Register(Reg::Eax);
  }
- API_CASE("MapSL")return selectors.Linear(a[0]);
- API_CASE("MapSLFix")return selectors.Fix(a[0]);
+ // USER's data segment, which MSINFO32 reads for its hooks, is a view of
+ // its own here (src/win16_user.cpp).
+ API_CASE("MapSL"){if(const unsigned user=Win16UserDataPointer(a[0]))return user;return selectors.Linear(a[0]);}
+ API_CASE("MapSLFix"){if(const unsigned user=Win16UserDataPointer(a[0]))return user;return selectors.Fix(a[0]);}
  API_CASE("MapHInstLS")return ThunkInstanceApi(Register(Reg::Eax),false,false);
  API_CASE("MapHInstLS_PN")return ThunkInstanceApi(Register(Reg::Eax),false,true);
  API_CASE("MapHModuleLS")return ThunkInstanceApi(a[0],false,false);

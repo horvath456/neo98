@@ -138,6 +138,16 @@ module keeps it, the short path in capitals (`C:\WINDOWS\CALC.EXE` for a
 program started as "calc"). Neo98 answered 0 for the word, the program's
 32-bit image base for the long, and no file.
 
+The word is the module as well, as Windows' instance of the program's
+16-bit module is (measured with Notepad started by `WinExec`,
+`tools/test_windows_entries4_host.py`): `GetExePtr` of it answers the word
+itself, `GetExpWinVer` the version of the program's subsystem (4.0),
+TOOLHELP's `ModuleFindHandle` the module NOTEPAD with a use count of 1 and
+its file, and `TaskFindHandle` of the task `GetWindowTask` answers for the
+program's window has the word as its module and the name "Notepad", with
+another word as its instance. `GetModuleHandle("NOTEPAD")` does not find
+it, as in Windows.
+
 File Manager's Run seemed to start nothing ("cannot find the specified
 file"): its dialog puts the selected file into the Command Line field, and
 the dialog manager gives the first field the focus the way it always does,
@@ -148,12 +158,13 @@ SE: the field's text is selected from its first to its last character.
 
 ## Not the same in Neo98
 
-- A 32-bit program started by a 16-bit one: Windows answers the instance
-  of the program's 16-bit module; Neo98 answers a word of its own, which
-  `GWW_HINSTANCE` of the program's windows answers too, but which is no
-  module: the task of such a window (`GetWindowTask`) has no task
-  database. A 32-bit program started by a 32-bit one gets that word from
-  `WinExec`, the image base from `ShellExecute`.
+- A 32-bit program started by a 16-bit one: Windows answers the selector
+  of the program's 16-bit module database; Neo98's word is no selector, so
+  the database cannot be read (its first bytes are "NE", the use count, the
+  flags 8030h and the expected version 4.0 at 3Eh in Windows), and the task
+  of such a window (`GetWindowTask`) has no task database. A 32-bit
+  program started by a 32-bit one gets that word from `WinExec`, the image
+  base from `ShellExecute`.
 - Values are local to a process: the instance of a 16-bit program another
   one started can be the same number as the starter's own instance.
 
