@@ -1869,6 +1869,8 @@ private:
     struct MetafileSlot; struct MetafileState;
     MetafileState *metafiles = nullptr;
     MetafileState &Metafiles();
+    // The table of the process whose handles carry this owner number.
+    static MetafileState *MetafileTableOf(unsigned owner, const Application *except);
     MetafileSlot *MetafileEntry(unsigned handle); MetafileSlot *RecordingMetafile(unsigned dc);
     unsigned MetafileHandleOf(const MetafileSlot *) const;
     unsigned MetafileApi(ApiName, const unsigned *);

@@ -101,7 +101,6 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | --- | --- | --- | --- |
 | Pointer trails in the seamless view, where the host's own pointer shows | CONTROL-PANEL.md | draws them | 2 |
 | The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi (`DrawMenuBarTemp` already draws as Windows there) | CONTROL-PANEL.md | as measured | 3 |
-| A metafile handle is valid only in the process that made it: `GetMetaFileBitsEx` refuses the presentation `IDataObject::GetData` answers from a running OLE server (error 6) | METAFILES.md | GDI's handles serve every process | 2 |
 | The formatting rectangle of an edit is two points narrower; `EM_SETRECT` from another process | CONTROLS.md | insets the rectangle, cuts it to whole lines, answers 1 | 3 |
 | The table of loaded locales has no limit | LOCALES.md | about 64 locales per process, then `GetLocaleInfoA` answers nothing for a new one | 3 |
 | A registry value a program wrote is answered at once by the locale functions | LOCALES.md | keeps the values it read (measured: `sDecimal` written into the registry leaves `GetLocaleInfoA` and `GetNumberFormatA` at "."; `SetLocaleInfoA` writes the registry and its own value) | 3 |

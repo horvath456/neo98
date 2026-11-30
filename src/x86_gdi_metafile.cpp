@@ -64,12 +64,34 @@ struct Application::MetafileState
     EnhancedPlayback *playback = nullptr;
     MetafileSlot entries[MetafileSlots];
     unsigned recording_count = 0;
+    // The process's number in the low 12 bits of its handles (1 to 4095):
+    // GDI's handles of Windows 9x serve every process, so a metafile handle
+    // another process hands over (OLE's presentation of a running server,
+    // IDataObject::GetData) names the table it lives in.
+    unsigned owner = 0;
 };
+
+Application::MetafileState *Application::MetafileTableOf(unsigned owner, const Application *except)
+{
+    for (unsigned i = 0; i < User::ProcessContextCount(); ++i)
+    {
+        auto *other = static_cast<Application *>(User::ProcessContextAt(i));
+        if (other && other != except && other->metafiles && other->metafiles->owner == owner)
+            return other->metafiles;
+    }
+    return nullptr;
+}
 
 Application::MetafileState &Application::Metafiles()
 {
     if (!metafiles)
+    {
         metafiles = new MetafileState();
+        // The lowest number no live process has.
+        for (unsigned owner = 1; owner < 4096 && !metafiles->owner; ++owner)
+            if (!MetafileTableOf(owner, this))
+                metafiles->owner = owner;
+    }
     return *metafiles;
 }
 
@@ -83,14 +105,19 @@ void Application::FreeMetafiles()
     metafiles = nullptr;
 }
 
+// A handle of this process or of another one (MetafileState::owner).
 Application::MetafileSlot *Application::MetafileEntry(unsigned handle)
 {
-    if (!metafiles || (handle & MetafileTagMask) != MetafileTag || (handle & 0xfff))
+    if ((handle & MetafileTagMask) != MetafileTag)
         return nullptr;
-    const unsigned index = (handle >> 12) & 255;
+    const unsigned index = (handle >> 12) & 255, owner = handle & 0xfff;
     if (!index || index > MetafileSlots)
         return nullptr;
-    auto &e = metafiles->entries[index - 1];
+    // Owner 0: a handle of a saved state from before the numbers, this process's.
+    auto *table = metafiles && (!owner || metafiles->owner == owner) ? metafiles : MetafileTableOf(owner, this);
+    if (!table)
+        return nullptr;
+    auto &e = table->entries[index - 1];
     return e.used && e.generation == ((handle >> 20) & 255) ? &e : nullptr;
 }
 
@@ -107,7 +134,7 @@ Application::MetafileSlot *Application::RecordingMetafile(unsigned dc)
 unsigned Application::MetafileHandleOf(const MetafileSlot *entry) const
 {
     const unsigned index = unsigned(entry - metafiles->entries);
-    return MetafileTag | (entry->generation << 20) | ((index + 1) << 12);
+    return MetafileTag | (entry->generation << 20) | ((index + 1) << 12) | metafiles->owner;
 }
 
 // Append rdSize (DWORD), rdFunction (WORD) and parameter words. rdSize counts
