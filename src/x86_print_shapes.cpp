@@ -70,6 +70,28 @@ bool Application::PrintPolyline(PrintDc &dc, const Gdi::POINT *points, unsigned 
 // cut by the clip region; each line goes to the driver as one
 // Output(OS_SCANLINES) between OS_BEGINNSCAN and OS_ENDNSCAN, the first POINT
 // (0, y), then one (left, right) per span.
+// GDI fills every figure closed with its first point; a path's figures and
+// the widened outline (which has no closing point) do not repeat it.
+namespace
+{
+unsigned CloseFigures(const Gdi::POINT *points, const unsigned *counts, unsigned polygons, Gdi::POINT *closed,
+                      unsigned *closed_counts)
+{
+    unsigned at = 0, used = 0;
+    for (unsigned i = 0; i < polygons; ++i)
+    {
+        const unsigned n = counts[i], first = used;
+        for (unsigned k = 0; k < n; ++k)
+            closed[used++] = points[at + k];
+        if (n > 1 && (closed[first].x != closed[used - 1].x || closed[first].y != closed[used - 1].y))
+            closed[used++] = closed[first];
+        closed_counts[i] = used - first;
+        at += n;
+    }
+    return used;
+}
+} // namespace
+
 bool Application::PrintFillPolygons(PrintDc &dc, const Gdi::POINT *points, const unsigned *counts,
                                     unsigned polygons, unsigned fill_mode)
 {
@@ -578,15 +600,16 @@ bool Application::PrinterRegion(PrintDc &dc, ApiName name, const unsigned *a, un
     else if (API_IS(name, "FrameRgn"))
     {
         brush = a[2];
-        // The frame is the region less the region shrunk by the frame's width
-        // and height: what of it stays when it moves by them in each direction.
+        // The frame is the region less what of it stays when it moves by the
+        // frame's width and height to each of the four corners (GDI, as for
+        // the display: src/gdi_region_brush.inc).
         const int w = PrintDeviceSize(hdc, int(a[3]), false), h = PrintDeviceSize(hdc, int(a[4]), true);
         const unsigned copy[] = {0, 0, 0, 0};
         const unsigned inner = GdiApi("CreateRectRgn", copy), moved = GdiApi("CreateRectRgn", copy);
         if (inner && moved)
         {
             Gdi::CombineRegions(Gdi::HGDIOBJ(inner), Gdi::HGDIOBJ(region), Gdi::HGDIOBJ(region), 1);
-            const int shifts[4][2] = {{w, 0}, {-w, 0}, {0, h}, {0, -h}};
+            const int shifts[4][2] = {{w, h}, {-w, h}, {-w, -h}, {w, -h}};
             for (const auto &shift : shifts)
             {
                 Gdi::CombineRegions(Gdi::HGDIOBJ(moved), Gdi::HGDIOBJ(region), Gdi::HGDIOBJ(region), 1);
@@ -735,7 +758,15 @@ bool Application::PrinterPath(PrintDc &dc, ApiName name, const unsigned *a, unsi
         if (fill && !dc.information && PrintPrepare(dc, false, true, false))
         {
             const unsigned mode_query[] = {hdc};
-            drawn |= PrintFillPolygons(dc, points, figures, polygons, GdiApi("GetPolyFillMode", mode_query));
+            Gdi::POINT *closed_points = static_cast<Gdi::POINT *>(malloc((count + polygons) * sizeof(Gdi::POINT)));
+            unsigned *closed_counts = static_cast<unsigned *>(malloc((polygons + 1) * sizeof(unsigned)));
+            if (closed_points && closed_counts)
+            {
+                CloseFigures(points, figures, polygons, closed_points, closed_counts);
+                drawn |= PrintFillPolygons(dc, closed_points, closed_counts, polygons, GdiApi("GetPolyFillMode", mode_query));
+            }
+            free(closed_points);
+            free(closed_counts);
         }
         if (wide_stroke && !dc.information)
             drawn |= PrintWideStroke(dc);
@@ -827,8 +858,15 @@ bool Application::PrintWideStroke(PrintDc &dc)
                 const unsigned brush = GdiApi("CreateSolidBrush", solid);
                 const unsigned select[] = {hdc, brush};
                 const unsigned previous = brush ? GdiApi("SelectObject", select) : 0;
-                if (previous && PrintPrepare(dc, false, true, false))
-                    drawn = PrintFillPolygons(dc, points, figures, polygons, 2);
+                Gdi::POINT *closed_points = static_cast<Gdi::POINT *>(malloc((count + polygons) * sizeof(Gdi::POINT)));
+                unsigned *closed_counts = static_cast<unsigned *>(malloc((polygons + 1) * sizeof(unsigned)));
+                if (previous && closed_points && closed_counts && PrintPrepare(dc, false, true, false))
+                {
+                    CloseFigures(points, figures, polygons, closed_points, closed_counts);
+                    drawn = PrintFillPolygons(dc, closed_points, closed_counts, polygons, 2);
+                }
+                free(closed_points);
+                free(closed_counts);
                 if (previous)
                 {
                     const unsigned restore[] = {hdc, previous};

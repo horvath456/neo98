@@ -34,7 +34,7 @@ enum : unsigned
 enum : unsigned
 {
     DocBanding = 0x0001, DocEmf = 0x0002, DocEmfOutput = 0x0004, DocAppBanding = 0x0008,
-    DocRecording = 0x0010, DocPage = 0x0020, DocStarted = 0x0100
+    DocRecording = 0x0010, DocPage = 0x0020, DocStarted = 0x0100, DocBandedByProgram = 0x0800
 };
 constexpr unsigned RcBanding = 0x0002, C1EmfCompliant = 0x0008;
 } // namespace
@@ -260,11 +260,6 @@ int Application::PrinterStartDoc(PrintDc &dc, unsigned docinfo)
         }
     }
     unsigned mode = PrintDocumentMode(dc, fwtype, datatype, output);
-    if (mode & DocAppBanding)
-    {
-        Fail("StartDoc with DI_APPBANDING (the program bands through NEXTBAND) is not built yet");
-        return -1;
-    }
     // EMF spooling (GDI, segment 8, 23B8h and on): the pages go to the
     // spooler as metafiles, which it plays into the printer in SPOOL32. Neo98
     // bands them in the program and spools what the driver writes, as Windows
@@ -324,7 +319,9 @@ int Application::PrinterEndPage(PrintDc &dc)
         return -1;
     int result = -1;
     dc.in_call = true;
-    if (dc.document & DocRecording)
+    if (dc.document & DocBandedByProgram)
+        result = 1;
+    else if (dc.document & DocRecording)
     {
         const unsigned page = EnhancedDetach(dc.hdc);
         dc.document &= ~DocRecording;
@@ -338,7 +335,7 @@ int Application::PrinterEndPage(PrintDc &dc)
     else
         result = PrintControl(dc, EscNewFrame, 0, 0);
     dc.in_call = false;
-    dc.document &= ~DocPage;
+    dc.document &= ~(DocPage | DocBandedByProgram);
     if (ExpectedWindowsVersion() <= 0x30a)
         PrintResetDc(dc);
     return result;
@@ -382,6 +379,56 @@ int Application::PrinterAbortDoc(PrintDc &dc)
     dc.in_call = false;
     dc.document = 0;
     return result;
+}
+
+// ResetDC of a printer DC, GDI.EXE: not inside a page, and only with a
+// driver that knows RESETDEVICE. A new DC is made for the device with the
+// new DEVMODE, Control(RESETDEVICE, old PDEVICE) hands it the job,
+// Control(SETABORTPROC) gives it the program's handle, the document bits and
+// the abort procedure move over, and the two DCs trade places: the program's
+// handle has a new DC with its defaults (MM_TEXT, the default font) and the
+// new page size, the old one is deleted (measured with PSCRIPT and the
+// text-only printer, tools/print_jobs_fixture.c).
+unsigned Application::PrinterResetDc(PrintDc &dc, unsigned devmode)
+{
+    if (dc.document & DocPage)
+        return 0;
+    Win16Word(dc.scratch.memory + 0x1f0, 0x80);
+    if (PrintControl(dc, EscQueryEscSupport, dc.scratch.Far(0x1f0), 0) <= 0)
+        return 0;
+    const unsigned text = Allocate(0x200);
+    if (!text)
+        return 0;
+    PutString(text, dc.driver->name);
+    PutString(text + 0x40, dc.device);
+    PutString(text + 0x80, dc.port);
+    const unsigned fresh = PrinterCreateDC(text, text + 0x40, dc.port[0] ? text + 0x80 : 0, devmode, false);
+    Free(text);
+    PrintDc *other = fresh ? PrintFind(fresh) : nullptr;
+    if (!other)
+        return 0;
+    if (PrintControl(*other, 0x80, dc.pdevice.Far(), 0) <= 0)
+    {
+        PrinterDeleteDC(fresh);
+        return 0;
+    }
+    const unsigned hdc = dc.hdc;
+    Win16Word(other->scratch.memory, hdc & 0xffff);
+    PrintControl(*other, EscSetAbortProc, other->scratch.Far(0), 0);
+    other->abort_procedure = dc.abort_procedure;
+    other->job = dc.job;
+    other->document = dc.document & (DocBanding | DocEmf | DocEmfOutput | DocAppBanding | DocStarted);
+    dc.document = 0;
+    dc.job = 0;
+    if (!Gdi::SwapDeviceContexts(hdc, fresh))
+    {
+        PrinterDeleteDC(fresh);
+        return 0;
+    }
+    other->hdc = hdc;
+    dc.hdc = fresh;
+    PrinterDeleteDC(fresh);
+    return hdc;
 }
 
 // The document group of GDI32 for a printer DC. GDI32 turns a
@@ -435,10 +482,7 @@ unsigned Application::PrinterDocumentApi(ApiName name, const unsigned *a)
     if (API_IS(name, "AbortDoc"))
         return unsigned(PrinterAbortDoc(*dc));
     if (API_IS(name, "ResetDCA"))
-    {
-        Fail("ResetDC on a printer DC (GDI, Control(RESETDEVICE)) is not built yet");
-        return 0;
-    }
+        return PrinterResetDc(*dc, a[1]);
     return ~0u;
 }
 
@@ -485,8 +529,70 @@ unsigned Application::PrinterEscape(unsigned hdc, unsigned escape, unsigned in_b
         }
         break;
     }
+    case EscNextBand:
+    {
+        // GDI.EXE's NEXTBAND for a program that bands itself (DI_APPBANDING):
+        // only inside a page; the driver names the band and the scaling
+        // shifts, the band shifted by them becomes the visible region, and an
+        // empty band ends the page: the shifts go back to zero and the next
+        // band of the next page starts on a DC reset to its saved state. GDI32
+        // turns the four WORDs into the program's RECT (measured: PSCRIPT
+        // gives the whole sheet, then an empty band; the text-only printer its
+        // page, then an empty band with the answer 2).
+        if (!(dc->document & DocPage) || !(dc->document & DocStarted))
+        {
+            dc->in_call = false;
+            return ~0u;
+        }
+        // The page is the program's to band: EndPage answers 1 without
+        // NEWFRAME (DC+101h bit 8).
+        dc->document |= DocBandedByProgram;
+        const unsigned shifts = 0x1d0, band = 0x1d8;
+        Write32(dc->scratch.memory + shifts, 0);
+        for (unsigned i = 0; i < 8; i += 2)
+            Win16Word(dc->scratch.memory + band + i, 0);
+        result = PrintControl(*dc, EscNextBand, dc->scratch.Far(shifts), dc->scratch.Far(band));
+        if (result <= 0)
+            break;
+        if (dc->band_reset)
+        {
+            PrintResetDc(*dc);
+            dc->band_reset = false;
+        }
+        int rect[4];
+        for (unsigned i = 0; i < 4; ++i)
+            rect[i] = short(Win16Word(dc->scratch.memory + band + i * 2));
+        if (rect[2] && rect[3])
+        {
+            const unsigned shift_x = Win16Word(dc->scratch.memory + shifts) & 31,
+                           shift_y = Win16Word(dc->scratch.memory + shifts + 2) & 31;
+            dc->band[0] = rect[0] >> shift_x;
+            dc->band[1] = rect[1] >> shift_y;
+            dc->band[2] = rect[2] >> shift_x;
+            dc->band[3] = rect[3] >> shift_y;
+            dc->band_active = true;
+        }
+        else
+        {
+            dc->band_active = false;
+            dc->band_reset = true;
+        }
+        if (out)
+            for (unsigned i = 0; i < 4; ++i)
+                Write32(out + i * 4, unsigned(rect[i]));
+        break;
+    }
     case EscPassThrough:
     {
+        // While the page of a banding printer records, GDI.EXE takes
+        // PASSTHROUGH with data into the page's metafile and answers 1; the
+        // bytes do not reach the printer's output (measured with the
+        // text-only printer).
+        if ((dc->document & DocRecording) && in)
+        {
+            result = 1;
+            break;
+        }
         // A WORD count and the bytes, the same in both forms.
         const unsigned in_far = PrintMapFlat(in);
         result = PrintControl(*dc, escape, in_far, 0);
@@ -498,17 +604,52 @@ unsigned Application::PrinterEscape(unsigned hdc, unsigned escape, unsigned in_b
     case EscEndDoc:
     case EscAbortDoc:
     case EscSetAbortProc:
-    case EscNextBand:
+    {
         // GDI32 refuses these for an image of version 4.00 and later before
         // they get here; an older image takes the document path.
-    default:
-    {
         dc->in_call = false;
         char text[160];
-        snprintf(text, sizeof text,
-                 "Escape %u on a printer DC needs the conversion of GDI32, which is not built yet", escape);
+        snprintf(text, sizeof text, "Escape %u of a program for Windows 3.x on a printer DC is not built yet", escape);
         Fail(text);
         return 0;
+    }
+    default:
+    {
+        // Every other escape goes to the driver's Control with the caller's
+        // buffers as they are (GDI.EXE passes them on): the strings of
+        // GETTECHNOLOGY, the EXTTEXTMETRIC of GETEXTENDEDTEXTMETRICS, the
+        // bins of ENUMPAPERBINS, the WORD and the bytes of POSTSCRIPT_DATA
+        // and the other PostScript escapes, answered by the driver
+        // (measured, tools/print_jobs_fixture.c).
+        const unsigned in_far = PrintMapFlat(in), out_far = PrintMapFlat(out);
+        if (escape >= 0x100 && escape <= 0xbff)
+        {
+            // The escapes of fonts (GETEXTENDEDTEXTMETRICS, GETPAIRKERNTABLE
+            // and the others up to 0BFFh): GDI.EXE hands the driver a block of
+            // its own as lpInData: its size 12h, the program's lpInData, the
+            // realized font, the DRAWMODE and the TEXTXFORM; without a
+            // realized font it answers 0 and the driver is not asked.
+            dc->in_call = false;
+            const bool font = PrintPrepare(*dc, false, false, true);
+            dc->in_call = true;
+            if (!font)
+                result = 0;
+            else
+            {
+                const unsigned block = dc->scratch.memory + 0x1e0;
+                Win16Word(block, 0x12);
+                Write32(block + 2, in_far);
+                Write32(block + 6, dc->font.Far());
+                Write32(block + 10, dc->drawmode.Far());
+                Write32(block + 14, dc->xform.Far());
+                result = PrintControl(*dc, escape, dc->scratch.Far(0x1e0), out_far);
+            }
+        }
+        else
+            result = PrintControl(*dc, escape, in_far, out_far);
+        PrintUnmapFar(in_far);
+        PrintUnmapFar(out_far);
+        break;
     }
     }
     dc->in_call = false;

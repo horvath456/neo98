@@ -146,6 +146,60 @@ bool Application::Win16GdiEntryCall(unsigned ordinal, const Win16Frame &frame, u
         result = Signed(result);
         return true;
     }
+    // The visible region, the state and the hook of a context, which
+    // USER.EXE calls in Windows and 16-bit programs may (NetMeeting's
+    // NMASWIN.DLL imports them): src/gdi.cpp, measured with a memory context.
+    case 131: // InquireVisRgn(hdc)
+        words = 1;
+        result = Gdi::InquireVisRgn(frame.Word(0)) & 0xffff;
+        return true;
+    case 98: // IntersectVisRect(hdc, left, top, right, bottom)
+    case 73: // ExcludeVisRect(hdc, left, top, right, bottom)
+        words = 5;
+        result = unsigned(Gdi::VisibleRectangle(frame.Word(4), short(frame.Word(3)), short(frame.Word(2)),
+                                                short(frame.Word(1)), short(frame.Word(0)), ordinal == 73));
+        return true;
+    case 102: // OffsetVisRgn(hdc, x, y)
+        words = 3;
+        result = unsigned(Gdi::OffsetVisRgn(frame.Word(2), short(frame.Word(1)), short(frame.Word(0))));
+        return true;
+    case 105: // SelectVisRgn(hdc, hrgn)
+        words = 2;
+        result = unsigned(Gdi::SelectVisRgn(frame.Word(1), frame.Word(0)));
+        return true;
+    case 129: // SaveVisRgn(hdc): the handle of the region it keeps
+        words = 1;
+        result = Gdi::SaveVisRgn(frame.Word(0)) & 0xffff;
+        return true;
+    case 130: // RestoreVisRgn(hdc)
+        words = 1;
+        result = unsigned(Gdi::RestoreVisRgn(frame.Word(0)));
+        return true;
+    case 179: // GetDCState(hdc): a context that holds the state
+        words = 1;
+        result = Gdi::GetDCState(frame.Word(0)) & 0xffff;
+        return true;
+    case 180: // SetDCState(hdc, hdcState)
+        words = 2;
+        result = Gdi::SetDCState(frame.Word(1), frame.Word(0)) ? 1 : 0;
+        return true;
+    case 190: // SetDCHook(hdc, lpfnHook, dwData): TRUE for a procedure
+        words = 5;
+        result = Gdi::SetDCHook(frame.Word(4), frame.Long(2), frame.Long(0)) ? 1 : 0;
+        return true;
+    case 191: // GetDCHook(hdc, lpdwData): the procedure in DX:AX
+    {
+        words = 3;
+        unsigned data = 0;
+        result = Gdi::GetDCHook(frame.Word(2), data);
+        if (const unsigned target = frame.Pointer(0))
+            Write32(target, data);
+        return true;
+    }
+    case 192: // SetHookFlags(hdc, wFlags): the flag before
+        words = 2;
+        result = Gdi::SetHookFlags(frame.Word(1), frame.Word(0));
+        return true;
     case 173: // GetClipRgn(hdc): the region of the context's clip itself.
               // GDI answers its own handle; here a region of the gate that
               // follows the clip, the same one for the same context.

@@ -1,0 +1,319 @@
+== E
+EnumFontFamiliesExA 1 ''
+ 'System' t=1 cs=0/0 script='Western' max=14 avg=7 h=16 ntm=00000000
+ 'Fixedsys' t=1 cs=0/0 script='Western' max=8 avg=8 h=15 ntm=00000000
+ 'Terminal' t=1 cs=255/255 script='OEM/DOS' max=8 avg=8 h=12 ntm=00000000
+ 'MS Serif' t=1 cs=0/0 script='Western' max=11 avg=5 h=13 ntm=00000000
+ 'MS Sans Serif' t=1 cs=0/0 script='Western' max=11 avg=5 h=13 ntm=00000000
+ 'Courier' t=1 cs=0/0 script='Western' max=8 avg=8 h=13 ntm=00000000
+ 'Symbol' t=1 cs=2/2 script='Symbol' max=12 avg=5 h=13 ntm=00000000
+ 'Small Fonts' t=1 cs=0/0 script='Western' max=2 avg=1 h=3 ntm=00000000
+ 'Marlett' t=4 cs=2/2 script='Symbol' max=32 avg=31 h=32 ntm=00000000
+ 'Lucida Console' t=4 cs=0/0 script='Western' max=19 avg=19 h=32 ntm=00000040
+ 'Lucida Console' t=4 cs=161/161 script='Greek' max=19 avg=19 h=32 ntm=00000040
+ 'Lucida Console' t=4 cs=162/162 script='Turkish' max=19 avg=19 h=32 ntm=00000040
+ 'Lucida Console' t=4 cs=238/238 script='Central European' max=19 avg=19 h=32 ntm=00000040
+ 'Lucida Console' t=4 cs=204/204 script='Cyrillic' max=19 avg=19 h=32 ntm=00000040
+ 'Tahoma' t=4 cs=0/0 script='Western' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=177/177 script='Hebrew' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=178/178 script='Arabic' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=161/161 script='Greek' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=162/162 script='Turkish' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=186/186 script='Baltic' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=238/238 script='Central European' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=204/204 script='Cyrillic' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=222/222 script='' max=62 avg=14 h=39 ntm=00000040
+ 'Arial' t=4 cs=0/0 script='Western' max=86 avg=14 h=36 ntm=00000040
+ 'Arial' t=4 cs=177/177 script='Hebrew' max=86 avg=14 h=36 ntm=00000040
+ 'Arial' t=4 cs=178/178 script='Arabic' max=86 avg=14 h=36 ntm=00000040
+ 'Arial' t=4 cs=161/161 script='Greek' max=86 avg=14 h=36 ntm=00000040
+ 'Arial' t=4 cs=162/162 script='Turkish' max=86 avg=14 h=36 ntm=00000040
+ 'Arial' t=4 cs=186/186 script='Baltic' max=86 avg=14 h=36 ntm=00000040
+ 'Arial' t=4 cs=238/238 script='Central European' max=86 avg=14 h=36 ntm=00000040
+ 'Arial' t=4 cs=204/204 script='Cyrillic' max=86 avg=14 h=36 ntm=00000040
+ 'Courier New' t=4 cs=0/0 script='Western' max=21 avg=19 h=37 ntm=00000040
+ 'Courier New' t=4 cs=177/177 script='Hebrew' max=21 avg=19 h=37 ntm=00000040
+ 'Courier New' t=4 cs=178/178 script='Arabic' max=21 avg=19 h=37 ntm=00000040
+ 'Courier New' t=4 cs=161/161 script='Greek' max=21 avg=19 h=37 ntm=00000040
+ 'Courier New' t=4 cs=162/162 script='Turkish' max=21 avg=19 h=37 ntm=00000040
+ 'Courier New' t=4 cs=186/186 script='Baltic' max=21 avg=19 h=37 ntm=00000040
+ 'Courier New' t=4 cs=238/238 script='Central European' max=21 avg=19 h=37 ntm=00000040
+ 'Courier New' t=4 cs=204/204 script='Cyrillic' max=21 avg=19 h=37 ntm=00000040
+ 'Times New Roman' t=4 cs=0/0 script='Western' max=83 avg=13 h=36 ntm=00000040
+ 'Times New Roman' t=4 cs=177/177 script='Hebrew' max=83 avg=13 h=36 ntm=00000040
+ 'Times New Roman' t=4 cs=178/178 script='Arabic' max=83 avg=13 h=36 ntm=00000040
+ 'Times New Roman' t=4 cs=161/161 script='Greek' max=83 avg=13 h=36 ntm=00000040
+ 'Times New Roman' t=4 cs=162/162 script='Turkish' max=83 avg=13 h=36 ntm=00000040
+ 'Times New Roman' t=4 cs=186/186 script='Baltic' max=83 avg=13 h=36 ntm=00000040
+ 'Times New Roman' t=4 cs=238/238 script='Central European' max=83 avg=13 h=36 ntm=00000040
+ 'Times New Roman' t=4 cs=204/204 script='Cyrillic' max=83 avg=13 h=36 ntm=00000040
+ 'Wingdings' t=4 cs=2/2 script='Symbol' max=43 avg=28 h=36 ntm=00000040
+ 'Symbol' t=4 cs=2/2 script='Symbol' max=36 avg=19 h=39 ntm=00000040
+ 'Arial Black' t=4 cs=0/0 script='Western' max=60 avg=18 h=45 ntm=00000040
+ 'Arial Black' t=4 cs=161/161 script='Greek' max=60 avg=18 h=45 ntm=00000040
+ 'Arial Black' t=4 cs=162/162 script='Turkish' max=60 avg=18 h=45 ntm=00000040
+ 'Arial Black' t=4 cs=186/186 script='Baltic' max=60 avg=18 h=45 ntm=00000040
+ 'Arial Black' t=4 cs=238/238 script='Central European' max=60 avg=18 h=45 ntm=00000040
+ 'Arial Black' t=4 cs=204/204 script='Cyrillic' max=60 avg=18 h=45 ntm=00000040
+ 'Comic Sans MS' t=4 cs=0/0 script='Western' max=41 avg=15 h=44 ntm=00000040
+ 'Comic Sans MS' t=4 cs=161/161 script='Greek' max=41 avg=15 h=44 ntm=00000040
+ 'Comic Sans MS' t=4 cs=162/162 script='Turkish' max=41 avg=15 h=44 ntm=00000040
+ 'Comic Sans MS' t=4 cs=186/186 script='Baltic' max=41 avg=15 h=44 ntm=00000040
+ 'Comic Sans MS' t=4 cs=238/238 script='Central European' max=41 avg=15 h=44 ntm=00000040
+ 'Comic Sans MS' t=4 cs=204/204 script='Cyrillic' max=41 avg=15 h=44 ntm=00000040
+ 'Impact' t=4 cs=0/0 script='Western' max=45 avg=13 h=39 ntm=00000040
+ 'Impact' t=4 cs=161/161 script='Greek' max=45 avg=13 h=39 ntm=00000040
+ 'Impact' t=4 cs=162/162 script='Turkish' max=45 avg=13 h=39 ntm=00000040
+ 'Impact' t=4 cs=186/186 script='Baltic' max=45 avg=13 h=39 ntm=00000040
+ 'Impact' t=4 cs=238/238 script='Central European' max=45 avg=13 h=39 ntm=00000040
+ 'Impact' t=4 cs=204/204 script='Cyrillic' max=45 avg=13 h=39 ntm=00000040
+ 'Verdana' t=4 cs=0/0 script='Western' max=48 avg=16 h=39 ntm=00000040
+ 'Verdana' t=4 cs=161/161 script='Greek' max=48 avg=16 h=39 ntm=00000040
+ 'Verdana' t=4 cs=162/162 script='Turkish' max=48 avg=16 h=39 ntm=00000040
+ 'Verdana' t=4 cs=186/186 script='Baltic' max=48 avg=16 h=39 ntm=00000040
+ 'Verdana' t=4 cs=238/238 script='Central European' max=48 avg=16 h=39 ntm=00000040
+ 'Verdana' t=4 cs=204/204 script='Cyrillic' max=48 avg=16 h=39 ntm=00000040
+ 'Webdings' t=4 cs=2/2 script='Symbol' max=128 avg=31 h=32 ntm=00000040
+ = 1
+EnumFontFamiliesExA 0 ''
+ 'System' t=1 cs=0/0 script='Western' max=14 avg=7 h=16 ntm=00000000
+ 'Fixedsys' t=1 cs=0/0 script='Western' max=8 avg=8 h=15 ntm=00000000
+ 'MS Serif' t=1 cs=0/0 script='Western' max=11 avg=5 h=13 ntm=00000000
+ 'MS Sans Serif' t=1 cs=0/0 script='Western' max=11 avg=5 h=13 ntm=00000000
+ 'Courier' t=1 cs=0/0 script='Western' max=8 avg=8 h=13 ntm=00000000
+ 'Small Fonts' t=1 cs=0/0 script='Western' max=2 avg=1 h=3 ntm=00000000
+ 'Lucida Console' t=4 cs=0/0 script='Western' max=19 avg=19 h=32 ntm=00000040
+ 'Tahoma' t=4 cs=0/0 script='Western' max=62 avg=14 h=39 ntm=00000040
+ 'Arial' t=4 cs=0/0 script='Western' max=86 avg=14 h=36 ntm=00000040
+ 'Courier New' t=4 cs=0/0 script='Western' max=21 avg=19 h=37 ntm=00000040
+ 'Times New Roman' t=4 cs=0/0 script='Western' max=83 avg=13 h=36 ntm=00000040
+ 'Arial Black' t=4 cs=0/0 script='Western' max=60 avg=18 h=45 ntm=00000040
+ 'Comic Sans MS' t=4 cs=0/0 script='Western' max=41 avg=15 h=44 ntm=00000040
+ 'Impact' t=4 cs=0/0 script='Western' max=45 avg=13 h=39 ntm=00000040
+ 'Verdana' t=4 cs=0/0 script='Western' max=48 avg=16 h=39 ntm=00000040
+ = 1
+EnumFontFamiliesExA 238 ''
+ 'Lucida Console' t=4 cs=238/238 script='Central European' max=19 avg=19 h=32 ntm=00000040
+ 'Tahoma' t=4 cs=238/238 script='Central European' max=62 avg=14 h=39 ntm=00000040
+ 'Arial' t=4 cs=238/238 script='Central European' max=86 avg=14 h=36 ntm=00000040
+ 'Courier New' t=4 cs=238/238 script='Central European' max=21 avg=19 h=37 ntm=00000040
+ 'Times New Roman' t=4 cs=238/238 script='Central European' max=83 avg=13 h=36 ntm=00000040
+ 'Arial Black' t=4 cs=238/238 script='Central European' max=60 avg=18 h=45 ntm=00000040
+ 'Comic Sans MS' t=4 cs=238/238 script='Central European' max=41 avg=15 h=44 ntm=00000040
+ 'Impact' t=4 cs=238/238 script='Central European' max=45 avg=13 h=39 ntm=00000040
+ 'Verdana' t=4 cs=238/238 script='Central European' max=48 avg=16 h=39 ntm=00000040
+ = 1
+EnumFontFamiliesExA 161 ''
+ 'Lucida Console' t=4 cs=161/161 script='Greek' max=19 avg=19 h=32 ntm=00000040
+ 'Tahoma' t=4 cs=161/161 script='Greek' max=62 avg=14 h=39 ntm=00000040
+ 'Arial' t=4 cs=161/161 script='Greek' max=86 avg=14 h=36 ntm=00000040
+ 'Courier New' t=4 cs=161/161 script='Greek' max=21 avg=19 h=37 ntm=00000040
+ 'Times New Roman' t=4 cs=161/161 script='Greek' max=83 avg=13 h=36 ntm=00000040
+ 'Arial Black' t=4 cs=161/161 script='Greek' max=60 avg=18 h=45 ntm=00000040
+ 'Comic Sans MS' t=4 cs=161/161 script='Greek' max=41 avg=15 h=44 ntm=00000040
+ 'Impact' t=4 cs=161/161 script='Greek' max=45 avg=13 h=39 ntm=00000040
+ 'Verdana' t=4 cs=161/161 script='Greek' max=48 avg=16 h=39 ntm=00000040
+ = 1
+EnumFontFamiliesExA 222 ''
+ 'Tahoma' t=4 cs=222/222 script='' max=62 avg=14 h=39 ntm=00000040
+ = 1
+EnumFontFamiliesExA 2 ''
+ 'Symbol' t=1 cs=2/2 script='Symbol' max=12 avg=5 h=13 ntm=00000000
+ 'Marlett' t=4 cs=2/2 script='Symbol' max=32 avg=31 h=32 ntm=00000000
+ 'Wingdings' t=4 cs=2/2 script='Symbol' max=43 avg=28 h=36 ntm=00000040
+ 'Symbol' t=4 cs=2/2 script='Symbol' max=36 avg=19 h=39 ntm=00000040
+ 'Webdings' t=4 cs=2/2 script='Symbol' max=128 avg=31 h=32 ntm=00000040
+ = 1
+EnumFontFamiliesExA 1 'Tahoma'
+ 'Tahoma' t=4 cs=0/0 script='Western' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=177/177 script='Hebrew' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=178/178 script='Arabic' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=161/161 script='Greek' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=162/162 script='Turkish' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=186/186 script='Baltic' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=238/238 script='Central European' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=204/204 script='Cyrillic' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=222/222 script='' max=62 avg=14 h=39 ntm=00000040
+ 'Tahoma' t=4 cs=0/0 script='Western' max=73 avg=16 h=39 ntm=00000020
+ 'Tahoma' t=4 cs=177/177 script='Hebrew' max=73 avg=16 h=39 ntm=00000020
+ 'Tahoma' t=4 cs=178/178 script='Arabic' max=73 avg=16 h=39 ntm=00000020
+ 'Tahoma' t=4 cs=161/161 script='Greek' max=73 avg=16 h=39 ntm=00000020
+ 'Tahoma' t=4 cs=162/162 script='Turkish' max=73 avg=16 h=39 ntm=00000020
+ 'Tahoma' t=4 cs=186/186 script='Baltic' max=73 avg=16 h=39 ntm=00000020
+ 'Tahoma' t=4 cs=238/238 script='Central European' max=73 avg=16 h=39 ntm=00000020
+ 'Tahoma' t=4 cs=204/204 script='Cyrillic' max=73 avg=16 h=39 ntm=00000020
+ 'Tahoma' t=4 cs=222/222 script='' max=73 avg=16 h=39 ntm=00000020
+ = 1
+EnumFontFamiliesExA 1 'Symbol'
+ 'Symbol' t=1 cs=2/2 script='Symbol' max=12 avg=5 h=13 ntm=00000000
+ 'Symbol' t=4 cs=2/2 script='Symbol' max=36 avg=19 h=39 ntm=00000040
+ = 1
+EnumFontFamiliesExA 1 'MS Sans Serif'
+ 'MS Sans Serif' t=1 cs=0/0 script='Western' max=11 avg=5 h=13 ntm=00000000
+ = 1
+EnumFontFamiliesExA 238 'Arial'
+ 'Arial' t=4 cs=238/238 script='Central European' max=86 avg=14 h=36 ntm=00000040
+ 'Arial' t=4 cs=238/238 script='Central European' max=85 avg=15 h=36 ntm=00000020
+ 'Arial' t=4 cs=238/238 script='Central European' max=55 avg=15 h=36 ntm=00000021
+ 'Arial' t=4 cs=238/238 script='Central European' max=51 avg=14 h=36 ntm=00000001
+ = 1
+EnumFontFamiliesExA 222 'Arial'
+ = 1
+EnumFontFamiliesExA 204 'Lucida Console'
+ 'Lucida Console' t=4 cs=204/204 script='Cyrillic' max=19 avg=19 h=32 ntm=00000040
+ = 1
+EnumFontFamiliesExA 177 'Courier New'
+ 'Courier New' t=4 cs=177/177 script='Hebrew' max=21 avg=19 h=37 ntm=00000040
+ 'Courier New' t=4 cs=177/177 script='Hebrew' max=24 avg=19 h=37 ntm=00000020
+ 'Courier New' t=4 cs=177/177 script='Hebrew' max=30 avg=19 h=37 ntm=00000021
+ 'Courier New' t=4 cs=177/177 script='Hebrew' max=28 avg=19 h=37 ntm=00000001
+ = 1
+== D
+ChooseFont screen flags=49
+face 'Arial' scripts=8 selected=0 enabled=1
+ 0 'Western'
+ 1 'Hebrew'
+ 2 'Arabic'
+ 3 'Greek'
+ 4 'Turkish'
+ 5 'Baltic'
+ 6 'Central European'
+ 7 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Tahoma' scripts=8 selected=0 enabled=1
+ 0 'Western'
+ 1 'Hebrew'
+ 2 'Arabic'
+ 3 'Greek'
+ 4 'Turkish'
+ 5 'Baltic'
+ 6 'Central European'
+ 7 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Symbol' scripts=1 selected=0 enabled=1
+ 0 'Symbol'
+ sample 'Symbol'
+face 'MS Sans Serif' scripts=1 selected=0 enabled=1
+ 0 'Western'
+ sample 'AaBbYyZz'
+face 'Courier New' scripts=8 selected=0 enabled=1
+ 0 'Western'
+ 1 'Hebrew'
+ 2 'Arabic'
+ 3 'Greek'
+ 4 'Turkish'
+ 5 'Baltic'
+ 6 'Central European'
+ 7 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Lucida Console' scripts=5 selected=0 enabled=1
+ 0 'Western'
+ 1 'Greek'
+ 2 'Turkish'
+ 3 'Central European'
+ 4 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Wingdings' scripts=1 selected=0 enabled=1
+ 0 'Symbol'
+ sample 'Symbol'
+face 'Times New Roman' scripts=8 selected=0 enabled=1
+ 0 'Western'
+ 1 'Hebrew'
+ 2 'Arabic'
+ 3 'Greek'
+ 4 'Turkish'
+ 5 'Baltic'
+ 6 'Central European'
+ 7 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Fixedsys' scripts=1 selected=0 enabled=1
+ 0 'Western'
+ sample 'AaBbYyZz'
+face 'Verdana' scripts=6 selected=0 enabled=1
+ 0 'Western'
+ 1 'Greek'
+ 2 'Turkish'
+ 3 'Baltic'
+ 4 'Central European'
+ 5 'Cyrillic'
+ sample 'AaBbYyZz'
+ = 0 error=0
+ChooseFont effects flags=149
+face 'Arial' scripts=8 selected=0 enabled=1
+ 0 'Western'
+ 1 'Hebrew'
+ 2 'Arabic'
+ 3 'Greek'
+ 4 'Turkish'
+ 5 'Baltic'
+ 6 'Central European'
+ 7 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Tahoma' scripts=8 selected=0 enabled=1
+ 0 'Western'
+ 1 'Hebrew'
+ 2 'Arabic'
+ 3 'Greek'
+ 4 'Turkish'
+ 5 'Baltic'
+ 6 'Central European'
+ 7 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Symbol' scripts=1 selected=0 enabled=1
+ 0 'Symbol'
+ sample 'Symbol'
+face 'MS Sans Serif' scripts=1 selected=0 enabled=1
+ 0 'Western'
+ sample 'AaBbYyZz'
+face 'Courier New' scripts=8 selected=0 enabled=1
+ 0 'Western'
+ 1 'Hebrew'
+ 2 'Arabic'
+ 3 'Greek'
+ 4 'Turkish'
+ 5 'Baltic'
+ 6 'Central European'
+ 7 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Lucida Console' scripts=5 selected=0 enabled=1
+ 0 'Western'
+ 1 'Greek'
+ 2 'Turkish'
+ 3 'Central European'
+ 4 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Wingdings' scripts=1 selected=0 enabled=1
+ 0 'Symbol'
+ sample 'Symbol'
+face 'Times New Roman' scripts=8 selected=0 enabled=1
+ 0 'Western'
+ 1 'Hebrew'
+ 2 'Arabic'
+ 3 'Greek'
+ 4 'Turkish'
+ 5 'Baltic'
+ 6 'Central European'
+ 7 'Cyrillic'
+ sample 'AaBbYyZz'
+face 'Fixedsys' scripts=1 selected=0 enabled=1
+ 0 'Western'
+ sample 'AaBbYyZz'
+face 'Verdana' scripts=6 selected=0 enabled=1
+ 0 'Western'
+ 1 'Greek'
+ 2 'Turkish'
+ 3 'Baltic'
+ 4 'Central European'
+ 5 'Cyrillic'
+ sample 'AaBbYyZz'
+ = 0 error=0
+== G
+DrawState sizes
+ state 0 cx=30 cy=12 bm=320x18x1
+ state 1 cx=319 cy=18 bm=320x18x1
+ state 2 cx=320 cy=18 bm=321x18x1
+ state 3 cx=400 cy=30 bm=401x30x1
+ state 4 cx=10 cy=10 bm=401x30x1
+ state 5 cx=200 cy=60 bm=401x60x1
+ state 6 cx=500 cy=20 bm=501x60x1
+done
