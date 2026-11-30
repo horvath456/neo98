@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -126,21 +127,31 @@ def main():
     # tools/neo98_host.cpp), so a loaded machine only makes it slower.
     # Periodic Welcome timers do not permit several seconds of global idle.
     # Window waits and the final dialog pixels establish readiness instead.
+    # The link "Empty Recycle Bin" of the web view lies at 66,396 of the
+    # folder window, which opens where USER's cascade of default windows puts
+    # it (WINDOW-CREATION.md); the click is anchored to the window.
     steps = ['0:wait=Shell_TrayWnd', '0:idle=200', '1:dblclick=37,245', '1:wait=CabinetWClass',
-             '1:idle=200', '2:move=130,451', '3:click=130,451', '3:wait=#32770|Confirm File Delete',
-             '3:idle=200', f'5:shot={shot}', '6:menu=quit']
+             '1:idle=200', '2:move=66,396@CabinetWClass', '3:click=66,396@CabinetWClass',
+             '3:wait=#32770|Confirm File Delete', '3:idle=200', '4:tops=2', f'5:shot={shot}', '6:menu=quit']
     env2 = dict(env, NEO98_HOST_INPUT=';'.join(steps))
     with (out / 'explorer.log').open('w') as log:
         result = subprocess.run([*base, '--exe', 'C:\\WINDOWS\\EXPLORER.EXE'], cwd=ROOT, env=env2, stdout=log,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=300)
-    check('every scripted wait reached', 'timed out after' not in (out / 'explorer.log').read_text(errors='replace'))
+    explorer = (out / 'explorer.log').read_text(errors='replace')
+    check('every scripted wait reached', 'timed out after' not in explorer)
     check('screenshot written', shot.exists())
-    if shot.exists():
+    box = re.search(r'NEO98 HOST top id=\w+ visible=1 frame=(-?\d+),(-?\d+),(-?\d+),\d+ .*title=Confirm File Delete',
+                    explorer)
+    if shot.exists() and box:
         image = pixels(shot)
-        # "Confirm File Delete" over the folder window: its caption row at
-        # y 209..222 runs from x 192 to 607, its title to about x 302.
+        # "Confirm File Delete" over the folder window: its caption row runs
+        # 3 to 21 pixels below the top of its frame, its title to about 110
+        # pixels from its left; two points of the caption beyond the title.
+        left, top, right = int(box.group(1)), int(box.group(2)), int(box.group(3))
         check('confirmation of Empty Recycle Bin shown',
-              active_caption_pair(at(image, 400, 215), at(image, 550, 215)))
+              active_caption_pair(at(image, left + 208, top + 9), at(image, right - 57, top + 9)))
+    else:
+        check('confirmation of Empty Recycle Bin shown', False)
     check('host ended', result.returncode == 0)
     report = {'checks': checks, 'delete_result': result_text.strip(), 'exit_code': result.returncode}
     (out / 'results.json').write_text(json.dumps(report, indent=2) + '\n')
