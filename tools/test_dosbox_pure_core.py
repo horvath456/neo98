@@ -37,7 +37,7 @@ def build_probe(out):
     subprocess.run(['clang++', *flags, str(ROOT / 'tools/probe_dosbox_pure.cpp'),
                     str(ROOT / 'tools/host_dos_vm.cpp'), str(ROOT / 'src/dos_vm.cpp'), str(ROOT / 'src/sound_synth.cpp'),
                     str(ROOT / 'src/sound_microphone.cpp'), str(ROOT / 'src/sound_mixer.cpp'),
-                    str(ROOT / 'src/pc_speaker.cpp'),
+                    str(ROOT / 'src/pc_speaker.cpp'), str(ROOT / 'src/volume.cpp'),
                     '-o', str(binary)], check=True, env=neo98.tool_environment(), cwd=ROOT)
     return binary, core
 

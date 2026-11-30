@@ -216,6 +216,10 @@ static bool DBP_Neo98CloseAware()
 #include "neo98_dpmi.inc"
 static void DBP_Neo98Mount()
 {
+	// The DOS of a DOS box of Windows 98 SE: MS-DOS 7.10 (INT 21h AX=3000h
+	// answered 0A07h, 3306h BX 0A07h; tools/dos_dpmi_api_fixture.asm, R).
+	dos.version.major = 7;
+	dos.version.minor = 10;
 	DBP_Neo98DpmiInstall();
 	DOS_DelMultiplexHandler(DBP_Neo98CloseAware);
 	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
@@ -1381,8 +1385,65 @@ def patch_mouse(text):
                         'x*phys_readw(PhysMake(BIOSMEM_SEG,BIOSMEM_NB_COLS))*8')
     text = replace_once(text, 'y*(IS_EGAVGA_ARCH?(real_readb(BIOSMEM_SEG,BIOSMEM_NB_ROWS)+1):25)*8',
                         'y*(IS_EGAVGA_ARCH?(phys_readb(PhysMake(BIOSMEM_SEG,BIOSMEM_NB_ROWS))+1):25)*8')
+    # 0014h called in real mode while a DPMI client's handler is set answers
+    # the client's selector and offset, not the host's entry (neo98_dpmi.inc).
+    text = replace_once(text, '''			// Return old values
+			reg_cx = oldMask;''', '''			// Return old values
+			DBP_Neo98MouseOwner(oldSeg, oldOfs); // NEO98
+			reg_cx = oldMask;''')
+    text = replace_once(text, 'static struct {', 'bool DBP_Neo98MouseOwner(Bit16u &segment, Bit16u &offset); // NEO98: neo98_dpmi.inc\nstatic struct {')
     text = replace_once(text, 'mouse.mode = mode;',
                         'mouse.mode = mode;\n\tmouse.neo98_absolute_range = false;')
+    # The alternate event handlers of 0018h and 0019h, as the driver of a DOS
+    # box of Windows 98 keeps them (tools/dos_dpmi_api_fixture.asm, R): one
+    # for Shift (20h), one for Ctrl (40h), one for Alt (80h), a later one of
+    # the same key in its place (22h after 24h, 30h after 22h, 84h after
+    # 81h); a mask without one of them or with all three (E1h) fails (AX
+    # FFFFh); 0019h finds the handler of the key in CX (BX:DX, CX its mask:
+    # 24h found 22h) or answers AX FFFFh and zeros; a reset keeps them. An
+    # event with that key down calls its handler where its mask takes the
+    # event. No handler is set at the start (0014h answered 0000:0000, where
+    # DOSBox's driver had 6362:0000).
+    text = replace_once(text, '\tBit16u sub_mask;\n', '\tBit16u sub_mask;\n\tBit16u neo98_alt_mask[8], neo98_alt_seg[8], neo98_alt_ofs[8]; // NEO98\n')
+    text = replace_once(text, 'mouse.sub_seg=0x6362;	// magic value', 'mouse.sub_seg=0; // NEO98: none, as Windows 98 answers')
+    # The driver of a DOS box of Windows 98 says version 8.30 (0024h BX 0830h).
+    text = replace_once(text, 'reg_bx=0x805;	//Version 8.05 woohoo', 'reg_bx=0x830; // NEO98: 8.30, as Windows 98\'s')
+    text = replace_once(text, '''	case 0x31: /* Get Current Minimum/Maximum virtual coordinates */''', '''	case 0x18: /* NEO98: Set alternate event handler */
+		{
+			const unsigned keys = (reg_cx >> 5) & 7;
+			if (keys != 1 && keys != 2 && keys != 4) { reg_ax = 0xffff; break; }
+		}
+		mouse.neo98_alt_mask[(reg_cx >> 5) & 7] = reg_cx;
+		mouse.neo98_alt_seg[(reg_cx >> 5) & 7] = SegValue(es);
+		mouse.neo98_alt_ofs[(reg_cx >> 5) & 7] = reg_dx;
+		Mouse_Used();
+		break;
+	case 0x19: /* NEO98: Get user alternate event handler */
+		{
+			const unsigned at = (reg_cx >> 5) & 7;
+			if ((at != 1 && at != 2 && at != 4) || !mouse.neo98_alt_mask[at]) { reg_ax = 0xffff; reg_bx = reg_cx = reg_dx = 0; break; }
+			reg_cx = mouse.neo98_alt_mask[at];
+			reg_bx = mouse.neo98_alt_seg[at];
+			reg_dx = mouse.neo98_alt_ofs[at];
+		}
+		break;
+	case 0x31: /* Get Current Minimum/Maximum virtual coordinates */''')
+    text = replace_once(text, '''		if ((mouse.sub_mask & mouse.event_queue[mouse.events].type) && AllowINT33RMAccess()) {''', '''		// NEO98: with Shift, Ctrl or Alt down the handler of that combination.
+		Bit16u neo98_mask = mouse.sub_mask, neo98_seg = mouse.sub_seg, neo98_ofs = mouse.sub_ofs;
+		{
+			const Bit8u keys = mem_readb(0x417);
+			const unsigned at = ((keys & 3) ? 1 : 0) | ((keys & 4) ? 2 : 0) | ((keys & 8) ? 4 : 0);
+			if (at && (mouse.neo98_alt_mask[at] & mouse.event_queue[mouse.events].type & 0x1f))
+			{
+				neo98_mask = mouse.neo98_alt_mask[at];
+				neo98_seg = mouse.neo98_alt_seg[at];
+				neo98_ofs = mouse.neo98_alt_ofs[at];
+			}
+		}
+		if ((neo98_mask & mouse.event_queue[mouse.events].type) && AllowINT33RMAccess()) {''')
+    text = replace_once(text, '''			CPU_Push16(mouse.sub_seg);
+			CPU_Push16(mouse.sub_ofs);''', '''			CPU_Push16(neo98_seg);
+			CPU_Push16(neo98_ofs);''')
     for axis in ('x', 'y'):
         text = replace_once(text, 'mouse.min_%s=min;' % axis,
                             'mouse.neo98_absolute_range = true;\n\t\t\tmouse.min_%s=min;' % axis)
@@ -1575,7 +1636,25 @@ def patch_dos_resume(text):
 ''', '''	case 0x71:					/* Unknown probably 4dos detection */
 		if (DBP_Neo98Lfn()) break; // NEO98: long file names
 ''')
-    text = replace_once(text, '#include "neo98_resume.h"\n', '#include "neo98_resume.h"\nbool DBP_Neo98Lfn(); // NEO98: neo98_files.inc\n')
+    text = replace_once(text, '#include "neo98_resume.h"\n', '#include "neo98_resume.h"\nbool DBP_Neo98Lfn(); // NEO98: neo98_files.inc\n'
+                        'bool DBP_Neo98Dos21(); void DBP_Neo98Dos21After(); // NEO98: neo98_files.inc\n')
+    # DOS's own answers as a DOS box of Windows 98 gives them (neo98_files.inc).
+    text = replace_once(text, '''	static Bitu time_start = 0; //For emulating temporary time changes.
+
+	switch (reg_ah) {''', '''	static Bitu time_start = 0; //For emulating temporary time changes.
+
+	if (DBP_Neo98Dos21()) return CBRET_NONE; // NEO98: answers of Windows 98's DOS
+	switch (reg_ah) {''')
+    text = replace_once(text, '''		reg_al=0x00; /* default value */
+		break;
+	};
+	return CBRET_NONE;
+}''', '''		reg_al=0x00; /* default value */
+		break;
+	};
+	DBP_Neo98Dos21After(); // NEO98
+	return CBRET_NONE;
+}''')
     text = replace_once(text, '\t\t\tBit8u read=0;Bit8u c;Bit16u n=1;\n', '''\t\t\tBit8u read=0;Bit8u c=0;Bit16u n=1;
             Neo98ResumeFrame neo98_frame(0x500, [&](DBPArchive& ar, bool apply) {
                 auto address = data; auto room = free; auto used = read; auto character = c; auto amount = n;

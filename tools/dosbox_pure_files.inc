@@ -329,6 +329,59 @@ std::string LfnJoin(const std::string& a, const std::string& b) { return a.empty
 
 std::string LfnLongOf(const Neo98DbpEntry& e) { return e.long_name[0] ? e.long_name : e.name; }
 
+// A drive DOSBox keeps itself, of a host directory (D: and the others, and
+// C: without a folder of its own): its long names are the names of the host
+// files, its 8.3 names the ones DOSBox gives them, as a search of DOS finds
+// them. Windows 98 has the long names on every drive of a DOS box.
+bool LfnListed(Bit8u drive)
+{
+	DOS_Drive* d = drive < DOS_DRIVES ? Drives[drive] : NULL;
+	return d && (dynamic_cast<localDrive*>(d) || dynamic_cast<unionDrive*>(d));
+}
+// The entries of the directory `shortdir` (8.3, below the root) of such a
+// drive, with their long names; "." and ".." as the drive gives them.
+void LfnDriveList(Bit8u drive, const std::string& shortdir, std::vector<Neo98DbpEntry>& out)
+{
+	out.clear();
+	DOS_Drive* d = Drives[drive];
+	const RealPt saved = dos.dta();
+	const Bit16u error = dos.errorcode;
+	dos.dta(dos.tables.tempdta);
+	DOS_DTA dta(dos.dta());
+	char pattern[] = "*.*";
+	dta.SetupSearch(drive, (Bit8u)(0xff & ~DOS_ATTR_VOLUME), pattern);
+	std::vector<char> dir(shortdir.begin(), shortdir.end());
+	dir.push_back(0);
+	for (bool more = d->FindFirst(&dir[0], dta); more; more = d->FindNext(dta))
+	{
+		char name[DOS_NAMELENGTH_ASCII]; Bit32u size; Bit16u date, time; Bit8u attr;
+		dta.GetResult(name, size, date, time, attr);
+		if (attr & DOS_ATTR_VOLUME) continue;
+		Neo98DbpEntry e;
+		safe_strncpy(e.name, name, sizeof e.name);
+		e.attributes = attr; e.size = size; e.date = date; e.time = time;
+		char longname[256];
+		if (strcmp(name, ".") && strcmp(name, "..") && d->GetLongFileName(LfnJoin(shortdir, name).c_str(), longname))
+			safe_strncpy(e.long_name, longname, sizeof e.long_name);
+		out.push_back(e);
+	}
+	dos.dta(saved);
+	dos.errorcode = error;
+}
+// One entry of such a directory by its long or its 8.3 name.
+bool LfnFindIn(Bit8u drive, const std::string& shortdir, const std::string& name, Neo98DbpEntry& out)
+{
+	std::vector<Neo98DbpEntry> list;
+	LfnDriveList(drive, shortdir, list);
+	for (size_t i = 0; i < list.size(); ++i)
+		if (!strcasecmp(list[i].name, name.c_str()) || (list[i].long_name[0] && !strcasecmp(list[i].long_name, name.c_str())))
+		{
+			out = list[i];
+			return true;
+		}
+	return false;
+}
+
 // The path of a call: its drive, its 8.3 path and its long path. With
 // `last_missing` the last component need not exist (a name to make).
 bool LfnResolve(const char* name, LfnPath& out, bool last_missing)
@@ -357,9 +410,9 @@ bool LfnResolve(const char* name, LfnPath& out, bool last_missing)
 	out.shortp.clear(); out.longp.clear(); out.exists = true;
 	out.last = parts.empty() ? std::string() : parts.back();
 	out.entry = Neo98DbpEntry();
-	if (!out.nd)
+	if (!out.nd && !LfnListed(out.drive))
 	{
-		// Another drive (Z:): its names are 8.3 ones.
+		// A drive of the machine itself (Z:): its names are 8.3 ones.
 		for (size_t i = 0; i < parts.size(); ++i) out.shortp = out.longp = LfnJoin(out.shortp, parts[i]);
 		return true;
 	}
@@ -368,7 +421,9 @@ bool LfnResolve(const char* name, LfnPath& out, bool last_missing)
 		Neo98DbpEntry e;
 		const std::string probe = LfnJoin(out.shortp, parts[i]);
 		const bool is_last = (i + 1 == parts.size());
-		if (!out.nd->files.find(out.nd->files.owner, probe.c_str(), e) || !e.name[0])
+		const bool found = out.nd ? out.nd->files.find(out.nd->files.owner, probe.c_str(), e)
+		                          : LfnFindIn(out.drive, out.shortp, parts[i], e);
+		if (!found || !e.name[0])
 		{
 			if (is_last && last_missing)
 			{
@@ -388,6 +443,18 @@ bool LfnResolve(const char* name, LfnPath& out, bool last_missing)
 }
 // "C:\SHORT\PATH", as DOS takes it.
 std::string LfnDos(const LfnPath& p) { return std::string(1, (char)('A' + p.drive)) + ":\\" + p.shortp; }
+// A drive whose long names these calls keep: the host's (neo98Drive) or a
+// host directory DOSBox keeps (LfnListed).
+bool LfnKept(const LfnPath& p) { return p.nd || LfnListed(p.drive); }
+// The path, below the root, a name made anew on a drive DOSBox keeps
+// takes: its folders by their 8.3 names, the new name as it was given.
+std::vector<char> LfnNewPath(const LfnPath& p)
+{
+	const std::string path = LfnJoin(p.shortp, p.last);
+	std::vector<char> out(path.begin(), path.end());
+	out.push_back(0);
+	return out;
+}
 
 bool LfnMatch(const char* pattern, const char* name)
 {
@@ -453,9 +520,22 @@ struct LfnSearch
 	std::vector<Neo98DbpEntry> entries;
 	size_t index;
 	Bit8u allowed, required, date_format, used;
+	Bit16u handle;
 };
 enum { LfnSearchCount = 64 };
 LfnSearch lfn_searches[LfnSearchCount];
+// The handle of the next search: Windows 98 numbered them on, one more for
+// each search and none used again after 71A1h ended it (029Ah, 029Bh,
+// 029Ch, then 029Dh with 029Bh ended; the first one of a DOS box between
+// 0262h and 02A1h in the measurements).
+enum { LfnFirstHandle = 0x0262 };
+Bit16u lfn_next_handle = LfnFirstHandle;
+LfnSearch* LfnByHandle(Bit16u handle)
+{
+	for (unsigned i = 0; i < LfnSearchCount; ++i)
+		if (lfn_searches[i].used && lfn_searches[i].handle == handle) return &lfn_searches[i];
+	return NULL;
+}
 
 // The WIN32_FIND_DATA of DOS at `at`.
 void LfnFindData(PhysPt at, const Neo98DbpEntry& e, bool dos_times)
@@ -517,7 +597,11 @@ void LfnPut(PhysPt at, const std::string& s, unsigned capacity = 261)
 void LfnList(const LfnPath& dir, std::vector<Neo98DbpEntry>& out)
 {
 	out.clear();
-	if (!dir.nd) return;
+	if (!dir.nd)
+	{
+		if (LfnListed(dir.drive)) LfnDriveList(dir.drive, dir.shortp, out);
+		return;
+	}
 	if (!dir.shortp.empty())
 	{
 		Neo98DbpEntry self;
@@ -556,6 +640,212 @@ bool LfnSplitPattern(const char* name, LfnPath& dir, std::string& pattern)
 }
 
 bool DBP_Neo98Active();
+// INT 21h as MS-DOS 7.10 of a DOS box of Windows 98 SE answers where
+// DOSBox's DOS answers otherwise, measured in real mode with
+// tools/dos_dpmi_api_fixture.asm (R) and in protected mode (A, B); false
+// leaves the call to DOSBox's DOS. DBP_Neo98Dos21After corrects what
+// DOSBox's own answer left.
+namespace
+{
+Bit16u neo98_after_ax = 0; // the call DBP_Neo98Dos21After corrects, 0 for none
+
+// The drive a call names (BL: 0 the default, 1 A:), when it is one of the
+// drives of the session that keep long names.
+bool Neo98DosDrive(Bit8u number, Bit8u& drive)
+{
+	drive = number ? (Bit8u)(number - 1) : DOS_GetDefaultDrive();
+	return drive < DOS_DRIVES && Drives[drive] && (dynamic_cast<neo98Drive*>(Drives[drive]) || LfnListed(drive));
+}
+const Neo98DbpDrive* Neo98DosVolume(Bit8u drive)
+{
+	for (unsigned i = 0; i != DBP_Neo98.drive_count && i != Neo98DbpState::DriveCapacity; i++)
+		if ((DBP_Neo98.drives[i].letter & 0x5f) == 'A' + drive) return &DBP_Neo98.drives[i];
+	return NULL;
+}
+// The medium in bytes: the host's figures where it keeps the drive, else
+// DOSBox's allocation figures.
+void Neo98DosSpace(Bit8u drive, Bit64u& total, Bit64u& available)
+{
+	if (neo98Drive* nd = dynamic_cast<neo98Drive*>(Drives[drive]))
+	{
+		unsigned long long t = 0, a = 0;
+		if (nd->files.space) nd->files.space(nd->files.owner, t, a);
+		total = t; available = a;
+		if (total) return;
+	}
+	Bit16u bytes = 0, total_clusters = 0, free_clusters = 0; Bit8u sectors = 0;
+	Drives[drive]->AllocationInfo(&bytes, &sectors, &total_clusters, &free_clusters);
+	total = (Bit64u)bytes * sectors * total_clusters;
+	available = (Bit64u)bytes * sectors * free_clusters;
+}
+// The FAT32 geometry Windows 98 formats such a medium with, as its 440Dh
+// 0860h answered for the measuring disk: 512 bytes a sector, 8 a cluster,
+// 32 reserved, two FATs, 63 sectors a track, 128 heads, 2048 hidden.
+struct Neo98Geometry { Bit32u sectors, fat, clusters, free_clusters, cylinders; };
+Neo98Geometry Neo98DosGeometry(Bit8u drive)
+{
+	Bit64u total = 0, available = 0;
+	Neo98DosSpace(drive, total, available);
+	Neo98Geometry g;
+	const Bit64u most = 0xffffffffull - 2048;
+	Bit64u sectors = total / 512;
+	if (sectors > most) sectors = most;
+	g.sectors = (Bit32u)sectors;
+	g.clusters = (Bit32u)((sectors > 32 ? sectors - 32 : 0) / 8);
+	g.fat = (g.clusters * 4 + 8 + 511) / 512;
+	g.clusters = (Bit32u)((sectors > 32 + 2 * (Bit64u)g.fat ? sectors - 32 - 2 * (Bit64u)g.fat : 0) / 8);
+	Bit64u free_clusters = available / 4096;
+	g.free_clusters = (Bit32u)(free_clusters > g.clusters ? g.clusters : free_clusters);
+	const Bit64u cylinders = ((Bit64u)g.sectors + 2048) / (63 * 128);
+	g.cylinders = (Bit32u)(cylinders > 0xffff ? 0xffff : cylinders);
+	return g;
+}
+// The block of 440Dh 0860h (and 4860h): the device and its BPB.
+void Neo98DosParameters(PhysPt at, Bit8u drive, bool fat32)
+{
+	const Neo98Geometry g = Neo98DosGeometry(drive);
+	mem_writeb(at + 1, 5);                   // a fixed disk
+	mem_writew(at + 2, 1);                   // not removable
+	mem_writew(at + 4, (Bit16u)g.cylinders);
+	mem_writeb(at + 6, 0);
+	mem_writew(at + 7, 512);                 // the BPB: bytes a sector
+	mem_writeb(at + 9, 8);                   // sectors a cluster
+	mem_writew(at + 10, 32);                 // reserved sectors
+	mem_writeb(at + 12, 2);                  // FATs
+	mem_writew(at + 13, fat32 ? 0 : 512);    // root entries: 512 in the old category
+	mem_writew(at + 15, 0);                  // sectors (16 bits)
+	mem_writeb(at + 17, 0xf8);               // media
+	mem_writew(at + 18, fat32 ? 0 : (Bit16u)g.fat); // sectors a FAT (16 bits): its low word in the old category
+	mem_writew(at + 20, 63);
+	mem_writew(at + 22, 128);
+	mem_writed(at + 24, 2048);               // hidden sectors
+	mem_writed(at + 28, g.sectors);
+	if (!fat32) return;
+	mem_writed(at + 32, g.fat);
+	mem_writew(at + 36, 0);                  // flags
+	mem_writew(at + 38, 0);                  // version
+	mem_writed(at + 40, 2);                  // the root's cluster
+	mem_writew(at + 44, 1);                  // FSInfo
+	mem_writew(at + 46, 6);                  // the copy of the boot sector
+	for (unsigned i = 0; i < 12; ++i) mem_writeb(at + 48 + i, 0);
+}
+}
+
+bool DBP_Neo98Dos21()
+{
+	neo98_after_ax = 0;
+	if (!DBP_Neo98Active()) return false;
+	switch (reg_ah)
+	{
+	case 0x65:
+		switch (reg_al)
+		{
+		case 0x01: case 0x02: case 0x04: case 0x05: case 0x06: case 0x07:
+		case 0x20:
+			// AX then holds the code page (437), after 6520h AL the
+			// character in capitals (6541h for 'a').
+			neo98_after_ax = reg_ax;
+			return false;
+		case 0x21: case 0x22:
+			return false;
+		case 0x23: // yes or no: 1 yes, 0 no, 2 neither (DOSBox's DOS stopped the machine)
+		{
+			const Bit8u c = (Bit8u)(reg_dl & 0xdf);
+			reg_ax = c == 'Y' ? 1 : c == 'N' ? 0 : 2;
+			CALLBACK_SCF(false);
+			return true;
+		}
+		case 0xa0: case 0xa1: case 0xa2: // file names in capitals: as 20h-22h
+			reg_al = (Bit8u)(reg_al - 0x80);
+			return false;
+		default: // 03h and unknown subfunctions fail (DOSBox's DOS stopped the machine for these)
+			reg_ax = DOSERR_FUNCTION_NUMBER_INVALID;
+			CALLBACK_SCF(true);
+			return true;
+		}
+	case 0x5e:
+		if (reg_al != 0) return false;
+		// The machine's name: none (CH 0), the buffer 15 spaces and a zero.
+		for (unsigned i = 0; i < 15; ++i) mem_writeb(SegPhys(ds) + reg_dx + i, ' ');
+		mem_writeb(SegPhys(ds) + reg_dx + 15, 0);
+		reg_ax = 0;
+		reg_cx = 0;
+		CALLBACK_SCF(false);
+		return true;
+	case 0x44:
+	{
+		Bit8u drive;
+		if (reg_al == 0x09 && Neo98DosDrive(reg_bl, drive))
+		{
+			// Whether the drive is remote: a local one, DX 0840h, AX 0.
+			reg_ax = 0;
+			reg_dx = 0x0840;
+			CALLBACK_SCF(false);
+			return true;
+		}
+		if (reg_al != 0x0d || (reg_ch != 0x08 && reg_ch != 0x48) || (reg_cl != 0x60 && reg_cl != 0x66)) return false;
+		if (!Neo98DosDrive(reg_bl, drive)) return false;
+		const PhysPt at = SegPhys(ds) + reg_dx;
+		if (reg_cl == 0x66)
+		{
+			// The media ID: the volume's serial number and label, "FAT32";
+			// AX stays 440Dh.
+			const Neo98DbpDrive* volume = Neo98DosVolume(drive);
+			char label[12] = "NO NAME    ";
+			if (volume && volume->label[0])
+				for (unsigned i = 0; i < 11; ++i) label[i] = i < strlen(volume->label) ? volume->label[i] : ' ';
+			mem_writed(at + 2, volume ? volume->serial : 0);
+			for (unsigned i = 0; i < 11; ++i) mem_writeb(at + 6 + i, (Bit8u)label[i]);
+			static const char fs[] = "FAT32   ";
+			for (unsigned i = 0; i < 8; ++i) mem_writeb(at + 0x11 + i, (Bit8u)fs[i]);
+			CALLBACK_SCF(false);
+			return true;
+		}
+		Neo98DosParameters(at, drive, reg_ch == 0x48);
+		reg_ax = 0;
+		CALLBACK_SCF(false);
+		return true;
+	}
+	case 0x73:
+	{
+		if (reg_al != 0x03) return false;
+		// The free space of FAT32 (7303h): DS:DX the root, ES:DI the block.
+		char root[4] = {};
+		for (unsigned i = 0; i < 3; ++i) root[i] = (char)mem_readb(SegPhys(ds) + reg_dx + i);
+		Bit8u drive = DOS_GetDefaultDrive();
+		if (root[0] && root[1] == ':') drive = (Bit8u)((root[0] & 0xdf) - 'A');
+		if (drive >= DOS_DRIVES || !Drives[drive] || !Neo98DosDrive((Bit8u)(drive + 1), drive)) return false;
+		const PhysPt at = SegPhys(es) + reg_di;
+		if (reg_cx < 0x2c) { reg_ax = DOSERR_FUNCTION_NUMBER_INVALID; CALLBACK_SCF(true); return true; }
+		const Neo98Geometry g = Neo98DosGeometry(drive);
+		mem_writew(at, 0x2c);
+		mem_writew(at + 2, 0);
+		mem_writed(at + 4, 8);
+		mem_writed(at + 8, 512);
+		mem_writed(at + 12, g.free_clusters);
+		mem_writed(at + 16, g.clusters);
+		mem_writed(at + 20, g.free_clusters * 8);
+		mem_writed(at + 24, g.clusters * 8);
+		mem_writed(at + 28, g.free_clusters);
+		mem_writed(at + 32, g.clusters);
+		mem_writed(at + 36, 0);
+		mem_writed(at + 40, 0);
+		CALLBACK_SCF(false); // AX stays 7303h
+		return true;
+	}
+	default:
+		return false;
+	}
+}
+void DBP_Neo98Dos21After()
+{
+	const Bit16u call = neo98_after_ax;
+	neo98_after_ax = 0;
+	// The carry of the call is in the flags of its frame (CALLBACK_SCF).
+	if (!call || (real_readw(SegValue(ss), reg_sp + 4) & FLAG_CF)) return;
+	if (call == 0x6520) reg_ax = (Bit16u)(0x6500 | reg_dl);
+	else reg_ax = dos.loaded_codepage ? dos.loaded_codepage : 437;
+}
 // INT 21h AH=71h; false leaves the call to DOS (no long names).
 bool DBP_Neo98Lfn()
 {
@@ -575,10 +865,11 @@ bool DBP_Neo98Lfn()
 			if (p.exists) { LfnFail(DOSERR_ACCESS_DENIED); return true; }
 			bool made;
 			if (p.nd) { std::vector<char> path(p.longp.begin(), p.longp.end()); path.push_back(0); made = p.nd->MakeDir(&path[0]); }
+			else if (LfnListed(p.drive)) { std::vector<char> path = LfnNewPath(p); made = Drives[p.drive]->MakeDir(&path[0]); if (!made) DOS_SetError(DOSERR_ACCESS_DENIED); }
 			else made = DOS_MakeDir(LfnDos(p).c_str());
 			if (!made) { LfnFailDos(); return true; }
 		}
-		else if (p.nd && !p.shortp.empty() && !(p.entry.attributes & DOS_ATTR_DIRECTORY)) { LfnFail(DOSERR_PATH_NOT_FOUND); return true; }
+		else if (LfnKept(p) && !p.shortp.empty() && !(p.entry.attributes & DOS_ATTR_DIRECTORY)) { LfnFail(DOSERR_PATH_NOT_FOUND); return true; }
 		else if (!(reg_al == 0x3a ? DOS_RemoveDir(LfnDos(p).c_str()) : DOS_ChangeDir(LfnDos(p).c_str()))) { LfnFailDos(); return true; }
 		// As Windows 98 left AX: 3900h, 3A00h, and 0 after a change of directory.
 		reg_ax = reg_al == 0x3b ? 0 : (Bit16u)(reg_al << 8);
@@ -619,8 +910,8 @@ bool DBP_Neo98Lfn()
 		LfnPath p;
 		if (!LfnResolve(LfnString(ds_dx).c_str(), p, false)) { LfnFailDos(); return true; }
 		Bit16u attr = 0;
-		if (p.nd && p.shortp.empty()) attr = DOS_ATTR_DIRECTORY;
-		else if (p.nd) attr = (Bit16u)p.entry.attributes;
+		if (LfnKept(p) && p.shortp.empty()) attr = DOS_ATTR_DIRECTORY;
+		else if (LfnKept(p)) attr = (Bit16u)p.entry.attributes;
 		else if (!DOS_GetFileAttr(LfnDos(p).c_str(), &attr)) { LfnFailDos(); return true; }
 		switch (reg_bl)
 		{
@@ -669,14 +960,16 @@ bool DBP_Neo98Lfn()
 				if (LfnMatch(pattern.c_str(), LfnLongOf(list[i]).c_str()) || LfnMatch(pattern.c_str(), list[i].name)) s.entries.push_back(list[i]);
 			if (!LfnNext(s, es_di)) { s.entries.clear(); LfnFail(DOSERR_NO_MORE_FILES); return true; }
 			s.used = 1;
-			reg_ax = (Bit16u)(slot + 1);
+			s.handle = lfn_next_handle;
+			lfn_next_handle = (Bit16u)(lfn_next_handle == 0xfffe ? LfnFirstHandle : lfn_next_handle + 1);
+			reg_ax = s.handle;
 			reg_cx = 0;
 			LfnDone();
 			return true;
 		}
-		const unsigned slot = (unsigned)reg_bx - 1;
-		if (slot >= LfnSearchCount || !lfn_searches[slot].used) { LfnFail(DOSERR_INVALID_HANDLE); return true; }
-		LfnSearch& s = lfn_searches[slot];
+		LfnSearch* found = LfnByHandle(reg_bx);
+		if (!found) { LfnFail(DOSERR_INVALID_HANDLE); return true; }
+		LfnSearch& s = *found;
 		if (reg_al == 0xa1) { s.used = 0; s.entries.clear(); LfnDone(); return true; }
 		s.date_format = (Bit8u)reg_si;
 		if (!LfnNext(s, es_di)) { LfnFail(DOSERR_NO_MORE_FILES); return true; }
@@ -697,6 +990,13 @@ bool DBP_Neo98Lfn()
 			std::vector<char> a(from.longp.begin(), from.longp.end()), b(to.longp.begin(), to.longp.end());
 			a.push_back(0); b.push_back(0);
 			renamed = from.nd->Rename(&a[0], &b[0]);
+		}
+		else if (LfnListed(from.drive))
+		{
+			std::vector<char> a(from.shortp.begin(), from.shortp.end()), b = LfnNewPath(to);
+			a.push_back(0);
+			renamed = Drives[from.drive]->Rename(&a[0], &b[0]);
+			if (!renamed) DOS_SetError(DOSERR_ACCESS_DENIED);
 		}
 		else renamed = DOS_Rename(LfnDos(from).c_str(), LfnDos(to).c_str());
 		if (!renamed) { LfnFailDos(); return true; }
@@ -770,6 +1070,23 @@ bool DBP_Neo98Lfn()
 				if (!LfnResolve((std::string(1, (char)('A' + p.drive)) + ":\\" + p.longp).c_str(), made, false) ||
 				    !DOS_OpenFile(LfnDos(made).c_str(), mode, &handle)) { LfnFailDos(); return true; }
 			}
+			else if (LfnListed(p.drive))
+			{
+				// Made under its long name, then opened by the 8.3 name
+				// the drive gave it.
+				std::vector<char> path = LfnNewPath(p);
+				DOS_File* made_file = NULL;
+				if (!Drives[p.drive]->FileCreate(&made_file, &path[0], (Bit16u)((attributes & 0x27) | DOS_ATTR_ARCHIVE)) || !made_file)
+				{
+					LfnFail(DOSERR_ACCESS_DENIED);
+					return true;
+				}
+				made_file->Close();
+				delete made_file;
+				LfnPath made;
+				if (!LfnResolve((std::string(1, (char)('A' + p.drive)) + ":\\" + p.longp).c_str(), made, false) ||
+				    !DOS_OpenFile(LfnDos(made).c_str(), mode, &handle)) { LfnFailDos(); return true; }
+			}
 			else if (!DOS_CreateFile(LfnDos(p).c_str(), attributes & 0x27, &handle)) { LfnFailDos(); return true; }
 			taken = 2;
 		}
@@ -781,8 +1098,9 @@ bool DBP_Neo98Lfn()
 	case 0xa0: // the volume's information
 	{
 		const Bit16u size = reg_cx;
-		static const char fs[] = "FAT";
+		static const char fs[] = "FAT32";
 		for (unsigned i = 0; i < sizeof fs && i < size; ++i) mem_writeb(es_di + i, (Bit8u)fs[i]);
+		reg_ax = 0x0200; // as Windows 98 left it, in real and protected mode
 		reg_bx = 0x4006; // case kept, Unicode on the disk, long names
 		reg_cx = 255;
 		reg_dx = 260;
@@ -887,6 +1205,34 @@ void DBPSerialize_Neo98(DBPArchive& ar)
 			else if (entries) ar.SerializeBytes(&drive->searches[id].entries[0], entries * sizeof(Neo98DbpEntry));
 			if (ar.had_error) return;
 		}
+	}
+	// The searches by long name (714Eh) and the number of the next one.
+	Bit16u next = lfn_next_handle, used = 0;
+	if (ar.mode != DBPArchive::MODE_LOAD)
+		for (unsigned i = 0; i != LfnSearchCount; i++) used += lfn_searches[i].used ? 1 : 0;
+	ar << next << used;
+	if (ar.mode == DBPArchive::MODE_LOAD)
+	{
+		if (used > LfnSearchCount) { ar.had_error = DBPArchive::ERR_LAYOUT; return; }
+		lfn_next_handle = next;
+		for (unsigned i = 0; i != LfnSearchCount; i++) { lfn_searches[i].used = 0; lfn_searches[i].entries.clear(); }
+	}
+	for (unsigned i = 0, k = 0; k != used; i++)
+	{
+		LfnSearch& s = lfn_searches[ar.mode == DBPArchive::MODE_LOAD ? k : i];
+		if (ar.mode != DBPArchive::MODE_LOAD && !s.used) continue;
+		k++;
+		Bit32u index = (Bit32u)s.index, entries = (Bit32u)s.entries.size();
+		ar << s.handle << s.allowed << s.required << s.date_format << index << entries;
+		if (ar.mode == DBPArchive::MODE_LOAD)
+		{
+			if (entries > 0x100000 || index > entries) { ar.had_error = DBPArchive::ERR_LAYOUT; return; }
+			s.used = 1;
+			s.index = index;
+			s.entries.resize(entries);
+		}
+		if (entries) ar.SerializeBytes(&s.entries[0], entries * sizeof(Neo98DbpEntry));
+		if (ar.had_error) return;
 	}
 	DBP_Neo98DpmiSerialize(ar);
 }
