@@ -44,6 +44,22 @@ spooler gets what the driver writes, as Windows 98 does with the spool
 setting RAW. On `FILE:` and on a port that is a file name GDI never spools
 EMF, and the document bands in the program on Windows 98 as well.
 
+What Windows 98 SE does there (measured with Generic / Text Only on LPT1:
+and the printer paused, `tools/print_jobs_fixture.c`, part `spool`): the job
+has the data type EMF, two pages and 387 bytes; EndPage answers 1 (2 when
+the program bands); the abort procedure is called at StartPage as well. The
+spool file is a journal: `1A 1B 1B "Spool"`, the words 0005h and 0200h, the
+size of the DEVMODE (DCh) and the DEVMODE with the driver's extra bytes
+("MSUD"), then records of a tag of three letters, the version byte 2 and
+the record's size (a dword): `STD` (two dwords 10h and 1Dh, the document's
+name), per page `STP` (two words, the page's number from 0 and another,
+and a dword), `FTM` (the name of the page's enhanced metafile, a temporary
+file `C:\WINDOWS\TEMP\~EMFxxxx.TMP`), `ENP`, and `END` at the end. SPOOL32's
+print processor hands the journal to GDI32's `gdiPlaySpoolStream`, which
+Neo98 answers with error 50. A document of the data type RAW (lpszDatatype)
+is spooled as the driver's bytes (4 for the two empty pages of the
+text-only printer).
+
 ## Drawing on a printer
 
 Measured on Windows 98 SE with PSCRIPT.DRV and Generic / Text Only (the
@@ -102,8 +118,10 @@ millimetres: its job is Windows' on the screen of the measurement (640 by
 
 - TrueType text a PostScript printer gets as a downloaded Type 3 font: the
   same glyph bitmaps, but Windows 98 gives PSCRIPT glyph indices (its dpCaps1
-  has C1_GLYPH_INDEX) and the font another name (`MSTT31c18c00` against
-  `MSTT31c437`).
+  has C1_GLYPH_INDEX). The font's name differs too (`MSTT31c18c00` against
+  `MSTT31c437`): PSCRIPT names it after the global atom it adds for the
+  font's description (face, height, weight and the rest), which another
+  session numbers otherwise.
 
 RUNDLL_PrintTestPage takes no printer from its command line: MSPRINT2's own
 code passes its worker none, and the worker's "Printer Test Page" dialog
