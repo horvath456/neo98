@@ -31,6 +31,11 @@
  *           window that was moved closes; a WIN group written with the size
  *           PIFMGR answers
  *   lines   at 1024 x 768, the window as it opens with 50 and 43 lines
+ *   rows    (only when named) at 1024 x 768 PIFs of 25, 43 and 50 lines with
+ *           the font Auto and the raster sizes 8 x 12 and 6 x 8, at 640 x
+ *           480 of 43 and 50 lines with Auto: the window as it opens and a
+ *           while later, the rows and the font the program finds (the probe's
+ *           "R", C:\ROWS.OUT), the WIN group the window leaves
  *   dossize tools/dos_resize_fixture.c's keys of Size (C:\DOSSIZE.EXE)
  *   maxplace (only when named) a program with a PIF of its own whose
  *           window closes as it opened, closes maximized after it was moved
@@ -937,6 +942,139 @@ static void lines_case(void)
 }
 
 
+/* The rows of a PIF's lines and its font (rows): the window, what the
+   program finds, what the window leaves in its PIF. */
+static void rows_one(const char *prefix, int count, int cell_width, int cell_height)
+{
+    char program[32], command[48];
+    unsigned char vid[0x20], fnt[0x50];
+    char label[24];
+    HANDLE h, f;
+    HWND tty;
+    int i;
+    wsprintfA(program, "C:\\%s.COM", prefix);
+    wsprintfA(label, "rows.%s", prefix);
+    make_pif(program, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, 0, 0, 0);
+    h = pif_open ? pif_open(program, 0, 0, 0) : 0;
+    if (h)
+    {
+        if (pif_get(h, (LPCSTR)3, vid, sizeof vid, 0) > 0)
+        {
+            put_word(vid + 0xa, count);
+            pif_set(h, (LPCSTR)3, vid, 0x1a, 0);
+        }
+        if (cell_width && pif_get(h, (LPCSTR)8, fnt, sizeof fnt, 0) > 0)
+        {
+            fnt[0] &= ~0x10;
+            fnt[1] &= ~0x08;
+            put_word(fnt + 4, cell_width);
+            put_word(fnt + 6, cell_height);
+            put_word(fnt + 8, cell_width);
+            put_word(fnt + 10, cell_height);
+            pif_set(h, (LPCSTR)8, fnt, 0x4e, 0);
+        }
+        pif_close(h, 0);
+    }
+    DeleteFileA("C:\\ROWS.OUT");
+    hook_lines("rows.before");
+    wsprintfA(command, "%s R", program);
+    tty = start(command, 30);
+    if (!tty)
+    {
+        begin(label, "open");
+        add("none");
+        flush();
+        return;
+    }
+    window_state(label, "open", tty);
+    wait(4000);
+    window_state(label, "later", tty);
+    begin(label, "program");
+    f = CreateFileA("C:\\ROWS.OUT", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    if (f != INVALID_HANDLE_VALUE)
+    {
+        char text[128];
+        DWORD n = 0;
+        ReadFile(f, text, sizeof text - 1, &n, 0);
+        CloseHandle(f);
+        text[n] = 0;
+        for (i = 0; text[i]; ++i)
+            if (text[i] == '\r' || text[i] == '\n')
+                text[i] = 0;
+        add(text);
+    }
+    else
+        add("none");
+    flush();
+    finish(tty);
+    hook_lines(label);
+    win_group(label, "after", program);
+}
+static void rows_screen(int width, int height)
+{
+    DEVMODEA mode;
+    RECT work;
+    ZeroMemory(&mode, sizeof mode);
+    mode.dmSize = sizeof mode;
+    mode.dmPelsWidth = width;
+    mode.dmPelsHeight = height;
+    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    begin("rows", "change");
+    addf("%d", (int)ChangeDisplaySettingsA(&mode, 0));
+    flush();
+    wait(5000);
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+    if (work.bottom == GetSystemMetrics(SM_CYSCREEN))
+    {
+        work.bottom -= 28;
+        SystemParametersInfoA(SPI_SETWORKAREA, 0, &work, 0);
+    }
+    metrics();
+}
+static void pass_on(const char *file, const char *prefix);
+static void rows_case(void)
+{
+    static const int counts[3] = {25, 43, 50};
+    static const int cells[3][2] = {{0, 0}, {8, 12}, {6, 8}};
+    int k, c;
+    rows_screen(1024, 768);
+    for (k = 0; k < 3; ++k)
+        for (c = 0; c < 3; ++c)
+        {
+            char prefix[16];
+            wsprintfA(prefix, "R%d%c", counts[k], "AFS"[c]);
+            rows_one(prefix, counts[k], cells[c][0], cells[c][1]);
+        }
+    rows_screen(640, 480);
+    rows_one("R43V", 43, 0, 0);
+    rows_one("R50V", 50, 0, 0);
+    ChangeDisplaySettingsA(0, 0);
+    wait(4000);
+    /* WIN.COM in an MS-DOS window: what it says. */
+    {
+        HWND tty;
+        int i;
+        DeleteFileA("C:\\WINOUT.TXT");
+        tty = start("C:\\WINDOWS\\COMMAND.COM /C C:\\WINDOWS\\WIN.COM >C:\\WINOUT.TXT", 30);
+        for (i = 0; i < 200 && tty && IsWindow(tty) && IsWindowVisible(tty); ++i)
+        {
+            char text[64];
+            if (GetWindowTextA(tty, text, sizeof text) > 9 && text[0] == 'F' && text[1] == 'i')
+                break;
+            wait(100);
+        }
+        if (tty && IsWindow(tty) && IsWindowVisible(tty))
+        {
+            begin("rows", "winrunning");
+            add("1");
+            flush();
+            PostMessageA(tty, WM_CLOSE, 0, 0);
+            wait(3000);
+        }
+        pass_on("C:\\WINOUT.TXT", "rows.win=");
+    }
+}
+
 /* ------------------------------------------------------------ dossize */
 /* The lines of a file passed on with `prefix` before them. */
 static void pass_on(const char *file, const char *prefix)
@@ -1212,7 +1350,7 @@ static int listed(const char *list, const char *part)
    their own (a chained fixture, a window closed maximized). */
 static int named_only(const char *part)
 {
-    return !lstrcmpA(part, "maxplace") || !lstrcmpA(part, "dosapi");
+    return !lstrcmpA(part, "maxplace") || !lstrcmpA(part, "dosapi") || !lstrcmpA(part, "rows");
 }
 static int wanted(const char *command, const char *part)
 {
@@ -1308,6 +1446,8 @@ void mainCRTStartup(void)
         lines_case();
     if (wanted(command, "dossize"))
         dossize_case();
+    if (wanted(command, "rows"))
+        rows_case();
     if (wanted(command, "maxplace"))
         maxplace_case();
     if (wanted(command, "dosapi"))

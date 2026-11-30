@@ -78,6 +78,34 @@ a multiple of the allocation granularity, 64 KiB (it checks the size with
 and one of a page under every processor the host has and checks that a
 write through either half shows in the other.
 
+How large a ring is depends on the stream. The MPEG-1 splitter sizes the
+ring it reads the file through from the mux rate of the stream (the rate
+in the pack header, in units of 50 bytes per second): a hundred times the
+number in bytes, two seconds of the stream, in buffers of 32 KiB. ffmpeg writes an MPEG-1 video of no given maximum rate
+with the bit rate of "unknown" (3FFFFh) in its sequence header, and its
+muxer then puts a mux rate of 2202035 units, about 110 MB/s, into the
+headers: the splitter's allocator makes that 6726 buffers of 32 KiB, a
+ring of 53808 pages, 210 MB, and 420 MB of address space for both halves. Windows 98 SE
+gives it under QEMU with 128 MB of memory (`tools/quartz_vxd_fixture.c`:
+reserved below 80000000h, zeroed, one memory, freed); the pages are only
+touched as the file is read.
+
+Neo98's device refused every ring above 64 MB with -1. QUARTZ does not
+check the answer: the splitter read into FFFFFFFFh, `CAsyncIo::
+SyncReadAligned` found the buffer not aligned to the sector (512 bytes) and
+the graph stopped with `VFW_E_BADALIGN` (8004020Eh): Windows Media Player
+said "An invalid alignment was specified" and showed no picture, for the
+MPEG files of ffmpeg with a picture and no given maximum rate. An MPEG file with sound only has a small
+mux rate and played.
+
+The device now has no limit of its own. A ring is bounded by what bounds
+any commit: the private arena for its 2N pages, and the commit limit of the
+process for its N pages (`VirtualMemory::Space::CommitMapping` with the
+attached pages, which count once: the second half is the first half's
+memory again, as `_PageAttach` makes it). The block of host memory is a
+memory file or allocator pages that the host fills only where the guest
+touches them.
+
 A saved state writes the block of a ring once, as an object of the state,
 and the load maps the new block into both halves again: the ring is one
 memory afterwards and code 2 frees it. Before, a machine with a ring could
@@ -90,9 +118,29 @@ for an unknown code and a short output as in the table. Test:
 `tools/test_quartz_vxd_host.py`, which also saves a machine with a ring of
 sixteen pages, loads it in a new host and checks the ring there.
 
+## Films through DirectShow and MCI
+
+Measured in Windows 98 SE under QEMU (256 colours) with
+`tools/directshow_mpeg_fixture.c`, which builds a filter graph for each of
+four films of ffmpeg's `testsrc` (eight colour bars along the top): MPEG-1
+with a picture of 352 by 240 and of 320 by 240, MPEG-1 with MPEG audio, and
+Cinepak with PCM sound. Each renders, pauses on its first frame, runs to
+`EC_COMPLETE` and its renderer draws frames; the colours of the eight bars
+of the paused first frame, read through the renderer's window, are the
+same in Neo98 at 256 colours (where QUARTZ's decoder dithers to its palette,
+and yellow reads as near-white, in Windows as in Neo98), and at 32 bits
+they are those of ffmpeg's own decoding of the frame. MCI plays the MPEG
+film (the ActiveMovie MCI driver) and the AVI film (AVIVIDEO) to their
+ends. The measured machine has no sound card; there a film with sound
+renders its picture only (`VFW_S_PARTIAL_RENDER`, 40258h). Test:
+`tools/test_directshow_mpeg_host.py` (it writes the films with ffmpeg and is
+skipped without it), at 256 colours against the lines of Windows and at 32
+bits against ffmpeg's frames.
+
 ## What was gone through
 
-Windows Media Player 6.4 with a Cinepak AVI (sound and picture) and an
-MPEG-1 file, the old Media Player (`MPLAYER.EXE`, MCI) with the same AVI,
+Windows Media Player 6.4 with a Cinepak AVI (sound and picture), an MPEG-1
+file with sound only and MPEG-1 files of ffmpeg with a picture (352 by 240,
+with and without sound, played to their ends), the old Media Player (`MPLAYER.EXE`, MCI) with the same AVI,
 Sound Recorder (playing, recording), Volume Control and CD Player (without a
 CD drive it says so, as Windows 98 does).

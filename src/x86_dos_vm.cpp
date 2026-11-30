@@ -242,6 +242,15 @@ struct Application::DosVmState
     bool paste_unended = false;
     // The cell Auto chose last, as it is and maximized (DosVmAutoChoice).
     unsigned auto_kept[2][3] = {};
+    // The rows of the PIF's Screen page (43, 50) the window opens for: Auto
+    // is chosen for them until a size is asked of the window, whatever rows
+    // the screen then has (DosVmAutoChoice).
+    unsigned auto_rows = 0;
+    // The rows of the text picture last built (DosVmTextPicture).
+    unsigned picture_rows = 0;
+    // The text area and picture the scroll bars were last decided for
+    // (DosVmLayout): WINOLDAP decides them again only for a new size.
+    int bars_for[5] = {};
     // WINOLDAP's box for a program Windows ends (DosVmIllegalBox): its texts.
     char illegal_title[64] = {}, illegal_text[256] = {}, illegal_why[128] = {}, illegal_at[24] = {};
     // Something has been on the screen: text other than blanks, or a
@@ -347,6 +356,21 @@ struct ScreenExtent
 constexpr ScreenExtent ScreenWidth{true}, ScreenHeight{false};
 
 bool Application::DosVmProcess() const { return dos_vm != nullptr; }
+
+// The Windows folder in its DOS spelling, "C:\WINDOWS": windir of the
+// session (docs/ENVIRONMENT.md).
+void Application::DosVmWindowsFolder(char (&out)[260])
+{
+    snprintf(out, sizeof out, "C:\\WINDOWS");
+    unsigned size = 0;
+    const char *block = SessionEnvironment(size);
+    for (unsigned at = 0; block && at + 1 < size && block[at];)
+    {
+        const char *entry = block + at;
+        at += (unsigned)strlen(entry) + 1;
+        if (SamePrefix(entry, "windir=", 7) && entry[7] && entry[8] == ':') snprintf(out, sizeof out, "%s", entry + 7);
+    }
+}
 
 // The DOS spelling of a guest path: every component that is not a plain 8.3
 // name is replaced by the alias the file store keeps for it, which is the
@@ -615,9 +639,36 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         const size_t used = strlen(d.launch.prelude), length = strlen(line);
         if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, line, length + 1);
     }
+    // MS-DOS mode of COMMAND.COM (Restart in MS-DOS mode runs "Exit To
+    // Dos.pif"): Windows has gone, and WIN.COM runs DOSSTART.BAT of the
+    // Windows folder, when there is one, in C:\ on a cleared screen, then
+    // Windows' own COMMAND.COM in the Windows folder, which shows its banner
+    // and the prompt (measured in Windows 98 SE with tools/dos_mode_fixture.c:
+    // DOSSTART.BAT found the screen empty, the cursor at the top and the
+    // current folder C:\; what it wrote stayed above the banner, and the
+    // prompt was C:\WINDOWS>). `exit` ends it, and `win`
+    // (DBP_Neo98WindowsAgain); Windows comes back either way. The machine
+    // runs the drive's COMMAND.COM, so its answers (`ver`: "Windows 98
+    // [Version 4.10.2222]") are Windows' own.
+    if (d.launch.dos_mode && SameText(Leaf(dos_program), "COMMAND.COM"))
+    {
+        char windows[260], batch[300], full[260];
+        DosVmWindowsFolder(windows);
+        snprintf(batch, sizeof batch, "%s\\DOSSTART.BAT", windows);
+        unsigned handle = 0, status = 0;
+        const bool start = files.FullPath(batch, full) == 0 && !files.Open(full, 1, 3, 3, 0x80, handle, status);
+        if (start) files.Close(handle);
+        char lines[700];
+        snprintf(lines, sizeof lines, "%s%s%s%scd %s\n", start ? windows : "", start ? "\\COMMAND.COM /C " : "",
+                 start ? batch : "", start ? "\n" : "", windows + 2);
+        const size_t used = strlen(d.launch.prelude), length = strlen(lines);
+        if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, lines, length + 1);
+        snprintf(d.launch.command, sizeof d.launch.command, "%s\\COMMAND.COM", windows);
+        snprintf(d.launch.directory, sizeof d.launch.directory, "%.2s\\", windows);
+    }
     // COMMAND.COM uses the DOS machine's shell. Only a bare invocation is
     // interactive: dropping /C would leave CRT _popen waiting forever.
-    if (SameText(Leaf(dos_program), "COMMAND.COM"))
+    else if (SameText(Leaf(dos_program), "COMMAND.COM"))
     {
         if(parameters[0]) snprintf(d.launch.command,sizeof d.launch.command,"Z:\\COMMAND.COM %s",parameters);
         else d.launch.command[0]=0;
@@ -1195,6 +1246,7 @@ bool Application::DosVmCreateWindow()
         if (d.asked_width < 492) d.asked_width = 492;
         d.asked_height = (work.bottom - work.top) * 3 / 4 - 18 + d.Strip();
         d.resized = false;
+        d.auto_rows = d.launch.lines;
     }
     Gdi::RECT frame = {0, 0, d.asked_width, d.asked_height};
     const unsigned klass = String("tty"), title = String(d.title);
@@ -1435,6 +1487,7 @@ bool Application::DosVmTextPicture()
     static unsigned short cells[80 * 60];
     unsigned columns = 0, rows = 0;
     if (!provider->ScreenText(provider->owner, d.session, columns, rows, cells, 80 * 60) || !columns || !rows) return false;
+    d.picture_rows = rows;
     // The face: the size of the FNT group, the nearest raster height for a
     // TrueType size, or for Auto PIFMGR's choice (DosVmAutoChoice).
     // A TrueType size (FNT 0x800 without Auto): the cell size of the group,
@@ -1601,6 +1654,13 @@ bool Application::DosVmAutoChoice(unsigned columns, unsigned rows, bool zoomed, 
     auto &d = *dos_vm;
     unsigned cells[48][3];
     const unsigned count = DosVmAutoCells(cells, 48, d.fnt_flags);
+    // A window that opened for the PIF's lines keeps the cell Auto chose for
+    // them when the screen has other rows: in Windows 98 SE a PIF of 43
+    // lines opened 7 x 11 for 43 rows (572 x 532), and when its program had
+    // 50 rows (the 8x8 font on 400 scan lines) WINOLDAP made the window as
+    // large as 50 rows of that cell, 572 x 609 at 1024 x 768, where a PIF of
+    // 50 lines opened 8 x 8 (tools/dos_window_fixture.c, "lines", "rows").
+    if (!zoomed && !d.resized && d.auto_rows) rows = d.auto_rows;
     int area_width = 0, area_height = 0;
     DosVmAutoArea(d.Strip(), zoomed, area_width, area_height, rows);
     // An area with nothing in one direction keeps the cell chosen before:
@@ -1838,6 +1898,25 @@ void Application::DosVmScale()
         }
         else DosVmZoomedSize(width, height, window_width, window_height);
         User::GetWindowRect(d.window, &window);
+        // A window of Auto that opened for the PIF's lines and finds the
+        // screen with other rows: WINOLDAP makes it as large as the text in
+        // the cell it holds, no larger than the work area with six pixels
+        // more on each side, and moves it into that area (Windows 98 SE, a
+        // PIF of 43 lines with 50 rows at 1024 x 768: 572 x 532 became 572 x
+        // 609, moved from 176,176 to 176,137; a fixed 8 x 12 kept its size
+        // with a scroll bar; tools/dos_window_fixture.c, "rows").
+        if (!DosVmZoomed() && !d.resized && d.auto_rows && (d.fnt_flags & 0x10) && d.text_picture &&
+            d.picture_rows && d.picture_rows != d.auto_rows)
+        {
+            Gdi::RECT work = {0, 0, (int)ScreenWidth, (int)ScreenHeight};
+            User::WorkArea(&work);
+            window_width = frame_rect.right - frame_rect.left;
+            window_height = frame_rect.bottom - frame_rect.top;
+            if (window_width > work.right - work.left + 12) window_width = work.right - work.left + 12;
+            if (window_height > work.bottom - work.top + 12) window_height = work.bottom - work.top + 12;
+            if (window.left + window_width > work.right + 6) window.left = work.right + 6 - window_width;
+            if (window.top + window_height > work.bottom + 6) window.top = work.bottom + 6 - window_height;
+        }
         const bool self = d.sizing_self;
         d.sizing_self = true;
         User::MoveWindow(d.window, window.left, window.top, window_width, window_height);
@@ -1930,35 +2009,69 @@ void Application::DosVmLayout()
     User::GetWindowRect(d.grab, &now);
     if (now.right - now.left != width || now.bottom - now.top != height || !User::IsVisible(d.grab))
         User::MoveWindow(d.grab, 0, strip, width, height);
+    // WINOLDAP (WINOA386.MOD, its handler of WM_WINDOWPOSCHANGED) takes the
+    // text area from the window's size less the frame, the toolbar and the
+    // edge, without a floor: a window with no client height has a text area
+    // 32 pixels less than nothing. Its bars: the horizontal one where the
+    // text is wider than the area (the area 16 lower then), the vertical one
+    // where it is higher (16 narrower, and the width asked again). It
+    // writes the bars into the style of the text area (SetWindowLong) and
+    // gives SetScrollInfo the area as the page of each bar the style has,
+    // also a page below nothing: USER takes such a page as the whole range
+    // and hides the bar, but only where the bar's record changed. So a text
+    // area taken to no height showed the horizontal bar alone in Windows 98
+    // SE (the vertical bar's page went from 51 to the range), and the same
+    // window made wider the vertical bar alone (its page stayed the range;
+    // tools/dos_resize_fixture.c, "key", bottom2 and grow).
+    int area_width = width - TextMargin, area_height = height - TextMargin;
+    if (!(User::Style(d.window) & 0x20000000u)) // WS_MINIMIZE: the client area USER gives
+    {
+        Gdi::RECT frame = {0, 0, 0, 0}, outer = {};
+        User::AdjustWindowRect(&frame, User::Style(d.window), 0, User::ExtendedStyle(d.window));
+        User::GetWindowRect(d.window, &outer);
+        area_height = (outer.bottom - outer.top) - (frame.bottom - frame.top) - strip - TextMargin;
+    }
     const unsigned vertical[] = {2}, horizontal[] = {3};
     const int bar_width = (int)Api("GetSystemMetrics", vertical), bar_height = (int)Api("GetSystemMetrics", horizontal);
     const int picture_width = (int)d.width, picture_height = (int)d.height;
-    int area_width = width - TextMargin, area_height = height - TextMargin;
-    bool across = area_width < picture_width, down = area_height < picture_height;
-    if (across && !down) down = area_height - bar_height < picture_height;
-    if (down && !across) across = area_width - bar_width < picture_width;
-    if (down) area_width -= bar_width;
-    if (across) area_height -= bar_height;
-    if (area_width < 0) area_width = 0;
-    if (area_height < 0) area_height = 0;
+    bool across = false, down = false;
+    for (;;)
+    {
+        if (!across && area_width < picture_width) across = true, area_height -= bar_height;
+        if (!down && area_height < picture_height) { down = true, area_width -= bar_width; continue; }
+        break;
+    }
     // The view stays inside the picture.
-    if (d.scroll_x > picture_width - area_width) d.scroll_x = picture_width - area_width;
-    if (d.scroll_y > picture_height - area_height) d.scroll_y = picture_height - area_height;
+    const int seen_width = area_width > 0 ? area_width : 0, seen_height = area_height > 0 ? area_height : 0;
+    if (d.scroll_x > picture_width - seen_width) d.scroll_x = picture_width - seen_width;
+    if (d.scroll_y > picture_height - seen_height) d.scroll_y = picture_height - seen_height;
     if (d.scroll_x < 0 || !across) d.scroll_x = 0;
     if (d.scroll_y < 0 || !down) d.scroll_y = 0;
-    // SetScrollInfo shows a bar whose page is smaller than its range and
-    // hides the other; the range stays the picture's, as WINOLDAP's does.
+    // A layout for the same size (a scroll, a repaint) only moves the thumbs.
+    const int key[5] = {1, width - TextMargin, area_height + (across ? bar_height : 0), picture_width, picture_height};
+    const bool again = !memcmp(key, d.bars_for, sizeof key);
+    memcpy(d.bars_for, key, sizeof key);
+    const unsigned style = User::Style(d.grab), bars = (across ? 0x100000u : 0) | (down ? 0x200000u : 0);
+    if (!again && (style & 0x300000u) != bars)
+    {
+        const unsigned a[] = {d.grab, (unsigned)-16, (style & ~0x300000u) | bars};
+        Api("SetWindowLongA", a);
+        const unsigned frame_changed[] = {d.grab, 0, 0, 0, 0, 0, 0x37}; // SWP_FRAMECHANGED, no move, size, z-order, activation
+        Api("SetWindowPos", frame_changed);
+    }
     const unsigned block = Allocate(28);
     if (block)
     {
         auto bar = [&](unsigned which, int extent, int page, int position) {
-            const unsigned info[7] = {28, 7, 0, (unsigned)(extent > 0 ? extent - 1 : 0), (unsigned)page, (unsigned)position, 0};
+            const unsigned info[7] = {28, again ? 4u : 7u, 0, (unsigned)(extent > 0 ? extent - 1 : 0), (unsigned)page,
+                                      (unsigned)position, 0};
             Store(block, info, sizeof info);
             const unsigned a[] = {d.grab, which, block, 1};
             Api("SetScrollInfo", a);
         };
-        bar(0, picture_width, across ? area_width : picture_width + 1, d.scroll_x);
-        bar(1, picture_height, down ? area_height : picture_height + 1, d.scroll_y);
+        const unsigned now_bars = User::Style(d.grab);
+        if (again ? (now_bars & 0x100000u) != 0 : across) bar(0, picture_width, area_width, d.scroll_x);
+        if (again ? (now_bars & 0x200000u) != 0 : down) bar(1, picture_height, area_height, d.scroll_y);
         Free(block);
     }
     if (!User::IsVisible(d.grab)) ShowWindow(d.grab, 5);
@@ -2076,9 +2189,19 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     // capitals and put every variable it sets at the end. The shell keeps
     // its own COMSPEC where the session has COMSPEC, and its own programs
     // last on the path. MS-DOS mode leaves Windows, whose session is not
-    // there; the machine's own variables stay then.
+    // there: Windows 98 SE gave DOSSTART.BAT the variables of its MS-DOS
+    // (IO.SYS, with an empty AUTOEXEC.BAT): TMP, TEMP, PROMPT, winbootdir,
+    // PATH and COMSPEC, no windir (tools/dos_mode_fixture.c).
     l.environment[0] = 0;
-    if (!(Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit) & 0x8))
+    if (Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit) & 0x8)
+    {
+        char windows[260];
+        DosVmWindowsFolder(windows);
+        snprintf(l.environment, sizeof l.environment,
+                 "TMP=%s\\TEMP\nTEMP=%s\\TEMP\nPROMPT=$p$g\nwinbootdir=%s\nPATH=%s;%s\\COMMAND\nCOMSPEC=%s\\COMMAND.COM\n",
+                 windows, windows, windows, windows, windows, windows);
+    }
+    else
     {
         unsigned size = 0, length = 0;
         const char *block = SessionEnvironment(size);
@@ -2141,6 +2264,11 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     }
     const unsigned rows = Win98PifMgr::Detail::Word(vid + 0xa);
     l.lines = rows == 43 || rows == 50 ? rows : 0;
+    // Windows for a program that asks (INT 2Fh AX=1600h): not in MS-DOS
+    // mode, not with "Prevent MS-DOS-based programs from detecting Windows".
+    const unsigned init = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit);
+    l.dos_mode = (init & 0x8) != 0;
+    l.hide_windows = (init & 0x4) != 0;
     // MS-DOS mode: Win98 leaves Windows and boots DOS with the sections as
     // CONFIG.SYS and AUTOEXEC.BAT. The machine is DOS already; it takes the
     // AUTOEXEC.BAT lines before the program, EMM386's NOEMS from CONFIG.SYS,
@@ -2972,6 +3100,7 @@ bool Application::BindRestoredDosVm(DosVm::Session *session, const DosVm::Launch
         saved.fullscreen != launch.fullscreen || saved.close_on_exit != launch.close_on_exit ||
         saved.idle_sensitivity != launch.idle_sensitivity || strcmp(saved.keyboard_layout, launch.keyboard_layout) ||
         strcmp(saved.prelude, launch.prelude) || saved.lines != launch.lines || saved.fast_paste != launch.fast_paste ||
+        saved.dos_mode != launch.dos_mode || saved.hide_windows != launch.hide_windows ||
         strcmp(saved.options, launch.options) || saved.voodoo_host != launch.voodoo_host) return false;
     dos_vm->session = session;
 #ifdef NEO98_DOS_VOODOO

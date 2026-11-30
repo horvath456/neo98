@@ -114,7 +114,23 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   the same of its window as the rest of this paragraph says (`DosVmAsk`,
   `DosVmFit`, `DosVmLayout` in `src/x86_dos_vm.cpp`; the child is
   `DosVmGrabMessage`, which scrolls by its bars, and Scroll of the system
-  menu moves the view with the keys).
+  menu moves the view with the keys). The scroll bars of a text area with
+  no height: WINOLDAP takes the text area from the window's size less the
+  frame, the toolbar and the edge, without a floor (a window 27 high has
+  one 32 pixels less than nothing), decides the bars (the horizontal one
+  where the text is wider, the area then 16 lower; the vertical one where
+  it is higher, the area then 16 narrower and the width asked again),
+  writes them into the text area's style and gives SetScrollInfo the area
+  as the page of each bar the style has (`WINOA386.MOD`, its handler of
+  WM_WINDOWPOSCHANGED). USER takes a page below nothing as the whole range
+  and hides the bar, but only where the bar's record changed: the bottom
+  edge taken up to nothing (172 x 27) showed the horizontal bar alone in
+  Windows 98 SE and 95 OSR2, the vertical bar's page going from 51 to the
+  range, and the right edge then taken out (188 x 27) the vertical bar
+  alone, its page staying the range. Neo98 does the same now
+  (`DosVmLayout`, again only for a new size); before, it took the area
+  from the client area, no less than nothing, and showed both bars for
+  172 x 27.
 - **A size chosen in the toolbar's box.** Measured in Windows 98 SE and 95
   OSR2 with `tools/dos_window_fixture.c` ("box", "more"), at 640 x 480:
   WINOLDAP takes the item of the box when its list closes (CBN_CLOSEUP);
@@ -215,12 +231,30 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   12 in 652 x 359; a PIF of 50 lines opened 8 x 8 in 652 x 459, past 348
   (Neo98 takes rows x 12 + 4 + 16 + 28 now, `DosVmAutoArea`; before, 348
   for every number of lines, and a first picture of 640 x 400 left the
-  window at the size it opened with). A PIF of 43 lines opened 7 x 12 in
-  572 x 609 in Windows 98, its text area 34 pixels higher than the text:
-  the hooks saw WINOLDAP limit the window USER made (768 x 565) to 668 x
-  565, then to 572 x 532, and a SetWindowPos of its own make it 572 x 609
-  later, as for 50 lines 652 x 459 (the text's size there); where the 609
-  comes from is not explained, and it is not modelled. The PIFs of the first measurement
+  window at the size it opened with). A PIF of 43 lines opened 572 x 609
+  in Windows 98: its program has 50 rows, not 43 (the "rows" part of
+  `tools/dos_window_fixture.c` with the probe's "R", 30 November 2026: the
+  BIOS said 50 rows of 8-pixel characters, INT 10h AX=1130h 50 x 8, for 43
+  lines as for 50, with Auto and with the raster sizes 8 x 12 and 6 x 8;
+  the VGA's 8x8 font on 400 scan lines makes 50). WINOLDAP opens the window
+  for the PIF's 43 rows: the hooks saw it limit the window USER made (768 x
+  565) to 668 x 565, then Auto chose TrueType 7 x 11 for 43 rows (the cell
+  of 560 wide and 43 x 11 high, as the WIN group confirms) and the window
+  became 572 x 532 (43 x 11 + 59); when the screen had 50 rows, a
+  SetWindowPos of its own made it as large as 50 rows of the cell it held,
+  572 x 609 (the text area 560 x 550, kept in the PIF as 80, 50, 560, 550),
+  moved up into the work area with six pixels more (176,176 became
+  176,137). A fixed 8 x 12 kept the size it opened with, 668 x 565 with a
+  vertical bar; 6 x 8 492 x 459; 50 lines with Auto 8 x 8 in 652 x 459.
+  Neo98 does the same now: its machine gives 43 lines 50 rows
+  (`Z:NEO98LIN`), Auto is chosen for the PIF's rows until a size is asked
+  of the window (`auto_rows` in `DosVmAutoChoice`), and such a window of
+  Auto grows to the text (`DosVmScale`); before, the machine had 43 rows on
+  350 scan lines and the window stayed 572 x 532. At 640 x 480 Windows 98
+  opened the windows of 43 and of 50 lines with Auto 492 x 459 (6 x 8, the
+  50 rows' full size, larger than the window USER makes), which the scores
+  above do not give for the area of an opening window (3 x 5 there); that
+  is not modelled. The PIFs of the first measurement
   "opened at the size WINOLDAP had written into their WIN group when the
   window closed before": that is the place a window keeps in its PIF
   (below). Then the window shrinks to the
@@ -263,10 +297,52 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   environment of the DOS box are in `docs/DOS-WINDOW-MEMORY.md`, which
   Neo98's machine now follows.
 
+- **Windows for a program that asks.** In a DOS box of Windows 98 SE INT
+  2Fh AX=1600h answered AX=0A04h (enhanced mode, Windows 4.10) and AX=160Ah
+  AX=0, BX=040Ah, CX=3 (the probe's "R", every PIF of the "rows" part);
+  WIN.COM run in an MS-DOS window says "You are already running Windows."
+  with its three hints and returns. In MS-DOS mode neither call is
+  answered. Neo98's machine answers them the same way, not in MS-DOS mode
+  and not with "Prevent MS-DOS-based programs from detecting Windows"
+  (flPrgInit 4, Advanced of the Program page; not measured, it is what the
+  setting is for) (`DBP_Neo98WindowsThere` of `tools/build_dosbox_pure.py`).
+  Before, neither was answered, and since its DOS said 7.10, `win` in an
+  MS-DOS window started VMM32.VXD inside the machine ("Registry File was
+  not found") and never came back.
+- **Restart in MS-DOS mode.** Measured in Windows 98 SE with
+  `tools/dos_mode_fixture.c` (30 November 2026): Restart in MS-DOS mode of
+  the Shut Down dialog (SHELL32), twice, with a DOSSTART.BAT in the Windows
+  folder that runs `tools/dos_mode_fixture.asm`, `ver` and `set`; the
+  measuring machine read the screen and typed `exit` the first time and
+  `win` the second. SHELL32 runs "Exit To Dos.pif" of the Windows folder (a
+  PIF of COMMAND.COM set to MS-DOS mode, which it makes when there is
+  none). DOSSTART.BAT runs first, on a cleared screen (mode 3, 80 x 25, the
+  cursor at the top), in C:\, with the environment of Windows' MS-DOS
+  itself (the drive's AUTOEXEC.BAT and CONFIG.SYS were empty): TMP and
+  TEMP C:\WINDOWS\TEMP, PROMPT=$p$g, winbootdir=C:\WINDOWS,
+  PATH=C:\WINDOWS;C:\WINDOWS\COMMAND, COMSPEC=C:\WINDOWS\COMMAND.COM, no
+  windir; DOS is 7.10 (3000h and 3306h), INT 2Fh AX=1600h and 160Ah are not
+  answered. Then COMMAND.COM shows its banner below what the batch file
+  wrote, "Microsoft(R) Windows 98" and "   (C)Copyright Microsoft Corp
+  1981-1999.", and the prompt C:\WINDOWS>; `ver` says "Windows 98 [Version
+  4.10.2222]". Both `exit` and `win` start Windows again. Neo98 runs the
+  drive's COMMAND.COM in its machine for such a PIF: DOSSTART.BAT by
+  `COMMAND.COM /C` in C:\, then COMMAND.COM itself in the Windows folder,
+  with that environment (and BLASTER for its Sound Blaster); `exit` ends
+  the machine, and so does `win`, as DOS is asked to run WIN.COM in MS-DOS
+  mode (`DBP_Neo98WindowsAgain`); the window closes and the desktop is
+  there again. Neo98's session stays meanwhile: the programs that ran keep
+  running, and nothing of Windows' start (run=, StartUp) runs again.
+  Before, the machine ran its own shell in the folder of the program that
+  chose it, `ver` named DOSBox and DOS 5.00, and `win` answered "This
+  version of Windows does not run on MS-DOS 7.00 or earlier."
+
 `tools/test_dos_title_host.py` compares Neo98 with these answers;
 `tools/test_dos_pif_search_host.py`, `tools/test_dos_auto_font_host.py`,
 `tools/test_dos_settings_effect_host.py` and `tools/test_dos_resize_host.py`
 the search, the font, the settings, and the sizes, titles and size lists;
 `tools/test_dos_window_host.py` the places, the box, the place a PIF keeps
-(also of a window closed maximized), the opening limit, the keys of Size and
-USER's frame tracking (58 lines of Windows 98).
+(also of a window closed maximized), the opening limit, the keys of Size,
+USER's frame tracking and the PIFs of 25, 43 and 50 lines (88 lines of
+Windows 98); `tools/test_dos_mode_host.py` Restart in MS-DOS mode (68 lines
+of Windows 98).

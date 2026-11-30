@@ -8,9 +8,11 @@ frees them. Without the device QUARTZ took the way of Windows NT, two views
 of one mapping side by side, which Windows 98 refuses; the graph of an MPEG
 file did not run ("Unable to download an appropriate decompressor", then
 80070487h). tools/quartz_vxd_fixture.c asks for rings of one and of four
-pages, writes into each half and reads the other, frees them, and tries an
-unknown code and a short output. The answers are those Windows 98 SE gave
-under QEMU.
+pages, and of 53808, the ring QUARTZ.DLL's MPEG-1 splitter asks for when
+ffmpeg wrote the file (Neo98 refused rings above 64 MB, and the film stopped
+with VFW_E_BADALIGN), writes into each half and reads the other, frees them,
+and tries an unknown code and a short output. The answers are those Windows
+98 SE gave under QEMU (128 MB of memory).
 
 The state case allocates a ring of sixteen pages, the size QUARTZ.DLL asks
 for, with a mark in its first half, saves the machine (wstate=save), loads
@@ -47,6 +49,7 @@ from native_app import build_host  # noqa: E402
 # What Windows 98 SE answered (tools/quartz_vxd_fixture.c under QEMU).
 EXPECTED = {
     'open': '1', 'version': '0,0,0', 'ring1': '1,4,1,1,1,1,10000', 'ring4': '1,4,1,1,1,1,10000',
+    'ring53808': '1,4,1,1,1,1,10000',
     'bad': '0,1', 'small': '1,61166',
 }
 
