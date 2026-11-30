@@ -23,8 +23,10 @@ namespace
 constexpr unsigned Done = 0x0100, Busy = 0x0200, ErrorBit = 0x8000;
 // Device error codes of the status word.
 constexpr unsigned NotReady = 2, UnknownCommand = 3, GeneralFailure = 12;
-// Win98's own MSCDEX.EXE (the one of the emergency boot disk) is 2.25.
-constexpr unsigned Version = 0x0219;
+// Windows 98's CD-ROM file system answers version 2.95 (025Fh, measured in
+// Windows 98 SE under QEMU; the MSCDEX.EXE of its emergency boot disk is
+// 2.25).
+constexpr unsigned Version = 0x025f;
 unsigned RedBook(unsigned lba)
 {
     const unsigned at = lba + CdAudio::Pregap;
@@ -53,27 +55,56 @@ unsigned Drives(char *letters)
 
 // INT 2Fh, AH=15h, in protected mode. Answers false for a function that needs
 // real mode addresses; the caller reports it.
+// Measured in Windows 98 SE under QEMU (one CD-ROM drive, D:, without a
+// disc): the installation check sets AL to FFh; a function with a buffer at
+// ES:BX (01h, 0Dh, 10h) does not have the pointer translated in protected
+// mode and writes nothing the program sees; 02h to 06h, 08h, 09h, 0Eh and
+// 0Fh answer 15 for a drive that is not a CD-ROM, and for the drive without
+// a disc 1Eh (02h to 06h) and 15h (08h, 09h); any other function 1.
 bool Application::MscdexInterrupt(unsigned &ax, unsigned &bx, unsigned &cx, bool &carry)
 {
     char letters[26];
     const unsigned count = Drives(letters);
     carry = false;
+    const char asked = char('A' + (cx & 0xff));
+    const bool cdrom = (cx & 0xff) < 26 && Volume::Type(asked) == Volume::Cdrom;
+    const bool disc = cdrom && (CdAudio::At(asked) || Volume::Mounted(asked));
     switch (ax & 0xff)
     {
     case 0x00: // installation check: BX the number of drives, CX the first
+        ax |= 0xff;
         bx = count;
         if (count)
             cx = unsigned(letters[0] - 'A');
         return true;
-    case 0x0b: // drive check: AX nonzero for a CD-ROM drive, BX ADADh
-        ax = Volume::Type(char('A' + (cx & 0xff))) == Volume::Cdrom ? 0x5ad8 : 0;
+    case 0x0b: // drive check: AX 1 for a CD-ROM drive, BX ADADh
+        ax = cdrom ? 1 : 0;
         bx = 0xadad;
         return true;
     case 0x0c: // version
         bx = Version;
         return true;
+    case 0x01: // the pointer at ES:BX is not translated
+    case 0x0d:
+    case 0x10:
+        return true;
+    case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x08: case 0x09:
+    case 0x0e: case 0x0f:
+        if (!cdrom)
+        {
+            ax = 15;
+            carry = true;
+        }
+        else if (!disc && (ax & 0xff) <= 0x09)
+        {
+            ax = (ax & 0xff) <= 0x06 ? 0x1e : 0x15;
+            carry = true;
+        }
+        return true;
     default:
-        return false;
+        ax = 1;
+        carry = true;
+        return true;
     }
 }
 
@@ -84,8 +115,7 @@ bool Application::MscdexRealMode(unsigned rm)
     auto reg16 = [&](unsigned at) { return Win16Word(rm + at); };
     const unsigned ax = reg16(0x1c), bx = reg16(0x10), cx = reg16(0x18), es = reg16(0x22);
     auto set_flags = [&](bool carry) {
-        const unsigned flags = reg16(0x20);
-        Win16Word(rm + 0x20, carry ? flags | 1 : flags & ~1u);
+        Win16Word(rm + 0x20, carry ? 0x3003u : 0x3002u); // IOPL 3, as real mode left them
     };
     char letters[26];
     const unsigned count = Drives(letters);

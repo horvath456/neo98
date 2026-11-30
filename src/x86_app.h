@@ -2225,7 +2225,7 @@ private:
     bool Win16DosCall(unsigned &result);
     // DPMI 0300h for INT 21h: the DOS call with the registers of a real mode
     // call structure (src/ne_loader.cpp); false where DOS has no answer here.
-    bool Win16RealModeDos(unsigned structure);
+    bool Win16RealModeDos(unsigned structure, unsigned vector);
     bool Win16DosFind(bool first, unsigned dta, unsigned &error);
     bool Win16DosVolumeLabel(unsigned pattern, unsigned dta, unsigned &error);
     bool Win16DosLongName(unsigned ax, unsigned &result, unsigned flags);
@@ -2771,6 +2771,35 @@ private:
     bool Win16ToolhelpFault(unsigned number);
     bool Win16ToolhelpExit(unsigned code);
     bool Win16FaultStop(unsigned number);
+    // A call of DOS, the BIOS, MSCDEX or DPMI the port does not carry: stops
+    // the program, or with NEO98_WIN16_REFUSED set logs it and answers false
+    // so the caller refuses it with carry and AX = 1 (src/ne_loader.cpp).
+    bool Win16Refused(const char *what);
+    bool Win16IntInstruction(unsigned number);
+    unsigned Win16LoadModule(unsigned name, unsigned block);
+    unsigned Win16DosAllocate(unsigned size);
+    // src/win16_dos.cpp
+    bool Win16DosMore(unsigned &result);
+    unsigned Win16FileInfo(unsigned word);
+    bool Win16DosDrivesFat32();
+    void Win16FileOpened(unsigned word, unsigned name);
+    void Win16FileWritten(unsigned word);
+    bool Win16DosSetClock(bool date, unsigned &result);
+    void Win16DosVolumeInfo(char letter, unsigned char *out);
+    unsigned Win16DosTruename(unsigned name, char (&full)[260]);
+    bool Win16DosParse(unsigned &result);
+    bool Win16DosFcb(unsigned function, unsigned &result);
+    bool Win16DosOpen(unsigned name, unsigned mode, unsigned attributes, unsigned action, unsigned &result);
+    unsigned Win16DosLargest();
+    bool Win16DosResize(unsigned selector, unsigned size, unsigned &largest);
+    bool Win16DosCountryMore(unsigned &result);
+    bool Win16DosFat32(unsigned &result);
+    bool Win16BiosClock();
+    bool Win16ReflectInterrupt(unsigned number);
+    unsigned Win16VectorOf(unsigned number);
+    bool Win16SetVector(unsigned number, unsigned pointer);
+    bool Win16InterruptGate(unsigned number, unsigned &result, unsigned &words);
+    bool Win16DpmiMore(unsigned function);
     // MSCDEX for 16-bit programs (src/x86_mscdex.cpp).
     bool MscdexInterrupt(unsigned &ax, unsigned &bx, unsigned &cx, bool &carry);
     bool MscdexRealMode(unsigned call_structure);
