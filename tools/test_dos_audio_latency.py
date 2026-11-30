@@ -19,7 +19,7 @@ subprocess.run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefi
     f'-DNEO98_DOSBOX_CORE="{core}"', str(ROOT / 'tools/test_dos_audio_latency.cpp'),
     str(ROOT / 'tools/host_dos_vm.cpp'), str(ROOT / 'src/dos_vm.cpp'), str(ROOT / 'src/sound_synth.cpp'),
                     str(ROOT / 'src/sound_microphone.cpp'), str(ROOT / 'src/sound_mixer.cpp'),
-                    str(ROOT / 'src/pc_speaker.cpp'),
+                    str(ROOT / 'src/pc_speaker.cpp'), str(ROOT / 'src/volume.cpp'),
     '-o', str(binary)], check=True, env=neo98.tool_environment(), cwd=ROOT)
 result = subprocess.run([str(binary), str(out)], capture_output=True, text=True, timeout=30)
 (out / 'native.log').write_text(result.stdout + result.stderr)

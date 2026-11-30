@@ -125,6 +125,12 @@ struct Provider
     // program, or a crash of the DOS side with its text.
     bool (*Finished)(void *owner, Session *, unsigned &exit_code, bool &crashed,
                      char *message, unsigned capacity) = nullptr;
+    // A machine that crashed because Windows would have ended the program
+    // with WINOLDAP's "This program has performed an illegal operation" (a
+    // DPMI client that faulted without a handler, or ended by INT 20h or
+    // INT 21h AH=00h in protected mode): the reason, as the number of its
+    // string in WINOA386.MOD (306 to 309), and the place, "0097:2821".
+    bool (*Illegal)(void *owner, Session *, unsigned &reason, char *place, unsigned capacity) = nullptr;
     // A Windows program DOS was asked to run: Win98 hands a PE or NE image to
     // WINOLDAP and runs it as a Windows process while the DOS side goes on.
     // Answers one request at a time: the DOS path of the program, its

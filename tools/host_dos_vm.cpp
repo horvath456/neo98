@@ -580,6 +580,8 @@ class Machine
             exit_code = 0;
             crashed = false;
             crash_text.clear();
+            illegal = 0;
+            illegal_at.clear();
             newest = -1;
             width = height = serial = 0;
             ring_head = ring_count = 0;
@@ -877,6 +879,13 @@ class Machine
         code = exit_code;
         crash = crashed;
         snprintf(message, capacity, "%s", crash_text.c_str());
+        return true;
+    }
+    bool Illegal(unsigned &reason, char *place, unsigned capacity)
+    {
+        if (!finished || !crashed || !illegal) return false;
+        reason = illegal;
+        snprintf(place, capacity, "%s", illegal_at.c_str());
         return true;
     }
 
@@ -1569,6 +1578,8 @@ class Machine
     unsigned exit_code = 0;
     bool crashed = false;
     std::string crash_text;
+    unsigned illegal = 0;
+    std::string illegal_at;
     char memory_option[16] = "16";
     char layout_option[8] = "us";
     std::string answer; // the value GET_VARIABLE hands out last
@@ -1828,6 +1839,8 @@ class Machine
                 exit_code = state->exit_code;
                 crashed = state->crashed;
                 crash_text = state->crash_message;
+                illegal = state->illegal;
+                illegal_at = state->illegal_at;
                 Logf("DOSVM finished code=%u program=%u crashed=%u %s", exit_code,
                      state->program_finished ? 1u : 0u, crashed ? 1u : 0u, crash_text.c_str());
                 // What a program that failed left on its text screen says why:
@@ -2328,6 +2341,10 @@ bool ProviderFinished(void *, DosVm::Session *session, unsigned &code, bool &cra
 {
     return reinterpret_cast<Machine *>(session)->Finished(code, crashed, message, capacity);
 }
+bool ProviderIllegal(void *, DosVm::Session *session, unsigned &reason, char *place, unsigned capacity)
+{
+    return reinterpret_cast<Machine *>(session)->Illegal(reason, place, capacity);
+}
 bool ProviderWindowsProgram(void *, DosVm::Session *session, char *program, unsigned pc, char *arguments, unsigned ac,
                             char *directory, unsigned dc, bool &wait)
 {
@@ -2413,6 +2430,11 @@ void Install(Logger log, const Drive *drives, unsigned count)
             }
             snprintf(d.directory, sizeof d.directory, "%s", drives[i].directory ? drives[i].directory : "");
             d.memory_overlay = drives[i].memory_overlay;
+            if (Volume::Backend *volume = drives[i].volume ? drives[i].volume : Volume::Mounted(char(d.letter & 0x5f)))
+            {
+                snprintf(d.label, sizeof d.label, "%s", volume->Label() ? volume->Label() : "");
+                d.serial = volume->Serial();
+            }
             if (drives[i].overlay) snprintf(d.overlay_directory, sizeof d.overlay_directory, "%s", drives[i].overlay);
         }
     }
@@ -2429,6 +2451,7 @@ void Install(Logger log, const Drive *drives, unsigned count)
     provider.Audio = ProviderAudio;
     provider.Program = ProviderProgram;
     provider.Finished = ProviderFinished;
+    provider.Illegal = ProviderIllegal;
     provider.WindowsProgram = ProviderWindowsProgram;
     provider.WindowsProgramDone = ProviderWindowsProgramDone;
     provider.PasteText = ProviderPasteText;

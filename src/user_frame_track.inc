@@ -348,6 +348,20 @@ void TrackTo(int x, int y)
     Win98SizeMove::Rect r{track.origin.left, track.origin.top, track.origin.right, track.origin.bottom};
     Win98SizeMove::Rect out{};
     Win98SizeMove::Apply(out, r, track.edge, x - track.anchor_x, y - track.anchor_y);
+    // The edges the drag does not move stand where the window's last answer
+    // to WM_SIZING put them: Windows 98 proposed the width an MS-DOS window
+    // had given back (252, then 172) while its bottom edge went up by the
+    // keys, the moving edge the start moved by the whole way
+    // (tools/dos_window_fixture.c with the hooks of
+    // tools/dos_size_hook_fixture.c, "dossize").
+    if (track.edge)
+    {
+        const unsigned e = track.edge;
+        if (e != 1 && e != 4 && e != 7) out.left = track.rect.left;
+        if (e != 2 && e != 5 && e != 8) out.right = track.rect.right;
+        if (e != 3 && e != 4 && e != 5) out.top = track.rect.top;
+        if (e != 6 && e != 7 && e != 8) out.bottom = track.rect.bottom;
+    }
     Win98SizeMove::Limit(out, track.edge, track.min_width, track.min_height,
                          track.max_width, track.max_height);
     proposed = {out.left, out.top, out.right, out.bottom};
@@ -508,9 +522,9 @@ bool FrameTrackMessage(const Message &m)
             // Each arrow moves the edge or the window by 9 pixels in Windows
             // 98 (measured twice with tools/dos_window_fixture.c, "track":
             // the right edge of a window 300 wide proposed 409, 418, then
-            // 409 for Left), and every proposal is the rectangle the drag
-            // began with moved by the whole way, whatever WM_SIZING gave
-            // back before.
+            // 409 for Left), and every proposal moves the edge from where the
+            // drag began by the whole way, whatever WM_SIZING gave back
+            // before (the other edges: TrackTo).
             const int step = 9;
             const int dx = m.wparam == 0x25 ? -step : m.wparam == 0x27 ? step : 0;
             const int dy = m.wparam == 0x26 ? -step : m.wparam == 0x28 ? step : 0;

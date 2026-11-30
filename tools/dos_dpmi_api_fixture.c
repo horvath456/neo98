@@ -11,16 +11,24 @@
  *   api16   a 16-bit DPMI client: what the host translates and answers
  *   api32   the same as a 32-bit client
  *   exec16w a 32-bit client that gives EXEC the parameter block of a 16-bit one
+ *   lfnC, lfnD  the long file names in real mode on C: and on D: (when there
+ *           is one): a folder and a file made, found, named, renamed, gone
+ *   dosrm   DOS's own answers in real mode (country, machine name, IOCTL,
+ *           FAT32 space, the volume, handles of searches by long name) and
+ *           the mouse's alternate handlers
  *   endN, endR, endS, endZ, endT
  *           a client that ends by INT 21h AH=4Ch in protected mode, by
  *           AH=4Ch in real mode through 0300h, after the raw switch, by
  *           AH=00h and by INT 20h, as a child of a DOS program that reports
  *           what is left afterwards; endF a client that loads a selector
- *           that is not there, without an exception handler
+ *           that is not there, endU one that runs an invalid instruction,
+ *           both without an exception handler
  *
  * C:\DOSAPI.TXT (and COM1, when it opens) gets the lines of each case after
  * its name, the title of its window, and the title and texts of a message
- * box that appeared meanwhile (which is closed). When the DOS program
+ * box that appeared meanwhile (which is closed); for Windows' box of a program
+ * it ends ("&Details>>") also where it stands, its owner, the window of the
+ * program then, and the box after Details>>. When the DOS program
  * creates C:\MOUSEGO.TMP, the mouse is moved over its window for three
  * seconds. "MEASURE_DONE" is the last line. "only=NAME" on the command line
  * runs one case, as does C:\DOSAPI.ONE with the name in it; with C:\DOSAPI.TWO
@@ -205,6 +213,78 @@ static BOOL CALLBACK box_text(HWND w, LPARAM unused)
     }
     return TRUE;
 }
+static void add_rect(HWND w)
+{
+    RECT r;
+    GetWindowRect(w, &r);
+    addf("%d", r.left);
+    addf(",%d", r.top);
+    addf(",%d", r.right - r.left);
+    addf("x%d", r.bottom - r.top);
+}
+/* The controls of the box that show, by their numbers. */
+static BOOL CALLBACK box_shown(HWND w, LPARAM unused)
+{
+    (void)unused;
+    if (IsWindowVisible(w))
+        addf(" %d", GetDlgCtrlID(w));
+    return TRUE;
+}
+static HWND box_tty;
+static void box_geometry(HWND w)
+{
+    HWND details = GetDlgItem(w, 5), owner = GetWindow(w, GW_OWNER);
+    char text[64];
+    int i;
+    if (!details || !GetWindowTextA(details, text, sizeof text) || lstrcmpA(text, "&Details>>"))
+        return;
+    begin(box_prefix, "box_rect");
+    add_rect(w);
+    addf(" style %x", (int)GetWindowLongA(w, GWL_STYLE));
+    addf(" ex %x", (int)GetWindowLongA(w, GWL_EXSTYLE));
+    addf(" owned %d", owner != 0);
+    addf(" by_tty %d", owner && owner == box_tty);
+    addf(" parent %d", GetParent(w) != 0);
+    addf(" fg %d", GetForegroundWindow() == w);
+    add(" shown");
+    EnumChildWindows(w, box_shown, 0);
+    flush();
+    begin(box_prefix, "box_tty");
+    if (box_tty && IsWindow(box_tty))
+    {
+        add_rect(box_tty);
+        addf(" visible %d", IsWindowVisible(box_tty));
+        addf(" iconic %d", IsIconic(box_tty));
+        addf(" enabled %d", IsWindowEnabled(box_tty));
+        GetWindowTextA(box_tty, text, sizeof text);
+        add(" title ");
+        add(text);
+    }
+    else
+        add("gone");
+    flush();
+    if (owner && owner != box_tty)
+    {
+        begin(box_prefix, "box_owner");
+        GetClassNameA(owner, text, sizeof text);
+        add(text);
+        add(",");
+        add_rect(owner);
+        addf(" visible %d", IsWindowVisible(owner));
+        flush();
+    }
+    SendMessageA(details, BM_CLICK, 0, 0);
+    for (i = 0; i < 10; ++i)
+        wait(100);
+    begin(box_prefix, "box_details");
+    add_rect(w);
+    add(" shown");
+    EnumChildWindows(w, box_shown, 0);
+    GetWindowTextA(details, text, sizeof text);
+    add(" button ");
+    add(text);
+    flush();
+}
 static BOOL CALLBACK close_box(HWND w, LPARAM unused)
 {
     char cls[32], text[128];
@@ -216,6 +296,7 @@ static BOOL CALLBACK close_box(HWND w, LPARAM unused)
     add(text);
     EnumChildWindows(w, box_text, 0);
     flush();
+    box_geometry(w);
     /* Yes ends a program Windows cannot shut down; OK closes the others. */
     PostMessageA(w, WM_COMMAND, IDYES, 0);
     PostMessageA(w, WM_COMMAND, IDOK, 0);
@@ -270,12 +351,29 @@ static void ems_pif(const char *program, unsigned kb)
 }
 
 static const char *only;
+/* Whether `list` ("a,b,c") names `item`. */
+static int listed(const char *list, const char *item)
+{
+    while (*list)
+    {
+        int k;
+        for (k = 0; item[k] && list[k] && (list[k] | 32) == (item[k] | 32); ++k)
+            ;
+        if (!item[k] && (!list[k] || list[k] == ','))
+            return 1;
+        while (*list && *list != ',')
+            ++list;
+        if (*list == ',')
+            ++list;
+    }
+    return 0;
+}
 static void run_case(const char *prefix, const char *name, const char *tail)
 {
     char command[96], path[64], title[128] = "";
     HWND tty = 0;
     int i;
-    if (only && lstrcmpiA(only, prefix))
+    if (only && !listed(only, prefix))
         return;
     wsprintfA(path, "C:\\%s.OUT", name);
     DeleteFileA(path);
@@ -303,6 +401,7 @@ static void run_case(const char *prefix, const char *name, const char *tail)
     report(prefix, name, 90, &tty);
     wait(1500);
     box_prefix = prefix;
+    box_tty = tty;
     EnumWindows(close_box, 0);
     if (tty)
         GetWindowTextA(tty, title, sizeof title);
@@ -329,13 +428,13 @@ void mainCRTStartup(void)
 {
     const char *command = GetCommandLineA();
     int i;
-    static char only_name[16];
+    static char only_name[96];
     for (i = 0; command[i]; ++i)
         if (command[i] == 'o' && command[i + 1] == 'n' && command[i + 2] == 'l' && command[i + 3] == 'y' &&
             command[i + 4] == '=')
         {
             int k = 0;
-            for (i += 5; command[i] && command[i] != ' ' && k < 15; ++i)
+            for (i += 5; command[i] && command[i] != ' ' && k < 95; ++i)
                 only_name[k++] = command[i];
             only_name[k] = 0;
             only = only_name;
@@ -371,6 +470,10 @@ void mainCRTStartup(void)
     run_case("emspif", "EMSPIF", "M");
     run_case("api16", "API16", "A");
     run_case("api32", "API32", "B");
+    run_case("dosrm", "DOSRM", "R");
+    run_case("lfnC", "LFNC", "LC");
+    if (GetFileAttributesA("D:\\") != 0xffffffffu)
+        run_case("lfnD", "LFND", "LD");
     run_case("exec16w", "EXEC16W", "BS");
     run_case("endN", "ENDN", "EN");
     run_case("endR", "ENDR", "ER");
@@ -378,6 +481,7 @@ void mainCRTStartup(void)
     run_case("endZ", "ENDZ", "EZ");
     run_case("endT", "ENDT", "ET");
     run_case("endF", "ENDF", "EF");
+    run_case("endU", "ENDU", "EU");
     length = 0;
     add("MEASURE_DONE");
     flush();
