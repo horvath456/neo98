@@ -51,11 +51,14 @@ from test_support import active_window_origin  # noqa: E402
 
 BINARY = ROOT / 'build/native-app/neo98-kms'
 WORK = ROOT / 'build/display-advanced'
-# Advanced... on the page Settings, relative to Display Properties, and the
-# page area of the sheet of the adapter that opens over it, relative to that
-# sheet. The sheets open where USER places the window of RUNDLL32 and of the
-# fixture, which ask for the default place.
-ADVANCED = (339, 386)
+# The page area of the sheet of the adapter that opens over Display
+# Properties, relative to that sheet. The sheets open where USER places the
+# window of RUNDLL32 and of the fixture, which ask for the default place.
+# Advanced... of the page Settings is pressed from the keyboard: TAB from
+# Colors over Screen area to the button, and ENTER. Where it stands depends on
+# the rows of tabs: a host with Vulkan adds the page Glide (GLIDEPAG.DLL),
+# which puts the tabs into two rows and the button 18 pixels lower, below
+# the point the test clicked.
 PAGE = (10, 49, 390, 404)
 PAGES = 5
 # The page area of the sheet of COMMAND.COM, below its two rows of tabs.
@@ -131,7 +134,7 @@ def main():
         text = session(args.kms, drive, 'C:\\WINDOWS\\RUNDLL32.EXE',
                        'rundll32.exe shell32.dll,Control_RunDLL desk.cpl,,3',
                        ['0:wait=#32770|Display Properties', '0:idle=1000',
-                        f'0:click={ADVANCED[0]},{ADVANCED[1]}@#32770|Display Properties',
+                        '0:key=09', '0:key=09', '0:idle=500', '0:key=0d',
                         '0:wait=#32770|NEO98 Display Adapter Properties', *walk('page', PAGES)], 120)
         # The pointer leaves the corner of the screen, where the sheet opens.
         msdos = session(args.kms, drive, 'C:\\PROPS.EXE', None, ['0:wait=#32770', '0:move=1000,700', *walk('msdos', 3)],
