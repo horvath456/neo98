@@ -85,6 +85,11 @@ def run_alone(out: Path, binary: Path, source: str, exe: str, folder: str, libra
     drive.mkdir(exist_ok=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
+    # The drive outlives the run: a result of the run before must not stand
+    # in for one this run did not write.
+    stale = win98_c.path(f'C:\\{folder}\\RESULT.TXT', drive)
+    if stale:
+        stale.unlink()
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT='',
                NEO98_HOST_DEADLINE='30', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
     env.pop('NEO98_HOST_MENU', None)
