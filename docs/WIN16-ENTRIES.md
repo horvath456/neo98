@@ -112,6 +112,22 @@ at cbFileInfo (a cb of 10 still gets the name). The answer is SHELL32's:
 TRUE, the system image list for `SHGFI_SYSICONINDEX`, 4004550h ("PE", 4.0)
 for `SHGFI_EXETYPE` of NOTEPAD.EXE.
 
+The type of a name whose extension has no type in the registry is SHELL32's
+own text: "XYZ File" for `NOFILE.XYZ` (the extension in capitals) and "File"
+for a name without an extension, with `SHGFI_USEFILEATTRIBUTES` or for a file
+that is there. SHELL32 4.72 builds it from two strings of its resources
+("%s File", "File") that it keeps in its shared data section, which every
+process sees; it loads them once, when DefView first asks whether an
+extension is to be hidden or the File Types page opens, and nothing else
+loads them. Under Explorer the desktop's view has done that before any
+program runs; without a shell (a test that starts one program alone) the
+type of such a name is empty in Windows 98 as in Neo98, which runs the
+original SHELL32 with its shared section. Measured in Windows 98 SE under
+Explorer (`tools/shell_type_name_fixture.c`,
+`tools/test_shell_type_name_host.py`, which runs the fixture under Explorer
+and alone); in Neo98 the Type column of a folder window in Details shows
+"QQQ File" for a file `A.QQQ` as well.
+
 ## SHELL.263 SH16To32DriveIoctl, SHELL.264 SH16To32Int2526
 
 The drive tools (DSKMAINT.DLL) make their disk calls through these:

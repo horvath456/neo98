@@ -27,25 +27,13 @@ unsigned Application::NumberFormatApi(ApiName name,const unsigned *a) {
         Application &app;U locale;
         void Error(U value){app.last_error=value;}
         bool Override(U field,char *out) {
-            if(locale!=app.UserDefaultLocale())return false;
-            const struct {U type;const char *name;} names[]={
-                {0x11,"iDigits"},{0x12,"iLZero"},{0x1010,"iNegNumber"},
-                {0x10,"sGrouping"},{0xe,"sDecimal"},{0xf,"sThousand"},
-                {0x19,"iCurrDigits"},{0x1b,"iCurrency"},{0x1c,"iNegCurr"},
-                {0x18,"sMonGrouping"},{0x16,"sMonDecimalSep"},{0x17,"sMonThousandSep"},
-                {0x14,"sCurrency"},{0x51,"sNegativeSign"}};
-            const char *name=nullptr;for(const auto &entry:names)if(entry.type==field)name=entry.name;
-            if(!name)return false;
-            U key=0,node=0;bool made=false;
-            if(app.registry.Open(0x80000001,"Control Panel\\International",false,key,made))return false;
-            const Registry::Value *value=nullptr;
-            bool good=!app.registry.Key(key,node)&&!app.registry.store.Query(node,name,value)&&
-                value->type==1&&value->size&&value->size<=128;
-            if(good) {
-                memcpy(out,value->data,value->size);
-                good=out[value->size-1]==0;
-            }
-            app.registry.Close(key);return good;
+            // Only the values of numbers and money; the session's copy of
+            // what the user set (Application::LocaleOverride).
+            static const U fields[]={0x11,0x12,0x1010,0x10,0xe,0xf,0x19,0x1b,0x1c,0x18,0x16,0x17,0x14,0x51};
+            bool known=false;for(U type:fields)known=known||type==field;
+            const char *set=known?app.LocaleOverride(locale,field):nullptr;
+            if(!set||strlen(set)>=128)return false;
+            strcpy(out,set);return true;
         }
         void Locale(U field,char *out) {
             const char *s=Win98Locale::SystemInfo(locale,field);

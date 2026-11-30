@@ -194,7 +194,16 @@ answered for the new locale as well, until the user changes it.
 `SetLocaleInfoA` writes the registry and is answered at once. A value a
 program writes into the registry by itself is not: Windows 95 and 98 go on
 answering the old one in that session, also after `InvalidateNLSCache`.
-Neo98 reads the registry for every answer and answers it at once.
+KERNEL32 keeps the values the user set in its shared data; measured in
+Windows 98 SE with `tools/locale_cache_fixture.c`: sDecimal and sList
+written under `HKCU\Control Panel\International` leave `GetLocaleInfoA`
+and `GetNumberFormatA` at the old values in the writer, in a process it
+starts afterwards and after broadcasts of `WM_SETTINGCHANGE` ("intl") and
+`WM_WININICHANGE`; `SetLocaleInfoA` of the thousands separator is answered
+at once in every process. Neo98 read the registry for every answer; it
+reads all of these values once in a session, at the first question, and
+only `SetLocaleInfoA` changes them (`Application::LoadLocaleOverrides`,
+`NoteLocaleOverride`). Test: `tools/test_locale_cache_host.py`.
 
 KERNEL32 keeps the user's locale in its shared data, so
 `InvalidateNLSCache` in one process empties it for all of them: a program

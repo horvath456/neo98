@@ -58,6 +58,15 @@ BITMAPS = ['loadbitmap 20x24 black 72 grey 62 light 0 white 0 blue 173 magenta 1
            'mapped 20x24 black 72 grey 62 light 0 white 173 blue 0 magenta 0 navy 173 other 0']
 
 
+# Function 107h for the device IDs of the fixture, measured in Windows 98 SE
+# (29 November 2026): the ID in the high word of EAX and the version of the
+# VxD in its low word, 0 for VMM; carry clear, EDX still 107h.
+VXD107 = ['vxd107.000c=carry 0 eax 000c040a edx 00000107', 'vxd107.000d=carry 0 eax 000d040a edx 00000107',
+          'vxd107.0017=carry 0 eax 0017040a edx 00000107', 'vxd107.0001=carry 0 eax 00000000 edx 00000107',
+          'vxd107.000a=carry 0 eax 000a0400 edx 00000107', 'vxd107.000e=carry 0 eax 000e040a edx 00000107',
+          'vxd107.0026=carry 0 eax 0026040a edx 00000107', 'vxd107.0000=carry 0 eax 00000400 edx 00000107']
+
+
 def job(binary, out):
     """RUNDLL PIFMGR.DLL,InitPIFRegEntries on a copy of setup's drive."""
     drive = plain_fixture.drive_for(out)
@@ -115,6 +124,9 @@ def main():
         name = wanted.split()[0]
         got = next((line for line in lines if line.startswith(name + ' ')), None)
         check(f'{name}: {wanted}' + ('' if got == wanted else f' (got {got})'), got == wanted)
+    got107 = [line for line in lines if line.startswith('vxd107.')]
+    check('function 107h answers the version of each VxD as Windows 98 SE does' +
+          ('' if got107 == VXD107 else f' (got {got107})'), got107 == VXD107)
     check('the program ends', lines[-1:] == ['MEASURE_DONE'])
     check('no fault box in the program', 'FAULT BOX' not in log)
 

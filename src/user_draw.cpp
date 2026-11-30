@@ -1,6 +1,7 @@
 #include "win98_gdi_palette_tables.h"
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "user_draw.h"
+#include "win98_dib_color.h"
 #if !defined(USER_DRAW_NO_VECTORS) && !defined(NEO98_RUNTIME_CONTENT)
 #include "../build/generated/user_vectors.h"
 #endif
@@ -445,13 +446,25 @@ const unsigned *SystemColors(){return ClassicColors;}
 void SetFontProvider(Gdi::HFONT (*provider)(int)){frame_font_provider=provider;}
 // USER. The one table every drawing path reads; SetSysColors writes
 // through here. The original snaps the colour to the nearest one the display
-// can show unless the index is one of the five that may dither; on a
-// display without a palette GetNearestColor is the identity.
+// can show (GetNearestColor) unless the index is one of the five that may
+// dither: on a display of 16 bits per pixel the nearest pixel's colour as
+// DIBENG expands it (measured in Windows 98 SE: COLOR_3DLIGHT DFDFDF is
+// E0E0E0 there, COLOR_GRADIENTACTIVECAPTION 1084D0 is 1088D0); with more
+// bits GetNearestColor is the identity.
 namespace {
 // What the table was asked to hold; ClassicColors is what the display shows.
 unsigned RequestedColors[ColorCount];
-bool requested_ready=false, palette_display=false;
-void RequestedReady(){if(!requested_ready){for(unsigned i=0;i<ColorCount;++i)RequestedColors[i]=ClassicColors[i];requested_ready=true;}}
+// What GetSysColor answers: the same as ClassicColors, except under a table
+// of SetSysColorsTemp, whose colours are the caller's as given, the flag of
+// PALETTERGB in the high byte included.
+unsigned AnswerColors[ColorCount];
+bool requested_ready=false, palette_display=false, high_colour_display=false;
+void RequestedReady()
+{
+    if(requested_ready)return;
+    for(unsigned i=0;i<ColorCount;++i)RequestedColors[i]=AnswerColors[i]=ClassicColors[i];
+    requested_ready=true;
+}
 // 1, 10, 11, 12 and 24 keep their colour and may dither.
 bool Snapped(unsigned index){return index!=1&&index!=24&&(index<10||index>12);}
 // Plain RGB on the palette display uses the sixteen unreserved colours.
@@ -471,22 +484,45 @@ unsigned NearestStatic(unsigned colour)
     }
     return found;
 }
-unsigned Shown(unsigned index,unsigned colour){return palette_display&&Snapped(index)?NearestStatic(colour):colour;}
+// The display of 16 bits is 5-5-5 (DIBENG 0270, then 01C7).
+unsigned NearestHigh(unsigned colour)
+{
+    const unsigned bgr=((colour&255)<<16)|(colour&0xff00)|((colour>>16)&255);
+    const unsigned pixel=Win98DibColor::FromColor16(bgr,false);
+    return (Win98DibColor::Expand5(pixel>>10)<<16)|(Win98DibColor::Expand5(pixel>>5)<<8)|Win98DibColor::Expand5(pixel);
 }
+unsigned Shown(unsigned index,unsigned colour)
+{
+    if(!Snapped(index))return colour;
+    return palette_display?NearestStatic(colour):high_colour_display?NearestHigh(colour):colour;
+}
+}
+const unsigned *SystemColorAnswers(){RequestedReady();return AnswerColors;}
 bool SetSystemColor(unsigned index,unsigned colour)
 {
     if(index>=ColorCount)return false;
     RequestedReady();
     RequestedColors[index]=colour&0xffffffu;
-    ClassicColors[index]=Shown(index,colour&0xffffffu);
+    AnswerColors[index]=ClassicColors[index]=Shown(index,colour&0xffffffu);
     return true;
 }
-void RefreshSystemColors(bool palette,void (*changed)(unsigned,unsigned))
+bool SetTemporarySystemColor(unsigned index,unsigned answer,unsigned drawn)
+{
+    if(index>=ColorCount)return false;
+    RequestedReady();
+    RequestedColors[index]=answer&0xffffffu;
+    AnswerColors[index]=answer;
+    ClassicColors[index]=drawn&0xffffffu;
+    return true;
+}
+void RefreshSystemColors(unsigned depth,void (*changed)(unsigned,unsigned))
 {
     RequestedReady();
-    palette_display=palette;
+    palette_display=depth<=8;
+    high_colour_display=depth==16;
     for(unsigned i=0;i<ColorCount;++i){
         const unsigned shown=Shown(i,RequestedColors[i]);
+        AnswerColors[i]=shown;
         if(shown==ClassicColors[i])continue;
         ClassicColors[i]=shown;
         if(changed)changed(i,((shown&255)<<16)|(shown&0xff00)|((shown>>16)&255));

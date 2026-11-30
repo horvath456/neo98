@@ -118,19 +118,138 @@ entry the other mode returns to, so a saved state holds the host as it is.
 Interrupts the client did not take go to the vectors of real mode;
 hardware interrupts and INT 1Ch, 23h and 24h of real mode go to a handler
 the client set; an exception without a handler goes to real mode (00h-05h,
-07h) or ends the program; INT 21h translates the functions of files,
+07h) or ends the DOS box (below); INT 21h translates the functions of files,
 directories, reads and writes of any size (in pieces through a buffer of
-4 KB), the DTA, the vectors and the PSP. Addresses are physical ones (no
-paging), so 0501h gives addresses in the machine's memory, and 0800h the
-address it was given.
+4 KB), the DTA, the vectors and the PSP, and the functions of the next
+section. Addresses are physical ones (no paging), so 0501h gives addresses
+in the machine's memory, and 0800h the address it was given.
 
-Not served: the functions of DPMI 1.0 beyond 0604h, 0E00h and 0E01h;
-virtual memory (the functions answer as Windows does without doing
-anything); watchpoints never fire; INT 21h functions with pointers other
-than those of files and directories (4Bh EXEC, 44h IOCTL with buffers, the
-long file names of 71xxh), INT 10h and INT 33h go to real mode untranslated;
-a client that ends without INT 21h AH=4Ch in protected mode is cleaned up
-when DOS ends its program.
+Not served: watchpoints never fire; 0E01h keeps the coprocessor bits it is
+given without emulating anything (Windows answers them in 0E00h the same).
 
 The DPMI size of the PIF limits the host's blocks; Neo98's machine has the
 XMS size, the DPMI size (14 MB for Auto) and two megabytes more.
+
+## What the host translates beyond files
+
+Measured in Windows 98 SE with `tools/dos_dpmi_api_fixture.asm`, started
+in its own MS-DOS windows by `tools/dos_dpmi_api_fixture.c`, as a client of
+16 bits and one of 32 bits. Every pointer pointed into a block of extended
+memory (0501h, at offset 9000h for the 16-bit client and 19000h for the
+32-bit one), where the client's own segment has nothing of it, so that a
+call reflected untranslated finds other bytes; the mouse handler was given
+as a code selector one paragraph above the program's.
+`tools/test_dos_dpmi_api_host.py` compares Neo98 with Windows' answers.
+
+- **INT 21h.** Windows translated 29h (the name at DS:SI parsed into the FCB
+  at ES:DI, SI moved past it), 3800h (the country's table), 44h with
+  buffers (440Dh 0860h and 0866h filled the client's buffer), 5E00h, 60h,
+  6501h and 6502h (the buffer filled; a pointer of real mode in it stays
+  one), the FCB search 11h (into the client's DTA), and every function of
+  the long file names (71xxh, below). 34h, 52h and 32h give the pointer
+  of real mode back as a selector: a 16-bit client gets a selector of the
+  segment with the offset of real mode (`00CF:0321` for the InDOS flag),
+  a 32-bit one a selector of base 0 and the linear address (`00CF:0FB1`).
+  Opening a file by FCB (0Fh) failed in protected mode where the same FCB
+  opened in real mode: the other FCB functions are not translated.
+- **EXEC (4Bh).** A 16-bit client's EXEC ran the child with its pointers
+  below 1 MB or in extended memory alike: the command tail arrived, the two
+  FCBs arrived blank (no drive, eleven spaces) where the client's were
+  named, and the child got the parent's environment also when the block
+  gave none (the PSP holds the environment's selector). A 32-bit client's
+  EXEC made Windows' DOSMGR fault ("invalid page exception", the DOS box
+  ended) with a block of 32-bit offsets and selectors and with one of a
+  16-bit client alike. Neo98's host gives a 16-bit client the same and
+  carries out a 32-bit client's EXEC with the block of 32-bit offsets.
+- **INT 10h.** Only the palette and the DAC: 1002h, 1009h, 1012h and 1017h
+  took and filled the client's buffer. 1130h leaves the client's ES as it
+  was (BP is the offset of real mode); 13h, 1B00h, 1C01h, 1C02h, 4F00h and
+  4F01h went to the BIOS untranslated: the buffer stayed as it was, the
+  string of 1301h never reached the screen.
+- **INT 33h.** 0016h filled the client's buffer (0009h and 0017h take one
+  the same way); 000Ch, 0014h and 0018h pass ES:DX to the driver as they
+  are: real mode's 0014h then answered the selector and offset the client
+  gave (`00BF:2126`). For real mouse events (QEMU's PS/2 mouse; moves of
+  `SetCursorPos` gave the DOS box none) Windows called the handler in
+  protected mode, three times in the test, with the driver's registers, the
+  client's DS and a far return to the host's code selector 003Bh (a 32-bit
+  return for a 32-bit client). Neo98's host gives the driver an entry of
+  its own and calls the handler the same way (real mode's 0014h answers
+  that entry, not the client's numbers); its driver has no alternate
+  handlers (0018h, 0019h answers 0:0, Windows the client's).
+
+Neo98's host translates the same functions through its buffer of real mode
+(`DpmiXlat`); a call of DOS that fails copies nothing back.
+
+## DPMI 1.0 and virtual memory
+
+Of the functions of DPMI 1.0 Windows 98 answers 0702h and 0703h (paging
+candidates, discarded pages) for pages of a block of the client and fails
+them elsewhere, and 0E00h with the client's coprocessor bits of 0E01h
+(0034h at first, 0037h after 0E01h with 3, 0035h with 1); 0401h, 0504h to
+050Bh, 0700h, 0701h, 0801h, 0C00h, 0D00h to 0D03h, 000Eh, 000Fh, 0210h and
+0211h fail with AX as it was. Neo98 answers the same.
+
+0500h counts as a host with virtual memory: a block of 4 MB took 4 MB of
+the largest block and 1024 of the free linear pages but no free pages,
+also after its first megabyte was written; locking it (0600h) took its
+pages from the free, the unlocked and the lockable pages (1026 of them),
+and freed, everything was as before. The last three doublewords are -1.
+Neo98's host keeps the pages its clients locked and answers by the same
+rules (its blocks are in memory all the time, so nothing is ever paged).
+
+## A client that ends otherwise
+
+A client that ended by INT 21h AH=4Ch through 0300h in real mode, or after
+the raw switch to real mode, was cleaned up as one that ends in protected
+mode: its parent found its vectors back (a real-mode vector it set by 0201h
+stays set), all of DOS memory free again, and a client started after it got
+the same selectors with no descriptor left over. INT 20h and INT 21h
+AH=00h in protected mode end a program by its code segment, which is no
+PSP there: Windows 98 ended the whole DOS box with "This program has
+performed an illegal operation and will be terminated" (an invalid
+instruction, a general protection fault), and so did a general protection
+fault without an exception handler. Neo98's machine ends the same way (the
+window closes; Windows' dialog is not shown, see KNOWN-GAPS.md); before,
+INT 20h and AH=00h hung the machine and a fault ended the program with
+code FFh.
+
+## EMS
+
+Without EMM386 in CONFIG.SYS, Windows 98 SE gives a DOS box no EMS at all
+(no EMMXXXX0, also with a PIF that asks for 1024 KB). With
+`DEVICE=C:\WINDOWS\EMM386.EXE RAM` its EMS is version 4.0 with the page
+frame at D800h (in QEMU; the first free 64 KB), 1024 pages (16 MB) free for
+Auto and 64 pages in all and free for a PIF of 1024 KB. Neo98's machine
+has EMS like the box with EMM386 (its frame at E000h) and limits it the
+same way: the PIF's size, and for Auto at most 1024 pages free (DOSBox
+gave all the machine's memory and ignored the PIF). The details of EMS 4.0
+differ (KNOWN-GAPS.md): Windows lists 28 mappable pages (24 of
+conventional memory) where Neo98 lists the 4 of the frame, has 15
+alternate map register sets (5Bh), saves 58h bytes for a map (4E03h) and 11
+for one page (4F02h), allows 255 handles, answers 5Ch and 5D00h, and gives
+no data for the IOCTL read of EMMXXXX0; Neo98's driver answers as DOSBox's.
+A program that asked for VCPI (INT 67h DE00h) made Windows offer to run it
+in MS-DOS mode.
+
+## Long file names
+
+A DOS box of Windows 98 has the long file names of INT 21h AX=71xxh, in
+real mode and translated in protected mode: on the drive of the test
+71A0h answered flags 4006h, 255 and 260 and "FAT32"; 7139h, 716Ch (created,
+action 2), 714Eh found "A Long File Name.text" with "ALONGF~1.TEX", 7160h
+gave `C:\LONGFO~1\ALONGF~1.TEX`, `C:\Long Folder Name\A Long File Name.text`
+and for CL=0 `C:\LONG FOLDER NAME\A Long File Name.text` (the folders in
+capitals, the name as written); 71A7h turned 1 January 2000 0:00 UTC into
+1:00 local time.
+
+Neo98's DOS answers them on the drives the host keeps (C: with its own
+folder above the Windows tree, `tools/dosbox_pure_files.inc`): a long name
+is resolved by the host's volume one component at a time, the call is
+carried out with the 8.3 path, and a new name (7139h, 716Ch, 7156h) is made
+with its long name, the volume giving it its alias. AX after a call is
+what Windows left (3900h, 4100h, 5600h, 6000h, the attributes for 7143h).
+Searches (714Eh) have handles from 1 where Windows gave large numbers.
+Not served: a drive that is a host directory of the machine itself (D: and
+the others, or C: without a folder of its own), where 71xxh answers 7100h
+as before; 71A8h and 71AAh.

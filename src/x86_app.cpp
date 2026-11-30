@@ -3609,6 +3609,16 @@ void Application::BindUserProviders()
     User::SetEditWordBreak(this,[](void*p,unsigned procedure,const char*text,unsigned current,unsigned length,unsigned code){
         return static_cast<Application*>(p)->EditWordBreak(procedure,text,current,length,code);
     });
+    User::SetEditCase(this,[](void*p,char*text,unsigned count,bool lower){
+        auto&app=*static_cast<Application*>(p);
+        if(app.state==Failed||app.state==Exited||!count)return;
+        const unsigned block=app.Allocate(count);
+        if(!block)return;
+        app.Store(block,text,count);
+        const unsigned arguments[]={block,count};
+        if(app.Api(lower?"CharLowerBuffA":"CharUpperBuffA",arguments)==count)app.Read(block,text,count);
+        app.Free(block);
+    });
     User::SetCaptureNotify(this,[](void*p,unsigned old,unsigned next){
         auto&app=*static_cast<Application*>(p);if(app.state==Failed||app.state==Exited||!User::IsWindow(old))return;
         auto*fiber=app.threads[app.current_thread].fiber;
@@ -4886,6 +4896,7 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     t.fiber->Resume();
     --turns_running;
     AccountThreadQuantum(index, quantum_began);
+    TestTurnPause();
     remaining -= allowance - budget;
     if (state == Failed || state == Exited)
         return false;
@@ -7999,14 +8010,15 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(IsWindowEnabled)return User::IsEnabled(a[0]);
     API(GetSysColor)
     {
-        // The same classic table the implemented frame-control body reads.
-        const unsigned *colors = Win98Frame::SystemColors();
+        // The classic table the implemented frame-control body reads, or
+        // the caller's colours of SetSysColorsTemp.
+        const unsigned *colors = Win98Frame::SystemColorAnswers();
         // USER32 answers 0 for an index below 0 or from 29 on and
         // does not touch the last error.
         if (a[0] >= Win98Frame::ColorCount)
             return 0;
         unsigned c = colors[a[0]];
-        return Gdi::RGB(c >> 16, c >> 8, c);
+        return Gdi::RGB(c >> 16, c >> 8, c) | (c & 0xff000000);
     }
     API(GetSysColorBrush)
     {
@@ -9221,6 +9233,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(GetMessageA) API(PeekMessageA)
     {
         User::InitThreadInput(ThreadId(), process_id); // the thread's queue, once
+        if (flash_waiting) FlashRefusedWait();
         const bool fresh = TakeFresh();
         input_idle = true; // WaitForInputIdle: the process has reached its message loop
         unsigned settings = 0;

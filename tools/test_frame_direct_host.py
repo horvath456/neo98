@@ -29,7 +29,10 @@ OSR2 and Windows 98 SE, which answer alike:
   the window's thread painted (the held arrow was never seen pushed).
 - sbctl: a SCROLLBAR control with WS_BORDER, first painted at its range of 0
   to 0: its arrows and the thumb at the start of the track, inside the
-  border. Neo98 laid the bar under the border.
+  border. Neo98 laid the bar under the border. Then SetScrollPos and
+  SetScrollRange with redraw: the track and the thumb alone, drawn through
+  the window DC at the coordinates of the client area, a pixel up and left
+  over the border, until the next paint. Neo98 drew the whole bar in place.
 
 Printed, not compared: the page of the track held above the thumb, and the
 pattern of the track. On the display of Windows 98 and 95 under QEMU (Cirrus
@@ -101,6 +104,80 @@ SBCTL_FIRST = {
     19: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
 }
 
+# After SetScrollPos(50) with redraw at the range of 0 to 0, after
+# SetScrollRange(0, 100) with redraw and after SetScrollPos(50) with redraw:
+# USER draws the track and the thumb at once through the window DC but at
+# the coordinates of the client area, a pixel up and left, over the top and
+# left rows of the border, and leaves the arrows (Windows 98 SE, 95 OSR2 the
+# same). The track's pattern is not compared: a pixel of track (h) in
+# Windows may be either colour of the pattern (f or h).
+SBCTL_SET = {
+    0: 'ddddddddddddddddlllllllllllllllkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddd',
+    1: 'dllllllllllllllllhhhhhhhhhhhhhskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlllllllllllllllkd',
+    2: 'dlhhhhhhhhhhhhhslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhhhhhhhhhhhhhskd',
+    3: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    4: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    5: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    6: 'dlhfffffftfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftfffffffskd',
+    7: 'dlhfffffttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttffffffskd',
+    8: 'dlhfffftttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftttfffffskd',
+    9: 'dlhfffttttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttttffffskd',
+    10: 'dlhfffftttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftttfffffskd',
+    11: 'dlhfffffttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttffffffskd',
+    12: 'dlhfffffftfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftfffffffskd',
+    13: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    14: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    15: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    16: 'dlhffffffffffffslsssssssssssssskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    17: 'dlsssssssssssssskkkkkkkkkkkkkkkkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlsssssssssssssskd',
+    18: 'dkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhkkkkkkkkkkkkkkkkd',
+    19: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+}
+SBCTL_RANGE = {
+    0: 'ddddddddddddddddlllllllllllllllkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddd',
+    1: 'dllllllllllllllllhhhhhhhhhhhhhskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlllllllllllllllkd',
+    2: 'dlhhhhhhhhhhhhhslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhhhhhhhhhhhhhskd',
+    3: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    4: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    5: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    6: 'dlhfffffftfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftfffffffskd',
+    7: 'dlhfffffttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttffffffskd',
+    8: 'dlhfffftttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftttfffffskd',
+    9: 'dlhfffttttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttttffffskd',
+    10: 'dlhfffftttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftttfffffskd',
+    11: 'dlhfffffttfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttffffffskd',
+    12: 'dlhfffffftfffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftfffffffskd',
+    13: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    14: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    15: 'dlhffffffffffffslhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    16: 'dlhffffffffffffslsssssssssssssskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    17: 'dlsssssssssssssskkkkkkkkkkkkkkkkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlsssssssssssssskd',
+    18: 'dkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhkkkkkkkkkkkkkkkkd',
+    19: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+}
+SBCTL_RANGE50 = {
+    0: 'ddddddddddddddddhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlllllllllllllllkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddd',
+    1: 'dlllllllllllllllhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhhhhhhhhhhhhhskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlllllllllllllllkd',
+    2: 'dlhhhhhhhhhhhhhshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhhhhhhhhhhhhhskd',
+    3: 'dlhffffffffffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    4: 'dlhffffffffffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    5: 'dlhffffffffffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    6: 'dlhfffffftfffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftfffffffskd',
+    7: 'dlhfffffttfffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttffffffskd',
+    8: 'dlhfffftttfffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftttfffffskd',
+    9: 'dlhfffttttfffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttttffffskd',
+    10: 'dlhfffftttfffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftttfffffskd',
+    11: 'dlhfffffttfffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffttffffffskd',
+    12: 'dlhfffffftfffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhfffftfffffffskd',
+    13: 'dlhffffffffffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    14: 'dlhffffffffffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    15: 'dlhffffffffffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    16: 'dlhffffffffffffshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlsssssssssssssskhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlhffffffffffffskd',
+    17: 'dlsssssssssssssshhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhkkkkkkkkkkkkkkkkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhlsssssssssssssskd',
+    18: 'dkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhkkkkkkkkkkkkkkkkd',
+    19: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+}
+
 
 def main():
     pristine = win98_c.use_pristine()
@@ -155,6 +232,11 @@ def main():
             same = len(have) == len(want) and have[:33] == want[:33] and have[103:] == want[103:] and \
                 not set(have[33:103]) - set('fh')
         checks[f'sbctl.first.y{y:02d}: {have} (Windows: {want})'] = same
+    for step, rows in (('set', SBCTL_SET), ('range', SBCTL_RANGE), ('range50', SBCTL_RANGE50)):
+        for y, want in rows.items():
+            have = got.get(f'sbctl.{step}.y{y:02d}') or ''
+            same = len(have) == len(want) and all(a == b or (b == 'h' and a in 'fh') for a, b in zip(have, want))
+            checks[f'sbctl.{step}.y{y:02d}: {have} (Windows: {want})'] = same
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)
     if not all(checks.values()):

@@ -169,6 +169,11 @@ struct Window {
     // Invalidation and last painted state for content USER draws itself: the
     // frame, EDIT and SCROLLBAR (PaintWindow).
     bool native_invalid = true;
+    // When the window last became invalid, when its own procedure last began
+    // a paint (BeginPaint) and when the composition last drew it, on one
+    // clock of the session (paint_clock): the order of paints among siblings
+    // that overlap without WS_CLIPSIBLINGS (PaintWindow).
+    unsigned invalid_mark = 0, paint_mark = 0, drawn_mark = 0;
     // A part of the window came into view (SettleGeometry): a control's
     // frame owed for it needs a paint of its own (PaintWindow).
     bool native_exposed = false;
@@ -331,6 +336,7 @@ ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid
 Win98Activation::Queue activation_queue;
 void *edit_notify_context = nullptr;EditNotify edit_notify = nullptr;
 void *edit_word_context = nullptr;EditWordBreak edit_word_break = nullptr;
+void *edit_case_context = nullptr;EditCase edit_case = nullptr;
 void *shell_context = nullptr, *shell_hook_context = nullptr;
 ShellEvent shell_event = nullptr;
 Win98ShellRegistration::State shell_registration;
@@ -366,6 +372,8 @@ struct DirtyFlag {
     operator bool() const { return value; }
 };
 DirtyFlag dirty;
+// The clock of Window::invalid_mark, paint_mark and drawn_mark.
+unsigned paint_clock = 0;
 // The screen changed without requiring USER repainting, for example through
 // application drawing or cursor movement.
 bool screen_touched = true;
@@ -1145,6 +1153,7 @@ void HitWindowRecord(HWND h, const Window &w, Win98FrameHit::Window &out)
     out.system_icon = (w.style & 0xc00000) != 0x400000 && CaptionIconEligible(h, w);
     out.grip_sizes = GripSizes(h, w);
 }
+unsigned NativeSignature(HWND h, const Window &w);
 #include "user_scroll_family_draw.inc"
 #include "user_caption_draw.inc"
 unsigned ClassBackground(const Window &w)
@@ -2215,21 +2224,40 @@ void PaintWindow(HWND h, Window &w)
             // button paints on its own thread and may have done so before
             // this composition; it owes that paint again. TIMEDATE lays the
             // two ':' STATICs of its time field over the disabled frame EDIT.
+            // A sibling whose own procedure paints (an up-down beside its
+            // edit) and that painted after this control became invalid would
+            // have painted after it in Windows: it owes the part that overlaps
+            // again. One that painted before, or a redraw of this control
+            // for its own change (its text, its caret), leaves this one on top,
+            // as in Windows (measured in Windows 98 SE with
+            // tools/sibling_paint_fixture.c: an EDIT above a window of its
+            // own class, both invalid with their parent, ends under it; the
+            // EDIT invalid alone ends over it).
             if (shared && !ControlContent(w))
             {
                 const auto r = WindowScreenRect(w);
+                const bool for_invalidation = !Custom(w) && w.invalid_mark > w.drawn_mark;
                 for (HWND s = w.next; s;)
                 {
                     auto *o = Find(s); if (!o) break;
-                    if (ControlContent(*o) && Shows(*o) && !GroupBox(*o))
+                    const auto q = WindowScreenRect(*o);
+                    const bool overlaps = q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom;
+                    if (overlaps && ControlContent(*o) && Shows(*o) && !GroupBox(*o))
+                    { o->native_invalid = true; dirty = true; }
+                    else if (overlaps && for_invalidation && Custom(*o) && Shows(*o) && o->redraw &&
+                             o->paint_mark > w.invalid_mark && !(o->style & 0x04000000u))
                     {
-                        const auto q = WindowScreenRect(*o);
-                        if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom)
-                        { o->native_invalid = true; dirty = true; }
+                        const auto c = ClientScreenRect(*o);
+                        const Gdi::RECT part{(r.left > q.left ? r.left : q.left) - c.left,
+                                             (r.top > q.top ? r.top : q.top) - c.top,
+                                             (r.right < q.right ? r.right : q.right) - c.left,
+                                             (r.bottom < q.bottom ? r.bottom : q.bottom) - c.top};
+                        InvalidateOne(s, &part, true);
                     }
                     s = o->next;
                 }
             }
+            w.drawn_mark = ++paint_clock;
         }
         Gdi::RestoreDC(screen, window_save);
     }
@@ -2571,6 +2599,7 @@ void Shutdown()
     host_hidden_window = 0;
     SetCaptureNotify(nullptr,nullptr);
     edit_notify=nullptr;edit_notify_context=nullptr;
+    edit_case=nullptr;edit_case_context=nullptr;
     ResetPopupMenus();
     shell_event = nullptr; shell_context = nullptr; shell_hook_context = nullptr; foreground = 0; activation_queue = {};
     foreground_queue = last_input_queue = last_input_process = last_input_time = 0; for (auto &slot : thread_queues) slot = {};
@@ -2706,6 +2735,7 @@ unsigned SetWindowInstance(HWND hwnd, unsigned instance)
 }
 // The edit procedure also initializes windows created from a superclass.
 // Their class name and guest procedure need not be the built-in EDIT class.
+static void EditCaseFold(HWND h,const Window &w,char *text,unsigned count);
 bool AdoptEdit(HWND h,const char *title)
 {
     auto *window=Find(h);if(!window)return false;
@@ -2722,7 +2752,7 @@ bool AdoptEdit(HWND h,const char *title)
     w.edit = new TextEdit;
     const unsigned n=Length(title?title:"");auto *initial=new char[n+1];unsigned kept=0;
     for(unsigned k=0;k<n;++k)if(title[k]!='\r'||title[k+1]!='\n')initial[kept++]=title[k];
-    initial[kept]=0;w.edit->Reset(initial);delete[] initial;Metrics(w);
+    initial[kept]=0;EditCaseFold(h,w,initial,kept);w.edit->Reset(initial);delete[] initial;Metrics(w);
     if ((style & 0x24u) == 0x20u) w.edit->SetPasswordCharacter('*');
     // ES_CENTER 1, ES_RIGHT 2; with both, a single line control keeps
     // ES_RIGHT, as USER does when it creates the edit.
@@ -2774,7 +2804,7 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
     if(c&&class_fields[4]>256)return 0;
     for (unsigned i = 0; i < MaxWindows; ++i) if (!windows[i].used) {
         auto &w = windows[i]; const unsigned generation = w.generation; w = Window{}; w.generation = generation; w.used = true;
-        Copy(w.class_name,name,sizeof w.class_name);w.class_record=record;w.parent = (style&0xc0000000u)==0x40000000u?parent:0; w.owner = w.parent?0:TopLevelOwner(parent); w.button=button;w.label=label;w.enabled=!(style&0x08000000); w.procedure = c ? class_fields[2] : 0; w.style = style; w.parameter = parameter;
+        Copy(w.class_name,name,sizeof w.class_name);w.class_record=record;w.parent = (style&0xc0000000u)==0x40000000u?parent:0; w.owner = w.parent?0:TopLevelOwner(parent); w.button=button;w.label=label;w.invalid_mark=++paint_clock;w.enabled=!(style&0x08000000); w.procedure = c ? class_fields[2] : 0; w.style = style; w.parameter = parameter;
         w.menu = menu;
         w.extra_size = c ? class_fields[4] : dialog ? 30 : 0;
         w.background=c?class_fields[8]:0;
@@ -3807,7 +3837,14 @@ void CursorPosition(Gdi::POINT *p) { if (p) *p = {mouse_x, mouse_y}; }
 bool SetWindowText(HWND h, const char *text)
 {
     auto *w = Find(h); if (!w || !text) return false;
-    if (w->edit) { if (Length(text) >= TextEdit::Capacity) return false; w->edit->Reset(text); Metrics(*w); w->modified = false; }
+    if (w->edit)
+    {
+        const unsigned n = Length(text);
+        if (n >= TextEdit::Capacity) return false;
+        char *folded = (w->style & 0x18u) && n ? new char[n + 1] : nullptr;
+        if (folded) { __builtin_memcpy(folded, text, n + 1); EditCaseFold(h, *w, folded, n); w = Find(h); if (!w || !w->edit) { delete[] folded; return false; } }
+        w->edit->Reset(folded ? folded : text); delete[] folded; Metrics(*w); w->modified = false;
+    }
     else Copy(w->title, text, sizeof w->title);
     if (w->shell_announced) NotifyShell(6, h);
     dirty = true; return true;
@@ -4275,6 +4312,11 @@ void RefreshShellActivation()
     NotifyShell(4, target, fullscreen ? 1 : 0);
 }
 
+// A taskbar button that flashes: USER tells the shell HSHELL_REDRAW with the
+// high bit (8006h) for the lit button and HSHELL_REDRAW (6) for the plain one
+// (measured in Windows 98 SE, tools/foreground_flash_fixture.c, through
+// RegisterShellHook).
+void NotifyTaskbarFlash(HWND h, bool on) { NotifyShell(on ? 0x8006u : 6u, h); }
 HWND GetDesktopWindow() { return desktop.used ? Desktop : 0; }
 unsigned WindowThread(HWND h) { auto *w = Find(h); return w ? w->thread : 0; }
 HWND ThreadWindow(unsigned process, unsigned thread)
@@ -4908,7 +4950,7 @@ void InvalidateOne(HWND h, const Gdi::RECT *rect, bool erase)
     const auto client=Client(*w);Gdi::RECT clipped;
     if(!Win98::IntersectRect(&clipped,rect?rect:&client,&client))return;
     if(!w->update.Add(clipped))return;
-    w->native_invalid=true;
+    w->native_invalid=true;w->invalid_mark=++paint_clock;
     USER_TRACE("INVALIDATE hwnd=%u rect=%d,%d,%d,%d erase=%u settle=%u\n",h,clipped.left,clipped.top,clipped.right,clipped.bottom,erase?1u:0u,settling?1u:0u);
     w->wait_paint_observed=false;
     if(erase){w->erase_pending=true;++w->erase_serial;}
@@ -5402,6 +5444,7 @@ Gdi::HDC BeginPaint(HWND h,Paint &paint)
     // window valid. Returning early with the region in place made the thread
     // receive the same WM_PAINT forever; Dev-C++'s tab control then drew with
     // a DC of zero in an endless loop (comctl32.dll+0x586ED).
+    w->paint_mark=++paint_clock;
     const auto consume=[&]{w->update.Clear();w->erase_pending=false;w->frame_update_pending=false;w->frame_update.Clear();w->internal_paint=false;};
     const auto dc=Acquire(h,*w,true);if(!dc){consume();return 0;}
     if(!Gdi::IntersectClipRegion(dc,w->update.rectangles,w->update.count))
@@ -5789,6 +5832,17 @@ int BreakEditWord(void *context, const char *text, unsigned current, unsigned le
 }
 }
 void SetEditWordBreak(void *p,EditWordBreak callback){edit_word_context=p;edit_word_break=callback;}
+void SetEditCase(void *p,EditCase callback){edit_case_context=p;edit_case=callback;}
+// USER's ECInsertText: an EDIT with ES_LOWERCASE (10h) or ES_UPPERCASE (8)
+// turns every text it takes in to that case before it inserts it, typed,
+// pasted, from EM_REPLACESEL or from WM_SETTEXT alike (AnsiLowerBuff,
+// AnsiUpperBuff). The password box of a screen saver has ES_UPPERCASE: the
+// password is stored in capitals and what is typed must match it.
+static void EditCaseFold(HWND h,const Window &w,char *text,unsigned count)
+{
+    if(!(w.style&0x18u)||!count||!edit_case)return;
+    edit_case(CallbackContext(edit_case_context,h),text,count,(w.style&0x10u)!=0);
+}
 bool ReplaceEditSelection(HWND h,const char *text,unsigned length,bool undo)
 {
     auto *w=Find(h);if(!w||!w->edit)return false;
@@ -5800,7 +5854,10 @@ bool ReplaceEditSelection(HWND h,const char *text,unsigned length,bool undo)
     while(count<length){const unsigned bytes=text[count]=='\n'?2:1;if(bytes>available)break;available-=bytes;++count;}
     count=e.FitInsertion(text,count,(w->style&4u)!=0,(w->style&0x80u)||(w->style&0x100000u),(w->style&0x40u)||(w->style&0x200000u));
     const bool truncated=count<length;
-    const bool changed=e.Insert(text,count);
+    char *folded=(w->style&0x18u)&&count?new char[count]:nullptr;
+    if(folded){__builtin_memcpy(folded,text,count);EditCaseFold(h,*w,folded,count);w=Find(h);if(!w||!w->edit){delete[] folded;return false;}}
+    const bool changed=w->edit->Insert(folded?folded:text,count);
+    delete[] folded;
     if(!undo)e.ClearUndo();
     if(truncated){
         const auto parent=w->parent?w->parent:w->owner;
@@ -6012,7 +6069,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         if(wp==1)e.SelectAll();
         else if(wp==3){CopyClipboard(h,e);}
         else if(wp==24){if(!readonly&&e.SelectionStart()!=e.SelectionEnd()&&CopyClipboard(h,e))changed=e.Erase(false);}
-        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;changed=input(text,length);}
+        else if(wp==22){if(readonly)return 0;char text[TextEdit::Capacity];unsigned length=0;if(!ReadClipboard(h,text,sizeof text,length))return 0;EditCaseFold(h,*w,text,length);changed=input(text,length);}
 
         else if(wp==26){if(!readonly)changed=e.Undo();}
         else if(wp==8){if(!readonly)changed=e.Erase(false);}
@@ -6020,7 +6077,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         // inserts it like any other); the single-line body has no case for it
         // and beeps like for every control character it does not name, which Application::Edit does.
         else if(wp==9){if(w->style&4u){const char tab='\t';changed=input(&tab,1);}}
-        else if(wp>=32 || ((w->style&4u)&&(wp==13 || wp==10))){char ch=wp==13?'\n':(char)wp;changed=input(&ch,1);}
+        else if(wp>=32 || ((w->style&4u)&&(wp==13 || wp==10))){char ch=wp==13?'\n':(char)wp;EditCaseFold(h,*w,&ch,1);changed=input(&ch,1);}
         dirty=true;break;
     default:return 0;
     }
@@ -7737,7 +7794,8 @@ void HandFallbacksOn(void *gone, void *heir)
 {
     if (!gone) return;
     void **fallbacks[] = {&metadata_context, &default_icon_context, &icon_size_context, &scroll_brush_context,
-                          &edit_notify_context, &edit_word_context, &property_context, &control_context,
+                          &edit_notify_context, &edit_word_context, &edit_case_context, &property_context,
+                          &control_context,
                           &guest_paint_context, &guest_frame_context, &common_context, &caret_context, &caret_bracket_context,
                           &clipboard_context, &menu_context, &menu_owner_context, &frame_context, &cursor_context,
                           &capture_context, &win_event_context};

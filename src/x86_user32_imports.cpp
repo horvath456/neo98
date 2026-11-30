@@ -5,6 +5,102 @@
 #include <string.h>
 namespace X86 {
 namespace {
+// USER's AlignRects for several monitors, the rectangles left, top, right,
+// bottom, as measured in Windows 98 SE (tools/align_rects_fixture.c, 16
+// arrangements of one to four rectangles with each flag): unless flag 1 is
+// given, each rectangle moves so that its left and top edge lie on a
+// multiple of eight, rounded down from three above ((x + 3) & ~7). Unless
+// flag 2 is given, rectangles that overlap are pushed apart: the later one
+// moves away from the earlier along the axis on which their centres lie
+// further apart for their sizes (along x when it is even), by the width of
+// the overlap. Unless flag 2 or 4 is given, the gaps then close: of the
+// rectangles not yet joined to the first, through edges that touch, the one
+// nearest to a joined one (the later on a tie) moves straight towards it until
+// they touch, diagonally when it lies beside and above or below (corners
+// that meet join), and an overlap that move makes is pushed apart again the
+// same way: a rectangle not joined yet makes way for it. At last all of them move so that the first has its top left
+// corner at 0,0. A single rectangle is only moved there. Other flags change
+// nothing measured.
+struct AlignRect { int r[4]; };
+bool Overlap(const int *p, const int *q) { return p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3]; }
+// The distance between two rectangles along x and y, 0 where they overlap
+// or meet on that axis.
+long long GapX(const int *p, const int *q) { return p[0] >= q[2] ? p[0] - q[2] : q[0] >= p[2] ? q[0] - p[2] : 0; }
+long long GapY(const int *p, const int *q) { return p[1] >= q[3] ? p[1] - q[3] : q[1] >= p[3] ? q[1] - p[3] : 0; }
+// Edges or corners that meet.
+bool Touch(const int *p, const int *q) { return !Overlap(p, q) && !GapX(p, q) && !GapY(p, q); }
+void Shift(int *p, int dx, int dy) { p[0] += dx; p[2] += dx; p[1] += dy; p[3] += dy; }
+// Pushes `moving` out of `fixed` along the axis of the larger separation.
+void PushApart(const int *fixed, int *moving)
+{
+    const long long cx = (long long)(moving[0] + moving[2]) - (fixed[0] + fixed[2]);
+    const long long cy = (long long)(moving[1] + moving[3]) - (fixed[1] + fixed[3]);
+    const long long w = (long long)(moving[2] - moving[0]) + (fixed[2] - fixed[0]);
+    const long long h = (long long)(moving[3] - moving[1]) + (fixed[3] - fixed[1]);
+    const long long ax = cx < 0 ? -cx : cx, ay = cy < 0 ? -cy : cy;
+    // |cx| / w against |cy| / h without a division.
+    if (ax * (h ? h : 1) >= ay * (w ? w : 1))
+        Shift(moving, cx >= 0 ? fixed[2] - moving[0] : fixed[0] - moving[2], 0);
+    else
+        Shift(moving, 0, cy >= 0 ? fixed[3] - moving[1] : fixed[1] - moving[3]);
+}
+void AlignMonitorRects(int (*r)[4], unsigned count, unsigned flags)
+{
+    if (count > 1)
+    {
+        if (!(flags & 1))
+            for (unsigned i = 0; i < count; ++i)
+                Shift(r[i], ((r[i][0] + 3) & ~7) - r[i][0], ((r[i][1] + 3) & ~7) - r[i][1]);
+        if (!(flags & 2))
+        {
+            for (unsigned round = 0; round < 64; ++round)
+            {
+                bool moved = false;
+                for (unsigned i = 0; i < count; ++i)
+                    for (unsigned j = i + 1; j < count; ++j)
+                        if (Overlap(r[i], r[j])) { PushApart(r[i], r[j]); moved = true; }
+                if (!moved) break;
+            }
+            if (!(flags & 4))
+                for (unsigned round = 0; round < 64; ++round)
+                {
+                    bool joined[9] = {true};
+                    for (bool grew = true; grew;)
+                    {
+                        grew = false;
+                        for (unsigned i = 0; i < count; ++i)
+                            for (unsigned j = 0; j < count && !joined[i]; ++j)
+                                if (joined[j] && Touch(r[i], r[j])) joined[i] = grew = true;
+                    }
+                    unsigned best = count, to = 0;
+                    long long nearest = 0;
+                    for (unsigned i = 0; i < count; ++i)
+                    {
+                        if (joined[i]) continue;
+                        for (unsigned j = 0; j < count; ++j)
+                        {
+                            if (!joined[j]) continue;
+                            const long long gap = GapX(r[i], r[j]) + GapY(r[i], r[j]);
+                            if (best == count || gap <= nearest) { best = i; to = j; nearest = gap; }
+                        }
+                    }
+                    if (best == count) break;
+                    int *m = r[best];
+                    const int *t = r[to];
+                    Shift(m, m[0] >= t[2] ? t[2] - m[0] : t[0] >= m[2] ? t[0] - m[2] : 0,
+                          m[1] >= t[3] ? t[3] - m[1] : t[1] >= m[3] ? t[1] - m[3] : 0);
+                    for (unsigned k = 0; k < count; ++k)
+                        if (k != best && Overlap(r[k], m))
+                        {
+                            if (joined[k]) PushApart(r[k], m);
+                            else PushApart(m, r[k]);
+                        }
+                }
+        }
+    }
+    const int dx = -r[0][0], dy = -r[0][1];
+    for (unsigned i = 0; i < count; ++i) Shift(r[i], dx, dy);
+}
 // Windows 98 has one desktop token, 0x12345678, shared by all threads.
 // GetThreadDesktop returns it and SetThreadDesktop returns TRUE.
 constexpr unsigned ThreadDesktopToken = 0x12345678;
@@ -311,30 +407,23 @@ unsigned Application::User32ImportApi(ApiName name, const unsigned *a)
         }
         return value;
     }
-    // USER32!AlignRects goes over to the shim, which copies the rectangles into words and widens them back with
-    // sign, and on to the body USER (arguments rects, count, primary,
-    // flags; the primary index is never read). More than nine rectangles answer
-    // FALSE. One rectangle skips all alignment and is only
-    // moved so that its top left corner lies at zero.
-    // Several rectangles are snapped to eighths and run through further
-    // alignment passes, which are not implemented; the port has one
-    // display, so it stops there with a diagnosis. The display control panel
-    // calls it for its monitor layout.
+    // USER32!AlignRects goes over to the shim, which copies the rectangles
+    // into words and widens them back with sign, and on to the body USER
+    // (arguments rects, count, primary, flags; the primary index is never
+    // read). No rectangle and more than nine answer FALSE. The display control
+    // panel calls it for its monitor layout (AlignMonitorRects below).
     API_CASE("AlignRects")
     {
         const unsigned count = a[1];
-        if (count > 9) return 0;
-        if (count > 1)
-        {
-            Fail("AlignRects with several rectangles: USER and are not implemented");
-            return 0;
-        }
-        if (!count) return 1;
-        int edges[4];
-        if (!Read(a[0], edges, sizeof edges)) { last_error = 87; return 0; }
-        const short left = short(edges[0]), top = short(edges[1]);
-        for (unsigned i = 0; i < 4; ++i) edges[i] = short(short(edges[i]) - (i & 1 ? top : left));
-        return Store(a[0], edges, sizeof edges) ? 1u : 0u;
+        if (!count || count > 9) return 0;
+        int edges[9][4];
+        if (!Read(a[0], edges, count * 16)) { last_error = 87; return 0; }
+        for (unsigned i = 0; i < count; ++i)
+            for (int &edge : edges[i]) edge = short(edge);
+        AlignMonitorRects(edges, count, a[3]);
+        for (unsigned i = 0; i < count; ++i)
+            for (int &edge : edges[i]) edge = short(edge);
+        return Store(a[0], edges, count * 16) ? 1u : 0u;
     }
     // USER32!ChangeMenuA goes over the third thunk table into
     // USER. That entry runs no menu logic at all: it rewrites its five

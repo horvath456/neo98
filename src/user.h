@@ -397,6 +397,7 @@ void InitThreadInput(unsigned thread, unsigned pid);
 bool ForegroundUnlocked(unsigned pid);
 void NotifyActivation(HWND);
 void RefreshShellActivation();
+void NotifyTaskbarFlash(HWND, bool on);
 bool NormalWindowRect(HWND, Gdi::RECT *);
 bool SetShowState(HWND, int command, Gdi::RECT &target);
 HWND MinimizeInsertAfter(HWND);
@@ -606,6 +607,10 @@ using EditNotify = void (*)(void *, HWND parent, unsigned command, HWND control)
 void SetEditNotify(void *, EditNotify);
 using EditWordBreak = int (*)(void *, unsigned procedure, const char *, unsigned current, unsigned length, unsigned code);
 void SetEditWordBreak(void *, EditWordBreak);
+// The case of text an EDIT with ES_UPPERCASE or ES_LOWERCASE takes in
+// (CharUpperBuffA or CharLowerBuffA of the process), in place.
+using EditCase = void (*)(void *, char *text, unsigned count, bool lower);
+void SetEditCase(void *, EditCase);
 unsigned ClipboardLength();
 using ClipboardText = unsigned (*)(void *, HWND, bool write, char *, unsigned);
 using ClipboardDestroy = void (*)(void *, HWND);

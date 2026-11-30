@@ -306,8 +306,29 @@ way. A message of the control's range it does not know answers 0
 (measured in Windows 98 SE, `tools/windows_entries3_fixture.c`: the
 geometry of ten cases, the `UDM_` messages, the pixels of the right-aligned
 control). Where the up-down overlaps its buddy, Windows paints the up-down
-over the edit; Neo98 sometimes the edit over the up-down
-([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+over the edit: it is below the edit in the order and paints after it
+([WINDOW-ORDER.md](WINDOW-ORDER.md)); Neo98 does the same now.
+
+## WM_SETTEXT and the window text of controls
+
+`DefWindowProc` of Windows 98 answers 0 to `WM_SETTEXT` after it set the
+text, and STATIC, BUTTON and LISTBOX, which hand the message on, answer 0
+too; an EDIT and a combo box with an edit answer 1, and a drop-down list
+answers `CB_ERR` and changes nothing, neither the selection nor its text.
+`SetWindowText` answers TRUE for all but the drop-down list. An EDIT and a
+combo box keep the window text they were created with: they never hand
+`WM_SETTEXT` to `DefWindowProc`, and `GetWindowText` of a window of another
+process reads that text, not what the control shows (an edit that a
+program filled after creating it reads empty from another process, as the
+edits of FindText's and the Print dialog do; `WM_GETTEXT` from there reads
+what it shows, and for a drop-down list its selection). Measured in Windows
+98 SE with `tools/window_text_fixture.c`, in the window's process and from
+another. Neo98 answered 1 for `DefWindowProc` and the controls that hand
+the message on, set the text of a drop-down list as its window text and
+answered TRUE, and copied the text of a combo box's edit into the box's
+window text; it does as Windows now, but for the window text of a
+drop-down list, which keeps the item it shows ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
+Test: `tools/test_window_text_host.py`.
 
 ## The messages of controls across processes
 
@@ -351,3 +372,42 @@ buffer with Windows 98 SE (Windows 95 OSR2 answers the same). The edit's
 formatting rectangle differs and is not compared: Windows' is two points
 wider, and its `EM_SETRECT` insets the rectangle, cuts it to whole lines and
 answers 1.
+
+An edit with `ES_UPPERCASE` turns every text it takes in to capitals, typed,
+pasted, set with `WM_SETTEXT` or `EM_REPLACESEL`, or given at its creation;
+Neo98 does so with the guest's `CharUpperBuff` (`ES_LOWERCASE` with
+`CharLowerBuff`). The password box of a screen saver has the style
+([CONTROL-PANEL.md](CONTROL-PANEL.md), Display, Screen Saver).
+
+## The list view's search by typing
+
+A list view answers `WM_CHAR` with a search (`ListView_OnChar` of COMCTL32
+4.72; the 16-bit COMMCTRL has the same in its own code). Measured in Windows
+98 SE under QEMU with `tools/list_typing_fixture.c`, 40 characters each
+after a pause of its own, and read out of both DLLs:
+
+- A character continues the search when the time of its message
+  (`GetMessageTime`) is at most 1000 ms after the last one's; otherwise the
+  letters typed so far are dropped and a new search begins with it.
+- A new search looks at the items after the focused one, a longer one from
+  the focused item on (it matched the shorter beginning), to the end and on
+  from the top (`LVFI_STRING`, `LVFI_SUBSTRING`, `LVFI_WRAP`): the first item
+  whose label begins with the letters, without regard to case.
+- One letter typed again and again goes from item to item that begins with
+  it: COMCTL32 searches the letter alone after the focused item; the 16-bit
+  COMMCTRL first tries the letters together and takes whichever of the two
+  comes first after the focused item, and when nothing begins with them
+  starts a new search with the letter.
+- The item found gets the focus and the selection alone and is scrolled
+  into view; when nothing is found the list view beeps (`MessageBeep(0)`),
+  once until the search begins anew.
+- A space alone selects the focused item; a control character, or any
+  character typed with CONTROL held, ends the search.
+- COMCTL32 keeps the search per list view; COMMCTRL keeps one for all of its
+  list views, in its data segment.
+
+Neo98's own list view (`src/x86_list.cpp`), which serves the class
+`SysListView` of the 16-bit COMMCTRL (the lists of the Add Printer wizard:
+G goes to "Generic") and `SysListView32` where no COMCTL32 is loaded,
+answered no character. `tools/test_list_typing_host.py` runs the fixture
+with that list view and with COMCTL32's; both give Windows' 40 answers.

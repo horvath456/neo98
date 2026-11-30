@@ -521,7 +521,7 @@ void Application::SyncPaints()
         if (!User::IsWindow(hwnd) || !User::IsVisible(hwnd)) continue;
         const unsigned owner = User::WindowProcess(hwnd);
         if (User::WindowThread(hwnd) == ThreadId() && (!owner || owner == process_id))
-            RedrawImmediate(hwnd, 2, 8);
+            RedrawImmediate(hwnd, 2, 4);
         else if (!User::SyncPaintPosted(hwnd))
         {
             User::SetSyncPaintPosted(hwnd, true);

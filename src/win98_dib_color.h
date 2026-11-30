@@ -37,4 +37,12 @@ inline U FromColor16(U color, bool rgb565) {
           blue = Quantize((color >> 16) & 255, 4, 3);
   return (red << (rgb565 ? 11 : 10)) | (green << 5) | blue;
 }
+// 0270/02C4 with 01C7/01EE: a colour is exact on 16 bits when its pixel
+// expands back to it; a brush of any other colour is dithered.
+inline bool Exact16(U color, bool rgb565) {
+  const U pixel = FromColor16(color, rgb565);
+  const U red = Expand5(pixel >> (rgb565 ? 11 : 10)),
+          green = rgb565 ? Expand6(pixel >> 5) : Expand5(pixel >> 5), blue = Expand5(pixel);
+  return (red | (green << 8) | (blue << 16)) == (color & 0xffffff);
+}
 } // namespace Win98DibColor

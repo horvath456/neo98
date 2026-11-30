@@ -27,6 +27,7 @@
 struct Neo98DbpEntry
 {
     char name[13] = {};            // the 8.3 name
+    char long_name[256] = {};      // the long name (INT 21h AX=71xxh), as the volume spells it
     unsigned attributes = 0, size = 0, date = 0, time = 0;
 };
 struct Neo98DbpFiles
@@ -117,6 +118,9 @@ struct Neo98DbpState
     // MS-DOS and the COMMAND.COM it may run a program by lie below it.
     unsigned conventional_start = 0;
     unsigned xms_kb = ~0u;
+    // The expanded memory the PIF grants, in KB (~0 for Auto: at most 16 MB
+    // free, as Windows 98 gave with EMM386).
+    unsigned ems_kb = ~0u;
     bool dpmi = true;
     unsigned dpmi_kb = 0;
     // Written by the core whenever DOS starts or ends a program: the name of
