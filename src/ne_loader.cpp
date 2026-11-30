@@ -29,6 +29,7 @@
 #include "win16_string_code.h"
 #include "x86_app.h"
 #include "system_vm.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 namespace X86
@@ -1294,6 +1295,10 @@ bool Application::Win16DosCountry()
         const unsigned char retf = 0xcb;
         Store(image + DosCaseMapAddress, &retf, 1);
         memcpy(machine.country_info, data + found[1] + 2, 0x26);
+        // DOS's own table of country 001, which Windows 98 SE answers without
+        // COUNTRY= (38h, measured), separates the date with '-' where
+        // COUNTRY.SYS has '/'.
+        machine.country_info[0x0f] = '-';
         // The case map routine's far address at +16h of the information.
         machine.country_info[0x16] = (unsigned char)(DosCaseMapAddress & 0xff);
         machine.country_info[0x17] = (unsigned char)((DosCaseMapAddress - 0x600) >> 8);
@@ -2366,6 +2371,100 @@ bool Application::Win16ShellVxdCall(unsigned &result, unsigned &words)
     Fail(text);
     return false;
 }
+// LoadModule's work, also of INT 21h 4B00h: the program named at `name`
+// started with the command tail and the show word of the block (the
+// environment word, the far pointer to the counted tail, the far pointer to
+// the two show words). The answer is that of WinExec: above 31 the new
+// instance, else the error.
+unsigned Application::Win16LoadModule(unsigned name, unsigned block)
+{
+    if (!name) return 2;
+    char line[400];
+    unsigned length = (unsigned)snprintf(line, sizeof line, "%s", ReadString(name));
+    unsigned show = 1;
+    if (block)
+    {
+        const unsigned tail = selectors.Linear(Read32(block + 2)), shows = selectors.Linear(Read32(block + 6));
+        unsigned char count = 0;
+        if (Read32(block + 2) && tail && Read(tail, &count, 1) && count && length + count + 2 < sizeof line)
+        {
+            line[length++] = ' ';
+            Read(tail + 1, line + length, count);
+            length += count;
+            line[length] = 0;
+        }
+        if (Read32(block + 6) && shows && Win16Word(shows) == 2) show = Win16Word(shows + 2);
+    }
+    const unsigned text = String(line);
+    if (!text) return 8;
+    const unsigned a[] = {text, show};
+    last_child_process = 0;
+    unsigned result = Api("WinExec", a);
+    Free(text);
+    if (result == 2)
+        result = Win16StartError(line);
+    Win16RememberStart(result);
+    return result;
+}
+// GlobalDOSAlloc's block, also of INT 21h 48h and DPMI 0100h: the real
+// mode segment in the high word and the selector in the low one, zero when
+// the arena has no room. The arena here is 10000h to A0000h of the process,
+// committed on use.
+unsigned Application::Win16DosAllocate(unsigned size)
+{
+    auto &machine = *win16.state;
+    unsigned result = 0;
+    const unsigned bytes = (size + 15) & ~15u;
+    if (!bytes || bytes > 0x90000)
+        return 0;
+    unsigned base = 0x10000;
+    for (bool moved = true; moved;)
+    {
+        moved = false;
+        if (base < SystemVm::KernelEnd && SystemVm::KernelFirst < base + bytes)
+        {
+            base = SystemVm::KernelEnd;
+            moved = true;
+        }
+        for (const auto &dos : machine.dos_blocks)
+            if (dos.size && base < dos.base + dos.size && dos.base < base + bytes)
+            {
+                base = (dos.base + dos.size + 15) & ~15u;
+                moved = true;
+            }
+    }
+    Win16Machine::DosBlock *free_slot = nullptr;
+    for (auto &dos : machine.dos_blocks)
+        if (!dos.size) { free_slot = &dos; break; }
+    if (base + bytes > 0xa0000 || !free_slot)
+        return 0;
+    const unsigned first = base & ~0xfffu, last = (base + bytes + 0xfff) & ~0xfffu;
+    for (unsigned page = first; page < last; page += 0x1000)
+        if (!virtual_memory.Access(page, 1, true))
+        {
+            if (!Map(page, 0x1000, 3)) return 0;
+            if (!EnsureSystemVmMemory() || !Check(cpu->Unmap(page, 0x1000)) ||
+                !Check(cpu->MapHost(page, 0x1000, Prot::All, system_vm_memory + page)))
+                return 0;
+        }
+    Win16Block *slot = Win16GlobalSlot();
+    if (!slot)
+        return 0;
+    Win16Clear(base, bytes);
+    *slot = Win16Block{};
+    slot->memory = base;
+    slot->size = bytes;
+    slot->dos = true;
+    if (!Win16GlobalMap(*slot, base, bytes))
+    {
+        *slot = Win16Block{};
+        return 0;
+    }
+    slot->handle = Win98NeTask::HandleOf(slot->selector, false);
+    *free_slot = {base, bytes};
+    result = (base >> 4) << 16 | slot->selector;
+    return result;
+}
 bool Application::Win16Call(Import &item, const Win16Frame &frame, unsigned &result, unsigned &words)
 {
     const unsigned ordinal = item.id;
@@ -2377,6 +2476,8 @@ bool Application::Win16Call(Import &item, const Win16Frame &frame, unsigned &res
     }
     if (Same(item.dll, "KERNEL"))
         return Win16KernelCall(ordinal, frame, result, words);
+    if (Same(item.dll, "NEO98INT") && ordinal >= 0x100 && ordinal < 0x200)
+        return Win16InterruptGate(ordinal - 0x100, result, words);
     if (Same(item.dll, "USER"))
     {
         // The thunk gate a native window procedure was handed out as. A
@@ -4481,62 +4582,10 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
     }
     case 184: // GlobalDOSAlloc(dwBytes), KRNL386: a fixed block in
               // conventional memory, DX the real mode segment and AX the
-              // selector, zero when the arena has no room. The arena here is
-              // 10000h to A0000h of the process, committed on use.
-    {
+              // selector, zero when the arena has no room (Win16DosAllocate).
         words = 2;
-        result = 0;
-        const unsigned bytes = (frame.Long(0) + 15) & ~15u;
-        if (!bytes || bytes > 0x90000)
-            return true;
-        unsigned base = 0x10000;
-        for (bool moved = true; moved;)
-        {
-            moved = false;
-            if (base < SystemVm::KernelEnd && SystemVm::KernelFirst < base + bytes)
-            {
-                base = SystemVm::KernelEnd;
-                moved = true;
-            }
-            for (const auto &dos : machine.dos_blocks)
-                if (dos.size && base < dos.base + dos.size && dos.base < base + bytes)
-                {
-                    base = (dos.base + dos.size + 15) & ~15u;
-                    moved = true;
-                }
-        }
-        Win16Machine::DosBlock *free_slot = nullptr;
-        for (auto &dos : machine.dos_blocks)
-            if (!dos.size) { free_slot = &dos; break; }
-        if (base + bytes > 0xa0000 || !free_slot)
-            return true;
-        const unsigned first = base & ~0xfffu, last = (base + bytes + 0xfff) & ~0xfffu;
-        for (unsigned page = first; page < last; page += 0x1000)
-            if (!virtual_memory.Access(page, 1, true))
-            {
-                if (!Map(page, 0x1000, 3)) return true;
-                if (!EnsureSystemVmMemory() || !Check(cpu->Unmap(page, 0x1000)) ||
-                    !Check(cpu->MapHost(page, 0x1000, Prot::All, system_vm_memory + page)))
-                    return true;
-            }
-        Win16Block *slot = Win16GlobalSlot();
-        if (!slot)
-            return true;
-        Win16Clear(base, bytes);
-        *slot = Win16Block{};
-        slot->memory = base;
-        slot->size = bytes;
-        slot->dos = true;
-        if (!Win16GlobalMap(*slot, base, bytes))
-        {
-            *slot = Win16Block{};
-            return true;
-        }
-        slot->handle = Win98NeTask::HandleOf(slot->selector, false);
-        *free_slot = {base, bytes};
-        result = (base >> 4) << 16 | slot->selector;
+        result = Win16DosAllocate(frame.Long(0));
         return true;
-    }
     case 185: // GlobalDOSFree(selector), : zero when it is freed
     {
         words = 1;
@@ -4875,40 +4924,11 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         result = selectors.At(frame.Word(1)) ? frame.Word(1) << 16 | frame.Word(1) : 0;
         return true;
     case 45: // LoadModule(lpModuleName, lpParameterBlock): a program started
-             // with the command tail and the show word of the block (the
-             // environment word, the far pointer to the counted tail, the
-             // far pointer to the two show words). The answer is that of
-             // WinExec: above 31 the new instance, else the error.
+             // with the command tail and the show word of the block
+             // (Win16LoadModule).
     {
         words = 4;
-        const unsigned name = frame.Pointer(2), block = frame.Pointer(0);
-        result = 2;
-        if (!name) return true;
-        char line[400];
-        unsigned length = (unsigned)snprintf(line, sizeof line, "%s", ReadString(name));
-        unsigned show = 1;
-        if (block)
-        {
-            const unsigned tail = selectors.Linear(Read32(block + 2)), shows = selectors.Linear(Read32(block + 6));
-            unsigned char count = 0;
-            if (Read32(block + 2) && tail && Read(tail, &count, 1) && count && length + count + 2 < sizeof line)
-            {
-                line[length++] = ' ';
-                Read(tail + 1, line + length, count);
-                length += count;
-                line[length] = 0;
-            }
-            if (Read32(block + 6) && shows && Win16Word(shows) == 2) show = Win16Word(shows + 2);
-        }
-        const unsigned text = String(line);
-        if (!text) { result = 8; return true; }
-        const unsigned a[] = {text, show};
-        last_child_process = 0;
-        result = Api("WinExec", a);
-        Free(text);
-        if (result == 2)
-            result = Win16StartError(line);
-        Win16RememberStart(result);
+        result = Win16LoadModule(frame.Pointer(2), frame.Pointer(0));
         return state != Failed;
     }
     case 320: // IsTask(hTask), : the handle of a task that lives. A
@@ -6067,6 +6087,7 @@ unsigned Application::Win16FileWord(unsigned native)
         if (!machine.files[i])
         {
             machine.files[i] = native;
+            machine.file_info[i] = 0x42; // C:, not written yet (Win16FileOpened)
             return i + 5;
         }
     return 0xffff;
@@ -6084,6 +6105,31 @@ unsigned Application::Win16FileNative(unsigned word)
 // such screen, so the bytes are taken and dropped. Reading CON there would
 // wait for a keyboard the system VM never gets; the port answers zero bytes
 // instead of blocking the task.
+// The device information word of a file handle (INT 21h 4400h): the drive
+// of the file (0 for A:) and 40h until the handle wrote. Opening through DOS
+// names the drive (Win16FileOpened); a write clears the bit
+// (Win16FileWritten).
+unsigned Application::Win16FileInfo(unsigned word)
+{
+    const unsigned index = (word & 0xffff) - 5;
+    return (word & 0xffff) >= 5 && index < 64 ? win16.state->file_info[index] : 0u;
+}
+void Application::Win16FileOpened(unsigned word, unsigned name)
+{
+    const unsigned index = (word & 0xffff) - 5;
+    char full[260];
+    if ((word & 0xffff) < 5 || index >= 64 || !name || files.FullPath(ReadString(name), full))
+        return;
+    const char letter = full[0] >= 'a' ? char(full[0] - 32) : full[0];
+    if (letter >= 'A' && letter <= 'Z')
+        win16.state->file_info[index] = (unsigned char)(0x40 | (letter - 'A'));
+}
+void Application::Win16FileWritten(unsigned word)
+{
+    const unsigned index = (word & 0xffff) - 5;
+    if ((word & 0xffff) >= 5 && index < 64)
+        win16.state->file_info[index] &= ~0x40;
+}
 bool Application::Win16StandardHandle(unsigned word)
 {
     word &= 0xffff;
@@ -6465,6 +6511,11 @@ bool Application::Win16LocalCall(unsigned ordinal, const Win16Frame &frame, unsi
 void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
 {
     auto &app = *static_cast<Application *>(context);
+    // An INT n of the program whose vector of protected mode it set.
+    if (app.win16.state && !app.win16.state->vector_bypass &&
+        (app.win16.state->pm_vectors[number & 0xff] || (number == 0x21 && (app.Register(Reg::Eax) & 0xff00) == 0x4b00)) &&
+        app.Win16IntInstruction(number) && app.Win16ReflectInterrupt(number))
+        return;
     if (number == 0x10 && app.VgaInterrupt()) return;
     if (number == 0x0d && app.Win16StringFault()) return;
     if (number == 0x21)
@@ -6485,40 +6536,10 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
     }
     else if (number == 0x1a)
     {
-        // The BIOS clock. Subfunction 0 answers the tick count of the day in
-        // CX:DX, the ticks since midnight of the local time, and AL nonzero
-        // once when midnight has passed since the last read; a 16-bit program
-        // seeds its random numbers with it and times its animations by it.
-        // One tick of the timer chip is 65536/1193182 of a second, 18.2 ticks a
-        // second and 1573040 a day. The time of day is the guest's,
-        // the one GetLocalTime and DOS function 2Ch answer.
-        if (!(app.Register(Reg::Eax) & 0xff00))
-        {
-            const unsigned scratch = app.Win16Scratch();
-            if (!scratch)
-            {
-                app.Fail("Win16 INT 1Ah: no scratch block for GetLocalTime");
-                return;
-            }
-            const unsigned a[] = {scratch};
-            app.Api("GetLocalTime", a);
-            const unsigned day = app.Win16Word(scratch + 6), hour = app.Win16Word(scratch + 8),
-                           minute = app.Win16Word(scratch + 10), second = app.Win16Word(scratch + 12),
-                           milli = app.Win16Word(scratch + 14);
-            const unsigned long long ms = ((hour * 60ull + minute) * 60ull + second) * 1000ull + milli;
-            const unsigned ticks = unsigned(ms * 1193182ull / 65536000ull);
-            auto &machine = *app.win16.state;
-            const bool midnight = machine.bios_day && machine.bios_day != day + 1;
-            machine.bios_day = day + 1;
-            app.Register(Reg::Ecx, (ticks >> 16) & 0xffff);
-            app.Register(Reg::Edx, ticks & 0xffff);
-            app.Register(Reg::Eax, midnight ? 1u : 0u);
+        // The BIOS clock (src/win16_dos.cpp).
+        if (app.Win16BiosClock())
             return;
-        }
-        char text[128];
-        snprintf(text, sizeof text, "Win16 interrupt 1ah function %02xh is not ported yet",
-                 (app.Register(Reg::Eax) >> 8) & 0xff);
-        app.Fail(text);
+        app.Fail("Win16 INT 1Ah: no scratch block for GetLocalTime");
     }
     else if (number == 0x3d)
     {
@@ -6590,7 +6611,7 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
             char text[160];
             snprintf(text, sizeof text, "MSCDEX function %04xh in protected mode at %04x:%04x is not ported yet", ax,
                      app.Register(Reg::Cs), app.Register(Reg::Eip) & 0xffff);
-            app.Fail(text);
+            app.Win16Refused(text);
             return;
         }
         app.Register(Reg::Eax, (app.Register(Reg::Eax) & 0xffff0000u) | ax);
@@ -6619,6 +6640,20 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
         // AL = 0 it went to DPMI 0300h for real mode DOS.
         if ((app.Register(Reg::Eax) & 0xffff) == 0x1600)
             app.Register(Reg::Eax, (app.Register(Reg::Eax) & 0xffff0000u) | 0x0a04u);
+        // Measured in Windows 98 SE: 1680h (release the time slice) and 1683h
+        // (the virtual machine, BX 1 for the system VM's) answer AL 0, 1686h
+        // AX 0 for protected mode, 1100h AL FFh for the network redirector
+        // of Windows. 1687h, the DPMI entry, is not answered in protected
+        // mode, and the other checks of resident programs leave AX.
+        const unsigned asked = app.Register(Reg::Eax) & 0xffff;
+        if (asked == 0x1680 || asked == 0x1683)
+            app.Register(Reg::Eax, app.Register(Reg::Eax) & 0xffffff00u);
+        if (asked == 0x1683)
+            app.Register(Reg::Ebx, (app.Register(Reg::Ebx) & 0xffff0000u) | 1u);
+        if (asked == 0x1686)
+            app.Register(Reg::Eax, app.Register(Reg::Eax) & 0xffff0000u);
+        if (asked == 0x1100)
+            app.Register(Reg::Eax, app.Register(Reg::Eax) | 0xffu);
         if ((app.Register(Reg::Eax) & 0xffff) == 0x1684)
         {
             // CONFIGMG (33h) and SHELL (17h) are the exceptions: their
@@ -6771,29 +6806,19 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
             }
             return answer(0);
         }
-        if (function == 0x0000)
-        {
-            // Allocate LDT descriptors: CX of them, data, base 0, limit 0,
-            // the first selector in AX. Only one at a time here: consecutive
-            // selectors are not promised by this port's table, and a request
-            // for more answers 8011h like a full LDT. NETAPI.DLL asks one for
-            // DOS's collating table.
-            if ((app.Register(Reg::Ecx) & 0xffff) != 1)
-                return answer(0x8011);
-            const unsigned selector = app.Win16Segment(0, 0, false, false);
-            if (!selector)
-                return answer(0x8011);
-            app.Register(Reg::Eax, (app.Register(Reg::Eax) & 0xffff0000u) | selector);
-            return answer(0);
-        }
         if (function == 0x0001)
         {
-            // Free an LDT descriptor, BX the selector; 8022h for one that is
-            // not allocated.
+            // Free an LDT descriptor, BX the selector. Windows 98's host takes
+            // a selector freed already as well and refuses only the null
+            // one, with AX as it was (measured).
             const unsigned selector = app.Register(Reg::Ebx) & 0xffff;
-            if (!selector || !app.selectors.Find(selector << 16))
-                return answer(0x8022);
-            app.Win16FreeSelector(selector);
+            if (!(selector & ~3u))
+            {
+                app.Register(Reg::Eflags, flags | 1u);
+                return;
+            }
+            if (app.selectors.Find(selector << 16))
+                app.Win16FreeSelector(selector);
             return answer(0);
         }
         if (function == 0x0006 || function == 0x0007)
@@ -6859,7 +6884,7 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
             snprintf(text, sizeof text, "Win16 DPMI 0301h to real mode %04x:%04x at %04x:%04x is not ported yet",
                      structure ? app.Win16Word(structure + 0x2c) : 0, structure ? app.Win16Word(structure + 0x2a) : 0,
                      app.Register(Reg::Cs), app.Register(Reg::Eip) & 0xffff);
-            app.Fail(text);
+            app.Win16Refused(text);
             return;
         }
         if (function == 0x0303 || function == 0x0304)
@@ -6930,9 +6955,9 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
                 app.Win16Word(structure + 0x20, app.Win16Word(structure + 0x20) & ~1u);
                 return answer(0);
             }
-            // INT 21h AH=44h, the device control group: DOS answers it as
-            // the protected mode call.
-            if (vector == 0x21 && structure && app.Win16RealModeDos(structure))
+            // INT 21h: DOS answers it as the protected mode call
+            // (Win16RealModeDos); INT 1Ah: the BIOS clock.
+            if ((vector == 0x21 || vector == 0x1a) && structure && app.Win16RealModeDos(structure, vector))
                 return answer(0);
             // INT 21h AX=5802h, whether the upper memory blocks are linked
             // into DOS's chain (NETCPL.CPL of Windows 95 asks): there are
@@ -6957,8 +6982,8 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
             // NETOS.DLL of the Network applet asks.
             if (vector == 0x21 && structure && (ax >> 8) > 0x73)
             {
-                app.Win16Word(structure + 0x1c, ax & 0xff00);
-                return answer(0);
+                app.Win16Word(structure + 0x20, 0x3002);
+                return answer(0); // AX as it was (EA00h measured)
             }
             // INT 21h AH=35h, a vector of the real mode table at 0000h:0000h:
             // ES:BX. NETOS.DLL looks at INT 6Eh, which a real mode network
@@ -7001,6 +7026,9 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
             // for every real mode network it knows (11h, 7Ah, B8h, BFh...).
             if (vector == 0x2f && structure)
             {
+                if (ax == 0x1600)
+                    app.Win16Word(structure + 0x1c, 0x0a04);
+                app.Win16Word(structure + 0x20, 0x3002);
                 if (app.log)
                 {
                     char text[120];
@@ -7013,13 +7041,15 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
             snprintf(text, sizeof text,
                      "Win16 DPMI 0300h for real mode INT %02xh AX=%04xh at %04x:%04x is not ported yet", vector,
                      ax, app.Register(Reg::Cs), app.Register(Reg::Eip) & 0xffff);
-            app.Fail(text);
+            app.Win16Refused(text);
             return;
         }
+        if (app.Win16DpmiMore(function))
+            return;
         char text[160];
         snprintf(text, sizeof text, "Win16 DPMI function %04xh (INT 31h) at %04x:%04x is not ported yet", function,
                  app.Register(Reg::Cs), app.Register(Reg::Eip) & 0xffff);
-        app.Fail(text);
+        app.Win16Refused(text);
         return;
     }
     else if (number == 0x25 || number == 0x26)
@@ -7066,9 +7096,27 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
             return;
         app.Win16FaultStop(number);
     }
+    else if (app.Win16IntInstruction(number))
+    {
+        // An INT n of the program for which no handler is there.
+        if (app.Win16FaultStop(number))
+            return;
+    }
     else
         app.Win16FaultStop(number);
     cpu.Stop();
+}
+// Whether the interrupt the hook got is an INT n instruction of the program
+// (CDh n right before CS:IP) rather than a fault of the processor, which
+// leaves IP on the faulting instruction.
+bool Application::Win16IntInstruction(unsigned number)
+{
+    const unsigned ip = Register(Reg::Eip) & 0xffff;
+    if (ip < 2)
+        return false;
+    const unsigned at = Win16Linear(Register(Reg::Cs) & 0xffff, ip - 2);
+    unsigned char bytes[2] = {};
+    return at && Read(at, bytes, 2) && bytes[0] == 0xcd && bytes[1] == (number & 0xff);
 }
 // The stop of the port for a fault of 16-bit code that nothing caught: the
 // general protection fault with the bytes around it, every other interrupt
@@ -7109,8 +7157,29 @@ bool Application::Win16FaultStop(unsigned number)
     char text[128];
     snprintf(text, sizeof text, "Win16 interrupt %02xh at %04x:%04x is not ported yet", number, Register(Reg::Cs),
              Register(Reg::Eip) & 0xffff);
-    Fail(text);
-    return false;
+    return Win16Refused(text);
+}
+// The switch for a walk through programs: NEO98_WIN16_REFUSED=1 lets a
+// program go on past a call the port does not carry, which is refused as
+// DOS refuses a function it does not know (carry, AX = 1), and logs it as
+// "WIN16 REFUSED ..." on the host's log and standard error. Without it the
+// program stops there and names the call.
+bool Application::Win16Refused(const char *what)
+{
+    const char *on = getenv("NEO98_WIN16_REFUSED");
+    if (!on || !*on || !strcmp(on, "0"))
+    {
+        Fail(what);
+        return false;
+    }
+    char text[300];
+    snprintf(text, sizeof text, "WIN16 REFUSED %s", what);
+    if (log)
+        log(text);
+    fprintf(stderr, "%s\n", text);
+    Register(Reg::Eax, (Register(Reg::Eax) & 0xffff0000u) | 1u);
+    Register(Reg::Eflags, Register(Reg::Eflags) | 1u);
+    return true;
 }
 // DOS3Call carries the DOS function in AH and answers in AX with the carry
 // flag. Only the calls a Win16 startup really makes are here; every other one
@@ -7477,11 +7546,15 @@ bool Application::Win16DosFileControlFind(bool first, unsigned &result, unsigned
     Store(out + 1, answer, 11);
     const unsigned char kind = (unsigned char)(attributes & 0xff);
     Store(out + 0x0c, &kind, 1);
-    Win16Word(out + 0x16, Win16Word(pair + 2));
-    Win16Word(out + 0x18, Win16Word(pair));
-    Win16Word(out + 0x1a, 0); // the first cluster, which this port has none of
-    Win16Word(out + 0x1c, size & 0xffff);
-    Win16Word(out + 0x1e, size >> 16);
+    // The directory entry starts behind the drive byte: its time at 16h,
+    // date at 18h, first cluster at 1Ah and size at 1Ch are 17h, 19h, 1Bh
+    // and 1Dh of the answer (measured: the size of a file of 0 bytes at
+    // 1Dh-20h).
+    Win16Word(out + 0x17, Win16Word(pair + 2));
+    Win16Word(out + 0x19, Win16Word(pair));
+    Win16Word(out + 0x1b, 0); // the first cluster, which this port has none of
+    Win16Word(out + 0x1d, size & 0xffff);
+    Win16Word(out + 0x1f, size >> 16);
     result = ax & 0xff00;
     Register(Reg::Eflags, flags & ~1u);
     return true;
@@ -7506,111 +7579,6 @@ unsigned Application::Win16DosDirectory(bool create, unsigned source)
         return 0;
     return last_error == 3 || last_error == 2 || last_error == 123 ? 3u : 5u;
 }
-bool Application::Win16DosLongName(unsigned ax, unsigned &result, unsigned flags)
-{
-    auto &machine = *win16.state;
-    const unsigned sub = ax & 0xff;
-    auto refuse = [&]() {
-        Register(Reg::Eflags, flags | 1u);
-        result = 0x7100;
-        return true;
-    };
-    auto answer = [&](unsigned error) {
-        Register(Reg::Eflags, error ? flags | 1u : flags & ~1u);
-        result = error ? error : ax;
-        if (error)
-            machine.RememberDosError(error);
-        return true;
-    };
-    const unsigned source = Win16Linear(Register(Reg::Ds), Register(Reg::Edx) & 0xffff);
-    switch (sub)
-    {
-    case 0x39: // Create a directory.
-    case 0x3a: // Remove a directory.
-        return answer(Win16DosDirectory(sub == 0x39, source));
-    case 0x3b: // Set the current directory.
-    {
-        const unsigned a[] = {source};
-        return answer(source && Api("SetCurrentDirectoryA", a) ? 0u : 3u);
-    }
-    case 0x41: // Delete a file.
-    {
-        const unsigned a[] = {source};
-        return answer(source && Api("DeleteFileA", a) ? 0u : 2u);
-    }
-    case 0x43: // Get (BL = 0) or set (BL = 1) the attributes.
-    {
-        const unsigned which = Register(Reg::Ebx) & 0xff;
-        if (!source)
-            return answer(2);
-        if (which == 0)
-        {
-            const unsigned a[] = {source};
-            const unsigned attributes = Api("GetFileAttributesA", a);
-            if (attributes == 0xffffffffu)
-                return answer(last_error == 3 ? 3u : 2u); // a missing folder or drive: path not found
-            Register(Reg::Ecx, attributes & 0xffff);
-            return answer(0);
-        }
-        if (which == 1)
-        {
-            const unsigned a[] = {source, Register(Reg::Ecx) & 0xffff};
-            return answer(Api("SetFileAttributesA", a) ? 0u : 5u);
-        }
-        return refuse();
-    }
-    case 0x47: // The current directory into DS:SI, without the drive letter.
-    {
-        const unsigned at = Win16Linear(Register(Reg::Ds), Register(Reg::Esi) & 0xffff);
-        const unsigned drive = Register(Reg::Edx) & 0xff;
-        // A drive that does not exist: ERROR_INVALID_DRIVE, as 47h.
-        if (drive && !files.store.Drive((char)('A' + drive - 1)))
-            return answer(15);
-        char directory[260] = {};
-        files.Directory(drive ? (char)('A' + drive - 1) : 'C', directory);
-        const char *tail = directory;
-        if (tail[0] && tail[1] == ':')
-            tail += 2;
-        if (*tail == '\\')
-            ++tail;
-        if (at)
-            PutString(at, tail, 260);
-        return answer(0);
-    }
-    case 0x56: // Rename, the new name in ES:DI.
-    {
-        const unsigned target = Win16Linear(Register(Reg::Es), Register(Reg::Edi) & 0xffff);
-        const unsigned a[] = {source, target};
-        return answer(source && target && Api("MoveFileA", a) ? 0u : 2u);
-    }
-    case 0x60: // Truename. CL picks the form; this port answers the full path
-               // for every one of them, because its session has one spelling.
-               // The name is at DS:SI, not DS:DX (SETUPX asks for the
-               // short form of the INF directory this way).
-    {
-        const unsigned name = Win16Linear(Register(Reg::Ds), Register(Reg::Esi) & 0xffff);
-        const unsigned target = Win16Linear(Register(Reg::Es), Register(Reg::Edi) & 0xffff);
-        if (!name || !target)
-            return answer(2);
-        char full[260];
-        if (files.FullPath(ReadString(name), full))
-            return answer(2);
-        PutString(target, full, 260);
-        return answer(0);
-    }
-    case 0xa1: // Close a search.
-        if (machine.find_handle)
-        {
-            const unsigned a[] = {machine.find_handle};
-            Api("FindClose", a);
-            machine.find_handle = 0;
-        }
-        return answer(0);
-    default:
-        break;
-    }
-    return refuse();
-}
 // Win98 reflects a real mode INT 21h of DPMI 0300h into the virtual machine,
 // where DOS answers it; IFSMGR and the block drivers see it as they see the
 // protected mode call. This port has one DOS, Win16DosCall, so the call goes
@@ -7620,10 +7588,17 @@ bool Application::Win16DosLongName(unsigned ax, unsigned &result, unsigned flags
 // of the same bytes of the first megabyte, as DPMI 0002h makes them, and are
 // freed after it. Only the device control group (AH = 44h) comes this way so
 // far: DEFRAG, DRVSPACE and DSKMAINT ask their drive questions through it, and it hands no segment back.
-bool Application::Win16RealModeDos(unsigned structure)
+bool Application::Win16RealModeDos(unsigned structure, unsigned vector)
 {
-    const unsigned ax = Win16Word(structure + 0x1c);
-    if ((ax >> 8) != 0x44)
+    const unsigned ax = Win16Word(structure + 0x1c), function = ax >> 8;
+    // Not the functions whose answers are real mode segments or that end or
+    // start a program, nor 52h and 35h, 58h and the ones above DOS's last,
+    // which the caller answers itself.
+    if (vector == 0x21 && (function == 0x00 || function == 0x25 || function == 0x26 || function == 0x31 ||
+                           function == 0x34 || function == 0x35 || function == 0x48 || function == 0x49 ||
+                           function == 0x4a || function == 0x4b || function == 0x4c || function == 0x50 ||
+                           function == 0x51 || function == 0x52 || function == 0x55 || function == 0x58 ||
+                           function == 0x62 || function > 0x73))
         return false;
     const unsigned image = Win16RealModeImage();
     if (!image)
@@ -7646,14 +7621,22 @@ bool Application::Win16RealModeDos(unsigned structure)
         Register(Reg::Es, es);
         Register(Reg::Eflags, saved_flags & ~1u);
         unsigned result = 0;
-        answered = Win16DosCall(result);
+        if (vector == 0x1a)
+        {
+            answered = Win16BiosClock();
+            result = Register(Reg::Eax);
+        }
+        else
+            answered = Win16DosCall(result);
         if (answered)
         {
             Register(Reg::Eax, (Register(Reg::Eax) & 0xffff0000u) | (result & 0xffff));
             for (unsigned i = 0; i < 8; ++i)
                 if (order[i] >= 0)
                     Write32(structure + i * 4, Register(order[i]));
-            Win16Word(structure + 0x20, (Win16Word(structure + 0x20) & ~1u) | (Register(Reg::Eflags) & 1u));
+            // The flags come back as real mode left them: IOPL 3 and the
+            // carry (3002h measured).
+            Win16Word(structure + 0x20, 0x3002u | (Register(Reg::Eflags) & 1u));
         }
         for (unsigned i = 0; i < 8; ++i)
             if (order[i] >= 0)
@@ -7697,7 +7680,7 @@ bool Application::Win16DosCall(unsigned &result)
             files.Adopt(previous);
         if (error == 2 || error == 123 || error == 267) error = 3;
         Register(Reg::Eflags, error ? flags | 1u : flags & ~1u);
-        result = error ? error : ax;
+        result = error; // AX 0 when it worked (measured in Windows 98 SE)
         if (error) machine.RememberDosError(error);
         return true;
     }
@@ -7717,29 +7700,37 @@ bool Application::Win16DosCall(unsigned &result)
         if ((ax & 0xff) == 0x06)
         {
             Register(Reg::Ebx, (Register(Reg::Ebx) & 0xffff0000u) | 0x0a07u);
-            Register(Reg::Edx, Register(Reg::Edx) & 0xffff0000u);
+            Register(Reg::Edx, (Register(Reg::Edx) & 0xffff0000u) | 0x1000u); // DH 10h: DOS in the HMA
             result = ax;
             Register(Reg::Eflags, flags & ~1u);
             return true;
         }
         break;
-    case 0x30: // Get DOS version: 7.10 under Win98.
+    case 0x30: // Get DOS version: 7.10 under Win98, BX FF00h (Microsoft) for
+               // AL 0 and 0 for AL 1 (no flags: DOS is not in the high
+               // memory area for a Windows program), CX 0.
         result = 0x0a07;
+        Register(Reg::Ebx, (Register(Reg::Ebx) & 0xffff0000u) | ((ax & 0xff) == 1 ? 0u : 0xff00u));
+        Register(Reg::Ecx, Register(Reg::Ecx) & 0xffff0000u);
         Register(Reg::Eflags, flags & ~1u);
         return true;
-    case 0x25: // Set interrupt vector: the 16-bit runtime installs its own
-               // critical error handler. Nothing of ours calls it.
+    case 0x25: // Set the vector AL of protected mode to DS:DX: an INT of the
+               // program goes there (src/win16_dos.cpp, Win16ReflectInterrupt).
+        Win16SetVector(ax & 0xff, (Register(Reg::Ds) & 0xffff) << 16 | (Register(Reg::Edx) & 0xffff));
         result = ax;
         Register(Reg::Eflags, flags & ~1u);
         return true;
-    case 0x35: // Get interrupt vector. The runtime keeps the old handler to
-               // put it back; no vector of ours is installed, so it reads
-               // back as zero, which is what an unhooked vector is.
-        Register(Reg::Es, 0);
-        Register(Reg::Ebx, 0);
+    case 0x35: // The vector AL of protected mode in ES:BX: the program's own,
+               // or the port's handler, which a program chaining to it
+               // reaches (Win16VectorOf).
+    {
+        const unsigned vector = Win16VectorOf(ax & 0xff);
+        Register(Reg::Es, vector >> 16);
+        Register(Reg::Ebx, (Register(Reg::Ebx) & 0xffff0000u) | (vector & 0xffff));
         result = ax;
         Register(Reg::Eflags, flags & ~1u);
         return true;
+    }
     case 0x52: // Get the list of lists: ES:BX names SysVars in the data
                // segment of DOS. Under Win98 the DOS extender hands a
                // protected mode program a selector over that segment. The
@@ -7924,6 +7915,7 @@ bool Application::Win16DosCall(unsigned &result)
             machine.RememberDosError(result);
             return true;
         }
+        Win16FileOpened(word, name);
         Register(Reg::Eflags, flags & ~1u);
         result = word;
         return true;
@@ -7987,6 +7979,8 @@ bool Application::Win16DosCall(unsigned &result)
                               Register(Reg::Ecx) & 0xffff};
         last_error = 0;
         const unsigned done = a[0] ? Api(function == 0x3f ? "_lread" : "_lwrite", a) : 0xffffffffu;
+        if (function == 0x40 && done && done != 0xffffffffu)
+            Win16FileWritten(Register(Reg::Ebx) & 0xffff);
         const unsigned error = done == 0xffffffffu ? (a[0] && last_error ? last_error & 0xffff : 6u) : 0u;
         Register(Reg::Eflags, error ? flags | 1u : flags & ~1u);
         result = error ? error : done;
@@ -8006,6 +8000,28 @@ bool Application::Win16DosCall(unsigned &result)
         const unsigned offset =
             ((Register(Reg::Ecx) & 0xffff) << 16) | (Register(Reg::Edx) & 0xffff);
         unsigned position = 0;
+        if ((ax & 255) > 2)
+        {
+            Register(Reg::Eflags, flags | 1u);
+            result = 1; // an origin DOS does not know
+            machine.RememberDosError(result);
+            return true;
+        }
+        // A position before the start: DOS takes it and answers it (measured:
+        // 16 bytes back from 10 gave FFFF:FFFAh); the file stays where it was.
+        unsigned now = 0, size = 0;
+        if (handle && (ax & 255) != 0 && (int)offset < 0 && !files.Seek(handle, 0, 1, now) && !files.Size(handle, size))
+        {
+            const long long from = (ax & 255) == 1 ? (long long)now : (long long)size;
+            if (from + (int)offset < 0)
+            {
+                const unsigned target = unsigned(from + (int)offset);
+                Register(Reg::Edx, target >> 16);
+                Register(Reg::Eflags, flags & ~1u);
+                result = target & 0xffff;
+                return true;
+            }
+        }
         const unsigned error = files.Seek(handle, (int)offset, ax & 255, position);
         if (error)
         {
@@ -8023,6 +8039,8 @@ bool Application::Win16DosCall(unsigned &result)
                // write time into CX (time) and DX (date), AL = 1 sets it. The
                // native session keeps the stamp in DOS form already.
     {
+        if ((ax & 0xff) > 1)
+            return Win16DosMore(result); // the other times (src/win16_dos.cpp)
         const unsigned handle = Win16FileNative(Register(Reg::Ebx) & 0xffff);
         unsigned error = 1; // ERROR_INVALID_FUNCTION for another subfunction
         Files::TimeStamp stamp;
@@ -8061,12 +8079,13 @@ bool Application::Win16DosCall(unsigned &result)
         {
             // The device information words DOS keeps for the standard
             // devices: CON is a device with the console input and output
-            // bits (80D3h), AUX a plain device (80C0h) and PRN a device that
-            // takes output until busy (A8C0h).
+            // bits (80D3h), AUX a plain device (80C0h) and PRN (A0C0h,
+            // measured in Windows 98 SE). AX is the word as well.
             const unsigned handle = Register(Reg::Ebx) & 0xffff;
-            Register(Reg::Edx, handle < 3 ? 0x80d3u : handle == 3 ? 0x80c0u : 0xa8c0u);
+            const unsigned word = handle < 3 ? 0x80d3u : handle == 3 ? 0x80c0u : 0xa0c0u;
+            Register(Reg::Edx, word);
             Register(Reg::Eflags, flags & ~1u);
-            result = ax;
+            result = word;
             return true;
         }
         if (sub == 0)
@@ -8077,7 +8096,8 @@ bool Application::Win16DosCall(unsigned &result)
             {
                 Register(Reg::Eflags, flags | 1u); result = 6; machine.RememberDosError(result); return true;
             }
-            Register(Reg::Edx, 0);
+            // A file's word: the drive (0 for A:) and 40h until it is written.
+            Register(Reg::Edx, Win16FileInfo(Register(Reg::Ebx) & 0xffff));
             Register(Reg::Eflags, flags & ~1u);
             result = ax;
             return true;
@@ -8091,8 +8111,10 @@ bool Application::Win16DosCall(unsigned &result)
                 Register(Reg::Eflags, flags | 1u); result = 15; machine.RememberDosError(result); return true;
             }
             Register(Reg::Eflags, flags & ~1u);
+            // 09h: DX 0840h for a local drive (no remote bit), AX 0; 0Eh AX
+            // 0, measured.
             if (sub == 8) result = files.store.DriveType(letter) == 2 ? 0u : 1u;
-            else { Register(Reg::Edx, 0); result = ax & 0xff00; }
+            else { if (sub == 9) Register(Reg::Edx, (Register(Reg::Edx) & 0xffff0000u) | 0x0840u); result = 0; }
             return true;
         }
         if (sub == 0x0d && (Register(Reg::Ecx) & 0xffff) == 0x086f)
@@ -8129,7 +8151,9 @@ bool Application::Win16DosCall(unsigned &result)
             result = ax;
             return true;
         }
-        if (sub == 0x02 || sub == 0x03 || sub == 0x10 || sub == 0x04 || sub == 0x05 || sub == 0x11)
+        const unsigned asked_code = Register(Reg::Ecx) & 0xffff;
+        if (sub == 0x02 || sub == 0x03 || sub == 0x10 || sub == 0x04 || sub == 0x05 ||
+            (sub == 0x11 && asked_code != 0x0866 && asked_code != 0x086f))
         {
             // The control channel of a device (02h/03h by handle, 04h/05h by
             // the drive in BL) and the query whether a generic call is
@@ -8149,6 +8173,43 @@ bool Application::Win16DosCall(unsigned &result)
             Register(Reg::Eflags, flags | 1u);
             result = error;
             machine.RememberDosError(result);
+            return true;
+        }
+        if ((sub == 0x0d || sub == 0x11) && (Register(Reg::Ecx) & 0xffff) == 0x0866)
+        {
+            // Get Media ID: the info level word stays, then the serial
+            // number, the label and the name of the file system, as the
+            // Windows side has them (measured: C: of the test disk answered
+            // its label and "FAT32   "). 11h asks whether it is carried: yes.
+            unsigned drive = Register(Reg::Ebx) & 0xff;
+            const char letter = drive ? char('A' + drive - 1) : files.current[0];
+            const unsigned at = Win16Linear(Register(Reg::Ds), Register(Reg::Edx) & 0xffff);
+            if (!files.store.Drive(letter))
+            {
+                Register(Reg::Eflags, flags | 1u); result = 15; machine.RememberDosError(result); return true;
+            }
+            if (sub == 0x0d && at)
+            {
+                unsigned char info[23];
+                Win16DosVolumeInfo(letter, info);
+                Store(at + 2, info, sizeof info);
+            }
+            Register(Reg::Eflags, flags & ~1u);
+            result = ax;
+            return true;
+        }
+        if (sub == 0x0d || sub == 0x11)
+        {
+            const unsigned drive = Register(Reg::Ebx) & 0xff;
+            if (!files.store.Drive(drive ? char('A' + drive - 1) : files.current[0]))
+            {
+                Register(Reg::Eflags, flags | 1u); result = 15; machine.RememberDosError(result); return true;
+            }
+        }
+        if (sub == 0x11 && (Register(Reg::Ecx) & 0xffff) == 0x086f)
+        {
+            Register(Reg::Eflags, flags & ~1u);
+            result = ax;
             return true;
         }
         if (sub == 0x0d)
@@ -8191,10 +8252,9 @@ bool Application::Win16DosCall(unsigned &result)
         result = ax;
         Register(Reg::Eflags, flags & ~1u);
         return true;
-    case 0x0e: // Select the drive in DL. Real DOS returns its LASTDRIVE-style
-               // upper bound, which includes potentially valid letters. This
-               // host has no unmounted DOS device slots, so its corresponding
-               // upper bound is one beyond the highest mounted letter. An
+    case 0x0e: // Select the drive in DL. DOS answers its LASTDRIVE in AL, 26
+               // for a Windows 98 without the line in CONFIG.SYS (1Ah,
+               // measured; it is the byte of SysVars that 52h shows). An
                // absent letter leaves the current drive unchanged.
     {
         const unsigned wanted = Register(Reg::Edx) & 0xff;
@@ -8204,9 +8264,7 @@ bool Application::Win16DosCall(unsigned &result)
             files.Directory(char('A' + wanted), directory);
             files.Adopt(directory);
         }
-        unsigned mask = files.store.DriveMask(), count = 0;
-        while (mask) { ++count; mask >>= 1; }
-        result = (ax & 0xff00) | count;
+        result = (ax & 0xff00) | 26u;
         Register(Reg::Eflags, flags & ~1u);
         return true;
     }
@@ -8230,7 +8288,12 @@ bool Application::Win16DosCall(unsigned &result)
         const char root[4] = {letter, ':', '\\', 0};
         Store(scratch, root, sizeof root);
         const unsigned a[] = {scratch, scratch + 8, scratch + 12, scratch + 16, scratch + 20};
-        if (letter < 'A' || letter > 'Z' || !files.store.Drive(letter) || !Api("GetDiskFreeSpaceA", a))
+        // A drive of FAT32 has no block of this kind: DOS 7.10 answers FFh for
+        // it, as for a drive that is not there (C: of Windows 98 SE, measured;
+        // 7302h gives the larger block). The drives of this port are FAT32
+        // to the programs (Win16DosDrivesFat32).
+        if (letter < 'A' || letter > 'Z' || !files.store.Drive(letter) || Win16DosDrivesFat32() ||
+            !Api("GetDiskFreeSpaceA", a))
         {
             result = (ax & 0xff00) | 0xff;
             Register(Reg::Eflags, flags | 1u);
@@ -8299,15 +8362,12 @@ bool Application::Win16DosCall(unsigned &result)
                // per sector, free and all clusters, the same two in
                // physical sectors and once more in allocation units. The
                // Virtual Memory dialog of SYSDM lists the drives with it. The figures are the ones GetDiskFreeSpace gives.
-               // Any other subfunction answers as a DOS without FAT32:
-               // carry and AX = 7300h.
+               // The other subfunctions are src/win16_dos.cpp's
+               // (Win16DosFat32). A drive that is not there answers AX
+               // FFFFh (measured).
     {
         if ((ax & 0xff) != 0x03)
-        {
-            Register(Reg::Eflags, flags | 1u);
-            result = 0x7300;
-            return true;
-        }
+            return Win16DosFat32(result);
         const unsigned path = Win16Linear(Register(Reg::Ds), Register(Reg::Edx) & 0xffff);
         const unsigned buffer = Win16Linear(Register(Reg::Es), Register(Reg::Edi) & 0xffff);
         const unsigned capacity = Register(Reg::Ecx) & 0xffff;
@@ -8321,7 +8381,7 @@ bool Application::Win16DosCall(unsigned &result)
         if (!buffer || capacity < 4 || !Api("GetDiskFreeSpaceA", a))
         {
             Register(Reg::Eflags, flags | 1u);
-            result = 15; // ERROR_INVALID_DRIVE
+            result = 0xffff; // as Windows 98 SE answers a drive that is not there
             machine.RememberDosError(result);
             return true;
         }
@@ -8352,9 +8412,14 @@ bool Application::Win16DosCall(unsigned &result)
         const unsigned name = Win16Linear(Register(Reg::Ds), Register(Reg::Edx) & 0xffff);
         char full[260];
         const unsigned a[] = {name};
-        const unsigned error = !name || files.FullPath(ReadString(name), full) ? 2u
-                               : Api("DeleteFileA", a)                        ? 0u
-                                                                              : 5u;
+        last_error = 0;
+        unsigned error = !name || files.FullPath(ReadString(name), full) ? 2u
+                         : Api("DeleteFileA", a)                        ? 0u
+                                                                        : 5u;
+        // A file that is not there, or whose folder is not, answers 2 or 3
+        // (3 measured for C:\I16\A.TXT without C:\I16).
+        if (error == 5 && (last_error == 2 || last_error == 3))
+            error = last_error;
         Register(Reg::Eflags, error ? flags | 1u : flags & ~1u);
         result = error ? error : ax;
         if (error) machine.RememberDosError(error);
@@ -8376,6 +8441,15 @@ bool Application::Win16DosCall(unsigned &result)
         }
         char directory[260] = {};
         files.Directory(drive ? (char)('A' + drive - 1) : files.current[0], directory);
+        // DOS keeps the short form (a folder "Long Folder" is LONGFO~1,
+        // measured); 7147h answers the long one.
+        if (const unsigned scratch = Win16Scratch())
+        {
+            PutString(scratch, directory, 260);
+            const unsigned a[] = {scratch, scratch + 264, 260};
+            if (Api("GetShortPathNameA", a))
+                snprintf(directory, sizeof directory, "%s", ReadString(scratch + 264));
+        }
         const char *tail = directory;
         if (tail[0] && tail[1] == ':')
             tail += 2;
@@ -8384,7 +8458,7 @@ bool Application::Win16DosCall(unsigned &result)
         if (at)
             PutString(at, tail, 64);
         Register(Reg::Eflags, flags & ~1u);
-        result = ax;
+        result = 0; // AX 0 (measured)
         return true;
     }
     case 0x19: // Get the current drive as a number, A being zero.
@@ -8424,7 +8498,7 @@ bool Application::Win16DosCall(unsigned &result)
             return true;
         }
         Register(Reg::Eflags, flags & ~1u);
-        result = ax;
+        result = 0; // AX 0 when found (measured)
         return true;
     }
     case 0x5c: // Lock (AL = 0) and unlock (AL = 1) a region of the file in BX,
@@ -8498,7 +8572,7 @@ bool Application::Win16DosCall(unsigned &result)
             Store(buffer, answer, sizeof answer);
             Register(Reg::Ecx, (Register(Reg::Ecx) & 0xffff0000u) | 5u);
             Register(Reg::Eflags, flags & ~1u);
-            result = ax;
+            result = 437; // AX the code page (measured)
             return true;
         }
         // 01h, the general information: 01h, the word size 26h and the
@@ -8515,17 +8589,19 @@ bool Application::Win16DosCall(unsigned &result)
                 (country != 0xffff && country != 1))
             {
                 Register(Reg::Eflags, flags | 1u);
-                result = !buffer || capacity < 5 ? 1 : 2;
+                result = 1; // also for a country it does not have (49 measured)
                 machine.RememberDosError(result);
                 return true;
             }
-            unsigned char answer[3 + 0x26] = {1, 0x26, 0};
+            // The size word says what follows of what was written (CX 8
+            // gave 5, measured); AX is the code page.
+            const unsigned bytes = capacity < 3 + 0x26 ? capacity : 3u + 0x26;
+            unsigned char answer[3 + 0x26] = {1, (unsigned char)(bytes - 3), 0};
             memcpy(answer + 3, machine.country_info, 0x26);
-            const unsigned bytes = capacity < sizeof answer ? capacity : unsigned(sizeof answer);
             Store(buffer, answer, bytes);
             Register(Reg::Ecx, (Register(Reg::Ecx) & 0xffff0000u) | bytes);
             Register(Reg::Eflags, flags & ~1u);
-            result = ax;
+            result = 437;
             return true;
         }
         break;
@@ -8573,11 +8649,15 @@ bool Application::Win16DosCall(unsigned &result)
     default:
         break;
     }
+    if (Win16DosMore(result))
+        return state != Failed;
     char text[160];
     snprintf(text, sizeof text, "Win16 DOS3Call function %02xh subfunction %02xh is not ported yet",
              function, ax & 0xff);
-    Fail(text);
-    return false;
+    if (!Win16Refused(text))
+        return false;
+    result = 1;
+    return true;
 }
 // The route of src/x86_modules.cpp for an NE file that a running process asks
 // for by name. A 16-bit DLL of the tree is loaded as original code.

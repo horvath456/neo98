@@ -18,7 +18,9 @@ report alone), is `tools/test_windows_entries4_host.py`: the entries of the
 sections below from "GetCodeInfo" on, TOOLHELP's (WIN16-TOOLHELP.md) and a
 32-bit program started by WinExec (PROGRAM-START-ERRORS.md).
 The entries of the 16-bit MMSYSTEM have a page of their own,
-[WIN16-MMSYSTEM.md](WIN16-MMSYSTEM.md).
+[WIN16-MMSYSTEM.md](WIN16-MMSYSTEM.md), and so do the interrupts a 16-bit
+program raises (DOS, the BIOS clock, MSCDEX, DPMI),
+[WIN16-INTERRUPTS.md](WIN16-INTERRUPTS.md).
 
 ## Dropped files: SHELL.11, 12 and 13
 

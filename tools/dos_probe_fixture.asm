@@ -16,6 +16,11 @@
 ;      largest block of INT 21h AH=48h, XMS (INT 2Fh AX=4300h and the
 ;      driver's function 08h), EMS (INT 67h AH=42h), DPMI (INT 2Fh
 ;      AX=1687h), the size of the environment; then it waits for "~"
+;   R  the text screen it is given, into C:\ROWS.OUT as text: the rows and
+;      columns of the BIOS (40:84h plus one, 40:4Ah), the height of a
+;      character (40:85h), the video mode (40:49h), and INT 10h AX=1130h's
+;      rows and height, INT 2Fh AX=1600h's AX and AX=160Ah's AX, BX and CX
+;      (in decimal); then it waits for "~"
 ;
 ; Files are written as *.TMP and renamed, so whoever waits for one never
 ; reads half of it.
@@ -37,6 +42,8 @@ start:
     je shift_log
     cmp al, 'M'
     je memory
+    cmp al, 'R'
+    je screen_rows
     jmp wait_line
 
 ; ---------------------------------------------------------------- G
@@ -349,6 +356,107 @@ memory:
 .wait:
     jmp wait_line
 
+; ---------------------------------------------------------------- R
+screen_rows:
+    ; The BIOS data first (ES is the buffer's segment for STOSB after).
+    push es
+    mov ax, 0x40
+    mov es, ax
+    mov al, [es:0x84]
+    mov [bios_rows], al
+    mov ax, [es:0x4a]
+    mov [bios_cols], ax
+    mov ax, [es:0x85]
+    mov [bios_char], ax
+    mov al, [es:0x49]
+    mov [bios_mode], al
+    pop es
+    mov di, buffer
+    mov si, name_rows
+    call copy
+    xor ah, ah
+    mov al, [bios_rows]
+    inc ax
+    call decimal
+    mov si, name_cols
+    call copy
+    mov ax, [bios_cols]
+    call decimal
+    mov si, name_char
+    call copy
+    mov ax, [bios_char]
+    call decimal
+    mov si, name_mode
+    call copy
+    xor ah, ah
+    mov al, [bios_mode]
+    call decimal
+    mov si, name_font
+    call copy
+    push es
+    push bp
+    mov ax, 0x1130
+    xor bx, bx
+    xor dx, dx
+    xor cx, cx
+    int 0x10
+    pop bp
+    pop es
+    push cx
+    xor dh, dh
+    inc dx
+    mov ax, dx
+    call decimal
+    mov al, 'x'
+    stosb
+    pop ax
+    call decimal
+    mov si, name_enhanced
+    call copy
+    mov ax, 0x1600
+    int 0x2f
+    call decimal
+    mov si, name_version
+    call copy
+    xor bx, bx
+    xor cx, cx
+    mov ax, 0x160a
+    int 0x2f
+    push cx
+    push bx
+    call decimal
+    mov al, ' '
+    stosb
+    pop ax
+    call decimal
+    mov al, ' '
+    stosb
+    pop ax
+    call decimal
+    call newline
+    mov dx, rows_tmp
+    mov ah, 0x3c
+    xor cx, cx
+    int 0x21
+    jc .wait
+    mov bx, ax
+    mov dx, buffer
+    mov cx, di
+    sub cx, buffer
+    mov ah, 0x40
+    int 0x21
+    mov ah, 0x3e
+    int 0x21
+    mov dx, rows_out
+    mov ah, 0x41
+    int 0x21
+    mov dx, rows_tmp
+    mov di, rows_out
+    mov ah, 0x56
+    int 0x21
+.wait:
+    jmp wait_line
+
 ; Copies the text at SI (ending in 0) to DI.
 copy:
     lodsb
@@ -395,6 +503,19 @@ shift_out db 'C:\SHIFT.OUT', 0
 shift_tmp db 'C:\SHIFT.TMP', 0
 memory_out db 'C:\MEMORY.OUT', 0
 memory_tmp db 'C:\MEMORY.TMP', 0
+rows_out db 'C:\ROWS.OUT', 0
+rows_tmp db 'C:\ROWS.TMP', 0
+name_rows db 'rows ', 0
+bios_rows db 0
+bios_mode db 0
+bios_cols dw 0
+bios_char dw 0
+name_cols db ' cols ', 0
+name_char db ' char ', 0
+name_mode db ' mode ', 0
+name_font db ' font ', 0
+name_enhanced db ' 1600 ', 0
+name_version db ' 160a ', 0
 emm_name db 'EMMXXXX0', 0
 waiting db 'Waiting for a key', 13, 10, '$'
 name_int12 db 'int12=', 0
