@@ -5,8 +5,8 @@ Windows 98 SE under QEMU and in Neo98, and `tools/test_gdi_compare_host.py`
 compares what it writes, item by item, with what Windows wrote (one boot, 29
 November 2026, 640 by 480 at 8 bits per pixel). `tools/gdi_compare_windows98.txt`
 keeps a digest of every item of Windows' answer; the test names the items that
-may still differ (KNOWN) and why. The state: 1100 and more of the 2212 items
-are the same; the rest are the cases below.
+may still differ (KNOWN) and why. The state: 1975 of the 2212 items are the same;
+the rest are the cases below.
 
 ## Regions
 
@@ -48,21 +48,53 @@ The 448 measured regions are the same but four.
 
 Ellipse, RoundRect, Pie, Chord and Arc with a thin pen, Ellipse and
 Rectangle with a wide solid pen, and FillRgn of the regions are the same to
-the pixel. What is not:
+the pixel. `WidenPath`, `StrokePath` and `StrokeAndFillPath` are too: all
+360 widened paths have Windows' points, all 144 regions of them, and the
+432 strokes of the comparison are Windows' pixels.
 
-- `WidenPath`. Windows widens in 28.4 fixed point with polygons of the pen
-  (round ones from flattened Beziers, small widths from tables), in GDI.EXE's
-  path segment and two 32-bit segments; the outline starts on the left side
-  of the first point, has no closing point and rounds the offsets its own
-  way. Neo98's outline (`src/win98_gdi_widen.h`) is near and not the same:
-  none of the 360 widened paths has Windows' points. `StrokePath`,
-  `StrokeAndFillPath` and `Polyline` with wide geometric pens fill the
-  widened path in Windows, so they differ where it does (some 50 of 432
-  drawings are the same).
-- RoundRect, Pie, Chord and Arc with a wide pen drew nothing in Neo98; they
-  draw the outline wide around the brush's interior now, within a pixel of
-  Windows. A `PS_INSIDEFRAME` pen of more than one pixel (nothing before)
-  shrinks the rectangle by the part of the pen that would stand outside.
+`src/win98_gdi_widen.h` is GDI.EXE's widener (the path segment, with the
+32-bit helpers of the next segments), on the path in 28.4 device units:
+
+- The pen is a convex polygon kept as a half: from a point below the x
+  axis through (rx, 0) round to (-rx, 0), the other half their negation. A
+  pen narrower than 6.5 pixels comes from tables of 4 to 10 points; a wider
+  one from two Bezier quarters (control points 0.453 of the radius in from
+  the corner) flattened by GDI's Bezier stage in 28.4. A pen under half a
+  pixel in one direction is a diamond stretched in the other.
+- For each segment a binary search over the pen's edges finds the vertex
+  where the edges turn against the segment's tangent; the offset is
+  interpolated on that edge by the two cross products and put on the grid
+  of half pixels (with a rounding of its own on each axis).
+- Each figure is walked once: the right side goes into one outline, the
+  left into another; joins add the outer offset, the inner side gets the
+  vertex itself; a miter point comes from the intersection of the two
+  offset lines, kept when its distance squared is within the miter
+  limit squared times the half width squared; a round join walks the pen's
+  vertices between the two; inside a curve every join is round. At the end
+  the left side is appended to the right one backwards. A closed figure
+  gives two figures, the outer and the inner side; an open one a single
+  figure that starts with the start cap on the left of its first point. A
+  point on a whole pixel moves a sixteenth towards the pen's centre before
+  a vertex is added there.
+- The arithmetic is GDI's floating point of its own (a 32-bit mantissa with
+  a separate exponent, the product rounded, the quotient truncated, the
+  root by Newton steps), the curves flattened in 28.4 by the reader with
+  the control points' tangents at the ends.
+- The outline comes back to logical units as GetPath rounds it. A pen
+  without a width (a cosmetic pen) answers FALSE with error 87; GetPath of
+  an empty closed path answers 0, not -1.
+
+`StrokePath` with a pen wider than a pixel widens the path and fills the
+outline in WINDING mode with a brush of the pen's colour; `StrokeAndFillPath`
+fills the interior first, closes every figure, flattens the curves (in 28.4)
+and strokes the same way, its thin pen also along the closing edges.
+
+What is not the same: a wide pen drawn directly (Polyline, LineTo, and the
+outlines of RoundRect, Pie and a `PS_INSIDEFRAME` Ellipse). Windows draws
+those the same for every cap and join, not through the widened path; Neo98
+with a stroker of its own, within a pixel (KNOWN-GAPS.md). A path in a
+mapping that is not the identity is widened from the whole device pixels
+of its points, where Windows keeps their fractions.
 
 ## Metafile records
 

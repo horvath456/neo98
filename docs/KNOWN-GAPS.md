@@ -84,7 +84,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
-| `WidenPath`, and the wide pens of `StrokePath`, `StrokeAndFillPath`, `Polyline`, `LineTo`, `RoundRect`, `Pie`, `Chord`, `Arc` and of a `PS_INSIDEFRAME` `Ellipse`: Neo98's outline is near GDI's, not the same (0 of 360 widened paths of the comparison have Windows' points; wide curves within a pixel) | GDI-COMPARE.md | widens in 28.4 fixed point with pen polygons of its own | programs that draw with wide pens; printing (a printer gets the widened path) | 2 |
+| A wide pen drawn directly: `Polyline`, `LineTo`, `RoundRect`, `Pie`, `Chord`, `Arc` and a `PS_INSIDEFRAME` `Ellipse` with a pen wider than a pixel draw within a pixel of Windows, not the same (WidenPath, StrokePath and StrokeAndFillPath are Windows') | GDI-COMPARE.md | the same pixels for every cap and join of the pen | programs that draw with wide pens | 2 |
 | CreateRoundRectRgn with a negative corner width and a corner higher than the rectangle | `src/gdi_region_brush.inc` | makes the corner lower (measured with -6, 6 at heights 2 to 5) | none found | 3 |
 | A journal record hook also hears the move USER makes at the pointer when a window of the top level appears elsewhere | `src/x86_app.cpp` (`PointerMoveInPlace`) | records the move after a window goes, not this one (HOOK-TYPES.md) | NetMeeting's whiteboard | 3 |
 | An NT system call through INT 2Eh, other interrupts from 32-bit code | `src/x86_interrupts.cpp` | the fault or the VxD's answer | none found | 3 |

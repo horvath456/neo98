@@ -129,6 +129,62 @@ bool UsablePath(Context &dc) {
     return false;
   return FlattenStoredPath(dc);
 }
+// The stored path as GDI keeps it for its widener: blocks of 28.4 device
+// points, one of lines or of Bezier points each, the first of a figure
+// flagged 2 and the last of a closed figure 4; the Bezier points stay as
+// they are, the widener flattens them in 28.4 itself.
+using Output = Win98GdiWiden::Outline;
+bool WidenStoredPath(Context &dc, unsigned pen_flags, int width, uint32_t limit, Output &out, bool close_all = false) {
+  // StrokeAndFillPath has the path flattened by its fill (in 28.4) and
+  // closed before the stroke sees it.
+  const bool flatten = close_all;
+  const auto &mapping = dc.current.mapping;
+  Win98GdiWiden::Widener w(pen_flags, width, limit, (mapping.transform_flags & 1) != 0);
+  w.window_x = mapping.window_extent.x; w.window_y = mapping.window_extent.y;
+  w.viewport_x = mapping.viewport_extent.x; w.viewport_y = mapping.viewport_extent.y;
+  const auto &p = *dc.path;
+  for (unsigned i = 0; i < p.count; ++i) {
+    const unsigned type = p.types[i] & 6;
+    const auto d = DevicePoint(dc.current, p.points[i].x, p.points[i].y);
+    const Win98GdiWiden::P q{int(unsigned(d.x) << 4), int(unsigned(d.y) << 4)};
+    const bool bezier = type == Win98GdiPath::BezierToType && !flatten;
+    if (type == Win98GdiPath::BezierToType && flatten && !w.blocks.empty() && !w.blocks.back().points.empty() &&
+        i + 2 < p.count) {
+      const auto start = w.blocks.back().points.back();
+      int c[8] = {start.x, start.y};
+      for (unsigned k = 0; k < 3; ++k) {
+        const auto e = DevicePoint(dc.current, p.points[i + k].x, p.points[i + k].y);
+        c[2 + k * 2] = int(unsigned(e.x) << 4);
+        c[3 + k * 2] = int(unsigned(e.y) << 4);
+      }
+      if (w.blocks.back().flags & 1) { w.blocks.emplace_back(); }
+      Win98GdiWiden::FixedBezier(c, [&](Win98GdiWiden::P f) { w.blocks.back().points.push_back(f); return true; });
+      if (p.types[i + 2] & Win98GdiPath::CloseFigureType)
+        w.blocks.back().flags |= 4;
+      if (close_all && (i + 3 == p.count || (p.types[i + 3] & 6) == Win98GdiPath::MoveToType))
+        w.blocks.back().flags |= 4;
+      i += 2;
+      continue;
+    }
+    if (type == Win98GdiPath::MoveToType || w.blocks.empty()) {
+      w.blocks.emplace_back();
+      w.blocks.back().flags = 2;
+    } else if (bezier != ((w.blocks.back().flags & 1) != 0)) {
+      w.blocks.emplace_back();
+      w.blocks.back().flags = bezier ? 1 : 0;
+    }
+    w.blocks.back().points.push_back(q);
+    if (p.types[i] & Win98GdiPath::CloseFigureType)
+      w.blocks.back().flags |= 4;
+    // StrokeAndFillPath closes every figure first.
+    if (close_all && (i + 1 == p.count || (p.types[i + 1] & 6) == Win98GdiPath::MoveToType))
+      w.blocks.back().flags |= 4;
+  }
+  if (!w.Run())
+    return false;
+  out = w.right;
+  return true;
+}
 // Splits the stored path into its figures. A figure starts at a PT_MOVETO and
 // ends before the next one; the fill and the region close every figure, the
 // stroke only closes the ones that carry PT_CLOSEFIGURE.
@@ -150,7 +206,7 @@ unsigned PathFigures(const GdiPath &p, unsigned *starts, unsigned *counts,
 // Both painting entries map the stored logical points once. fills with
 // the DC's brush through the polygon scan converter, strokes with the
 // DC's pen.
-bool PaintPath(Context &dc, BitmapIO &io, bool fill, bool stroke) {
+bool PaintPath(Context &dc, BitmapIO &io, bool fill, bool stroke, const Output *widened_outline = nullptr) {
   auto &p = *dc.path;
   const unsigned room = p.count * 2 + 2;
   auto *starts = (unsigned *)calloc(room, sizeof(unsigned));
@@ -192,8 +248,15 @@ bool PaintPath(Context &dc, BitmapIO &io, bool fill, bool stroke) {
     }
     sizes[contours++] = n;
   }
+  // A pen wider than a pixel strokes as GDI.EXE does: the path is widened
+  // and the outline filled in WINDING mode with a brush made from the pen.
+  const auto *stroke_pen = Find(dc.current.pen, PenObject);
+  const int pen_width = stroke_pen ? Win98PenWidth::Device(stroke_pen->pen.width_x, dc.current.mapping.viewport_extent.x,
+                                                           dc.current.mapping.window_extent.x, dc.current.mapping.shifts.x) : 0;
+  const bool wide = stroke && stroke_pen && Win98PenLine::RealizedStyle(stroke_pen->pen) != 5 &&
+                    (pen_width > 1 || pen_width < -1);
   ShapeSink sink{dc, io};
-  if (!sink.Prepare(fill))
+  if (!sink.Prepare(fill, wide, wide))
     ok = false;
   if (ok && fill && sink.fill && contours) {
     unsigned edge_count = 0;
@@ -210,9 +273,47 @@ bool PaintPath(Context &dc, BitmapIO &io, bool fill, bool stroke) {
                                         dc.current.poly_fill_mode);
     }
   }
+  if (ok && wide && widened_outline) {
+    const Output &widened = *widened_outline;
+    {
+      std::vector<Win98GdiShapes::Point> outline;
+      std::vector<unsigned> outline_offsets, outline_sizes;
+      for (const auto &f : widened.figures) {
+        if (f.points.size() < 2) continue;
+        outline_offsets.push_back(unsigned(outline.size()));
+        for (const auto &q : f.points) outline.push_back({(q.x + 8) >> 4, (q.y + 8) >> 4});
+        const auto first = outline[outline_offsets.back()], last = outline.back();
+        if (first.x != last.x || first.y != last.y) outline.push_back(first);
+        outline_sizes.push_back(unsigned(outline.size()) - outline_offsets.back());
+      }
+      std::vector<Win98GdiShapes::Edge> outline_edges(outline.size() + 2);
+      const unsigned keep_brush = dc.current.brush;
+      const unsigned pen_brush = CreateSolidBrush(stroke_pen->pen.color);
+      if (pen_brush && !outline.empty()) {
+        dc.current.brush = pen_brush;
+        ShapeSink outline_sink{dc, io};
+        if (outline_sink.Prepare(true, true, true) && outline_sink.fill) {
+          unsigned edge_count = 0;
+          int bottom = -32768;
+          for (const auto &q : outline) if (q.y > bottom) bottom = q.y;
+          for (size_t f = 0; f < outline_sizes.size(); ++f)
+            edge_count += Win98GdiShapes::BuildEdges(outline_edges.data() + edge_count, outline.data(),
+                                                     outline_offsets[f], outline_sizes[f]);
+          if (edge_count) {
+            BitmapAccess access(Find(dc.current.bitmap, BitmapObject), true);
+            ok = Win98GdiShapes::PolygonSpans(outline_sink, outline_edges.data(), edge_count, outline.data(),
+                                              bottom, 2);
+          }
+        }
+        dc.current.brush = keep_brush;
+      }
+      if (pen_brush) DeleteObject(pen_brush);
+    }
+  }
   // strokes with the DC's pen. Only a figure that carries
-  // PT_CLOSEFIGURE gets its closing segment.
-  if (ok && stroke)
+  // PT_CLOSEFIGURE gets its closing segment, every figure for
+  // StrokeAndFillPath, which closes them first.
+  if (ok && stroke && !wide)
     for (unsigned f = 0; ok && f < figures; ++f) {
       if (counts[f] < 2)
         continue;
@@ -224,7 +325,7 @@ bool PaintPath(Context &dc, BitmapIO &io, bool fill, bool stroke) {
       unsigned n = 0;
       for (unsigned i = 0; i < counts[f]; ++i)
         line[n++] = {device[starts[f] + i].x, device[starts[f] + i].y};
-      if ((p.types[starts[f] + counts[f] - 1] & Win98GdiPath::CloseFigureType) &&
+      if (((p.types[starts[f] + counts[f] - 1] & Win98GdiPath::CloseFigureType) || fill) &&
           (line[n - 1].x != line[0].x || line[n - 1].y != line[0].y))
         line[n++] = line[0];
       ok = DrawPenPolyline(dc, line, n, io);
@@ -515,7 +616,9 @@ unsigned PathApi(ApiName name, const unsigned *a, BitmapIO &io) {
   // GETPATH. Without a buffer the point count, otherwise the points
   // and their types; a buffer smaller than the path answers -1.
   API_CASE("GetPath") {
-    if (!dc.path || !dc.path->count || (dc.path_flags & Win98GdiPath::Open))
+    // An empty closed path has a count of 0 (GDI.EXE answers the object's
+    // count); only a missing or open path answers -1.
+    if (!dc.path || (dc.path_flags & Win98GdiPath::Open))
       return ~0u;
     const unsigned count = dc.path->count;
     if (!int(a[3]))
@@ -537,6 +640,17 @@ unsigned PathApi(ApiName name, const unsigned *a, BitmapIO &io) {
     return 1;
   }
   API_CASE("FillPath") API_CASE("StrokePath") API_CASE("StrokeAndFillPath") {
+    // A wide pen's outline is widened from the path as it is, its curves
+    // flattened in 28.4 by the widener, before the fill flattens them.
+    Output widened;
+    bool have_outline = false;
+    if (!API_IS(name, "FillPath") && dc.path && dc.path->count && !(dc.path_flags & Win98GdiPath::Open))
+      if (const auto *pen = Find(dc.current.pen, PenObject)) {
+        uint32_t limit; memcpy(&limit, &dc.current.miter_limit, 4);
+        const int logical_width = short(Win98PenLine::Word(pen->pen.width_x));
+        have_outline = logical_width && WidenStoredPath(dc, pen->pen.flags, logical_width, limit, widened,
+                                                        API_IS(name, "StrokeAndFillPath"));
+      }
     if (!UsablePath(dc))
       return 0;
     if (!Win98DcInformation::DrawingAllowed(dc.signature)) {
@@ -545,7 +659,7 @@ unsigned PathApi(ApiName name, const unsigned *a, BitmapIO &io) {
     }
     const bool fill = !API_IS(name, "StrokePath");
     const bool stroke = !API_IS(name, "FillPath");
-    const bool ok = PaintPath(dc, io, fill, stroke);
+    const bool ok = PaintPath(dc, io, fill, stroke, have_outline ? &widened : nullptr);
     // All three operations drop the path afterwards.
     ReleasePath(dc);
     return ok;
@@ -601,47 +715,39 @@ unsigned PathApi(ApiName name, const unsigned *a, BitmapIO &io) {
     }
     return ReplaceClip(dc.current, region, true) ? EffectiveClipType(dc.current) : 0;
   }
-  // Widen even a one-pixel pen into a closed, fillable stroke outline.
+  // GDI.EXE's widener (src/win98_gdi_widen.h) on the path in 28.4 device
+  // units; the outline's points come back to logical units as GetPath
+  // rounds them.
   API_CASE("WidenPath") {
     // An empty closed path widens to itself (measured).
     if (dc.path && !dc.path->count && !(dc.path_flags & Win98GdiPath::Open))
       return 1;
-    if (!UsablePath(dc))
+    if (!dc.path || !dc.path->count || (dc.path_flags & Win98GdiPath::Open))
       return 0;
     auto *pen = Find(dc.current.pen, PenObject);
     if (!pen)
       return 0;
-    int width = Win98PenLine::Word(pen->pen.width_x);
-    if (width < 0) width = -width;
-    if (!width) return 0;
-    float limit; memcpy(&limit, &dc.current.miter_limit, 4);
-    const auto &source = *dc.path;
-    auto *figure = (Win98GdiPath::Point *)calloc(source.count, sizeof(Win98GdiPath::Point));
-    if (!figure) { io.Error(8); return 0; }
-    Context output;
-    auto emit = [&](Win98GdiPath::Point p, bool start) {
-      if (start && output.path && output.path->count)
-        output.path->types[output.path->count-1] |= Win98GdiPath::CloseFigureType;
-      return AddPathPoint(output,p.x,p.y,start?Win98GdiPath::MoveToType:Win98GdiPath::LineToType);
-    };
-    bool ok = true;
-    for (unsigned at=0;ok && at<source.count;) {
-      unsigned end=at+1;
-      while(end<source.count && (source.types[end]&6)!=Win98GdiPath::MoveToType &&
-            !(source.types[end-1]&Win98GdiPath::CloseFigureType)) ++end;
-      unsigned count=0;
-      for(unsigned i=at;i<end;++i)
-        if(!count || source.points[i].x!=figure[count-1].x || source.points[i].y!=figure[count-1].y)
-          figure[count++]=source.points[i];
-      const bool closed=(source.types[end-1]&Win98GdiPath::CloseFigureType)!=0;
-      ok=Win98GdiWiden::Figure(figure,count,closed,width*.5,pen->pen.flags,limit,emit);
-      at=end;
+    // A pen without a width (a cosmetic one) widens nothing: FALSE with
+    // error 87 for every style (measured).
+    const int width = short(Win98PenLine::Word(pen->pen.width_x));
+    if (!width) { io.Error(87); return 0; }
+    uint32_t limit; memcpy(&limit, &dc.current.miter_limit, 4);
+    Output widened;
+    if (!WidenStoredPath(dc, pen->pen.flags, width, limit, widened))
+      return 0;
+    ReleasePath(dc);
+    Context &target = dc;
+    dc.path = nullptr;
+    bool ok = ReservePath(target, 1);
+    for (const auto &f : widened.figures) {
+      for (size_t i = 0; ok && i < f.points.size(); ++i) {
+        const auto q = LogicalPoint(dc.current, (f.points[i].x + 8) >> 4, (f.points[i].y + 8) >> 4);
+        unsigned char type = i ? Win98GdiPath::LineToType : Win98GdiPath::MoveToType;
+        if (i + 1 == f.points.size() && f.closed) type |= Win98GdiPath::CloseFigureType;
+        ok = AddPathPoint(target, q.x, q.y, type);
+      }
     }
-    free(figure);
-    if (!ok) { ReleasePath(output); io.Error(8); return 0; }
-    if(output.path && output.path->count)
-      output.path->types[output.path->count-1] |= Win98GdiPath::CloseFigureType;
-    ReleasePath(dc); dc.path=output.path;
+    if (!ok) { ReleasePath(dc); io.Error(8); return 0; }
     dc.path_flags &= ~(Win98GdiPath::Open|Win98GdiPath::Curved);
     return 1;
   }
