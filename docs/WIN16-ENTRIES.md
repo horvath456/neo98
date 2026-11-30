@@ -11,6 +11,8 @@ the ones still missing. Each follows the code of the original module, and
 set, `tools/windows_entries3_win16_fixture.asm` with its 32-bit driver
 `tools/windows_entries3_fixture.c`, measured twice in Windows 98 SE on 29
 November 2026, is `tools/test_windows_entries3_host.py`.
+The entries of the 16-bit MMSYSTEM have a page of their own,
+[WIN16-MMSYSTEM.md](WIN16-MMSYSTEM.md).
 
 ## Dropped files: SHELL.11, 12 and 13
 
@@ -143,6 +145,50 @@ after 72h bytes (182 bytes for Arial), 0 for a font without outlines.
 `IsDCCurrentPalette` (MSVIDEO) answers whether the DC holds the foreground
 palette, `DeleteEnhMetaFile` (DDEML) of no handle 0.
 
+## GDI.71, 173, 188, 365, 445, 490 to 506, 517, 607, 608, 615
+
+The entries Windows 95 added to the 16-bit GDI beside the 32-bit ones, and
+those USER.EXE and NetMeeting's NMASWIN.DLL call
+(`src/win16_gdi_entries.cpp`, `tools/gdi_entries_win16_fixture.asm`,
+`tools/test_gdi_entries_win16_host.py`). Each goes to GDI32's entry with
+the 16-bit shapes translated; the GDI handles are one space on both sides.
+The frames are those of GDI.EXE, whose metafile entries take their counts
+as dwords:
+
+- `EnumObjects` gets the objects of the native enumeration and calls the
+  program's procedure for each on the stack of the task with the ten-byte
+  `LOGPEN` or eight-byte `LOGBRUSH`, until it answers 0.
+- `GetClipRgn(hdc)` answers a region of the context's clip (GDI its own
+  handle), the same one for the same context, or 0 without a clip.
+- `GetTextExtentEx(hdc, lpsz, cch, nMaxExtent, lpnFit, alpDx, wFlags)`
+  answers the extent in DX:AX, the fit and the widths as words.
+- `CreateDIBPatternBrush` takes the global block of the packed DIB.
+- The enhanced metafiles: `CreateEnhMetaFile` with a `RECT` of words,
+  `PolyBezier` and `PolyBezierTo` with points of words,
+  `PlayEnhMetaFileRecord` with a handle table of words, the rest as GDI32.
+- `GetPath` takes `POINTL`s: GDI.EXE checks eight bytes of them per point.
+- Measured: `GetTextExtentEx` answers the extent of the characters that fit
+  and the width of each (10, 8, 4, 4 for "Hell" in 30 pixels, not the
+  running sums of the 32-bit entry), -1 is no limit;
+  `GetEnhMetaFileHeader` copies the 88 bytes of the header of Windows 95
+  and answers 88; `GetEnhMetaFilePaletteEntries` of a metafile without a
+  palette answers -1; `PlayEnhMetaFileRecord` takes the handle table of
+  GDI32, a dword a handle; `EnumObjects` of another type than pens and
+  brushes answers 1 without a call; `GetObject` of the brush names the
+  program's global block in lbHatch. The enhanced metafiles get words of
+  this side for the native handles, which are wider.
+
+The visible region, the state and the hook of a context (GDI.73, 98, 102,
+105, 129 to 131, 179, 180, 190 to 192) have no entries in Neo98 yet. Measured
+on a memory context of 64 by 32: `InquireVisRgn` answers the region of the
+bitmap; `IntersectVisRect` (2, 3, 20, 12) answers 2, `ExcludeVisRect` 3,
+`OffsetVisRgn` (1, 1) 3 and leaves the box (3, 4, 21, 13), which a fill
+through it keeps to; `RestoreVisRgn` after `SaveVisRgn` brings the bitmap's
+back; `SelectVisRgn` takes a region; `GetDCState` answers a context and
+`SetDCState` 1; `GetDCHook` of a memory context answers none, `SetDCHook`
+keeps the procedure and its data, and `SetHookFlags` answers the flag
+before.
+
 ## COMMCTRL.16 CreateUpDownControl
 
 DINDI.DLL makes its up-down with it: `CreateWindowEx` of the up-down class,
@@ -152,6 +198,40 @@ function. The window is Neo98's up-down control; `GetClassName` of a
 COMMCTRL.DLL. The control now takes `UDS_ALIGNLEFT` and `UDS_ALIGNRIGHT`
 ([CONTROLS.md](CONTROLS.md)) and answers 0 to a message of its range it
 does not know.
+
+## COMMCTRL.3, 5, 7, 13 to 15 and the 16-bit list and tree views
+
+The old entries of COMMCTRL.DLL, after its code
+(`tools/commctrl_win16_fixture.asm`, `tools/test_commctrl_win16_host.py`):
+
+- `CreateToolbar` (7) is the worker of `CreateToolbarEx` with
+  `CCS_NODIVIDER` added, no sizes and the eight-byte `TBBUTTON` of Windows
+  3.1 (iBitmap, idCommand, fsState, fsStyle, idsHelp).
+- `DrawStatusText` (5) draws nothing without a text; otherwise the colours
+  of the buttons (opaque where the device has the face colour itself, a
+  brush otherwise), the edge of a pane (`SBT_POPOUT` raised, `SBT_NOBORDERS`
+  none, the rectangle one border in instead) and up to three parts of the
+  text split at tabs, left, centred and right, each `ExtTextOut` clipped to
+  the rectangle and centred in its height.
+- `ShowHideMenuCtl` (3) walks the pairs of `lpInfo` from the first on until
+  a first word of zero; the first pair holds the menu in its second word,
+  and a match on it (uFlags 0) puts the menu on the window or takes it off,
+  any other shows or hides the control of the pair. The new state is the
+  opposite of the item's check mark, which it sets in the menu and in the
+  first popup of the system menu; when nothing matches, or the control is
+  not there, the item is unchecked and the answer FALSE. A first pair whose
+  first word is zero therefore ends every search but that of uFlags 0.
+- `MakeDragList` (13), `LBItemFromPt` (14, the point by value) and
+  `DrawInsert` (15) are Neo98's drag list of COMCTL32
+  (`src/x86_listbox.cpp`); a parent of a 16-bit program gets the
+  `DRAGLISTINFO` of four words behind a far pointer.
+
+The list view and the tree view of the 16-bit COMMCTRL are Neo98's native
+ones (`src/win16_common_controls.cpp`). A compare procedure of
+`LVM_SORTITEMS` and `TVM_SORTCHILDRENCB` is called on the stack of the task,
+as COMMCTRL calls it from the message, before the native control sorts by
+the order it gave: a procedure of Microsoft C may take SS for its data
+segment.
 
 ## KERNEL.700, 104 GetCodeInfo, 138 GetHeapSpaces, 47 GetModuleHandle
 
