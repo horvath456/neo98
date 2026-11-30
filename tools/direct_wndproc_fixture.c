@@ -38,7 +38,10 @@ void mainCRTStartup(void){
  old_proc=GetWindowLongA(h,-4);check(old_proc!=0,2);
  check(SetWindowLongA(h,-4,(U)subclass)==old_proc,3);
  check(SendMessageA(h,0x8001,0,0)==0x2468ace0&&sub_calls==1&&dialog_calls==1,4);
- check(((PROC)old_proc)(h,0xc,0,(U)"Called")==1,5);
+ // WM_SETTEXT, which the dialog procedure leaves to DefDlgProc and that to
+ // DefWindowProc: Windows 98 sets the text and answers 0 (measured in
+ // Windows 98 SE, tools/window_text_fixture.c), as CallWindowProc would.
+ check(((PROC)old_proc)(h,0xc,0,(U)"Called")==0,5);
  check(GetWindowTextA(h,text,sizeof text)==6&&same(text,"Called"),6);
  note("dialog\r\n");
  // BUTTON by the procedure of the window.
