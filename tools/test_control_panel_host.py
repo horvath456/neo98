@@ -77,11 +77,13 @@ def main():
     # Wait for each window and a brief idle interval before using it. Explorer
     # can keep threads runnable after the window is ready. A longer idle wait
     # may use its whole limit of 240 seconds.
-    # The Start menu item "Settings" is at y 421, its submenu opens to the
-    # right with "Control Panel" first.
+    # The Start menu item "Settings" is at y 389, its submenu opens to the
+    # right with "Control Panel" first. "Log Off" stands above Shut Down, as
+    # in Windows 98 SE with its network (SM_NETWORK), which puts the items
+    # above it one row higher than without it.
     steps = ['0:wait=Shell_TrayWnd', '0:idle=500', '1:click=25,587', '1:idle=500',
-             '2:move=95,421', '2.5:move=96,421', '2.5:idle=500', '5:move=200,421',
-             '6:move=230,423', '6:idle=500', '7:down=230,423', '7.3:up=230,423',
+             '2:move=95,389', '2.5:move=96,389', '2.5:idle=500', '5:move=200,389',
+             '6:move=230,391', '6:idle=500', '7:down=230,391', '7.3:up=230,391',
              '8:wait=CabinetWClass', '8:idle=500', f'9:shot={shot}', '9.5:tops=1', '10:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_INPUT=';'.join(steps))
