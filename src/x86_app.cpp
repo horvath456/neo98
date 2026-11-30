@@ -4805,6 +4805,7 @@ Application::State Application::Pump(unsigned slices)
     struct Round { Round() { if (!pumping++) handoff_round = Now(); } ~Round() { --pumping; } } round;
     Files::ServiceCachePages();
     if (!parent_process && state != Failed && state != Exited) StartCloseProgramRequest();
+    if (!parent_process && state != Failed && state != Exited) StartAccessConfirm(); // src/x86_accessibility.inc
     PumpChildren(slices ? slices : 1);
     struct Binding{unsigned p=User::CurrentProcess(),t=User::CurrentThread();~Binding(){User::BindTask(p,t);}} binding;
     User::BindTask(process_id,ThreadId());
@@ -5075,6 +5076,16 @@ void Application::Run()
     if (current_thread && Register(Reg::Eip) == CloseProgramThread)
     {
         CloseProgramDialog();
+        const unsigned result = 0;
+        ThreadApi("ExitThread", &result);
+        EndThreadStaticTls(current_thread);
+        return;
+    }
+    // The thread of the confirmation box of the accessibility hot keys
+    // (src/x86_accessibility.inc), as the system thread above.
+    if (current_thread && Register(Reg::Eip) == AccessConfirmThread)
+    {
+        AccessConfirmDialog();
         const unsigned result = 0;
         ThreadApi("ExitThread", &result);
         EndThreadStaticTls(current_thread);
@@ -5883,10 +5894,13 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     // A held key repeats by the delay and the speed Windows has set.
     if (!injected_input && TypematicKey(key, character, down, scan, extended))
         return;
+    // The hot key of MouseKeys may take its Num Lock (src/x86_accessibility.inc).
+    if (MouseKeysHotKey(key, down))
+        return;
     auto packet=User::CaptureKey(key, character, down, scan, extended);
     const bool repeat = (packet.parameter & 0x40000000) != 0 && down;
     AccessibilityKey(packet.key, down, repeat); // ToggleKeys
-    // The hot keys of MouseKeys and FilterKeys.
+    // The hot keys of FilterKeys, High Contrast and ToggleKeys.
     AccessibilityHotKey(packet, down, repeat);
     // MouseKeys takes the keys of the numeric keypad for the pointer.
     if (MouseKey(key, extended, down, repeat)) return;
@@ -5897,6 +5911,11 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     if (StickyKey(packet, down, repeat, sticky_release)) return;
     struct StickyAfter { Application &app; bool &release; ~StickyAfter() { if (release) app.StickyRelease(false); } }
         sticky_after{*this, sticky_release};
+    // While the confirmation box of an accessibility hot key holds the other
+    // threads, the keys go to it (src/x86_accessibility.inc).
+    extern unsigned AccessConfirmKeyTarget();
+    if (const unsigned box = AccessConfirmKeyTarget(); box && User::PostKeyInput(packet, box))
+        return;
     // Win98 keybd_event keeps explicitly supplied left/right modifier VKs.
     // Host keyboard events still use the generic VK for window messages.
     if(injected_input && key>=0xa0 && key<=0xa5)packet.key=key;

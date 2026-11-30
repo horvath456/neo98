@@ -52,11 +52,14 @@ void mainCRTStartup(void)
 {
     MOUSEKEYS mouse = {sizeof mouse};
     SystemParametersInfoA(SPI_GETMOUSEKEYS, sizeof mouse, &mouse, 0);
-    mouse.dwFlags = (mouse.dwFlags & ~(MKF_MOUSEKEYSON | MKF_CONFIRMHOTKEY)) | MKF_HOTKEYACTIVE;
+    /* Without the confirmation box and without the status indicators: the
+     * indicators' ACCSTAT.EXE would stay after this program while FilterKeys
+     * is on, and the run would not end with it. */
+    mouse.dwFlags = (mouse.dwFlags & ~(MKF_MOUSEKEYSON | MKF_CONFIRMHOTKEY | MKF_INDICATOR)) | MKF_HOTKEYACTIVE;
     SystemParametersInfoA(SPI_SETMOUSEKEYS, sizeof mouse, &mouse, 0);
     FILTERKEYS filter = {sizeof filter};
     SystemParametersInfoA(SPI_GETFILTERKEYS, sizeof filter, &filter, 0);
-    filter.dwFlags = (filter.dwFlags & ~(FKF_FILTERKEYSON | FKF_CONFIRMHOTKEY)) | FKF_HOTKEYACTIVE;
+    filter.dwFlags = (filter.dwFlags & ~(FKF_FILTERKEYSON | FKF_CONFIRMHOTKEY | FKF_INDICATOR)) | FKF_HOTKEYACTIVE;
     filter.iWaitMSec = filter.iDelayMSec = filter.iRepeatMSec = filter.iBounceMSec = 0;
     SystemParametersInfoA(SPI_SETFILTERKEYS, sizeof filter, &filter, 0);
     WNDCLASSA wc = {0};
