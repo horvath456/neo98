@@ -14,7 +14,7 @@ import build_dosbox_pure as core
 
 # The identity covers the compiler flags, and those differ per platform
 # (-fPIC on Linux). Each value changes only on a reviewed archive change.
-REVIEWED = {'darwin': '21e4712cb1e1', 'linux': 'accfe6aba9b8'}[sys.platform]
+REVIEWED = {'darwin': 'fbb76ed4c2ae', 'linux': '9bd886ae93c2'}[sys.platform]
 
 
 class ArchiveIdentity(unittest.TestCase):

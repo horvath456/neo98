@@ -351,6 +351,21 @@ constexpr ScreenExtent ScreenWidth{true}, ScreenHeight{false};
 
 bool Application::DosVmProcess() const { return dos_vm != nullptr; }
 
+// The Windows folder in its DOS spelling, "C:\WINDOWS": windir of the
+// session (docs/ENVIRONMENT.md).
+void Application::DosVmWindowsFolder(char (&out)[260])
+{
+    snprintf(out, sizeof out, "C:\\WINDOWS");
+    unsigned size = 0;
+    const char *block = SessionEnvironment(size);
+    for (unsigned at = 0; block && at + 1 < size && block[at];)
+    {
+        const char *entry = block + at;
+        at += (unsigned)strlen(entry) + 1;
+        if (SamePrefix(entry, "windir=", 7) && entry[7] && entry[8] == ':') snprintf(out, sizeof out, "%s", entry + 7);
+    }
+}
+
 // The DOS spelling of a guest path: every component that is not a plain 8.3
 // name is replaced by the alias the file store keeps for it, which is the
 // name the DOS side of the same directory shows as well.
@@ -618,9 +633,36 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         const size_t used = strlen(d.launch.prelude), length = strlen(line);
         if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, line, length + 1);
     }
+    // MS-DOS mode of COMMAND.COM (Restart in MS-DOS mode runs "Exit To
+    // Dos.pif"): Windows has gone, and WIN.COM runs DOSSTART.BAT of the
+    // Windows folder, when there is one, in C:\ on a cleared screen, then
+    // Windows' own COMMAND.COM in the Windows folder, which shows its banner
+    // and the prompt (measured in Windows 98 SE with tools/dos_mode_fixture.c:
+    // DOSSTART.BAT found the screen empty, the cursor at the top and the
+    // current folder C:\; what it wrote stayed above the banner, and the
+    // prompt was C:\WINDOWS>). `exit` ends it, and `win`
+    // (DBP_Neo98WindowsAgain); Windows comes back either way. The machine
+    // runs the drive's COMMAND.COM, so its answers (`ver`: "Windows 98
+    // [Version 4.10.2222]") are Windows' own.
+    if (d.launch.dos_mode && SameText(Leaf(dos_program), "COMMAND.COM"))
+    {
+        char windows[260], batch[300], full[260];
+        DosVmWindowsFolder(windows);
+        snprintf(batch, sizeof batch, "%s\\DOSSTART.BAT", windows);
+        unsigned handle = 0, status = 0;
+        const bool start = files.FullPath(batch, full) == 0 && !files.Open(full, 1, 3, 3, 0x80, handle, status);
+        if (start) files.Close(handle);
+        char lines[700];
+        snprintf(lines, sizeof lines, "%s%s%s%scd %s\n", start ? windows : "", start ? "\\COMMAND.COM /C " : "",
+                 start ? batch : "", start ? "\n" : "", windows + 2);
+        const size_t used = strlen(d.launch.prelude), length = strlen(lines);
+        if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, lines, length + 1);
+        snprintf(d.launch.command, sizeof d.launch.command, "%s\\COMMAND.COM", windows);
+        snprintf(d.launch.directory, sizeof d.launch.directory, "%.2s\\", windows);
+    }
     // COMMAND.COM uses the DOS machine's shell. Only a bare invocation is
     // interactive: dropping /C would leave CRT _popen waiting forever.
-    if (SameText(Leaf(dos_program), "COMMAND.COM"))
+    else if (SameText(Leaf(dos_program), "COMMAND.COM"))
     {
         if(parameters[0]) snprintf(d.launch.command,sizeof d.launch.command,"Z:\\COMMAND.COM %s",parameters);
         else d.launch.command[0]=0;
@@ -2113,9 +2155,19 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     // capitals and put every variable it sets at the end. The shell keeps
     // its own COMSPEC where the session has COMSPEC, and its own programs
     // last on the path. MS-DOS mode leaves Windows, whose session is not
-    // there; the machine's own variables stay then.
+    // there: Windows 98 SE gave DOSSTART.BAT the variables of its MS-DOS
+    // (IO.SYS, with an empty AUTOEXEC.BAT): TMP, TEMP, PROMPT, winbootdir,
+    // PATH and COMSPEC, no windir (tools/dos_mode_fixture.c).
     l.environment[0] = 0;
-    if (!(Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit) & 0x8))
+    if (Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit) & 0x8)
+    {
+        char windows[260];
+        DosVmWindowsFolder(windows);
+        snprintf(l.environment, sizeof l.environment,
+                 "TMP=%s\\TEMP\nTEMP=%s\\TEMP\nPROMPT=$p$g\nwinbootdir=%s\nPATH=%s;%s\\COMMAND\nCOMSPEC=%s\\COMMAND.COM\n",
+                 windows, windows, windows, windows, windows, windows);
+    }
+    else
     {
         unsigned size = 0, length = 0;
         const char *block = SessionEnvironment(size);
@@ -2178,6 +2230,11 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     }
     const unsigned rows = Win98PifMgr::Detail::Word(vid + 0xa);
     l.lines = rows == 43 || rows == 50 ? rows : 0;
+    // Windows for a program that asks (INT 2Fh AX=1600h): not in MS-DOS
+    // mode, not with "Prevent MS-DOS-based programs from detecting Windows".
+    const unsigned init = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit);
+    l.dos_mode = (init & 0x8) != 0;
+    l.hide_windows = (init & 0x4) != 0;
     // MS-DOS mode: Win98 leaves Windows and boots DOS with the sections as
     // CONFIG.SYS and AUTOEXEC.BAT. The machine is DOS already; it takes the
     // AUTOEXEC.BAT lines before the program, EMM386's NOEMS from CONFIG.SYS,
@@ -3009,6 +3066,7 @@ bool Application::BindRestoredDosVm(DosVm::Session *session, const DosVm::Launch
         saved.fullscreen != launch.fullscreen || saved.close_on_exit != launch.close_on_exit ||
         saved.idle_sensitivity != launch.idle_sensitivity || strcmp(saved.keyboard_layout, launch.keyboard_layout) ||
         strcmp(saved.prelude, launch.prelude) || saved.lines != launch.lines || saved.fast_paste != launch.fast_paste ||
+        saved.dos_mode != launch.dos_mode || saved.hide_windows != launch.hide_windows ||
         strcmp(saved.options, launch.options) || saved.voodoo_host != launch.voodoo_host) return false;
     dos_vm->session = session;
 #ifdef NEO98_DOS_VOODOO

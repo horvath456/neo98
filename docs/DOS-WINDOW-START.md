@@ -279,10 +279,51 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   environment of the DOS box are in `docs/DOS-WINDOW-MEMORY.md`, which
   Neo98's machine now follows.
 
+- **Windows for a program that asks.** In a DOS box of Windows 98 SE INT
+  2Fh AX=1600h answered AX=0A04h (enhanced mode, Windows 4.10) and AX=160Ah
+  AX=0, BX=040Ah, CX=3 (the probe's "R", every PIF of the "rows" part);
+  WIN.COM run in an MS-DOS window says "You are already running Windows."
+  with its three hints and returns. In MS-DOS mode neither call is
+  answered. Neo98's machine answers them the same way, not in MS-DOS mode
+  and not with "Prevent MS-DOS-based programs from detecting Windows"
+  (flPrgInit 4, Advanced of the Program page; not measured, it is what the
+  setting is for) (`DBP_Neo98WindowsThere` of `tools/build_dosbox_pure.py`).
+  Before, neither was answered, and since its DOS said 7.10, `win` in an
+  MS-DOS window started VMM32.VXD inside the machine ("Registry File was
+  not found") and never came back.
+- **Restart in MS-DOS mode.** Measured in Windows 98 SE with
+  `tools/dos_mode_fixture.c` (30 November 2026): Restart in MS-DOS mode of
+  the Shut Down dialog (SHELL32), twice, with a DOSSTART.BAT in the Windows
+  folder that runs `tools/dos_mode_fixture.asm`, `ver` and `set`; the
+  measuring machine read the screen and typed `exit` the first time and
+  `win` the second. SHELL32 runs "Exit To Dos.pif" of the Windows folder (a
+  PIF of COMMAND.COM set to MS-DOS mode, which it makes when there is
+  none). DOSSTART.BAT runs first, on a cleared screen (mode 3, 80 x 25, the
+  cursor at the top), in C:\, with the environment of Windows' MS-DOS
+  itself (the drive's AUTOEXEC.BAT and CONFIG.SYS were empty): TMP and
+  TEMP C:\WINDOWS\TEMP, PROMPT=$p$g, winbootdir=C:\WINDOWS,
+  PATH=C:\WINDOWS;C:\WINDOWS\COMMAND, COMSPEC=C:\WINDOWS\COMMAND.COM, no
+  windir; DOS is 7.10 (3000h and 3306h), INT 2Fh AX=1600h and 160Ah are not
+  answered. Then COMMAND.COM shows its banner below what the batch file
+  wrote, "Microsoft(R) Windows 98" and "   (C)Copyright Microsoft Corp
+  1981-1999.", and the prompt C:\WINDOWS>; `ver` says "Windows 98 [Version
+  4.10.2222]". Both `exit` and `win` start Windows again. Neo98 runs the
+  drive's COMMAND.COM in its machine for such a PIF: DOSSTART.BAT by
+  `COMMAND.COM /C` in C:\, then COMMAND.COM itself in the Windows folder,
+  with that environment (and BLASTER for its Sound Blaster); `exit` ends
+  the machine, and so does `win`, as DOS is asked to run WIN.COM in MS-DOS
+  mode (`DBP_Neo98WindowsAgain`); the window closes and the desktop is
+  there again. Neo98's session stays meanwhile: the programs that ran keep
+  running, and nothing of Windows' start (run=, StartUp) runs again.
+  Before, the machine ran its own shell in the folder of the program that
+  chose it, `ver` named DOSBox and DOS 5.00, and `win` answered "This
+  version of Windows does not run on MS-DOS 7.00 or earlier."
+
 `tools/test_dos_title_host.py` compares Neo98 with these answers;
 `tools/test_dos_pif_search_host.py`, `tools/test_dos_auto_font_host.py`,
 `tools/test_dos_settings_effect_host.py` and `tools/test_dos_resize_host.py`
 the search, the font, the settings, and the sizes, titles and size lists;
 `tools/test_dos_window_host.py` the places, the box, the place a PIF keeps
 (also of a window closed maximized), the opening limit, the keys of Size and
-USER's frame tracking (58 lines of Windows 98).
+USER's frame tracking (59 lines of Windows 98); `tools/test_dos_mode_host.py`
+Restart in MS-DOS mode (68 lines of Windows 98).

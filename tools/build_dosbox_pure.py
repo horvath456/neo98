@@ -170,6 +170,20 @@ void DBP_Neo98LaunchWindows(const char* program, const char* arguments, bool wai
 }
 unsigned DBP_Neo98WindowsExitCode() { return DBP_Neo98.windows_exit_code; }
 
+// NEO98: MS-DOS mode ends when DOS is asked to run Windows' WIN.COM (`win`
+// at the prompt): Windows 98 starts again. The host ends the machine; the
+// DOS side meanwhile goes on as if WIN.COM had returned.
+bool DBP_Neo98WindowsAgain(const char* name)
+{
+	if (!DBP_Neo98.dos_mode) return false;
+	char full[DOS_PATHLENGTH + 4];
+	if (!DOS_Canonicalize(name, full)) return false;
+	const char* leaf = strrchr(full, '\\\\');
+	if (strcasecmp(leaf ? leaf + 1 : full, "WIN.COM")) return false;
+	DBP_Neo98.windows_again = true;
+	return true;
+}
+
 // NEO98: before every frame. Paste types the queued text (neo98_paste.inc).
 // The screen feeds Mark/Copy.
 #include "neo98_paste.inc"
@@ -210,6 +224,20 @@ static bool DBP_Neo98CloseAware()
 	}
 	return false;
 }
+// NEO98: Windows itself, for a program that asks whether it runs under it
+// (WIN.COM: "You are already running Windows."). A DOS box of Windows 98 SE
+// answered INT 2Fh AX=1600h with AX=0A04h (enhanced mode, 4.10) and AX=160Ah
+// with AX=0, BX=040Ah and CX=3 (tools/dos_probe_fixture.asm, R). In MS-DOS
+// mode, and with the PIF's "Prevent MS-DOS-based programs from detecting
+// Windows", there is no answer.
+static bool DBP_Neo98WindowsThere()
+{
+	if (reg_ax != 0x1600 && reg_ax != 0x160a) return false;
+	if (DBP_Neo98.dos_mode || DBP_Neo98.hide_windows) return false;
+	if (reg_ax == 0x1600) { reg_ax = 0x0a04; return true; }
+	reg_ax = 0; reg_bx = 0x040a; reg_cx = 3;
+	return true;
+}
 // NEO98: WINOLDAP's clipboard (INT 2Fh AX=17xxh, neo98_clipboard.inc).
 #include "neo98_clipboard.inc"
 // NEO98: the DPMI host of a DOS box of Windows (INT 2Fh AX=1687h, neo98_dpmi.inc).
@@ -225,6 +253,8 @@ static void DBP_Neo98Mount()
 	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
 	DOS_DelMultiplexHandler(DBP_Neo98Clipboard);
 	DOS_AddMultiplexHandler(DBP_Neo98Clipboard);
+	DOS_DelMultiplexHandler(DBP_Neo98WindowsThere);
+	DOS_AddMultiplexHandler(DBP_Neo98WindowsThere);
 	for (unsigned i = 0; i != DBP_Neo98.drive_count && i != Neo98DbpState::DriveCapacity; i++)
 	{
 		const Neo98DbpDrive& d = DBP_Neo98.drives[i];
@@ -575,6 +605,19 @@ def patch_execute(text):
 bool DBP_Neo98Active();
 void DBP_Neo98LaunchWindows(const char* program, const char* arguments, bool wait);
 unsigned DBP_Neo98WindowsExitCode();
+bool DBP_Neo98WindowsAgain(const char* name);
+''')
+    # MS-DOS mode: `win` brings Windows back (DBP_Neo98WindowsAgain).
+    text = replace_once(text, '''	/* Check for EXE or COM File */
+	bool iscom=false;
+''', '''	// NEO98: WIN.COM in MS-DOS mode ends the machine; DOS goes on as if it
+	// had returned until the host has ended it.
+	if (flags==LOADNGO && DBP_Neo98Active() && DBP_Neo98WindowsAgain(name)) {
+		dos.return_code = 0; dos.return_mode = RETURN_EXIT;
+		return true;
+	}
+	/* Check for EXE or COM File */
+	bool iscom=false;
 ''')
     text = replace_once(text, '''			if (imagesize+headersize<512) imagesize = 512-headersize;
 		}
