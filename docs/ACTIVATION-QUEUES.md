@@ -391,6 +391,16 @@ activation in the caller's own queue) gets `WM_NCACTIVATE(TRUE)` and comes
 to the top when its queue takes the foreground, and its task hears
 `WM_ACTIVATEAPP`.
 
+A thread that waits for messages in `WaitMessage` or
+`MsgWaitForMultipleObjects` when the event comes ends its wait as for input,
+and the read that follows carries the event out (not measured; the read is).
+Neo98 counted such a thread runnable for the event but went on waiting, so
+the thread ran in its wait without end and the session was never idle:
+Explorer's main thread waits so after Start > Run starts a program, and when
+RUNDLL32 took the foreground for Passwords at that moment, a test that waits
+for an idle session waited in vain (`test_foreground_system_host`, 15 of 17
+on some runs; `src/x86_multiwait.cpp`).
+
 Measured in Windows 98 SE with `tools/foreground_deferred_fixture.c`: A in
 front, with the last input, sends a message to its second thread, which
 lets B (started by A) show its window and answers only after B's
