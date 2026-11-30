@@ -23,6 +23,9 @@ no sound.
   nonetflix on a Kodi without the Netflix add-on, Netflix still stands in
              the catalogue and says what is missing when it opens
   nokodi a computer without Kodi: the program says so
+  state (Linux) the machine is saved with Media Center 98 open in the
+             Netflix folder and loaded in a new host, against a new test
+             Kodi: its window stands, and a double click opens TV Shows
   window (Mac) the video plays inside the window: the host says so,
              and the program paints the video area in the key colour that
              the host replaces with Kodi's window (ScreenCaptureKit, which
@@ -36,8 +39,9 @@ no sound.
              an open menu covers it, a double click gives it the whole
              window and Esc takes it back, Stop shows the list again; at
              least 57 of Kodi's 60 pictures a second reach the window
-  screen the screen goes to Kodi while it plays: NEO98's window leaves
-             X11 when the episode starts and comes back when Kodi stops it;
+  screen (X11 with a window manager) the screen goes to Kodi while it
+             plays: NEO98's window leaves X11 when the episode starts and
+             comes back when Kodi stops it;
              Back in Kodi pauses the video and brings NEO98 back; Show Video
              (Ctrl+Enter) gives the screen to Kodi again and the video goes
              on; Kodi quitting brings NEO98 back
@@ -49,6 +53,7 @@ no sound.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -61,13 +66,29 @@ import test_kodi_server  # noqa: E402
 import win98_c  # noqa: E402
 
 OWN_C = None
-PARTS = ('catalog', 'browse', 'endless', 'dialogs', 'shortcut', 'nonetflix', 'nokodi', 'window', 'compositor', 'screen')
+PARTS = ('catalog', 'browse', 'endless', 'dialogs', 'shortcut', 'nonetflix', 'nokodi', 'window', 'compositor', 'screen', 'state')
 CLASS = 'NEO98MediaCenter'
 LINK = r'C:\WINDOWS\Start Menu\Programs\Accessories\Entertainment\Media Center 98.lnk'
-# Where the icons of the large icon view stand on the 800x600 desktop with
-# the window at its default place: the first, second and third column.
-COLUMNS = (318, 443, 567)
-ROW = 170
+# The window asks for the default place, and USER's counter of default
+# windows decides where it lies (docs/WINDOW-CREATION.md); every point the
+# parts click is one from the top left of its frame (X,Y@CLASS of
+# NEO98_HOST_INPUT), and the pixels a part looks at are found from the
+# frame the host lists (tops=1). The icons of the large icon view: the
+# first, second and third column.
+COLUMNS = (254, 379, 503)
+ROW = 115
+
+
+def spot(x, y):
+    """A point of an input step, x,y from the top left of the window."""
+    return f'{x},{y}@{CLASS}'
+
+
+def frame(text):
+    """The frame (left, top, right, bottom) of the window as the host's tops=
+    listing gives it, (0, 0, 0, 0) when it gives none."""
+    from test_support import window_frame
+    return window_frame(text, 'Media Center 98', CLASS) or (0, 0, 0, 0)
 
 
 def read_png(path):
@@ -112,9 +133,12 @@ def red(path):
     return sum(1 for i in range(0, len(pixels), 3) if pixels[i] == 0xd0 and pixels[i + 1] == 0x10 and pixels[i + 2] == 0x10)
 
 
-def host(out, name, steps, program, kodi, drive=None, command=None, seconds=40, window=False, profiles=False, driver=None, start_delay=0.1):
+def host(out, name, steps, program, kodi, drive=None, command=None, seconds=40, window=False, profiles=False, driver=None, start_delay=0.1,
+         options=()):
     """One run of the GUI host: (exit code, log text, calls of the test Kodi).
-    driver(server) runs on a thread of its own while the host runs."""
+    driver(server) runs on a thread of its own while the host runs; program
+    None starts none (a machine out of --state-load); options go on the
+    command line as they are."""
     run = out / name
     shutil.rmtree(run, ignore_errors=True)
     run.mkdir(parents=True)
@@ -147,7 +171,10 @@ def host(out, name, steps, program, kodi, drive=None, command=None, seconds=40, 
                 ports.append(held.getsockname()[1])
         env.update(NEO98_KODI=str(ROOT / 'tools/test_kodi_server.py'), NEO98_KODI_PORT=str(ports[0]), NEO98_KODI_HELPER_PORT=str(ports[1]),
                    NEO98_TEST_KODI_LOG=str(run / 'calls.jsonl'), NEO98_TEST_WAYLAND_CLIENT=str(CLIENT),
-                   NEO98_TEST_WAYLAND_COLOUR='10c0c0', NEO98_MEDIA_FPS='1')
+                   NEO98_TEST_WAYLAND_COLOUR='10c0c0', NEO98_MEDIA_FPS='1',
+                   # A 16:9 video, whatever the shape of the X screen whose
+                   # size the compositor gives Kodi.
+                   NEO98_TEST_WAYLAND_SIZE='1280x720')
         env.pop('NEO98_TEST_KODI', None)
     else:
         server = test_kodi_server.start(run / 'calls.jsonl', netflix=kodi == 'netflix', profiles=profiles, start_delay=start_delay)
@@ -167,8 +194,9 @@ def host(out, name, steps, program, kodi, drive=None, command=None, seconds=40, 
         env.update(NEO98_HOST_DEADLINE=str(seconds), NEO98_SETTINGS_DIR=str(run / 'settings'))
     else:
         line += ['--time-limit', str(seconds)]
-    line += ['--exe', program]
-    line += ['--drive-c', str(drive), '--registry', str(drive) + '.registry']
+    if program:
+        line += ['--exe', program]
+    line += ['--drive-c', str(drive), '--registry', str(drive) + '.registry', *options]
     if command:
         line += ['--command', command]
     try:
@@ -249,14 +277,20 @@ def screen(out, check):
     shutil.rmtree(run, ignore_errors=True)
     run.mkdir(parents=True)
     server = test_kodi_server.start(run / 'calls.jsonl')
-    first = f'{COLUMNS[0]},{ROW}'
-    steps = [f'0:wait={CLASS}', f'3:dblclick={first}', f'5:dblclick={COLUMNS[1]},{ROW}', f'7:dblclick={first}', f'9:dblclick={first}',
+    first = spot(COLUMNS[0], ROW)
+    steps = [f'0:wait={CLASS}', f'3:dblclick={first}', f'5:dblclick={spot(COLUMNS[1], ROW)}', f'7:dblclick={first}', f'9:dblclick={first}',
              f'11.5:dblclick={first}', f'20:dblclick={first}', '28:shot={out}/paused.png', '30:ctrl=d', '45:menu=quit']
     env = dict(os.environ, NEO98_CLIPBOARD='private', NEO98_KEYMAP='US', SDL_AUDIODRIVER='dummy', GDK_SCALE='1', GDK_DPI_SCALE='1',
                NEO98_SETTINGS_FILE=str(run / 'settings.ini'), NEO98_HOST_INPUT=';'.join(steps).replace('{out}', str(run)), NEO98_TEST_KODI=str(server.port))
     for variable in ('SDL_VIDEODRIVER', 'GDK_BACKEND', 'NEO98_GPU', 'NEO98_LOG_TO_FILE', 'NEO98_KODI', 'NEO98_KODI_PORT'):
         env.pop(variable, None)
     x = X11()
+    # Which window is the active one is the window manager's to say
+    # (_NET_ACTIVE_WINDOW): on a bare X server (Xvfb alone) no window becomes
+    # active, and the parts of the handoff after it come too late. Run it in
+    # a desktop session, or start a window manager on the Xvfb (openbox).
+    check('screen: a window manager runs on the X display (_NET_SUPPORTING_WM_CHECK)',
+          bool(x.property(x.root, '_NET_SUPPORTING_WM_CHECK')))
     kodi_window = stand_in(x)
     log = (run / 'log.txt').open('w')
     process = subprocess.Popen([str(ROOT / 'build/native-app/neo98-media-host'), '--drive-c', str(OWN_C), '--registry', str(OWN_C) + '.registry', '--exe',
@@ -350,7 +384,7 @@ def main():
     # starts Media Center 98 through START.EXE, and the Mac host does not end when
     # START.EXE does.
     program_open = (lambda text: 'NEO98 HOST media ' in text) if mac else (lambda text: f'NEO98 Linux input wait={CLASS}' in text)
-    for part in args.only or [p for p in PARTS if not (mac and p in ('screen', 'shortcut', 'compositor')) and not (not mac and p == 'window')]:
+    for part in args.only or [p for p in PARTS if not (mac and p in ('screen', 'shortcut', 'compositor', 'state')) and not (not mac and p == 'window')]:
         if part == 'catalog':
             code, text, calls, run = host(out, part, [wait, '4:shot={out}/top.png', '5:menu=quit'], r'C:\WINDOWS\MEDIACTR.EXE', 'netflix')
             check('catalog: the window of Media Center 98 opens', program_open(text))
@@ -358,8 +392,8 @@ def main():
             check('catalog: Netflix and YouTube show their pictures', (run / 'top.png').exists() and red(run / 'top.png') >= 2 * 90 * 90)
             check('catalog: the host ends cleanly', code == 0)
         elif part == 'browse':
-            steps = [wait, f'3:dblclick={COLUMNS[0]},{ROW}', f'5:dblclick={COLUMNS[1]},{ROW}', f'7:dblclick={COLUMNS[0]},{ROW}',
-                     f'9:dblclick={COLUMNS[0]},{ROW}', '11:shot={out}/season.png', f'11.5:dblclick={COLUMNS[0]},{ROW}', '14:menu=quit']
+            steps = [wait, f'3:dblclick={spot(COLUMNS[0], ROW)}', f'5:dblclick={spot(COLUMNS[1], ROW)}', f'7:dblclick={spot(COLUMNS[0], ROW)}',
+                     f'9:dblclick={spot(COLUMNS[0], ROW)}', '11:shot={out}/season.png', f'11.5:dblclick={spot(COLUMNS[0], ROW)}', '14:menu=quit']
             code, text, calls, run = host(out, part, steps, r'C:\WINDOWS\MEDIACTR.EXE', 'netflix')
             seen = folders(text)
             check('browse: Netflix, TV Shows, Stranger Things and Season 1 open in turn',
@@ -371,7 +405,7 @@ def main():
             check('browse: a double click plays the first episode in Kodi',
                   opened == [{'item': {'file': 'plugin://plugin.video.netflix/play/80057281'}}])
         elif part == 'endless':
-            steps = [wait, f'3:dblclick={COLUMNS[0]},{ROW}', f'5:dblclick={COLUMNS[2]},{ROW}', f'8:click={COLUMNS[0]},{ROW}', '9:key=23',
+            steps = [wait, f'3:dblclick={spot(COLUMNS[0], ROW)}', f'5:dblclick={spot(COLUMNS[2], ROW)}', f'8:click={spot(COLUMNS[0], ROW)}', '9:key=23',
                      '13:key=23', '17:shot={out}/end.png', '18:menu=quit']
             code, text, calls, run = host(out, part, steps, r'C:\WINDOWS\MEDIACTR.EXE', 'netflix')
             check('endless: at the end of the first page the next one loads',
@@ -379,7 +413,7 @@ def main():
             w, h, p = read_png(run / 'end.png') if (run / 'end.png').exists() else (0, 0, b'')
             check('endless: the posters at the end show', sum(1 for i in range(0, len(p), 3) if p[i:i + 3] == b'\x10\xa0\x30') >= 3 * 90 * 90)
         elif part == 'dialogs':
-            profiles = (f'0:wait={CLASS};3:dblclick={COLUMNS[0]},{ROW};4:wait=|Who\'s watching?;5:shot={{out}}/select.png;'
+            profiles = (f'0:wait={CLASS};3:dblclick={spot(COLUMNS[0], ROW)};4:wait=|Who\'s watching?;5:shot={{out}}/select.png;'
                         '5.5:key=28;5.6:key=0d;6:wait=|Continue watching?;6.1:key=0d;7:wait=|Enter your password;7.1:type=hunter2;'
                         '7.2:key=0d;8:wait=|Signing in;8.1:shot={out}/progress.png;9:wait=|Signed in;9.1:key=1b;12:menu=quit').split(';')
             code, text, calls, run = host(out, part, profiles, r'C:\WINDOWS\MEDIACTR.EXE', 'netflix', seconds=90, profiles=True, driver=dialogs)
@@ -414,7 +448,7 @@ def main():
             shutil.rmtree(drive, ignore_errors=True)
             Path(str(drive) + '.registry').unlink(missing_ok=True)
         elif part == 'nonetflix':
-            code, text, calls, run = host(out, part, [wait, f'3:dblclick={COLUMNS[0]},{ROW}', '6:shot={out}/missing.png', '7:menu=quit'],
+            code, text, calls, run = host(out, part, [wait, f'3:dblclick={spot(COLUMNS[0], ROW)}', '6:shot={out}/missing.png', '7:menu=quit'],
                                           r'C:\WINDOWS\MEDIACTR.EXE', 'plain')
             check('nonetflix: Netflix stands first in the catalogue, and opened it fails with the reason',
                   'folder plugin://plugin.video.netflix/ state=2 entries=0 The Netflix add-on is not installed in Kodi.' in text)
@@ -426,11 +460,11 @@ def main():
                 continue
             screen(out, check)
         elif part == 'window':
-            steps = [wait, f'3:dblclick={COLUMNS[0]},{ROW}', f'5:dblclick={COLUMNS[1]},{ROW}', f'7:dblclick={COLUMNS[0]},{ROW}',
-                     f'9:dblclick={COLUMNS[0]},{ROW}', f'11.5:dblclick={COLUMNS[0]},{ROW}', '13.5:shot={out}/opening.png',
-                     '20:shot={out}/playing.png', '21:click=440,534', '23:shot={out}/seeked.png', '24:dblclick=515,300',
-                     '26:shot={out}/full.png', '27:key=1b', '29:shot={out}/back.png', '29.5:click=684,534', '30.5:click=725,534',
-                     '32:shot={out}/volume.png', '33:click=172,252', '38:shot={out}/browse.png', '39:click=140,108',
+            steps = [wait, f'3:dblclick={spot(COLUMNS[0], ROW)}', f'5:dblclick={spot(COLUMNS[1], ROW)}', f'7:dblclick={spot(COLUMNS[0], ROW)}',
+                     f'9:dblclick={spot(COLUMNS[0], ROW)}', f'11.5:dblclick={spot(COLUMNS[0], ROW)}', '13.5:shot={out}/opening.png',
+                     '20:shot={out}/playing.png', f'21:click={spot(376, 479)}', '23:shot={out}/seeked.png', f'24:dblclick={spot(451, 245)}',
+                     '26:shot={out}/full.png', '27:key=1b', '29:shot={out}/back.png', f'29.5:click={spot(620, 479)}', f'30.5:click={spot(661, 479)}',
+                     '32:shot={out}/volume.png', f'33:click={spot(108, 197)}', '38:shot={out}/browse.png', f'39:click={spot(76, 53)}',
                      '41:shot={out}/nowplaying.png', '42:menu=quit']
             # Kodi's first picture comes 5 s after the start; the last action is at 42 s.
             code, text, calls, run = host(out, part, steps, r'C:\WINDOWS\MEDIACTR.EXE', 'netflix', window=True, start_delay=5, seconds=60)
@@ -466,9 +500,9 @@ def main():
         elif part == 'compositor':
             from test_compositor_host import build_client
             build_client()
-            steps = [wait, f'3:dblclick={COLUMNS[0]},{ROW}', f'5:dblclick={COLUMNS[1]},{ROW}', f'7:dblclick={COLUMNS[0]},{ROW}',
-                     f'9:dblclick={COLUMNS[0]},{ROW}', f'11:dblclick={COLUMNS[0]},{ROW}', '16:hostshot={out}/window.png',
-                     '16.5:click=161,87', '17.5:hostshot={out}/menu.png', '18:key=1b', '18.5:key=1b', '19:dblclick=470,300',
+            steps = [wait, '0.5:tops=1', f'3:dblclick={spot(COLUMNS[0], ROW)}', f'5:dblclick={spot(COLUMNS[1], ROW)}', f'7:dblclick={spot(COLUMNS[0], ROW)}',
+                     f'9:dblclick={spot(COLUMNS[0], ROW)}', f'11:dblclick={spot(COLUMNS[0], ROW)}', '16:hostshot={out}/window.png',
+                     f'16.5:click={spot(97, 32)}', '17.5:hostshot={out}/menu.png', '18:key=1b', '18.5:key=1b', f'19:dblclick={spot(406, 245)}',
                      '21:hostshot={out}/whole.png', '22:key=1b', '23.5:hostshot={out}/back.png', '24:ctrl=53',
                      '26:hostshot={out}/stopped.png', '27:menu=quit']
             code, text, calls, run = host(out, part, steps, r'C:\WINDOWS\MEDIACTR.EXE', 'program', window=True)
@@ -491,10 +525,13 @@ def main():
                             count += 1
                             left, top, right, bottom = min(left, x), min(top, y), max(right, x), max(bottom, y)
                 return (count, left / scale, top / scale, right / scale, bottom / scale), scale
+            # The window's frame, from which the tree and the video area lie.
+            wx, wy = frame(text)[:2]
             (count, left, top, right, bottom), scale = video('window.png')
-            check(f'compositor: the video shows in the video area only ({count} pixels, {left:.0f},{top:.0f} to {right:.0f},{bottom:.0f})',
-                  count > 100000 * scale * scale / 1.44 and count < 800 * 600 * scale * scale / 2 and left > 150)
-            check('compositor: the tree beside it shows no video', video('window.png', (10, 100, left - 140, 400))[0][0] == 0)
+            check(f'compositor: the video shows in the video area only ({count} pixels, {left:.0f},{top:.0f} to {right:.0f},{bottom:.0f}'
+                  f' in the window at {wx},{wy})',
+                  count > 100000 * scale * scale / 1.44 and count < 800 * 600 * scale * scale / 2 and left - wx > 86)
+            check('compositor: the tree beside it shows no video', video('window.png', (wx + 4, wy + 45, left - 140, wy + 345))[0][0] == 0)
             under = video('menu.png', (left + 2, top + 4, left + 20, top + 14))[0][0]
             beside = video('menu.png', (left + 250, top + 4, left + 270, top + 14))[0][0]
             check(f'compositor: an open menu covers the video ({under} under it, {beside} beside it)', under == 0 and beside > 50)
@@ -510,6 +547,25 @@ def main():
             median = rates[len(rates) // 2] if rates else 0
             check(f"compositor: Kodi's pictures reach the window at least 57 times a second ({median} in the middle of {rates})", median >= 57)
             check('compositor: the host ends cleanly and Kodi with it', code == 0 and 'compositor client left' in text)
+        elif part == 'state':
+            state = out / 'state' / 'machine.state'
+            shutil.rmtree(state.parent, ignore_errors=True)
+            state.parent.mkdir(parents=True)
+            save = [wait, f'3:dblclick={spot(COLUMNS[0], ROW)}', '6:tops=1', '6.5:pause=1', '6.6:wstate=save', '8:menu=quit']
+            code, text, calls, run = host(out, 'state-save', save, r'C:\WINDOWS\MEDIACTR.EXE', 'netflix', options=['--state-save', str(state)])
+            check('state: the machine is saved with Media Center 98 in the Netflix folder',
+                  folders(text)[1:2] == ['plugin://plugin.video.netflix/'] and
+                  re.search(r'^NEO98 HOST state saved \S+ bytes=\d+', text, re.M) is not None and code == 0)
+            load = ['1:tops=1', '1.5:pause=0', f'3:dblclick={spot(COLUMNS[1], ROW)}', '6:shot={out}/loaded.png', '7:menu=quit']
+            code, text, calls, run = host(out, 'state-load', load, None, 'netflix', options=['--state-load', str(state)])
+            check('state: the state loads in a new host and the window of Media Center 98 stands',
+                  re.search(r'^NEO98 HOST state loaded \S+ ms=[\d.]+ end-pointers=0$', text, re.M) is not None and
+                  re.search(r'^NEO98 HOST top id=\w+ visible=1 .* class=NEO98MediaCenter title=Media Center 98$', text, re.M) is not None)
+            check('state: a double click opens TV Shows from the new Kodi, and its posters show',
+                  'plugin://plugin.video.netflix/directory/tvshows/' in folders(text) and
+                  any(c['method'] == 'Files.GetDirectory' for c in calls) and
+                  (run / 'loaded.png').exists() and red(run / 'loaded.png') >= 90 * 90)
+            check('state: the host ends cleanly', code == 0)
         elif part == 'nokodi':
             code, text, calls, run = host(out, part, [wait, '4:menu=quit'], r'C:\WINDOWS\MEDIACTR.EXE', 'none')
             check('nokodi: the program opens and the host says Kodi is missing',

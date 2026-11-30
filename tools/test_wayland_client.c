@@ -3,7 +3,9 @@
    (tools/host_wayland/compositor.cpp), standing in for Kodi: one xdg
    toplevel that shows one colour, as a linear dmabuf from GBM on the render
    node the compositor names (or with --shm as wl_shm). It commits a frame
-   on every frame callback. Lines on stdin: "colour RRGGBB" changes the
+   on every frame callback; --size WxH keeps a picture of that size
+   whatever size the compositor configures, as a video whose shape is not
+   the screen's. Lines on stdin: "colour RRGGBB" changes the
    colour, "quit" ends it. What it sees goes to stdout, one line each:
 
      globals compositor=1 xdg=1 dmabuf=4 output=1 seat=1 shm=1
@@ -36,7 +38,7 @@ static struct zwp_linux_dmabuf_v1 *dmabuf;
 static struct wl_shm *shm;
 static struct wl_output *output;
 static struct wl_seat *seat;
-static unsigned dmabuf_version, width = 640, height = 360, configured, frames, running = 1;
+static unsigned dmabuf_version, width = 640, height = 360, own_size, configured, frames, running = 1;
 static dev_t main_device;
 static int feedback_done, linear_xrgb;
 static uint32_t colour = 0xd01010;
@@ -100,7 +102,7 @@ static const struct xdg_wm_base_listener wm_base_listener = {ping};
 static void toplevel_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states)
 {
     printf("configure %d %d\n", w, h);
-    if (w > 0 && h > 0 && !buffer) { width = (unsigned)w; height = (unsigned)h; }
+    if (w > 0 && h > 0 && !buffer && !own_size) { width = (unsigned)w; height = (unsigned)h; }
 }
 static void toplevel_close(void *d, struct xdg_toplevel *t) { running = 0; }
 static const struct xdg_toplevel_listener toplevel_listener = {toplevel_configure, toplevel_close, NULL, NULL};
@@ -192,6 +194,8 @@ int main(int argc, char **argv)
     {
         if (!strcmp(argv[i], "--shm")) use_shm = 1;
         else if (!strcmp(argv[i], "--colour") && i + 1 < argc) colour = (uint32_t)strtoul(argv[++i], NULL, 16);
+        else if (!strcmp(argv[i], "--size") && i + 1 < argc && sscanf(argv[++i], "%ux%u", &width, &height) == 2 && width && height)
+            own_size = 1;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct wl_display *display = wl_display_connect(NULL);
