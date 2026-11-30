@@ -1401,6 +1401,23 @@ bool SolidBrushInfo(HBRUSH handle, unsigned (&info)[3])
     info[0] = brush->hollow_brush ? 1 : 0; info[1] = brush->logical_brush_color; info[2] = 0;
     return true;
 }
+// SetMagicColors on a display with a palette, as Windows 98 SE answers it
+// (measured, tools/gdi_compare_fixture.c): only the entries 8, 9 and 246 of
+// the system palette (the money green, the sky blue and the cream of the
+// static colours) change. A colour whose top byte is 1 puts the static
+// colour back. A changed entry answers the blue of its new colour, an
+// unchanged one and any other index the index itself.
+unsigned SetMagicColor(unsigned color,unsigned index)
+{
+    const unsigned size=system_palette.size;
+    if(!PaletteDisplay()||(index!=8&&index!=9&&index!=size-10))return index;
+    const unsigned fixed=index==8?8:index==9?9:10;
+    const unsigned wanted=(color>>24)==1?Win98GdiRealize::StaticColors[fixed]&0xffffff:color&0xffffff;
+    if((system_palette.color[index]&0xffffff)==wanted)return index;
+    system_palette.color[index]=wanted;
+    ProgramDisplay(index,1);
+    return (wanted>>16)&255;
+}
 unsigned PatternBrushDib(HBRUSH handle, unsigned char *data, unsigned capacity)
 {
     const auto *o=Find(handle,BrushObject);
@@ -1427,6 +1444,19 @@ unsigned PatternBrushDib(HBRUSH handle, unsigned char *data, unsigned capacity)
             data[40+palette+y*stride+x]=bitmap_store.Read8(bits+(height-1-y)*source_stride+x);
     }
     bitmap_store.GlobalUnlock(storage);return bytes;
+}
+unsigned DibPatternBrushData(HBRUSH handle, unsigned char *data, unsigned capacity, unsigned &usage)
+{
+    const auto *o=Find(handle,BrushObject);
+    if(!o || !o->dib_brush || !o->allocation)return 0;
+    usage=o->dib_usage;
+    if(data && capacity>=o->dib_bytes)memcpy(data,o->allocation,o->dib_bytes);
+    return o->dib_bytes;
+}
+unsigned PenRecordWord(HGDIOBJ handle)
+{
+    const auto *o=Find(handle,PenObject);
+    return o?o->pen.flags&0xffff:0x22;
 }
 #include "gdi_palette.inc"
 #include "gdi_pixel.inc"
@@ -1490,6 +1520,11 @@ HFONT CreateFontResource(unsigned index)
     const auto handle = Allocate(FontObject);
     if (handle) Find(handle, FontObject)->font = font;
     return handle;
+}
+DibText::Font FontObjectFont(HGDIOBJ handle)
+{
+    const auto *o=Find(handle,FontObject);
+    return o?o->font:DibText::Font{};
 }
 bool FontInfo(HFONT handle, unsigned char (&logical)[60])
 {

@@ -1872,6 +1872,11 @@ private:
     bool MetafileIcon(unsigned, int, int, const WinImage::Image &, unsigned, unsigned &);
     bool MetafileWrite(MetafileSlot &, unsigned, const unsigned short *, unsigned);
     unsigned MetafileSelect(MetafileSlot &, unsigned, unsigned);
+    bool MetafileRecordMore(MetafileSlot &, ApiName, const unsigned *, unsigned &);
+    int MetafileObjectSlot(MetafileSlot &, unsigned object, unsigned type);
+    bool MetafileRegionRecord(MetafileSlot &, unsigned region);
+    unsigned MetafilePackedDib(unsigned info, unsigned bits, unsigned rows, unsigned usage, unsigned char *&out);
+    unsigned MetafileSourceDib(unsigned source, unsigned char *&out);
     bool MetafileCreateRecord(MetafileSlot &, unsigned, unsigned);
     unsigned MetafilePoly(MetafileSlot &, ApiName, const unsigned *);
     unsigned MetafilePolyPolygon(MetafileSlot &, const unsigned *);
@@ -2471,6 +2476,12 @@ private:
     // Win16FontEnumCallback (src/x86_font_query.cpp).
     struct Win16FontDialog;
     static constexpr unsigned Win16FontDialogToken = 0x71000047, Win16FontEnumToken = 0x71000048;
+    // The output procedure of a 16-bit GrayString or DrawState (USER.185,
+    // USER.449): DrawStateA calls this token, Call hands it to the procedure
+    // with the program's own lData.
+    static constexpr unsigned Win16DrawStateToken = 0x71000062;
+    unsigned win16_draw_state_procedure = 0, win16_draw_state_data = 0;
+    bool win16_draw_state_gray = false;
     bool Win16ChooseFont(const Win16Frame &frame, unsigned &result);
     unsigned Win16FontDialogMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned Win16FontEnumCallback(unsigned record, unsigned type);

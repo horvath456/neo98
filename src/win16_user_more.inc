@@ -651,37 +651,38 @@ bool Application::Win16UserMore(unsigned ordinal, const Win16Frame &frame, unsig
         return true;
     }
     case 449: // DrawState(hdc, brush, procedure, data, length, x, y, cx, cy, flags)
-    {
-        // Without a procedure the data is the string of DST_TEXT and
-        // DST_PREFIXTEXT, the icon of DST_ICON or the bitmap of DST_BITMAP.
-        // DST_COMPLEX draws through the program's own procedure, which the
-        // native entry would call with the frame of a hook.
-        const unsigned flags = arg(11), kind = flags & 15, procedure = dword(2);
-        if (procedure || kind == 0)
-        {
-            Fail("Win16 gate USER.449 DrawState with an output procedure (DST_COMPLEX) is not carried");
-            return false;
-        }
-        const unsigned data = kind == 1 || kind == 2 ? pointer(4) : kind == 3 ? Win16ImageNative(dword(4) & 0xffff)
-                                                                            : dword(4) & 0xffff;
-        const unsigned a[] = {arg(0), arg(1), 0, data, arg(6), signed_word(7), signed_word(8), signed_word(9),
-                              signed_word(10), flags};
-        result = Api("DrawStateA", a);
-        return true;
-    }
     case 185: // GrayString(hdc, brush, procedure, data, count, x, y, cx, cy)
     {
-        // Without a procedure the data is the far string. With one, USER
-        // calls the program's procedure into a memory DC of its own; the
-        // native entry would call it with the frame of a hook.
-        if (dword(2))
+        // Without a procedure the data is the string of DST_TEXT and
+        // DST_PREFIXTEXT, the icon of DST_ICON or the bitmap of DST_BITMAP;
+        // GrayString's is the far string. A procedure gets the program's
+        // own lData back, in the frame USER gives it (Call, the token).
+        const bool gray = ordinal == 185;
+        const unsigned flags = gray ? 0 : arg(11), kind = flags & 15, procedure = dword(2);
+        unsigned data = gray || kind == 1 || kind == 2 ? pointer(4)
+                      : kind == 3                     ? Win16ImageNative(dword(4) & 0xffff)
+                                                      : dword(4) & 0xffff;
+        if (procedure && !gray && kind != 1 && kind != 2)
+            data = dword(4);
+        const unsigned saved[] = {win16_draw_state_procedure, win16_draw_state_data, win16_draw_state_gray};
+        win16_draw_state_procedure = procedure;
+        win16_draw_state_data = dword(4);
+        win16_draw_state_gray = gray;
+        if (gray)
         {
-            Fail("Win16 gate USER.185 GrayString with an output procedure is not carried");
-            return false;
+            const unsigned a[] = {arg(0), arg(1), procedure ? Win16DrawStateToken : 0, data, signed_word(6),
+                                  signed_word(7), signed_word(8), signed_word(9), signed_word(10)};
+            result = Api("GrayStringA", a);
         }
-        const unsigned a[] = {arg(0), arg(1), 0, pointer(4), signed_word(6), signed_word(7), signed_word(8),
-                              signed_word(9), signed_word(10)};
-        result = Api("GrayStringA", a);
+        else
+        {
+            const unsigned a[] = {arg(0), arg(1), procedure ? Win16DrawStateToken : 0, data, arg(6),
+                                  signed_word(7), signed_word(8), signed_word(9), signed_word(10), flags};
+            result = Api("DrawStateA", a);
+        }
+        win16_draw_state_procedure = saved[0];
+        win16_draw_state_data = saved[1];
+        win16_draw_state_gray = saved[2] != 0;
         return true;
     }
 
