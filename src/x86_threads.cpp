@@ -588,17 +588,6 @@ unsigned Application::CreateThread(const unsigned *a, unsigned crt_start_data)
     };
     if (!Check(cpu->NewContext(creator))) return rollback();
     if (!Check(cpu->Save(creator))) return rollback();
-    // A 16-bit task that starts a thread from one of its gates (the
-    // multimedia thread of its first timeSetEvent, waveOutOpen or
-    // midiOutOpen) is in the task's 16-bit segments. The thread runs flat
-    // code and calls the task's callbacks on a 16-bit stack of its own
-    // (Win16HostedCall); with the task's SS and code selector it called them
-    // on the task's own data segment at the stack pointer it had inherited,
-    // and wrote over the program's data there. It starts from the flat
-    // segments the task was entered from.
-    if (win16.state && !win16.state->hosted && (Register(Reg::Cs) & 4) && win16_flat_template &&
-        !Check(cpu->Restore(win16_flat_template)))
-        return rollback();
     creator_saved = true;
     t.app = this;
     t.id = AllocateThreadIdentity();if(!t.id){last_error=8;return rollback();}

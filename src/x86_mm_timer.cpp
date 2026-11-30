@@ -36,6 +36,7 @@
 #include "sound.h"
 #include "x86_app.h"
 #include "win98_system_clock.h"
+#include "win16_machine.h"
 #include <string.h>
 namespace X86
 {
@@ -123,6 +124,24 @@ void Application::EnsureMultimediaThread()
 // delivers it on as well.
 void Application::RunMultimediaTimerThread()
 {
+    // A 16-bit task asks for the thread from one of its gates (its first
+    // timeSetEvent, waveOutOpen or midiOutOpen), in its 16-bit segments,
+    // which a new thread takes. This thread runs flat code and calls the
+    // task's callbacks through Win16HostedCall on a 16-bit stack of its own;
+    // with the task's code and stack selectors it built the callback's frame
+    // in the program's data segment at the stack pointer it had inherited,
+    // and wrote over the program's data. So it takes the flat segments the
+    // task was entered from, keeping its own stack, TEB and entry.
+    if (win16.state && !win16.state->hosted && (Register(Reg::Cs) & 4) && win16_flat_template)
+    {
+        const unsigned esp = Register(Reg::Esp), eip = Register(Reg::Eip), fs = Register(Reg::Fs);
+        if (Check(cpu->Restore(win16_flat_template)))
+        {
+            Register(Reg::Esp, esp);
+            Register(Reg::Eip, eip);
+            Register(Reg::Fs, fs);
+        }
+    }
     while (state != Failed && state != Exited && !threads[current_thread].done)
     {
         Sound::Shared().Advance(Now());
