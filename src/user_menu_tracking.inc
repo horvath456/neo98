@@ -80,6 +80,11 @@ struct MenuOwnerEnvironment final : OD::Environment {
  bool BackspacePrefix(OD::P p)override{const char*s=Text(p);return s&&s[0]=='\b';}
  bool BarAlign(unsigned)override{return false;}
  bool ColumnGap(unsigned window)override{return ModernWindow(window);}
+ // A window that has not heard WM_NCCREATE yet is not asked: Neo98 lays
+ // it out before (CreateWindow, the bounds of its creation), USER in the
+ // WM_NCCALCSIZE after it, which then measures the items (Windows 98 SE and
+ // 95 OSR2, tools/owner_bar_fixture.c).
+ bool OwnerReady(unsigned window)override{const auto*w=User::Find(window);return !w||w->ready||w->owner_measure;}
  void MeasureOwner(unsigned window,unsigned short id,unsigned data,OD::Size&s)override{
   if(!menu_measure)return;int cx=s.cx,cy=s.cy;menu_measure(CallbackContext(menu_owner_context,window),window,id,data,&cx,&cy);
   s={OD::S(cx),OD::S(cy)};
@@ -272,8 +277,9 @@ void BarHighlight(int index){
   if(bool(m->items[n].state&0x80u)!=now&&changes<48)changed[changes++]=n;
   m->items[n].state=(m->items[n].state&~0x80u)|(now?0x80u:0u);}
  dirty=true;
- if(auto*w=Find(bar_session.owner))for(unsigned c=0;c<changes;++c)if(changed[c]<w->menu_items&&changed[c]<48)
-  PaintFramePart(bar_session.owner,*w,w->menu_item[changed[c]]);
+ // An owner-drawn item hears WM_DRAWITEM there, which may change the window.
+ for(unsigned c=0;c<changes;++c)if(auto*w=Find(bar_session.owner))if(changed[c]<w->menu_items&&changed[c]<48){
+  const Gdi::RECT box=w->menu_item[changed[c]];PaintFramePart(bar_session.owner,*w,box);}
  if(index==BarNone||(index==bar_session.notified&&bar_session.notified_menu==bar_session.bar))return;
  bar_session.notified=index;bar_session.notified_menu=bar_session.bar;
  const unsigned mouse=bar_session.keyboard?0:0x8000u;
@@ -461,7 +467,7 @@ void SetMenuBarHot(HWND h,int item){
   // (BarHighlight): Windows owes the window no WM_NCPAINT for the hot item
   // (tools/test_frame_direct_host.py). From another thread (the pointer
   // leaving the bar) the frame is owed as before.
-  if(index<48&&w->thread==CurrentThread())PaintFramePart(window,*w,w->menu_item[index]);};
+  if(index<48&&w->thread==CurrentThread()){const Gdi::RECT box=w->menu_item[index];PaintFramePart(window,*w,box);}};
  mark(bar_hot_window,bar_hot_item,false);
  bar_hot_window=item>=0?h:0;bar_hot_item=item>=0?item:-1;
  mark(bar_hot_window,bar_hot_item,true);

@@ -644,6 +644,8 @@ bool SetMenuDefault(HMENU, unsigned item, bool by_position);
 HMENU GetMenu(HWND);
 bool SetMenu(HWND, HMENU, bool layout = true);
 bool DrawMenuBar(HWND, bool layout=true);
+void PaintMenuBarItem(HWND, HMENU, unsigned item, bool by_position);
+void AllowOwnerMeasure(HWND);
 int DrawMenuBarTemp(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU menu, Gdi::HFONT font); // USER
 HMENU SystemMenuRoot(HWND);
 bool SetSystemMenuRoot(HWND, HMENU);

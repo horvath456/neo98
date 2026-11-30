@@ -271,3 +271,74 @@ Measured in Windows 95 OSR2 and Windows 98 SE with
 The frame signature (`FrameSignature`) no longer counts the pressed caption
 button and the selected item of the menu bar, so neither owes the whole
 frame any more.
+
+## A menu bar its owner draws
+
+The items of a menu bar with `MF_OWNERDRAW` are measured with
+`WM_MEASUREITEM` and drawn with `WM_DRAWITEM`, sent to the window. Measured
+in Windows 98 SE and 95 OSR2 under QEMU with `tools/owner_bar_fixture.c`: a
+window with three such items and a subclassed edit field counts what it
+hears in a row of steps, once alone and once under the `WH_CBT`,
+`WH_CALLWNDPROC` and `WH_GETMESSAGE` hooks of another process
+(`tools/owner_bar_hook_fixture.c`), which change nothing; then Notepad,
+whose bar that hook DLL turns into owner-drawn items, as a shell that
+restyles other programs does:
+
+| step | Windows 98 SE | Windows 95 OSR2 |
+| --- | --- | --- |
+| creation | 3 `WM_MEASUREITEM` in the `WM_NCCALCSIZE` after `WM_NCCREATE`; 3 draws for `WM_NCACTIVATE`, 3 for `WM_NCPAINT` | the same without the 3 of `WM_NCACTIVATE` |
+| idle, another process repainting and retitling a window 20 times a second | nothing | nothing |
+| any `WM_NCPAINT`: the whole frame, the caption alone, the bar alone, a popup going from over the bar | all items, whatever the region | the same |
+| a popup going from over the client area | a `WM_NCPAINT` with that region, all items | no `WM_NCPAINT`, nothing |
+| `WM_NCACTIVATE` | all items, unless the bar was drawn for that state already: Notepad coming to the top gets `WM_NCPAINT` first, which draws them, and then `WM_NCACTIVATE(TRUE)`, which draws none | nothing |
+| `HiliteMenuItem` on, off | the item alone, at once | the same |
+| `EnableMenuItem` (greyed), `SetWindowText`, a key, a move, a client paint | nothing | nothing |
+| `DrawMenuBar`, a resize | `WM_NCCALCSIZE` without `WM_MEASUREITEM`, then `WM_NCPAINT` and all items | the same |
+| `SetMenu` with a new menu | its items measured and drawn | the same |
+
+The hooks change none of it.
+
+Neo98 drew such a bar into pixels of its own (`ServeOwnerBars`,
+`src/user_menu_owner_bar.inc`) whenever anything on the screen had changed
+since the last time, at the next message read of the window's thread, and
+the frame copied those pixels. A program in front whose bar is drawn by its
+owner, with a clock of another process ticking, heard `WM_DRAWITEM` for
+every item on nearly every message it read: Notepad restyled by a hook got
+1436 in 20 seconds of a clock ticking 20 times a second (72 a second,
+through the hooks of the other process each time). It also measured the
+items in the layout `CreateWindow` makes before `WM_NCCREATE`, painted no
+item for `HiliteMenuItem`, owed the window a `WM_NCPAINT` when an item was
+greyed, and sent no `WM_NCPAINT` for a client area uncovered.
+
+Now:
+
+- A window whose thread paints its frame (`ThreadFrame`) draws its bar in
+  that frame paint: `DefWindowProc` of `WM_NCPAINT` sends `WM_DRAWITEM` for
+  all items before it paints the frame, and of `WM_NCACTIVATE` when the bar
+  was last drawn for the other state (`ServeFrameOwnerBar`); a bar drawn by
+  `WM_NCPAINT` counts as active when the window is the active one of its
+  queue. An item that `HiliteMenuItem`, the menu's selection or the hot item
+  change is drawn alone, at once (`PaintMenuBarItem`, `PaintFramePart`).
+- Any other window, whose frame the composition paints, gets its bar drawn
+  at the next message read only when what it shows changed: its menu, its
+  place, its items and their states, active or not, the colours, the menu
+  font (`OwnerBarSignature`).
+- A window is not asked for the size of an owner-drawn item before it heard
+  `WM_NCCREATE` (`AllowOwnerMeasure`); the item stays unmeasured and the
+  `WM_NCCALCSIZE` of its creation measures it.
+- The states of the items are no longer part of the frame signature: a
+  greyed item shows with the next paint of the bar, which a program asks
+  for with `DrawMenuBar`.
+- A window of the top level owes `WM_NCPAINT`, with the region, for a part
+  of its client area alone that a window going uncovers (`ExposeFrame`), as
+  Windows 98 does.
+
+The same 20 seconds now bring Notepad no `WM_DRAWITEM`. The host's
+processor time over them does not change beyond the noise of a loaded
+machine (before and after, three runs: 4.69 and 4.60, 3.68 and 3.50, 3.82
+and 3.91 seconds); the owner's drawing was cheap, the clock's own repaints
+dominate. Test:
+`tools/test_owner_bar_host.py` (98 checks; the messages an idle loop reads
+and the regions of the `WM_NCPAINT` of `SetWindowPos` are not compared,
+[KNOWN-GAPS.md](KNOWN-GAPS.md)).
+

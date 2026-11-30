@@ -6324,6 +6324,7 @@ unsigned Application::ContinueCreateWindow(bool resumed)
         switch (frame.d & 255u)
         {
         case 0:
+            User::AllowOwnerMeasure(hwnd);
             answer = call(1, hwnd, 0x81, 0, frame.b);
             break;
         case 1:
@@ -6655,6 +6656,7 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
         threads[current_thread].host_frames[threads[current_thread].host_frame_count - 1].data[1] = a[9];
         return ContinueCreateWindow(false);
     }
+    User::AllowOwnerMeasure(hwnd);
     if (!CallWindow(hwnd, 0x81, 0, create) || !User::IsWindow(hwnd))
     {
         if (User::IsWindow(hwnd)) { CallWindow(hwnd, 0x82); User::DestroyWindow(hwnd); }
