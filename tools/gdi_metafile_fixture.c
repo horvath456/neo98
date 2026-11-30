@@ -58,7 +58,7 @@ API U GetEnhMetaFileDescriptionA(U, U, char *);
 API U PlayEnhMetaFile(U, U, const void *);
 API U PlayEnhMetaFileRecord(U, void *, const void *, U);
 API U EnumEnhMetaFile(U, U, void *, U, const void *);
-API U gdiPlaySpoolStream(U, U, U, U, U);
+API U gdiPlaySpoolStream(U, U, U, U, U, U);
 
 static void check(int v, U n) {
   if (!v)
@@ -518,7 +518,8 @@ void run_gdi_metafile_test(void) {
   SetLastError(0);
   check(DeleteEnhMetaFile(again) == 0 && GetLastError() == 6, 16541);
   SetLastError(0);
-  check(gdiPlaySpoolStream(0, 0, 0, 0, 0) == 0 && GetLastError() == 50, 16542);
+  /* Without a journal file to open there is nothing to play. */
+  check(gdiPlaySpoolStream(0, 0, 0, 0, 0, 0) == 0, 16542);
 
   check(DeleteEnhMetaFile(emf_again) != 0, 16543);
   /* Convert between metafile formats, as used by Delphi. */

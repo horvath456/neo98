@@ -3320,10 +3320,9 @@ unsigned Application::EnhancedApi(ApiName name, const unsigned *a)
         return EnhancedPlay(a[0], *e, a[4], a[2], a[3]);
     }
     case API_ID("gdiPlaySpoolStream"):
-        // Printing is not implemented. Without a spooler there is no stream
-        // for this call to play.
-        last_error = 50;
-        return 0;
+        // The journal of an EMF print job, played in SPOOL32
+        // (src/x86_print_document.cpp).
+        return PrintPlaySpoolStream(a);
     default:
         break;
     }

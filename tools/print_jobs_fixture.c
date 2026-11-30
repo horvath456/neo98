@@ -16,10 +16,14 @@
  *           document;
  *   band    a document to C:\MEAS\<code>BND.PRN with DI_APPBANDING: the
  *           program asks for the bands itself (NEXTBAND);
- *   spool   the printer paused, a document of the spooler's data type and
- *           one of RAW; the spool files of each job are copied to
+ *   spool   the printer paused, a document of the spooler's data type, one
+ *           of RAW and one of the spooler's type with ResetDC to landscape
+ *           between its pages; the spool files of each job are copied to
  *           C:\MEAS\SPOOL\<code><n>.*, the jobs listed, deleted, the printer
  *           resumed;
+ *   despool a document of two pages in a device font of the spooler's data
+ *           type, then the same of RAW, printed: the queue while SPOOL32 prints each, until it is
+ *           empty, and the count of temporary metafiles (~EMF*.TMP);
  *   install the two printers of the measurement: Generic / Text Only on
  *           LPT1: (spool data type EMF) and Apple LaserWriter II NT on FILE:
  *           (RAW), as the Add Printer wizard leaves them.
@@ -368,8 +372,10 @@ static void spool(void)
     HANDLE printer = 0;
     say("OpenPrinter = %d", OpenPrinterA(device, &printer, 0));
     say("pause = %d err=%u", SetPrinterA(printer, 0, 0, PRINTER_CONTROL_PAUSE), (unsigned)GetLastError());
-    static const char *types[] = {0, "RAW"};
-    for (unsigned t = 0; t < 2; ++t)
+    /* The third document is the first with ResetDC to landscape between
+       its pages. */
+    static const char *types[] = {0, "RAW", 0};
+    for (unsigned t = 0; t < 3; ++t)
     {
         char tag[16];
         wsprintfA(tag, "%s%u", code, t);
@@ -382,6 +388,11 @@ static void spool(void)
         if (start(dc, 0, 0, types[t]) > 0)
         {
             page(dc);
+            if (t == 2)
+            {
+                HDC reset = ResetDCA(dc, devmode(DMORIENT_LANDSCAPE));
+                say("ResetDC landscape = %d same=%d", reset ? 1 : 0, reset == dc);
+            }
             page(dc);
             say("EndDoc = %d aborts=%d", EndDoc(dc), aborts);
         }
@@ -400,6 +411,116 @@ static void spool(void)
         Sleep(2000);
     }
     say("resume = %d", SetPrinterA(printer, 0, 0, PRINTER_CONTROL_RESUME));
+    ClosePrinter(printer);
+}
+
+/* ---- despool --------------------------------------------------------------- */
+static void temp_files(const char *tag)
+{
+    WIN32_FIND_DATAA found;
+    char path[MAX_PATH], pattern[MAX_PATH];
+    unsigned count = 0;
+    GetTempPathA(sizeof path, path);
+    wsprintfA(pattern, "%s~EMF*.TMP", path);
+    HANDLE f = FindFirstFileA(pattern, &found);
+    if (f != INVALID_HANDLE_VALUE)
+    {
+        do
+            ++count;
+        while (FindNextFileA(f, &found));
+        FindClose(f);
+    }
+    say("%s temporary metafiles %u", tag, count);
+}
+/* The queue while SPOOL32 prints it: a line whenever what EnumJobs shows
+   changes, until the queue is empty. */
+static void watch(HANDLE printer, const char *tag)
+{
+    char last[400], now[400];
+    lstrcpyA(last, "?");
+    for (unsigned tick = 0; tick < 1200; ++tick)
+    {
+        DWORD need = 0, count = 0;
+        EnumJobsA(printer, 0, 20, 2, 0, 0, &need, &count);
+        JOB_INFO_2A *list = need ? (JOB_INFO_2A *)GlobalAlloc(GPTR, need) : 0;
+        int n = 0;
+        now[0] = 0;
+        if (list && EnumJobsA(printer, 0, 20, 2, (LPBYTE)list, need, &need, &count))
+            for (DWORD i = 0; i < count && n < 300; ++i)
+                n += wsprintfA(now + n, "[type='%s' status=%x pages=%u printed=%u size=%u] ",
+                               list[i].pDatatype ? list[i].pDatatype : "", (unsigned)list[i].Status,
+                               (unsigned)list[i].TotalPages, (unsigned)list[i].PagesPrinted, (unsigned)list[i].Size);
+        if (list)
+            GlobalFree(list);
+        if (lstrcmpA(now, last))
+        {
+            say("%s queue %s", tag, now[0] ? now : "empty");
+            lstrcpyA(last, now);
+        }
+        if (!now[0])
+            return;
+        Sleep(100);
+    }
+    say("%s queue still busy", tag);
+}
+static int CALLBACK device_font(const LOGFONTA *font, const TEXTMETRICA *metric, DWORD type, LPARAM data)
+{
+    (void)metric;
+    if (!(type & DEVICE_FONTTYPE))
+        return 1;
+    *(LOGFONTA *)data = *font;
+    return 0;
+}
+/* A page the text-only printer has something to print on: lines in its
+   first device font. */
+static void text_page(HDC dc, unsigned number)
+{
+    LOGFONTA font;
+    char line[80];
+    ZeroMemory(&font, sizeof font);
+    say("StartPage = %d aborts=%d", StartPage(dc), aborts);
+    EnumFontFamiliesA(dc, 0, device_font, (LPARAM)&font);
+    HFONT made = font.lfFaceName[0] ? CreateFontIndirectA(&font) : 0;
+    say("device font '%s' = %d", font.lfFaceName, made ? 1 : 0);
+    HGDIOBJ old = made ? SelectObject(dc, made) : 0;
+    /* The text-only page is 66 lines of 6 to the inch. */
+    const int inch = GetDeviceCaps(dc, LOGPIXELSY);
+    wsprintfA(line, "Page %u through the spooler", number);
+    text(dc, inch, line);
+    text(dc, inch * 2, "A second line, further down");
+    say("Rectangle = %d", Rectangle(dc, 100, inch * 3, 1000, inch * 4));
+    if (made)
+    {
+        SelectObject(dc, old);
+        DeleteObject(made);
+    }
+    say("EndPage = %d aborts=%d", EndPage(dc), aborts);
+}
+static void despool(void)
+{
+    HANDLE printer = 0;
+    say("OpenPrinter = %d", OpenPrinterA(device, &printer, 0));
+    static const char *types[] = {0, "RAW"};
+    temp_files("before");
+    for (unsigned t = 0; t < 2; ++t)
+    {
+        char tag[16];
+        wsprintfA(tag, "%s%u", code, t);
+        HDC dc = open_dc();
+        if (!dc)
+            continue;
+        aborts = 0;
+        say("SetAbortProc = %d", SetAbortProc(dc, abort_proc));
+        if (start(dc, 0, 0, types[t]) > 0)
+        {
+            text_page(dc, 1);
+            text_page(dc, 2);
+            say("EndDoc = %d aborts=%d", EndDoc(dc), aborts);
+        }
+        DeleteDC(dc);
+        watch(printer, tag);
+        temp_files(tag);
+    }
     ClosePrinter(printer);
 }
 
@@ -504,6 +625,8 @@ void WINAPI mainCRTStartup(void)
         band();
     else if (!lstrcmpA(part, "spool"))
         spool();
+    else if (!lstrcmpA(part, "despool"))
+        despool();
     else if (!lstrcmpA(part, "install"))
         install();
     say("done");

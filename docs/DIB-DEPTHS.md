@@ -53,8 +53,48 @@ Neo98 does it in `TransferDib` (`src/gdi_dib_api.inc`) with
 fails in Windows 98 as in Neo98; Paint does it before the calls above and
 does not look at the answer.
 
+## Blits into a DIB of a colour table
+
+`GetDIBits` is not the only way true colour goes into a DIB of 4 or 8 bits.
+`BitBlt`, `StretchBlt` and `SetDIBits` into a DIB section with a colour
+table go through DIBENG, which looks every colour up in an inverse table of
+five bits per channel (32768 cells). Each cell holds the entry nearest, by
+the sum of the squared differences, to the cell's centre (`(c & F8h) + 4`
+in each channel), the earlier entry on a tie; the low three bits of a
+colour change nothing. That is not `GetDIBits`' rule, which takes the
+cell's lower edge and the later entry: 0080FFh goes to cyan by a blit and
+to teal by `GetDIBits`.
+
+Measured with `tools/image_list_colors_fixture.c` in Windows 98 SE under
+QEMU: every cell, with the low bits 0 and 7, into 4-bit sections with the
+VGA table and with sixteen odd colours (two pairs alike), and into 8-bit
+sections with Windows' halftone palette and with 256 odd colours, by
+`BitBlt` and `SetDIBits`; and 352 colours by `StretchBlt` and `SetPixel` as
+well. All 393216 answers but three follow the rule; the three are cells of
+the 256 odd colours where Windows holds an entry a little farther away.
+
+COMCTL32 adds a picture to an image list of `ILC_COLOR` or `ILC_COLOR4` (a
+4-bit DIB section with the VGA table) by `BitBlt`. Neo98 took the nearest
+entry of the exact colour, so 404040h became black instead of dark grey,
+400000h black instead of dark red and 80FF00h dark yellow instead of
+yellow: 41 of the 352 colours of the fixture came out otherwise
+(`BlitDib`, `src/gdi_dib_api.inc`).
+
+On a display of 256 colours with the default palette, a picture of more
+than eight bits blitted into a bitmap of the display takes only the
+sixteen VGA colours, never the four Windows adds to them (C0DCC0h, A6CAF0h,
+FFFBF0h, A0A0A4h), by `GetDIBits`' rule: the cell's lower edge, the later
+on a tie. Neo98 took the nearest of all twenty, 39 of the 352 colours
+otherwise (`DeviceTranslation::Inverse`, `src/gdi_dib_api.inc`). Another
+palette selected into the DC keeps Neo98's search over its entries (not
+measured).
+
 ## Tests
 
 - `tools/test_dib_depth_host.py`: the fixture's conversions against the
   rules, and Paint saving its picture as a 256-colour and then a 16-colour
   bitmap through its Save As box.
+- `tools/test_image_list_colors_host.py`: the blits, `SetPixel`, the image
+  lists, `ImageList_Draw` and the drag image of
+  `tools/image_list_colors_fixture.c` against the lines of Windows 98 SE, at
+  8, 16 and 24 bits of the display, and the checksums of every cell.
