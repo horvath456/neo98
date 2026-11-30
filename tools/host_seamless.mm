@@ -600,6 +600,72 @@ bool NextMouse(MouseEvent &event)
     return true;
 }
 
+// The pictures of the pointer trail (SPI_SETMOUSETRAILS), each a small
+// window of its own over the guest's windows, the mouse passing through it,
+// the newest over the older ones. A picture is the Mac cursor the pointer
+// had there (MacCursor), so the trail looks like the pointer in front of it.
+NSMutableArray<NSWindow *> *trail_windows;
+
+void Trail(SDL_Window *anchor, const std::vector<TrailPicture> &pictures)
+{
+    @autoreleasepool
+    {
+        if (!NSApp) return;
+        if (!trail_windows) trail_windows = [NSMutableArray array];
+        NSWindow *anchor_window = pictures.empty() ? nil : Native(anchor);
+        // The anchor lies over the guest's screen in both forms of the view.
+        const NSRect content = anchor_window ? [anchor_window contentRectForFrameRect:anchor_window.frame] : NSZeroRect;
+        const double left = content.origin.x, top = content.origin.y + content.size.height;
+        NSWindow *below = nil;
+        NSUInteger used = 0;
+        for (const auto &picture : pictures)
+        {
+            if (!anchor_window) break;
+            NSCursor *cursor = MacCursor(picture.cursor);
+            NSImage *image = cursor.image;
+            if (!image || image.size.width <= 0 || image.size.height <= 0) continue;
+            const NSSize size = image.size;
+            // The hot spot counts from the top left of the picture.
+            const NSPoint hot = cursor.hotSpot;
+            const NSRect frame = NSMakeRect(left + picture.x - hot.x, top - (picture.y - hot.y) - size.height,
+                                            size.width, size.height);
+            NSWindow *window = used < trail_windows.count ? trail_windows[used] : nil;
+            if (!window)
+            {
+                window = [[NSWindow alloc] initWithContentRect:frame
+                                                     styleMask:NSWindowStyleMaskBorderless
+                                                       backing:NSBackingStoreBuffered
+                                                         defer:NO];
+                window.releasedWhenClosed = NO;
+                window.opaque = NO;
+                window.backgroundColor = NSColor.clearColor;
+                window.hasShadow = NO;
+                window.ignoresMouseEvents = YES;
+                window.level = NSStatusWindowLevel;
+                window.animationBehavior = NSWindowAnimationBehaviorNone;
+                window.excludedFromWindowsMenu = YES;
+                window.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
+                                            NSWindowCollectionBehaviorFullScreenAuxiliary;
+                NSImageView *view = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+                view.imageScaling = NSImageScaleNone;
+                window.contentView = view;
+                [trail_windows addObject:window];
+            }
+            NSImageView *view = (NSImageView *)window.contentView;
+            if (view.image != image) view.image = image;
+            if (!NSEqualRects(window.frame, frame)) [window setFrame:frame display:NO];
+            view.frame = NSMakeRect(0, 0, size.width, size.height);
+            // In front without activating NEO98; the newest over the older.
+            if (below) [window orderWindow:NSWindowAbove relativeTo:below.windowNumber];
+            else [window orderFrontRegardless];
+            below = window;
+            ++used;
+        }
+        for (NSUInteger i = used; i < trail_windows.count; ++i)
+            if (trail_windows[i].visible) [trail_windows[i] orderOut:nil];
+    }
+}
+
 unsigned ItemWindows() { return (unsigned)item_windows.count; }
 
 unsigned PostMouse(int x, int y, TestMouse what)
@@ -612,13 +678,21 @@ unsigned PostMouse(int x, int y, TestMouse what)
         // The window the window server has at this point, whoever owns it.
         const NSPoint screen = NSMakePoint(origin_x + x + 0.5, origin_top - y - 0.5);
         NSInteger number = [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:0];
-        // The windows of the pointer and of the drag frame take no mouse;
-        // the window server looks through them, and so does this.
+        // The windows of the pointer, of the drag frame and of the
+        // pointer trail take no mouse; the window server looks through them,
+        // and so does this.
         for (bool again = true; again;)
         {
             again = false;
             for (NEO98GuestWindow *window in item_windows.allValues)
                 if (window.windowNumber == number && window.ignoresMouseEvents && (window.guest == PointerItem || window.guest == OutlineItem))
+                {
+                    number = [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:number];
+                    again = true;
+                    break;
+                }
+            for (NSWindow *window in trail_windows)
+                if (!again && window.visible && window.windowNumber == number)
                 {
                     number = [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:number];
                     again = true;

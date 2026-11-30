@@ -519,6 +519,13 @@ struct Cursor
                height == o.height && hot_x == o.hot_x && hot_y == o.hot_y && argb == o.argb;
     }
 };
+// A picture the pointer trail left behind (SPI_SETMOUSETRAILS): the cursor
+// the pointer had and where its hot spot was, in pixels of the guest's screen.
+struct TrailPicture
+{
+    int x = 0, y = 0;
+    Cursor cursor;
+};
 // What the Mac shows for it; "custom" is the guest's own picture.
 inline const char *CursorName(const Cursor &cursor)
 {
@@ -556,6 +563,10 @@ void ApplyCursor(bool over_guest);
 void Present(SDL_Window *anchor, const std::vector<Item> &items, const unsigned char *pixels, int width, int height);
 void CloseItems();
 bool NextMouse(MouseEvent &event);
+// The pointer trail, oldest first: as many small windows over everything,
+// transparent to the mouse, at the places of the guest's screen (`anchor`
+// lies over it); an empty list hides them.
+void Trail(SDL_Window *anchor, const std::vector<TrailPicture> &pictures);
 // Watches the scrollWheel events of the application for the SDL window:
 // HostScrollSeen of tools/host_wheel.h.
 void WatchScroll();

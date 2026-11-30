@@ -3,6 +3,8 @@
 #pragma once
 #include "host_gtk_linux.h"
 #include "host_seamless.h"
+#include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <set>
 namespace LinuxHost
@@ -51,16 +53,85 @@ class WaylandSeamless
     unsigned cursor_handle = ~0u;
     std::vector<unsigned> cursor_pixels;
     bool cursor_visible = true;
+    // Pointer trails (SPI_SETMOUSETRAILS). A seamless window of Wayland
+    // knows neither where it lies on the screen nor may it put a window of
+    // its own there, but the pointer's picture is the program's to draw and
+    // may be larger than a cursor: the pictures the trail leaves behind lie
+    // in it around the hot spot, oldest lowest, the pointer over them. The
+    // compositor shows it over everything, the mouse passes through it, and
+    // a new picture follows each move of the trail.
+    static constexpr int TrailReach = 512; // the farthest picture, from the hot spot
+    unsigned trail_serial = ~0u;
+    int cursor_width = 0, cursor_height = 0, cursor_hot_x = 0, cursor_hot_y = 0;
+    unsigned cursor_trail = 0;
+    void Compose(std::vector<unsigned> &pixels, int &w, int &h, int &hx, int &hy, const User::HostTrailImage *images,
+                 unsigned count, unsigned &shown)
+    {
+        shown = 0;
+        Gdi::POINT at{};
+        User::CursorPosition(&at);
+        struct Picture
+        {
+            std::vector<unsigned> argb;
+            int left, top, width, height;
+        };
+        std::vector<Picture> pictures;
+        int left = at.x - hx, top = at.y - hy, right = left + w, bottom = top + h;
+        for (unsigned i = 0; i < count; ++i)
+        {
+            static unsigned argb[128 * 128];
+            unsigned identifier = 0, handle = 0;
+            int pw = 0, ph = 0, px = 0, py = 0;
+            if (!X86::Application::HostCursorPicture(images[i].context, images[i].shape, identifier, handle, pw, ph,
+                                                     px, py, argb, 128 * 128) ||
+                pw <= 0 || ph <= 0 || pw > 128 || ph > 128)
+                continue;
+            if (std::abs(images[i].x - at.x) > TrailReach || std::abs(images[i].y - at.y) > TrailReach)
+                continue;
+            Picture picture{std::vector<unsigned>(argb, argb + pw * ph), images[i].x - px, images[i].y - py, pw, ph};
+            left = std::min(left, picture.left);
+            top = std::min(top, picture.top);
+            right = std::max(right, picture.left + pw);
+            bottom = std::max(bottom, picture.top + ph);
+            pictures.push_back(std::move(picture));
+        }
+        if (pictures.empty())
+            return;
+        Picture pointer{std::move(pixels), at.x - hx, at.y - hy, w, h};
+        pictures.push_back(std::move(pointer));
+        w = right - left;
+        h = bottom - top;
+        hx = at.x - left;
+        hy = at.y - top;
+        pixels.assign(size_t(w) * h, 0);
+        for (const auto &picture : pictures)
+            for (int y = 0; y < picture.height; ++y)
+                for (int x = 0; x < picture.width; ++x)
+                    if (const unsigned pixel = picture.argb[size_t(y) * picture.width + x]; pixel >> 24)
+                        pixels[size_t(picture.top - top + y) * w + picture.left - left + x] = pixel;
+        shown = unsigned(pictures.size() - 1);
+    }
     void Pointer()
     {
         unsigned id = 0, handle = 0, argb[128 * 128];
         int w = 0, h = 0, hx = 0, hy = 0;
         const bool visible = X86::Application::HostPointer(id, handle, w, h, hx, hy, argb, 128 * 128);
+        User::HostTrailImage images[16];
+        unsigned serial = 0;
+        const unsigned count = User::HostPointerTrail(images, 16, serial);
         std::vector<unsigned> pixels;
         if (visible && w > 0 && h > 0 && w <= 128 && h <= 128)
             pixels.assign(argb, argb + w * h);
-        if (handle == cursor_handle && pixels == cursor_pixels && visible == cursor_visible)
+        if (handle == cursor_handle && pixels == cursor_pixels && visible == cursor_visible &&
+            serial == trail_serial)
             return;
+        cursor_handle = handle;
+        cursor_visible = visible;
+        cursor_pixels = pixels;
+        trail_serial = serial;
+        unsigned shown = 0;
+        if (!pixels.empty() && count)
+            Compose(pixels, w, h, hx, hy, images, count, shown);
         if (cursor)
             g_object_unref(cursor);
         cursor = nullptr;
@@ -85,9 +156,11 @@ class WaylandSeamless
             cursor = gdk_cursor_new_from_pixbuf(display, pixbuf, hx, hy);
             g_object_unref(pixbuf);
         }
-        cursor_handle = handle;
-        cursor_visible = visible;
-        cursor_pixels = std::move(pixels);
+        cursor_width = cursor ? w : 0;
+        cursor_height = cursor ? h : 0;
+        cursor_hot_x = hx;
+        cursor_hot_y = hy;
+        cursor_trail = shown;
         for (auto &entry : windows)
             if (auto *window = gtk_widget_get_window(entry.second->canvas))
                 gdk_window_set_cursor(window, cursor);
@@ -377,6 +450,8 @@ class WaylandSeamless
     {
         windows.clear();
         foreground = 0;
+        trail_serial = ~0u;
+        cursor_handle = ~0u;
         User::SetHostPointerWindow(0);
     }
     void Present(SDL_Window *, const HostMenu::State &state, const unsigned char *, bool changed)
@@ -524,6 +599,8 @@ class WaylandSeamless
         if (!file)
             return;
         fprintf(file, "view seamless=1 backend=wayland windows=%zu updates=%llu\n", windows.size(), updates);
+        fprintf(file, "pointer width=%d height=%d hot_x=%d hot_y=%d trail=%u\n", cursor_width, cursor_height,
+                cursor_hot_x, cursor_hot_y, cursor_trail);
         for (const auto &entry : windows)
         {
             const auto &n = *entry.second;

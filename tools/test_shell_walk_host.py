@@ -140,6 +140,10 @@ MEASURE_DONE
 '''
 # What Neo98 still answers otherwise (docs/KNOWN-GAPS.md).
 KNOWN = {
+    # Measured at 8 bits per pixel, where COMCTL32 draws the drag image's
+    # colours as they are; Neo98 runs this at 32, where COMCTL32 mixes the
+    # image with a new bitmap, black in Neo98 and old memory in Windows
+    # (docs/DRAG-AND-DROP.md).
     'lock.image=0,begin:1,enter:1;at50:0000ff00,00ffffff,move:1;at80:00ffffff,0000ff00;screen:0000ff00,leave:1;after:00ffffff':
         'lock.image=0,begin:1,enter:1;at50:00007f00,00ffffff,move:1;at80:00ffffff,0000b000;screen:0000b000,leave:1;after:00ffffff',
     # ACCSTAT.EXE starts and ends as in Windows. In this run of Windows it had

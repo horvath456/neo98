@@ -27,8 +27,19 @@ empty visible region of a locked window, and the window's own
 | `GetDC`, `BeginPaint`, `DCX_CACHE \| DCX_USESTYLE`, `DCX_CLIPCHILDREN` | children clipped |
 | `GetWindowDC`, `DCX_WINDOW \| DCX_USESTYLE` | children not clipped |
 
-COMCTL32 draws a green square of an image list of `ILC_COLOR` as 00FF00h in
-Windows 98 and darker in Neo98 (`docs/KNOWN-GAPS.md`).
+The image itself depends on the depth of the display. With 256 colours
+COMCTL32 drags a 4-bit copy of the image list and draws its colours as they
+are: a green square of an image list of `ILC_COLOR` is 00FF00h, in Windows
+98 SE as in Neo98. With 16 bits and more it drags a 16-bit copy and mixes
+it, pixel by pixel in the bits of that copy, with a bitmap it has just made
+with `CreateCompatibleBitmap`. Windows 98 leaves such a bitmap holding
+whatever its memory held before (000080h, 188800h, FF00FFh and other
+colours, measured in Windows 98 SE under QEMU at 8, 16 and 24 bits with
+`tools/image_list_colors_fixture.c`), so the image comes out lighter or
+darker or tinted from one drag to the next; Neo98's new bitmaps are black
+and its image always comes out darker, the green 007F00h. The lines of
+`tools/test_shell_walk_host.py` were measured at 8 bits and Neo98 runs that
+test at 32, where its answer is that mixture (docs/KNOWN-GAPS.md).
 
 ## WM_DROPFILES
 

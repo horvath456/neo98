@@ -62,6 +62,43 @@ pressed OK; and Enter sent nothing for a missing or a hidden control
 (`Application::DialogProcedure`, `DialogMessage`). Test:
 `tools/test_dialog_enter_host.py`.
 
+## Mnemonics on a page
+
+A mnemonic of a control on a page works from every control of the page:
+`IsDialogMessage` of the sheet searches the page, a dialog that is a control
+of the sheet (`DS_CONTROL`, `WS_EX_CONTROLPARENT`), as part of the sheet's
+own controls, the group of the focus first, and from a combo box's edit
+field as from any other control. Measured in Windows 98 SE under QEMU with
+`tools/sheet_mnemonic_fixture.c`: a page with an edit, a drop-down list, a
+drop-down combo box, two push buttons and a check box, the statics before
+the fields with mnemonics of their own; ALT with each mnemonic, ALT with a
+letter no control has and two letters alone, with the focus in each
+control and with each list dropped down, 63 cases.
+
+- ALT and a push button's letter press it (`BN_CLICKED`) and leave the
+  focus where it was, also in a combo box whose list is dropped down: the
+  list stays open.
+- ALT and the check box's letter give it the focus and check it; a
+  static's letter gives the focus to the next tab stop, the edit field of a
+  combo box for a drop-down combo box.
+- ALT and a letter no control has: `WM_SYSCOMMAND SC_KEYMENU` reaches the
+  sheet (the beep of a window without a menu), and the focus stays. ALT and
+  the A of the disabled "&Apply" is the same.
+- A letter alone in an edit field or a combo box's field is typed; on a
+  button or the check box it works as with ALT; on a drop-down list it is
+  the list's (it selects by the first letter) and presses nothing.
+
+Display Properties on its page Settings: the button is "A&dvanced...", so
+ALT+D opens the adapter's sheet with the focus on the box Colors, and ALT+V
+does nothing (Windows 98 SE as Neo98). An earlier note here had ALT+V
+beeping in Neo98 as a fault; it was the wrong letter.
+
+Neo98 gave the same answers in 62 of the 63 cases. The one apart was the
+combo box: with its list dropped down and the focus in its field, the
+mnemonic of its own label closed the list in Windows and not in Neo98
+([COMBO-BOX.md](COMBO-BOX.md)). `tools/test_sheet_mnemonic_host.py` runs the
+fixture and compares every line.
+
 ## The default button when the pages change
 
 When a page becomes the current one and the focus is not on the tab,
