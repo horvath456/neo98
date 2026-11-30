@@ -1266,6 +1266,16 @@ private:
     void DropSessionDibs(bool all, bool unmap);
     static void ReleaseDibLease(void *,const Gdi::DibLease &);
     static void ReleaseDibView(void *,const Gdi::DibLease &);
+    // The bits of a DIB section in a view of a file mapping
+    // (CreateDIBSection with hSection, src/x86_gdi.cpp).
+    bool SectionDibLease(unsigned bits, unsigned bytes, unsigned view, Gdi::DibLease &);
+    static void ReleaseSectionDib(void *,const Gdi::DibLease &);
+    // The host bytes behind [address, address + bytes) when that range lies
+    // in one block of the session arena, the same in every process.
+    static unsigned char *SessionHostBytes(unsigned address, unsigned bytes);
+    // The address of this process's view of a file mapping that holds
+    // `address`, or 0.
+    unsigned MappingViewContaining(unsigned address);
     unsigned PublicGdiObject(unsigned) const;
     unsigned GdiApi(ApiName, const unsigned *);
     unsigned SelectMappedTextFont(unsigned dc, unsigned &temporary);

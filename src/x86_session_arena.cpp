@@ -288,6 +288,13 @@ Application::SessionBlock *Application::FindSessionBlock(unsigned address)
             return &block;
     return nullptr;
 }
+unsigned char *Application::SessionHostBytes(unsigned address, unsigned bytes)
+{
+    auto *block = FindSessionBlock(address);
+    if (!block || !block->host || bytes > block->size || address - block->base > block->size - bytes)
+        return nullptr;
+    return block->host + (address - block->base);
+}
 // A section of the session is found by its address and nothing else. The
 // module names the loaders hand in differ in case between processes, and the
 // same DLL arrived as both `VERSION.DLL` and `VERSION.dll`; two records for

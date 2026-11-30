@@ -1126,18 +1126,13 @@ struct DibConstructor {
     else if (!io.Write(p, &v, 4))
       io.Error(87);
   }
-  unsigned MapView(unsigned, unsigned, unsigned, unsigned, unsigned) {
-    io.Error(50);
-    return 0;
+  unsigned MapView(unsigned section, unsigned, unsigned, unsigned offset, unsigned) {
+    return io.MapSection(section, offset);
   }
-  void UnmapView(unsigned) {}
+  void UnmapView(unsigned view) { io.UnmapSection(view); }
   unsigned CreateSection16(unsigned dc, unsigned info, unsigned usage,
-                           unsigned output, unsigned section, unsigned,
+                           unsigned output, unsigned section, unsigned offset,
                            unsigned) {
-    if (section) {
-      io.Error(50);
-      return 0;
-    }
     if (dc && !DC(dc)) {
       io.Error(87);
       return 0;
@@ -1150,6 +1145,8 @@ struct DibConstructor {
     if (!ReadDibFormat(io, info, usage, format,nullptr,true,0,DC(dc),true))
       return 0;
     if (format.rle) return 0;
+    if (section)
+      return SectionBitmap(format, usage, output, offset);
     const unsigned rounded = (format.bytes + 4095) & ~4095u;
     if (rounded > DibLimit - dib_bytes) {
       io.Error(8);
@@ -1198,6 +1195,44 @@ struct DibConstructor {
     }
     if (IsScratch(output))
       temporary = pointer;
+    return handle;
+  }
+  // The bits in the view CreateSection mapped (Win98DibPublic): GDI keeps
+  // what the section holds and gives the view back with the bitmap. The
+  // view's address minus the low word of the offset is the view itself.
+  // GetObject's dshSection and dsOffset stay 0, as Windows 98 answers them
+  // (measured, tools/dib_section_mapping_fixture.c).
+  unsigned SectionBitmap(const DibFormat &format, unsigned usage, unsigned output,
+                         unsigned offset) {
+    const unsigned bits = Read32(output);
+    void *storage = malloc(sizeof(DibRecord));
+    if (!storage) {
+      io.Error(8);
+      return 0;
+    }
+    auto *record = new (storage) DibRecord{};
+    record->format = format;
+    record->format.Write32(0x114, format.bytes);
+    if (!usage) record->format.Write32(0x120, format.colors);
+    if (!io.SectionLease(bits, format.bytes, bits - (offset & 65535), record->lease) ||
+        !record->lease.host) {
+      record->~DibRecord();
+      free(record);
+      io.Error(8);
+      return 0;
+    }
+    dib_bytes += record->lease.bytes;
+    const unsigned handle = Allocate(BitmapObject);
+    if (!handle) {
+      // The lease gives the view back; CreateSection must not do it again.
+      record->lease.release = nullptr;
+      DestroyDib(record);
+      io.Error(8);
+      return 0;
+    }
+    auto *object = Find(handle, BitmapObject);
+    object->dib = record;
+    object->bitmap = DibView(record->format, record->lease.host, format.height);
     return handle;
   }
   unsigned CreateBitmap16(unsigned dc, unsigned header, unsigned flags,

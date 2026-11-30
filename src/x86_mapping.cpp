@@ -888,6 +888,15 @@ unsigned Application::MappedViewBytes(unsigned address)
 {
     return mapping_system ? mapping_system->ViewBytes(address) : 0;
 }
+unsigned Application::MappingViewContaining(unsigned address)
+{
+    if (!mapping_system) return 0;
+    for (auto *view = mapping_system->state.views; view; view = view->next)
+        if (view->object && address >= view->address &&
+            (unsigned long long)address < (unsigned long long)view->object->base + view->object->size)
+            return view->address;
+    return 0;
+}
 unsigned Application::MappedViewCommit(unsigned address, unsigned bytes)
 {
     if (!mapping_system || !bytes) return 0;
