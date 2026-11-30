@@ -59,7 +59,7 @@ fixture `tools/print_draw_fixture.c`), GDI gives the driver:
 | FillRgn, PaintRgn, FrameRgn, InvertRgn | the driver's BitBlt without a source, one call per rectangle of the region |
 | SetPixel, SetPixelV | Pixel |
 | FloodFill, ExtFloodFill | FALSE without RC_FLOODFILL |
-| StrokePath, FillPath, StrokeAndFillPath | the flattened path: the interior in scan lines, each figure a polyline; a wide pen's stroke as the widened path in scan lines of the pen's colour |
+| StrokePath, FillPath, StrokeAndFillPath | the flattened path: the interior in scan lines, each figure closed, each figure a polyline; a wide pen's stroke as the widened path in scan lines of the pen's colour (WINDING) |
 | StretchDIBits, SetDIBitsToDevice | StretchDIB (28), the clip cut by the destination |
 | BitBlt, StretchBlt | a monochrome source as a GDI BITMAP to the driver's BitBlt and StretchBlt; another source as a DIB to StretchDIB |
 | a pattern brush | tiles of its bitmap, aligned to the brush origin |
@@ -88,15 +88,15 @@ Paint a bitmap, MSPRINT2's printer test page, WordPad a long text through its
 Print dialog, and the fixture in US Letter, in A4 landscape with two collated
 copies and in TrueType faces the printer has no font for. Neo98 writes the
 same bytes, but for the creation date of PostScript, for every job of
-Notepad, WordPad and the test page on both printers, for Paint and the
-fixture on the text-only printer (`tools/test_print_programs_host.py`, 16 of
-16; `tools/test_print_drawing_host.py`, 12 of 12). What differs:
+Notepad, WordPad and the test page on both printers, for the fixture on
+both printers in letter and landscape, and for Paint on the text-only
+printer (`tools/test_print_programs_host.py`, 16 of 16;
+`tools/test_print_drawing_host.py`, 14 of 14). The fixture's wide StrokePath
+is GDI's widened outline filled in scan lines, each figure closed with its
+first point ([GDI-COMPARE.md](GDI-COMPARE.md)), and its FrameRgn the region
+less what stays of it when it moves by the frame's size to the four
+corners. What differs:
 
-- The fixture on PSCRIPT, in a thing that is not the printer's: the outline
-  of WidenPath differs at the corners ([GDI-COMPARE.md](GDI-COMPARE.md)).
-  The regions of CreateEllipticRgn and CreateRoundRectRgn, a pixel larger
-  in Neo98 then (the box (150, 1350, 450, 1650) against (150, 1350, 449,
-  1649)), are Windows' own now.
 - Paint on PSCRIPT: the image goes out 201 device units high on Windows 98,
   200 in Neo98; Paint calls StretchDIBits(159, 192, 300, 200) in MM_TEXT in
   Neo98, so a value Paint reads before differs. The rest is the same.
