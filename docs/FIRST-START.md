@@ -132,7 +132,8 @@ same as before, but for times and the numbers of temporary files. What is left
 of the processor is spread thin: the far calls of the 32-bit gates (1.4
 million), the starts of the programs (each section starts RUNDLL and
 RUNONCE and binds their modules), the change of the processor's state at
-each entry, and the scheduler's look at every thread of every process.
+each entry, and the scheduler's look at every thread of every process
+(docs/PERFORMANCE.md).
 
 Two costs of the gates are gone since. Each call read the host's clock for
 the turn of its thread, a `clock_gettime` system call while the guest's TSC
