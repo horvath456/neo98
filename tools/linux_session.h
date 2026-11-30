@@ -345,6 +345,7 @@ class Session
         if (options.desktop_width) X86::Application::SetHostDisplay(options.desktop_width, options.desktop_height, false);
         app = std::make_unique<X86::Application>(Log);
         X86::Application::ReturnZeroPages(*app);
+        if (const char *from = getenv("NEO98_TRACE_CALLS_FROM")) { app->trace_calls = true; app->trace_from = (unsigned)strtoul(from, nullptr, 10); }
         // The layout of the keyboard is the machine's before it runs: once
         // the processor exists, ConfigureKeyboardLayout refuses (as the Mac
         // host calls it right after making the application).

@@ -351,8 +351,12 @@ unsigned Application::QuartzVxdControl(const unsigned *a)
 }
 unsigned Application::QuartzRingAllocate(unsigned pages)
 {
-    // _PageReserve answers -1 for what it cannot reserve.
-    if (!pages || pages > 0x4000) return ~0u;
+    // _PageReserve answers -1 for what it cannot reserve, _PageCommit 0 for
+    // what it cannot commit; the VxD then answers -1. Only the address space
+    // and the commit limit bound a ring: QUARTZ.DLL's MPEG-1 splitter asks
+    // for a hundred times the mux rate of the stream in bytes, and ffmpeg
+    // writes 110 MB/s for a video of unknown bit rate, a ring of 53808 pages.
+    if (!pages || pages > 0x3fe00) return ~0u;
     QuartzRing *ring = nullptr;
     for (auto &r : quartz_rings)
         if (!r.base && !ring) ring = &r;
@@ -398,7 +402,9 @@ unsigned Application::QuartzRingAllocate(unsigned pages)
         return ~0u;
     }
     e.origin = base;
-    if (!virtual_memory.CommitMapping(e, base >> 12, pages * 2, 0x60000))
+    // The second half is the first one's pages again (_PageAttach): the ring
+    // counts N pages against the commit, not 2N.
+    if (!virtual_memory.CommitMapping(e, base >> 12, pages * 2, 0x60000, pages))
     {
         ReleaseMappingPages(base);
         HostSharedMemory::Free(host);
@@ -412,7 +418,8 @@ bool Application::QuartzRingFree(unsigned base)
     for (auto &ring : quartz_rings)
         if (ring.base && ring.base == base)
         {
-            ReleaseMappingPages(base);
+            MemoryBackend e(*this);
+            virtual_memory.ReleaseMapping(e, base, ring.pages);
             HostSharedMemory::Free(ring.host);
             ring = {};
             return true;

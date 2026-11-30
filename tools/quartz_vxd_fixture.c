@@ -17,11 +17,16 @@
  *     high-to-low  1 when a byte written into the second half shows in the first
  *     zero         1 when the pages read as zero at first
  *     state        VirtualQuery's State of the address after code 2 (10000h: free)
+ *   ring53808     the same for the ring QUARTZ.DLL's MPEG-1 splitter asks for
+ *                 when ffmpeg wrote the file (a hundred times its mux rate of
+ *                 about 110 MB/s; only the first and last pages are read)
  *   bad=ok,error  an unknown code
  *   small=ok,returned  code 1 with an output of two bytes
  *
  * Every line goes into C:\QTZVXD\RESULT.TXT and to COM1, the last
  * "MEASURE_DONE": the same program measures the real Windows under QEMU.
+ * "QTZVXD.EXE chain" leaves MEASURE_DONE out, for a program that runs it
+ * first and measures more (tools/directshow_mpeg_fixture.c).
  *
  * QTZVXD.EXE state (Neo98 only, tools/test_quartz_vxd_host.py): a ring of
  * sixteen pages, the size QUARTZ.DLL asks for, with a mark in its first
@@ -64,9 +69,15 @@ static void ring(HANDLE device, DWORD pages)
     DWORD state = 0;
     if (ok && address && address != 0xffffffffu)
     {
+        /* A large ring is read only at its first and last pages, which the
+         * machine then has to commit (the measured one has 128 MB). */
         for (i = 0; i < size; i += 512)
+        {
+            if (size > 0x100000 && i == 4096)
+                i = size - 4096;
             if (p[i] || p[size + i])
                 zero = 0;
+        }
         p[100] = 0x5a;
         low = p[size + 100] == 0x5a;
         p[2 * size - 1] = 0xa5;
@@ -169,6 +180,7 @@ void mainCRTStartup(void)
         line(text);
         ring(device, 1);
         ring(device, 4);
+        ring(device, 53808);
         SetLastError(0);
         ok = DeviceIoControl(device, 7, 0, 0, 0, 0, &returned, 0);
         wsprintfA(text, "bad=%d,%lu", ok ? 1 : 0, GetLastError());
@@ -179,7 +191,8 @@ void mainCRTStartup(void)
         line(text);
         CloseHandle(device);
     }
-    line("MEASURE_DONE");
+    if (lstrlenA(command) < 5 || lstrcmpA(command + lstrlenA(command) - 5, "chain"))
+        line("MEASURE_DONE");
     if (out != INVALID_HANDLE_VALUE)
         CloseHandle(out);
     if (serial != INVALID_HANDLE_VALUE)

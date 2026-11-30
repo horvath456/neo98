@@ -53,6 +53,11 @@ class Space
     U ReserveMapping(Backend &, U page, U pages, U protection_flags);
     U CommitMapping(Backend &, U page, U pages, U protection_flags);
     U ReleaseMapping(Backend &, U base);
+    // A mapping of which `attached` pages are the frames of its other pages
+    // again (_PageAttach, the ring buffers of QUARTZ.VXD): those pages count
+    // once against the commit, and the release takes the same number.
+    U CommitMapping(Backend &, U page, U pages, U protection_flags, U attached);
+    U ReleaseMapping(Backend &, U base, U attached);
     U ReserveHeap(Backend &, U arena, U pages);
     U CommitHeap(Backend &, U page, U pages);
     U DecommitHeap(Backend &, U page, U pages);
@@ -100,8 +105,8 @@ class Space
     Region *Containing(U base, U size);
     const Region *Containing(U base, U size) const;
     U Reserve(Backend &, U page, U pages, U flags, Owner);
-    U Commit(Backend &, U page, U pages, U flags, Owner);
-    U Release(Backend &, U base, Owner);
+    U Commit(Backend &, U page, U pages, U flags, Owner, U attached = 0);
+    U Release(Backend &, U base, Owner, U attached = 0);
     bool Decommit(Backend &, Region &, U first, U count);
 };
 } // namespace VirtualMemory
