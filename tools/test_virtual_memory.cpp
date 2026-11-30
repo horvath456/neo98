@@ -445,8 +445,40 @@ static void heap_ownership()
     assert(!memory.CommitHeap(e, ordinary >> 12, 1) && !memory.DecommitHeap(e, mapped >> 12, 1));
     assert(memory.Release(e, ordinary) && memory.ReleaseMapping(e, mapped));
 }
+// A ring of QUARTZ.VXD: 2N pages whose second half is the first half's
+// memory again (_PageAttach). The N attached pages count once, so a ring
+// of 40000 pages fits under the 65536 committed pages where its 80000 pages
+// would not, and the release gives back what the commit counted.
+static void attached_mapping()
+{
+    struct Light final : VirtualMemory::Backend
+    {
+        bool Available(U, U) override { return true; }
+        bool Map(U, U, U) override { return true; }
+        bool Unmap(U, U) override { return true; }
+        bool Protect(U, U, U) override { return true; }
+    } e;
+    auto owned_memory = std::make_unique<VirtualMemory::Space>();
+    auto &memory = *owned_memory;
+    const U pages = 40000;
+    const U ring = memory.ReserveMapping(e, 0x80000400, 2 * pages, 0);
+    assert(ring != ~0u && ring < 0x80000000u);
+    assert(!memory.CommitMapping(e, ring >> 12, 2 * pages, 0x60000));
+    assert(!memory.CommitMapping(e, ring >> 12, 2, 0x60000, 3));
+    assert(!memory.CommittedPages());
+    assert(memory.CommitMapping(e, ring >> 12, 2 * pages, 0x60000, pages));
+    assert(memory.CommittedPages() == pages);
+    // What is left of the commit limit is still there for other commits.
+    const U other = memory.Reserve(e, 0x80000400, 65536 - pages + 1, 0);
+    assert(other != ~0u && !memory.Commit(e, other >> 12, 65536 - pages + 1, 0x60000));
+    assert(memory.Commit(e, other >> 12, 65536 - pages, 0x60000));
+    assert(memory.Release(e, other) && memory.CommittedPages() == pages);
+    assert(memory.ReleaseMapping(e, ring, pages) && !memory.CommittedPages());
+}
+
 int main()
 {
+    attached_mapping();
     heap_ownership();
     interval_integration();
     descriptor_lifecycle();
@@ -537,5 +569,6 @@ int main()
     memory.Forget(0x400000, 0x30000);
     puts("VIRTUAL MEMORY PASS reservations, split states, rollback, protections, zero recommit, ownership, "
          "reuse, VMM descriptor exhaustion and reuse, private 64-KiB reservation granularity, execute-only callbacks, "
-         "mapping ownership, overlapping commits, MEM_MAPPED queries, mapping rollback and descriptor reuse");
+         "mapping ownership, overlapping commits, MEM_MAPPED queries, mapping rollback and descriptor reuse, "
+         "attached pages counted once");
 }
