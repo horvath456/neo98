@@ -164,6 +164,9 @@ bool Application::MidiDeviceOfHandle(unsigned handle, unsigned types, void *&fou
 void Application::MidiNotify(void *opaque, unsigned message, unsigned parameter)
 {
     auto &device = *(MidiDevice *)opaque;
+    // A device a 16-bit program opened: its callback is a far procedure, a
+    // window or a task of that side (src/win16_mmsystem.cpp).
+    if (device.process && device.process->Win16MidiNotify(device.record, message, parameter)) return;
     switch (device.kind)
     {
     case CallbackWindow:
