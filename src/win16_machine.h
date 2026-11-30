@@ -183,6 +183,8 @@ struct Application::Win16Machine
     // CON as standard input, output and error, AUX and PRN. A bit is
     // set once the task closed that handle, like the JFT entry DOS frees.
     unsigned standard_closed = 0;
+    // The device information word of each handle of `files` (INT 21h 4400h).
+    unsigned char file_info[64] = {};
     // INT 21h/AH=59h reports the most recent DOS failure with its class,
     // suggested action and locus. Successful calls do not erase it.
     unsigned dos_error = 0, dos_error_class = 0, dos_error_action = 0, dos_error_locus = 0;
@@ -432,6 +434,29 @@ struct Application::Win16Machine
     bool country_loaded = false;
     unsigned char country_info[0x26] = {};
     unsigned real_mode_selectors[0x400] = {};
+    // DOS's flags of INT 21h (src/win16_dos.cpp): verify (2Eh, 54h), the
+    // extended break flag (3302h) and the allocation strategy (58h).
+    unsigned dos_verify = 0, dos_break = 0, dos_strategy = 0;
+    // INT 1Ah: the tick count 01h set, as a difference to the time of day,
+    // and the alarm of 06h (minutes of the day plus one, 0 for none).
+    unsigned bios_tick_offset = 0, bios_alarm = 0;
+    // The vectors of protected mode the program set (INT 21h 25h, DPMI
+    // 0205h) as selector:offset, 0 for the port's own; the exception
+    // handlers of DPMI 0203h; inside the port's handler of a vector.
+    unsigned pm_vectors[256] = {};
+    unsigned exception_handlers[32] = {};
+    unsigned vector_bypass = 0;
+    // DPMI: the selectors of 0002h, the blocks of 0501h, the virtual
+    // interrupt flag of 0900h, the watchpoints of 0B00h.
+    struct DpmiSegment { unsigned segment = 0, selector = 0; } dpmi_segments[32];
+    struct LinearBlock { unsigned address = 0, size = 0; } linear_blocks[32];
+    unsigned virtual_interrupts_off = 0, watchpoints = 0;
+    // The searches of INT 21h 714Eh: DOS's handle, the Win32 search, the
+    // attributes allowed and required; the next handle.
+    struct LongFind { unsigned handle = 0, find = 0, allowed = 0, required = 0; } long_finds[16];
+    unsigned next_long_find = 0x0262;
+    // DPMI 0E01h's bits, kept as XOR 1: the coprocessor is the program's at first.
+    unsigned fpu_bits = 0;
 };
 // A 16-bit Pascal frame. The far call pushed the return address, the
 // arguments are behind it, and the callee removes them.
