@@ -60,7 +60,7 @@ bool OwnerBarDue(unsigned slot,bool frame=false)
 }
 bool PendingOwnerBars()
 {
-    for(unsigned i=0;i<MaxWindows;++i)if(OwnerBarDue(i))return true;
+    for(unsigned i=0;i<window_top;++i)if(TaskSlot(i)&&OwnerBarDue(i))return true;
     return false;
 }
 static bool Meets(const Gdi::RECT &a,const Gdi::RECT &b)
@@ -128,8 +128,13 @@ unsigned DrawOwnerBar(unsigned slot,const Gdi::RECT &part,bool active)
 }
 unsigned ServeOwnerBars(HWND only)
 {
+    // One window: its slot alone; all: the bound task's windows in the
+    // order of the slots.
+    // window_top is read again for each slot: a callback may create windows.
+    const unsigned first=only?(only&1023)-1:0;
     unsigned painted=0;
-    for(unsigned slot=0;slot<MaxWindows;++slot){
+    for(unsigned slot=first;slot<(only?first+1:window_top)&&slot<MaxWindows;++slot){
+        if(!TaskSlot(slot))continue;
         const HWND h=Handle(slot);if((only&&h!=only)||!OwnerBarDue(slot))continue;
         const auto *w=Find(h);
         if(DrawOwnerBar(slot,w->menu_bar,CaptionActive(h,*w)))++painted;
