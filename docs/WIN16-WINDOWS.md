@@ -63,6 +63,19 @@ to its `CallWindowProc` and write back:
   (`Win16Mark`); `CallWindowProcA` calls the 16-bit code behind it, and
   written back it stays the same procedure.
 - A 16-bit procedure read by the 16-bit side is its own far pointer.
+- The procedure of a dialog, `DWL_DLGPROC` (index 4 of `GetWindowLong` and
+  `SetWindowLong` on a dialog), goes the same way: the 32-bit side keeps the
+  mark of the program's procedure, and the 16-bit side reads and writes far
+  pointers. CTL3D's subclass of a dialog reads it for `WM_CTLCOLOR` and calls
+  it with `CallWindowProc`; while index 4 answered the mark, the Wise
+  installers and uninstallers (ATTSETUP.EXE of the AT&T sign-up, the
+  UNWISE.EXE of installed programs) jumped to 7101:0008 and ended with a
+  fault on their first page.
+
+`tools/test_win16_installer_entries_host.py` reads, replaces and calls the
+procedure of a dialog this way (`tools/installer_entries_win16_fixture.asm`,
+measured in Windows 98 SE), and `tools/test_win16_wise_host.py` starts the
+two Wise programs, sees their first window and closes them again.
 
 `tools/test_win16_subclass_mix_host.py` puts a 32-bit procedure from a
 `WH_CBT` hook DLL (`tools/subclass_mix_fixture.c`) and a 16-bit one

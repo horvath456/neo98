@@ -341,7 +341,49 @@ unsigned Application::Win16SystemOrdinal(const char *module, const char *name)
         {"REGSETVALUEEX", 226}, {"REGFLUSHKEY", 227}, {"HMEMCPY", 348}, {"_HREAD", 349},
         {"_HWRITE", 350}, {"LSTRCPYN", 353}, {"LOADLIBRARYEX32W", 513}, {"FREELIBRARY32W", 514},
         {"GETPROCADDRESS32W", 515}, {"CALLPROC32W", 517}, {"GETCURRENTDIRECTORY", 411},
-        {"SETCURRENTDIRECTORY", 412}, {"ISPEFORMAT", 431}, {"ISDBCSLEADBYTE", 207}
+        {"SETCURRENTDIRECTORY", 412}, {"ISPEFORMAT", 431}, {"ISDBCSLEADBYTE", 207},
+        // The other names of KRNL386.EXE (its resident and nonresident name
+        // tables) whose entries these gates serve.
+        {"LOCALNOTIFY", 14}, {"GLOBALFREEALL", 26}, {"GETMODULENAME", 27},
+        {"GLOBALMASTERHANDLE", 28}, {"POSTEVENT", 31}, {"SETPRIORITY", 32}, {"LOCKCURRENTTASK", 33},
+        {"GETTASKQUEUE", 35}, {"ENABLEDOS", 41}, {"DISABLEDOS", 42}, {"LOADMODULE", 45},
+        {"FREEMODULE", 46}, {"ALLOCRESOURCE", 66}, {"SETRESOURCEHANDLER", 67},
+        {"DELETEPATHNAME", 76}, {"GETTEMPDRIVE", 92}, {"GETCODEHANDLE", 93},
+        {"DEFINEHANDLETABLE", 94}, {"GETTEMPFILENAME", 97}, {"GETLASTDISKCHANGE", 98},
+        {"GETLPERRMODE", 99}, {"VALIDATECODESEGMENTS", 100}, {"NOHOOKDOSCALL", 101},
+        {"NETBIOSCALL", 103}, {"GETCODEINFO", 104}, {"GETEXEVERSION", 105},
+        {"SETSWAPAREASIZE", 106}, {"GLOBALWIRE", 111}, {"GLOBALUNWIRE", 112}, {"OLDYIELD", 117},
+        {"UNDEFDYNLINK", 120}, {"ISTASKLOCKED", 122}, {"KBDRST", 123}, {"ENABLEKERNEL", 124},
+        {"DISABLEKERNEL", 125}, {"MEMORYFREED", 126}, {"GETEXEPTR", 133}, {"GETHEAPSPACES", 138},
+        {"GETPROFILESECTIONNAMES", 142}, {"GETPRIVATEPROFILESECTIONNAMES", 143},
+        {"CREATEDIRECTORY", 144}, {"REMOVEDIRECTORY", 145}, {"DELETEFILE", 146},
+        {"GETVERSIONEX", 149}, {"DIRECTEDYIELD", 150}, {"GLOBALNOTIFY", 154}, {"GETTASKDS", 155},
+        {"LIMITEMSPAGES", 156}, {"GETCURPID", 157}, {"ISWINOLDAPTASK", 158},
+        {"LOCALCOUNTFREE", 161}, {"LOCALHEAPSIZE", 162}, {"GLOBALLRUOLDEST", 163},
+        {"GLOBALLRUNEWEST", 164}, {"A20PROC", 165}, {"GETEXPWINVER", 167}, {"DIRECTRESALLOC", 168},
+        {"ALLOCCSTODSALIAS", 170}, {"ALLOCALIAS", 172}, {"PRESTOCHANGOSELECTOR", 177},
+        {"LONGPTRADD", 180}, {"GLOBALDOSALLOC", 184}, {"GLOBALDOSFREE", 185},
+        {"SETSELECTORLIMIT", 189}, {"GLOBALPAGELOCK", 191}, {"GLOBALPAGEUNLOCK", 192},
+        {"SELECTORACCESSRIGHTS", 196}, {"VALIDATEFREESPACES", 200}, {"REPLACEINST", 201},
+        {"REGISTERPTRACE", 202}, {"DEBUGBREAK", 203}, {"SWAPRECORDING", 204}, {"CVWBREAK", 205},
+        {"ALLOCSELECTORARRAY", 206}, {"REGENUMVALUE", 223}, {"GLOBALSMARTPAGELOCK", 230},
+        {"GLOBALSMARTPAGEUNLOCK", 231}, {"REGLOADKEY", 232}, {"REGUNLOADKEY", 233},
+        {"REGSAVEKEY", 234}, {"INVALIDATENLSCACHE", 235}, {"GETPRODUCTNAME", 236},
+        {"LOCALHANDLEDELTA", 310}, {"GETSETKERNELDOSPROC", 311}, {"DEBUGDEFINESEGMENT", 314},
+        {"WRITEOUTPROFILES", 315}, {"FATALEXITHOOK", 318}, {"FLUSHCACHEDFILEHANDLE", 319},
+        {"ISTASK", 320}, {"ISROMMODULE", 323}, {"LOGERROR", 324}, {"LOGPARAMERROR", 325},
+        {"ISROMFILE", 326}, {"_DEBUGOUTPUT", 328}, {"ISBADREADPTR", 334}, {"ISBADWRITEPTR", 335},
+        {"ISBADCODEPTR", 336}, {"ISBADSTRINGPTR", 337}, {"HASGPHANDLER", 338},
+        {"TOOLHELPHOOK", 341}, {"ISSHAREDSELECTOR", 345}, {"ISBADHUGEREADPTR", 346},
+        {"ISBADHUGEWRITEPTR", 347}, {"BUNNY_351", 351}, {"LSTRCATN", 352},
+        {"GETAPPCOMPATFLAGS", 354}, {"GETWINDEBUGINFO", 355}, {"SETWINDEBUGINFO", 356},
+        {"OPENFILEEX", 360}, {"PIGLET_361", 361}, {"WRITEPRIVATEPROFILESTRUCT", 406},
+        {"GETPRIVATEPROFILESTRUCT", 407}, {"FINDFIRSTFILE", 413}, {"FINDNEXTFILE", 414},
+        {"FINDCLOSE", 415}, {"WRITEPRIVATEPROFILESECTION", 416}, {"WRITEPROFILESECTION", 417},
+        {"GETPRIVATEPROFILESECTION", 418}, {"GETPROFILESECTION", 419}, {"GETFILEATTRIBUTES", 420},
+        {"SETFILEATTRIBUTES", 421}, {"GETDISKFREESPACE", 422}, {"FILETIMETOLOCALFILETIME", 432},
+        {"REGISTERSERVICEPROCESS", 491}, {"GETVDMPOINTER32W", 516}, {"_CALLPROCEX32W", 518},
+        {"ISBADFLATREADWRITEPTR", 627}
     };
     if (!name || !*name)
         return 0;
@@ -3565,6 +3607,35 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         if (!block)
             block = Win16ImageBlock(frame.Word(0));
         result = block ? block->size : 0;
+        // An automatic data segment carries its whole 64 KiB here so that
+        // the local heap grows in place (Win16Place); KRNL386 allocates the
+        // size the header asks for, data, heap and stack, and enlarges it
+        // when the heap grows. GlobalSize answers that: 24E0h for a program
+        // of 3C2h bytes of data, a heap of 100h and a stack of 2000h, 940h
+        // for CTL3DV2.DLL (measured in Windows 98 SE,
+        // tools/installer_entries_win16_fixture.asm). The LibEntry of the
+        // AOL 2.5 setup's UNZIP.DLL keeps the low word of it as the end of
+        // its data; 10000h made that 0, and its first copy faulted.
+        if (block && block->segment)
+            for (unsigned i = 0; i < machine.module_count; ++i)
+            {
+                const auto &m = machine.modules[i];
+                if (!m.instance || m.instance != block->selector || !m.instance_bytes)
+                    continue;
+                unsigned used = m.instance_bytes;
+                // A heap that grew past the end: its tail sentinel, ten
+                // bytes, is the last thing in the segment.
+                const unsigned base = Win16Linear(m.instance, 0), heap = Win16Word(base + 6);
+                if (heap && heap + 12 <= block->size)
+                {
+                    const unsigned end = Win16Word(base + heap + 10) + 10;
+                    if (end > used && end <= block->size)
+                        used = end;
+                }
+                const unsigned rounded = Win98NeTask::RoundSize(used);
+                result = rounded < block->size ? rounded : block->size;
+                break;
+            }
         return true;
     }
     case 21:  // GlobalHandle(selector): DX:AX is handle:selector.
@@ -3841,10 +3912,20 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
             result = Win16Import(system, symbol, ordinal_asked, error);
             return state != Failed;
         }
+        // KRNL386 turns the handle into the module with GetExePtr first, so
+        // an instance or a segment names its module as well: the Wise
+        // installers' WISE0001.DLL looks its own functions up by its
+        // instance.
         Win16Module *found = nullptr;
-        for (unsigned i = 0; i < machine.module_count; ++i)
-            if (machine.modules[i].handle == handle)
-                found = &machine.modules[i];
+        for (unsigned i = 0; i < machine.module_count && !found; ++i)
+        {
+            Win16Module &candidate = machine.modules[i];
+            bool match = candidate.handle && (candidate.handle == handle || candidate.instance == handle);
+            for (unsigned k = 1; !match && candidate.handle && k <= candidate.segments; ++k)
+                match = candidate.selector[k] == handle;
+            if (match)
+                found = &candidate;
+        }
         if (!found)
         {
             result = 0;
@@ -4366,6 +4447,17 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         char name[260];
         snprintf(name, sizeof name, "%s", ReadString(at));
         result = Win16LoadNamedLibrary(name);
+        // KRNL386 answers the instance of the library, the selector of its
+        // automatic data segment, and the module only for a library without
+        // one; GetModuleHandle gives the module (measured in Windows 98 SE,
+        // tools/installer_entries_win16_fixture.asm). The calls that take a
+        // module take either.
+        for (unsigned i = 0; result >= 32 && i < machine.module_count; ++i)
+            if (machine.modules[i].handle == result && machine.modules[i].instance)
+            {
+                result = machine.modules[i].instance;
+                break;
+            }
         if (log && result < 32)
         {
             char text[300];
@@ -5259,9 +5351,21 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
     }
     case 516: // GetVDMPointer32W(vp, fMode): the flat address of a 16:16 pointer
     {
-        words = 4;
-        const unsigned pointer = frame.Long(2);
-        result = pointer >> 16 ? selectors.Linear(pointer) : 0;
+        // KRNL386 takes the far pointer and the word fMode (`retf 6`, fMode
+        // on top). fMode 0 is a real mode address, segment times 16 plus
+        // offset. Otherwise the selector has to name a present code or
+        // data descriptor of the LDT, and the answer is its base plus the
+        // offset, without a look at the limit; anything else answers 0.
+        // The Wise installers' WISE0001.DLL hands its strings to KERNEL32
+        // through it.
+        words = 3;
+        const unsigned pointer = frame.Long(1), selector = pointer >> 16;
+        if (!frame.Word(0))
+            result = selector * 16 + (pointer & 0xffff);
+        else if (const auto *entry = (selector & 4) && (selector & ~7u) ? selectors.At(selector) : nullptr)
+            result = entry->base + (pointer & 0xffff);
+        else
+            result = 0;
         return true;
     }
     case 627: // IsBadFlatReadWritePtr(pointer, bytes, write)

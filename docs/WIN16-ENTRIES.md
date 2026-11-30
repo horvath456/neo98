@@ -455,6 +455,41 @@ free a 32-bit module from 16-bit code, as the generic thunks 513 to 515 do.
 The Settings page of Windows 95's display properties (DESKCP16) calls
 "DoAdvancedProperties" of DESK.CPL so.
 
+## KERNEL.50 GetProcAddress, 95 LoadLibrary, 516 GetVDMPointer32W, 20 GlobalSize
+
+What the 16-bit Wise installers stand on (ATTSETUP.EXE, whose engine
+WISE0001.DLL hands its strings to KERNEL32 through the generic thunks):
+
+- `GetProcAddress` turns the handle into its module with `GetExePtr` first,
+  so a module handle, an instance or a code selector of the module all name
+  it; WISE0001 looks up its own functions by its instance. By name it finds
+  every entry of KERNEL that KRNL386.EXE names in its name tables and the
+  port serves (`Application::Win16SystemOrdinal`), whatever the case of the
+  name; before, it knew about a hundred of them and answered NULL for
+  `GetVDMPointer32W`, and WISE0001 stopped with "Could not load the DLL
+  library .".
+- `LoadLibrary` answers the instance of the library, the selector of its
+  automatic data segment (the module itself for a library without one);
+  `GetModuleHandle` answers the module. The two differ, as in Windows 98 SE.
+- `GetVDMPointer32W(vp, fMode)` takes three words (`retf 6`, fMode on top).
+  fMode 0 makes a real mode address of vp, segment times 16 plus offset
+  (FFFF:0010 is 100000h); otherwise the selector must name a present
+  descriptor of the LDT and the answer is its base plus the offset, with no
+  look at the limit, and 0 for a GDT selector, the null selector or a freed
+  one. The port took four words and read the pointer one word too high.
+
+- `GlobalSize` of an automatic data segment answers the size the header
+  asks for, data, heap and stack, rounded up to 32 bytes (24E0h for 3C2h
+  bytes of data, a heap of 100h and a stack of 2000h; 940h for CTL3DV2.DLL),
+  and more once the local heap grew past it. Neo98 places the whole 64 KiB
+  behind the descriptor so the heap can grow in place, and answered 10000h:
+  the LibEntry of the AOL 2.5 setup's UNZIP.DLL keeps the low word as the
+  end of its data, and its first copy faulted on a block of size 0.
+
+`tools/test_win16_installer_entries_host.py`
+(`tools/installer_entries_win16_fixture.asm`) asks all of it, measured in
+Windows 98 SE under QEMU (Windows 95 OSR2 answers the same).
+
 ## GlobalSize
 
 KRNL386 rounds every global block up to 32 bytes: `GlobalSize` answers 32

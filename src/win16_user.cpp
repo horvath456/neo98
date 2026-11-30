@@ -2129,6 +2129,16 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
                                       : value;
             return true;
         }
+        // DWL_DLGPROC of a dialog is a procedure like GWL_WNDPROC: the
+        // 32-bit side keeps a mark for the program's own 16-bit procedure,
+        // and the program reads its far pointer back. CTL3D's subclass of a
+        // dialog (Ctl3dDlgProc) reads it for WM_CTLCOLOR and calls it with
+        // CallWindowProc; given the mark it jumped to 7101h.
+        if (index == 4 && ordinal == 135 && FindDialog(arg(0)))
+        {
+            result = Win16ProcedurePointer(Api("GetWindowLongA", a));
+            return true;
+        }
         result = Api(ordinal == 133 ? "GetWindowWord" : "GetWindowLongA", a);
         return true;
     }
@@ -2162,6 +2172,12 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         {
             const unsigned previous = Api("SetWindowLongA", a);
             result = ordinal == 134 ? previous & 0xffff : previous;
+            return true;
+        }
+        if (index == 4 && ordinal == 136 && FindDialog(arg(0))) // DWL_DLGPROC, as above
+        {
+            const unsigned b[] = {arg(0), 4u, Win16Procedure(value)};
+            result = Win16ProcedurePointer(Api("SetWindowLongA", b));
             return true;
         }
         result = Api(ordinal == 134 ? "SetWindowWord" : "SetWindowLongA", a);
