@@ -201,7 +201,7 @@ struct Window {
     RectRegion frame_update;
     bool internal_paint = false;
     unsigned leases = 0, lease_capacity = 0, class_style = 0;
-    struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; };
+    struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; bool through_lock = false; bool flags_clip = false; };
     Lease *lease = nullptr;
 };
 using MenuItem=Win98Menu::Item;
@@ -383,8 +383,9 @@ unsigned locked_process = 0, locked_thread = 0;
 // Track attempted drawing into locked windows in screen coordinates. Windows
 // 98 LockWindowUpdate creates a saved-pixel record and collects drawing
 // bounds per DCE. On DCE release/reuse or unlock, intersect those bounds with
-// the window and remove the affected area from the saved record. Ignore
-// DCX_LOCKWINDOWUPDATE DCs. Unlock invalidates the accumulated area with
+// the window and remove the affected area from the saved record, also what a
+// DCX_LOCKWINDOWUPDATE DC drew (measured: COMCTL32's drag image is gone
+// after the unlock, tools/shell_walk_fixture.c). Unlock invalidates the accumulated area with
 // RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN. If the rectangle list fills, use
 // its bounding rectangle.
 constexpr unsigned LockSumCapacity = 32;
@@ -4658,7 +4659,10 @@ Gdi::HDC GetDCEx(HWND h,unsigned flags)
             else return 0;
         }
     }
-    return Acquire(h,*w,false,selection,(flags&1)!=0);
+    // DCX_LOCKWINDOWUPDATE: the DC draws into a window LockWindowUpdate
+    // holds, as COMCTL32's drag image does over the window the shell locked.
+    // Without DCX_USESTYLE the window's WS_CLIPCHILDREN does not clip.
+    return Acquire(h,*w,false,selection,(flags&1)!=0,(flags&0x400u)!=0,!(flags&0x10000u));
 }
 // USER with DCX_WINDOW: the origin on the window corner, the clip the
 // visible region of the whole window.

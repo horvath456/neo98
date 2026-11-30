@@ -74,7 +74,9 @@ unsigned Application::WindowDeviceContext(unsigned hwnd, unsigned region, unsign
         // WS_CLIPSIBLINGS and CS_PARENTDC.
         // Keep USESTYLE for DCE selection below.
         const unsigned style = User::Style(hwnd);
-        if (style & 0x02000000) flags |= DcxClipChildren;
+        // Not for DCX_WINDOW: a window DC draws over the children
+        // (measured, tools/shell_walk_fixture.c).
+        if ((style & 0x02000000) && !(flags & DcxWindow)) flags |= DcxClipChildren;
         if (style & 0x04000000) flags |= DcxClipSiblings;
         if (User::ClassAccess(hwnd, -26, 0, 2) & 0x80) flags |= DcxParentClip;
     }
