@@ -492,7 +492,7 @@ private:
     int CurrentHookType() const;
     unsigned MessageHook(int type, int code, unsigned wp, unsigned message);
     unsigned MessageHook(int type, int code, unsigned wp, User::Message &);
-    bool InputHook(const User::Message &, bool removed);
+    bool InputHook(const User::Message &, bool removed, bool hardware);
     void CallWndProcHook(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned other_thread);
     bool CallWndHookPresent() const;
     bool CallWndProcReturnHooked();

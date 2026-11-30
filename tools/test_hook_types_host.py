@@ -40,6 +40,12 @@ The item data of the "y" inserted into the list of a count only is the
 address of that text in the program, which the fixture now writes as "y";
 the measured program wrote the number (4212382).
 
+- WH_KEYBOARD and WH_MOUSE hear the input of the devices (keybd_event,
+  mouse_event, SendInput) and no key or mouse message posted to a window,
+  whether the thread itself, a second thread or another process posted it
+  (Neo98 called both for every posted one). The input lines come from a
+  third run in Windows 98 SE, with the property sheet of
+  tools/sheet_default_fixture.c in the same boot.
 - The journal hooks: a record hook hears every input event in the thread
   that set it, when that thread reads its messages (also while another
   thread reads the input); a playback hook plays instead of the devices,
@@ -105,6 +111,14 @@ record2.events= 200:0,0:0 |set 201:0,0:button 202:0,0:button 200:0,0:0 |click 10
 record.thread=waiting:0,after:4,threads=mmmm,events= 200:0,0:0 100:647c:1:0 101:647c:1:0 200:0,0:0
 playback.thread=waiting:0,after:5,played=2,threads=mmmmm,text="c",calls= g0 g0 s0 g1 s1
 playback.mouse=played:3,clicked:1,cursor:0,0,calls=8: g0 g0 g0 s0 g1 s1 g2 s2
+input.hooks=made,made,foreground=1
+input.posted= w100 w101 w201 w202 wa0
+input.peek= |peek w100 w201
+input.thread= w100 w101 w201 w202 wa0
+input.process= w100 w101 w201 w202 wa0
+input.keys= k0:7c w100 k0:7c w101
+input.mouse= m0:200:f |move m0:201:f w201 m0:202:f w202
+input.sendinput=3, k0:7c w100 k0:7c w101 m0:200:f
 spi 2000=1/15000/0 2001=1/43981/0 2002=1/0/0 2003=1/43981/0 2004=1/3/0 2005=1/43981/0
 spi.set=1/0,2500,back=15000
 format.0.10=83:"The quick brown\r\nfox jumps over\r\nthe lazy dog\r\nand runs away\r\ninto the deep\r\nforest"
@@ -199,6 +213,7 @@ def main():
                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=240)
     written = win98_c.path('C:\\HOOKTYPE\\RESULT.TXT', drive)
     got = written.read_text(errors='replace').replace('\r', '').splitlines() if written else []
+    (out / 'result.txt').write_text('\n'.join(got) + '\n')
     shutil.rmtree(drive, ignore_errors=True)
     expected = [line for line in EXPECTED.strip().splitlines() if line != 'MEASURE_DONE']
     have = {key(line): line for line in got}

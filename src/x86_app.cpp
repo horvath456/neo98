@@ -9359,7 +9359,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         }
         // A keyboard or mouse hook that answers non-zero discards the input
         // message; the retrieval then goes on with the next one.
-        while (found && InputHook(message, get || (a[4] & 1)))
+        while (found && InputHook(message, get || (a[4] & 1), User::LastMessageHardware()))
         {
             if (state == Failed || state == Exited) return 0;
             if (!get && !(a[4] & 1))

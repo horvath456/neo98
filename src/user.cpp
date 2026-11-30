@@ -5779,8 +5779,11 @@ HWND NextPaintWindow(HWND parent, HWND filter, unsigned depth)
 }
 }
 static void MouseHoverTick();
+static bool last_message_hardware = false;
+bool LastMessageHardware() { return last_message_hardware; }
 bool PeekMessage(Message *out, HWND filter, unsigned minimum, unsigned maximum, bool remove, bool paint)
 {
+    last_message_hardware = false;
     if (!out) return false;
     MouseHoverTick();
     SettleGeometry();
@@ -5815,6 +5818,7 @@ bool PeekMessage(Message *out, HWND filter, unsigned minimum, unsigned maximum, 
             return Win98MessageMetadata::ReceivePosted(environment,remove,1)!=0;
         }
         *out = queue[i];
+        last_message_hardware = hardware != 0;
         auto &metadata=CurrentMetadata();
         const auto stamp=Win98MessageMetadata::Stamp{out->time,Win98MessageMetadata::Pack(out->x,out->y),input_events[i].extra};
         if(hardware){

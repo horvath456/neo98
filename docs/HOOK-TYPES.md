@@ -112,6 +112,26 @@ Not the same in Neo98: Neo98 also records the move USER makes at the pointer
 when a window of the top level appears elsewhere on the screen; Windows 98
 records the move after a window goes, not this one.
 
+## The keyboard and mouse hooks
+
+`WH_KEYBOARD` and `WH_MOUSE` run while `GetMessage` or `PeekMessage` hands
+the thread a message of the input of the devices: `HC_ACTION` when the
+message is removed, `HC_NOREMOVE` when it stays; an answer other than 0
+discards it. Measured in Windows 98 SE under QEMU with the thread's hooks
+(`input` lines of the fixture):
+
+| The message | `WH_KEYBOARD` / `WH_MOUSE` |
+| --- | --- |
+| a key of `keybd_event` or `SendInput` | called |
+| a move or a button of `mouse_event` or `SendInput` | called |
+| `WM_KEYDOWN`, `WM_KEYUP`, `WM_LBUTTONDOWN`, `WM_LBUTTONUP`, `WM_NCMOUSEMOVE` posted by the thread to its window | not called |
+| the same posted by a second thread, or by another process to a window of its own | not called |
+| a posted one looked at with `PM_NOREMOVE` | not called |
+
+Neo98 called both hooks for every key and mouse message it handed out,
+posted or not (`Application::InputHook`); it now asks USER whether the
+message came from the input queue (`User::LastMessageHardware`).
+
 ## The other types
 
 `WH_SYSMSGFILTER` runs with `WH_MSGFILTER` (`CallMsgFilter`, the modal

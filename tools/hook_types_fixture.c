@@ -29,6 +29,11 @@
  *            for an event and another thread reads the input
  *            (record.thread), the same for playback (playback.thread), and
  *            a click played back on a button (playback.mouse).
+ * input      WH_KEYBOARD and WH_MOUSE of the thread for messages posted by
+ *            the thread, by a second thread and by another process (the
+ *            program started again with "receiver", whose trace comes in
+ *            C:\HOOKTYPE\RECEIVE.TXT), and for keybd_event, mouse_event and
+ *            SendInput.
  * spi        SystemParametersInfoA 2000h to 2005h.
  * format     FormatMessageA with a line width and with flags it does not
  *            know.
@@ -45,6 +50,14 @@ void *memset(void *p, int c, unsigned n)
     while (n--)
         *q++ = (unsigned char)c;
     return p;
+}
+int memcmp(const void *a, const void *b, unsigned n)
+{
+    const unsigned char *p = a, *q = b;
+    for (; n; --n, ++p, ++q)
+        if (*p != *q)
+            return *p - *q;
+    return 0;
 }
 void *memcpy(void *to, const void *from, unsigned n)
 {
@@ -889,6 +902,233 @@ static void journal_more(void)
     pump(200);
 }
 
+/* ---------------------------------------------------------------- input */
+
+/* WH_KEYBOARD and WH_MOUSE of the thread: what they hear for key and mouse
+   messages posted to a window of the thread (by the thread, by a second
+   thread, and by another process to a window of its own), and for the
+   input of keybd_event, mouse_event and SendInput. k: the keyboard hook
+   (code, virtual key), m: the mouse hook (code, message, f the frame or o
+   another window), w: what the window procedure got. */
+static HHOOK key_hook, mouse_hook;
+static HWND input_frame;
+static LRESULT CALLBACK key_spy(int code, WPARAM wp, LPARAM lp)
+{
+    if (code >= 0)
+        note(" k%d:%x", code, (unsigned)wp);
+    return CallNextHookEx(key_hook, code, wp, lp);
+}
+static LRESULT CALLBACK mouse_spy(int code, WPARAM wp, LPARAM lp)
+{
+    if (code >= 0)
+    {
+        const MOUSEHOOKSTRUCT *m = (const MOUSEHOOKSTRUCT *)lp;
+        note(" m%d:%x:%c", code, (unsigned)wp, m->hwnd && m->hwnd == input_frame ? 'f' : 'o');
+    }
+    return CallNextHookEx(mouse_hook, code, wp, lp);
+}
+static LRESULT CALLBACK input_procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    if ((message >= WM_KEYDOWN && message <= WM_KEYUP) || message == WM_SYSKEYDOWN || message == WM_SYSKEYUP ||
+        message == WM_LBUTTONDOWN || message == WM_LBUTTONUP || message == WM_NCMOUSEMOVE)
+        note(" w%x", message);
+    if (message == WM_USER + 9)
+        PostQuitMessage(0);
+    return DefWindowProcA(hwnd, message, wp, lp);
+}
+static void input_hooks_set(void)
+{
+    key_hook = SetWindowsHookExA(WH_KEYBOARD, key_spy, 0, GetCurrentThreadId());
+    mouse_hook = SetWindowsHookExA(WH_MOUSE, mouse_spy, 0, GetCurrentThreadId());
+}
+static void post_input(HWND to)
+{
+    PostMessageA(to, WM_KEYDOWN, VK_F14, 0x00650001);
+    PostMessageA(to, WM_KEYUP, VK_F14, 0xc0650001);
+    PostMessageA(to, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 5));
+    PostMessageA(to, WM_LBUTTONUP, 0, MAKELPARAM(5, 5));
+    PostMessageA(to, WM_NCMOUSEMOVE, HTCAPTION, MAKELPARAM(5, 5));
+}
+static DWORD WINAPI input_poster(LPVOID parameter)
+{
+    post_input((HWND)parameter);
+    return 0;
+}
+static void input_class(const char *name)
+{
+    WNDCLASSA c;
+    memset(&c, 0, sizeof c);
+    c.lpfnWndProc = input_procedure;
+    c.hInstance = instance;
+    c.hCursor = LoadCursorA(0, (LPCSTR)IDC_ARROW);
+    c.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    c.lpszClassName = name;
+    RegisterClassA(&c);
+}
+/* The program started again with "receiver": a hidden window of another
+   process with the two hooks; its trace goes into C:\HOOKTYPE\RECEIVE.TXT. */
+static void input_receiver(void)
+{
+    MSG m;
+    HANDLE file;
+    DWORD n;
+    const DWORD end = GetTickCount() + 8000;
+    input_class("HookReceiver");
+    input_frame = CreateWindowExA(0, "HookReceiver", "Receiver", WS_OVERLAPPEDWINDOW, 0, 0, 100, 60, 0, 0, instance, 0);
+    input_hooks_set();
+    trace[0] = 0;
+    while ((int)(end - GetTickCount()) > 0)
+    {
+        if (PeekMessageA(&m, 0, 0, 0, PM_REMOVE))
+        {
+            if (m.message == WM_QUIT)
+                break;
+            DispatchMessageA(&m);
+        }
+        else
+            MsgWaitForMultipleObjects(0, 0, FALSE, 10, QS_ALLINPUT);
+    }
+    if (!trace[0])
+        lstrcpyA(trace, " none");
+    file = CreateFileA("C:\\HOOKTYPE\\RECEIVE.TXT", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+    WriteFile(file, trace, lstrlenA(trace), &n, 0);
+    CloseHandle(file);
+}
+static void input_hooks(void)
+{
+    MSG m;
+    HANDLE thread;
+    DWORD id;
+    RECT r;
+    STARTUPINFOA start;
+    PROCESS_INFORMATION process;
+    char path[MAX_PATH + 16];
+    input_class("InputFrame");
+    input_frame = CreateWindowExA(0, "InputFrame", "Input", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200, 200, 240, 140, 0, 0,
+                                  instance, 0);
+    SetForegroundWindow(input_frame);
+    SetFocus(input_frame);
+    pump(300);
+    SetLastError(0);
+    input_hooks_set();
+    addf("input.hooks=%s,%s,foreground=%d", key_hook ? "made" : "0", mouse_hook ? "made" : "0",
+         GetForegroundWindow() == input_frame);
+    flush();
+
+    trace[0] = 0;
+    post_input(input_frame);
+    pump(300);
+    addf("input.posted=%s", trace);
+    flush();
+
+    trace[0] = 0;
+    PostMessageA(input_frame, WM_KEYDOWN, VK_F14, 0x00650001);
+    PostMessageA(input_frame, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 5));
+    PeekMessageA(&m, 0, 0, 0, PM_NOREMOVE);
+    note(" |peek");
+    pump(300);
+    addf("input.peek=%s", trace);
+    flush();
+
+    trace[0] = 0;
+    thread = CreateThread(0, 0, input_poster, input_frame, 0, &id);
+    if (thread)
+    {
+        WaitForSingleObject(thread, 3000);
+        CloseHandle(thread);
+    }
+    pump(300);
+    addf("input.thread=%s", trace);
+    flush();
+
+    trace[0] = 0;
+    GetModuleFileNameA(0, path, MAX_PATH);
+    lstrcatA(path, " receiver");
+    memset(&start, 0, sizeof start);
+    start.cb = sizeof start;
+    DeleteFileA("C:\\HOOKTYPE\\RECEIVE.TXT");
+    if (CreateProcessA(0, path, 0, 0, FALSE, 0, 0, 0, &start, &process))
+    {
+        HWND receiver = 0;
+        const DWORD end = GetTickCount() + 5000;
+        while (!(receiver = FindWindowA("HookReceiver", 0)) && (int)(end - GetTickCount()) > 0)
+            pump(50);
+        pump(300);
+        if (receiver)
+        {
+            post_input(receiver);
+            PostMessageA(receiver, WM_USER + 9, 0, 0);
+        }
+        WaitForSingleObject(process.hProcess, 10000);
+        CloseHandle(process.hProcess);
+        CloseHandle(process.hThread);
+        {
+            HANDLE file = CreateFileA("C:\\HOOKTYPE\\RECEIVE.TXT", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+            DWORD n = 0;
+            if (file != INVALID_HANDLE_VALUE)
+            {
+                ReadFile(file, trace, sizeof trace - 1, &n, 0);
+                CloseHandle(file);
+            }
+            trace[n] = 0;
+        }
+        addf("input.process=%s%s", receiver ? "" : " nowindow", trace);
+    }
+    else
+        addf("input.process= nostart");
+    flush();
+    SetForegroundWindow(input_frame);
+    SetFocus(input_frame);
+    pump(300);
+
+    trace[0] = 0;
+    keybd_event(VK_F13, 0x64, 0, 0);
+    keybd_event(VK_F13, 0x64, KEYEVENTF_KEYUP, 0);
+    pump(300);
+    addf("input.keys=%s", trace);
+    flush();
+
+    GetWindowRect(input_frame, &r);
+    SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2 + 10);
+    pump(300);
+    trace[0] = 0;
+    mouse_event(MOUSEEVENTF_MOVE, 3, 2, 0, 0);
+    pump(300);
+    note(" |move");
+    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    pump(300);
+    addf("input.mouse=%s", trace);
+    flush();
+
+    trace[0] = 0;
+    {
+        typedef UINT(WINAPI * SendInputType)(UINT, INPUT *, int);
+        SendInputType send = (SendInputType)GetProcAddress(GetModuleHandleA("USER32.DLL"), "SendInput");
+        INPUT input[3];
+        memset(input, 0, sizeof input);
+        input[0].type = INPUT_KEYBOARD;
+        input[0].ki.wVk = VK_F13;
+        input[0].ki.wScan = 0x64;
+        input[1] = input[0];
+        input[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        input[2].type = INPUT_MOUSE;
+        input[2].mi.dx = -3;
+        input[2].mi.dy = -2;
+        input[2].mi.dwFlags = MOUSEEVENTF_MOVE;
+        if (send)
+            addf("input.sendinput=%u", send(3, input, sizeof *input));
+        else
+            addf("input.sendinput=none");
+        pump(300);
+        addf(",%s", trace);
+        flush();
+    }
+    UnhookWindowsHookEx(key_hook);
+    UnhookWindowsHookEx(mouse_hook);
+    DestroyWindow(input_frame);
+}
+
 /* ------------------------------------------------------------------ spi */
 
 static void spi(void)
@@ -1118,6 +1358,17 @@ static void nodata(void)
 void WINAPI mainCRTStartup(void)
 {
     instance = GetModuleHandleA(0);
+    {
+        /* started again by input_hooks */
+        const char *command = GetCommandLineA();
+        int i, n = lstrlenA(command);
+        for (i = 0; i + 8 <= n; ++i)
+            if (!memcmp(command + i, "receiver", 8))
+            {
+                input_receiver();
+                ExitProcess(0);
+            }
+    }
     CreateDirectoryA("C:\\HOOKTYPE", 0);
     out = CreateFileA("C:\\HOOKTYPE\\RESULT.TXT", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
     serial = CreateFileA("COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
@@ -1137,6 +1388,7 @@ void WINAPI mainCRTStartup(void)
     journal_record();
     journal_playback();
     journal_more();
+    input_hooks();
     spi();
     format();
     nodata();
