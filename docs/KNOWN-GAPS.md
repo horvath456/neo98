@@ -100,8 +100,9 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Gap | Where | Windows 98 SE | Rank |
 | --- | --- | --- | --- |
 | Pointer trails in the seamless view, where the host's own pointer shows | CONTROL-PANEL.md | draws them | 2 |
-| The password of a screen saver was not tried | CONTROL-PANEL.md | asks for it on the way back | 1 |
-| The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi, the Disabled and Selected menu items of High Contrast White (2 pixels further right in Windows) | CONTROL-PANEL.md | as measured | 3 |
+| `SPI_GETSCREENSAVERRUNNING` answers 1 while a saver started with `/s` runs | CONTROL-PANEL.md | answered 0 while Flying Windows ran (`tools/saver_password_fixture.c`) | 3 |
+| The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi (`DrawMenuBarTemp` already draws as Windows there) | CONTROL-PANEL.md | as measured | 3 |
+| A metafile handle is valid only in the process that made it: `GetMetaFileBitsEx` refuses the presentation `IDataObject::GetData` answers from a running OLE server (error 6) | METAFILES.md | GDI's handles serve every process | 2 |
 | The formatting rectangle of an edit is two points narrower; `EM_SETRECT` from another process | CONTROLS.md | insets the rectangle, cuts it to whole lines, answers 1 | 3 |
 | The table of loaded locales has no limit | LOCALES.md | about 64 locales per process, then `GetLocaleInfoA` answers nothing for a new one | 3 |
 | A registry value a program wrote is answered at once by the locale functions | LOCALES.md | keeps the values it read (measured: `sDecimal` written into the registry leaves `GetLocaleInfoA` and `GetNumberFormatA` at "."; `SetLocaleInfoA` writes the registry and its own value) | 3 |
@@ -122,12 +123,9 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | TrueType text downloaded to a PostScript printer: Neo98 gives PSCRIPT character codes, Windows 98 glyph indices (C1_GLYPH_INDEX), and the font is named otherwise (`MSTT31c437` against `MSTT31c18c00`); the glyphs are the same | PRINTER-DRAWING.md | glyph indices | 3 |
 | Paint prints its picture 200 device units high on Apple LaserWriter II NT, Windows 98 201 (Paint's own computation from what it reads of the DC) | PRINTER-DRAWING.md | 201 | 3 |
 | DI_APPBANDING, ResetDC of a printer DC, the escapes of a printer DC whose data GDI32 converts | `src/x86_print_document.cpp` | carries them out | 2 |
-| The list view has no search by typing (the 16-bit `SysListView` of the Add Printer wizard: G does not go to "Generic") | `src/x86_list.cpp` | goes to the first item that begins so | 2 |
-| Windows Help: the Contents tree draws a grey background with white boxes behind its items; after Index, the Search page keeps two rows of the Index list | `src/x86_tree.cpp` | draws the tree in the window colour; repaints the page | 2 |
-| An embedded Paint picture in WordPad shows an empty box when it is not active | OLE | shows its picture | 2 |
-| WordPad: the lines of Print Preview at Zoom In overlap; Page Setup's sample stays upright in Landscape (not measured) | — | to measure | 3 |
+| Windows Help: after Index, the Search page keeps two rows of the Index list. The list has no `WS_CLIPSIBLINGS` and lies over the tab control, which has it; hiding the list invalidates nothing under it in `SettleGeometry`, and invalidating the siblings there makes native controls (the Search page's edit and button) vanish, as they are painted at once | `src/x86_position.cpp` | repaints the page | 2 |
+| An embedded Paint picture in WordPad shows an empty box when it is not active. Not reproduced: a picture embedded through OLE is drawn from the cache as in Windows (`tools/test_ole_picture_host.py`), and the bitmap records of a metafile play as Windows' now (METAFILES.md); how WordPad came to it is not known | OLE | shows its picture | 2 |
+| WordPad's Print Preview after Zoom In: Windows draws the text in a smaller font and the margins as dashed lines, Neo98 neither (the fonts it selects through its mapping answer as in Windows, `tools/test_mapped_font_host.py`); Page Setup's sample turns in Landscape as in Windows, its greeked text differs (`tools/wordpad_preview_fixture.c` measures both) | — | as measured | 3 |
 | `GetLargestConsoleWindowSize` answers 80 by 25 | `src/x86_console.inc` | the columns and rows of the console's font that fit the screen: 102 by 37 at 640 by 480 | 3 |
 | A console program's console has no window a program can find by its title (`SetConsoleTitle`, `FindWindow`) | `src/x86_console.inc` | a window of class tty with the title | 3 |
-| A bordered scroll bar control that `SetScrollPos` or `SetScrollRange` redraws is drawn in place | FRAME-PAINT.md | draws the track and thumb through the window DC at client coordinates, one border up and left, until the next paint | 3 |
-| Brushes on a display of 16 bits per pixel are one flat colour | CONTROL-PANEL.md | dithers colours the display cannot show between neighbouring levels | 2 |
-| Font smoothing at 8 pixels has about half Windows' grey pixels (from 18 pixels they match) | CONTROL-PANEL.md | as measured | 3 |
+| Font smoothing at 8 pixels: three pixels of Arial where two glyphs overlap are a level off (`tools/test_smooth_glyph_host.py`) | CONTROL-PANEL.md | as measured | 3 |

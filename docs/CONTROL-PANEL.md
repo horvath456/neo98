@@ -268,22 +268,31 @@ the pixel ([POPUP-MENUS.md](POPUP-MENUS.md), The menu bar;
 scheme with a program of its own (`tools/appearance_preview_fixture.c`),
 which cuts the picture at the preview control's own rectangle, read from
 the dialog, at 800 by 600 pixels and 16 bits per pixel, the mode Windows 98
-under QEMU offers, at 96 and 120 dots per inch: 36 of the 66 previews are
-the same to the pixel in the 5, 6 and 5 bits of that mode, and 25 more
-differ only where Windows dithers a colour that mode cannot show (averaged
-over 3 by 3 pixels, every channel within 16); Neo98 draws the nearest
-colour, and at 32 bits there is nothing to dither. The large High Contrast
+under QEMU offers, at 96 and 120 dots per inch: 62 of the 66 previews are
+the same to the pixel in the 5, 6 and 5 bits of that mode. The page makes
+the brushes it hands `SetSysColorsTemp` of the nearest colours the display
+shows (`GetNearestColor`), all but those of `COLOR_SCROLLBAR`,
+`COLOR_BACKGROUND`, the two border colours, `COLOR_APPWORKSPACE`,
+`COLOR_INFOBK` and 25, and hands its colours as they are: USER fills the
+faces with the brushes, flat, and draws the captions' gradients from the
+colours, a dither of two levels where 16 bits cannot show them
+([DISPLAY-MODE.md](DISPLAY-MODE.md), Colours at 16 bits per pixel). Neo98
+drew every colour flat, and 25 previews were the same only averaged over 3
+by 3 pixels. The large High Contrast
 schemes showed a second sunken line under the bar: the preview draws the
 client edge of its window first and the bar over it, and where the scheme's
 menu font does not let the items fit in one row, USER wraps them into rows
 below, fills and draws every row and answers the strip's height
 (`DrawMenuBarTemp`, measured with `tools/menu_bar_look_fixture.c`); Neo98
-drew the first row alone. Left, and listed by the test: the three extra
-large High Contrast schemes and High Contrast White extra large at 96 dots
-per inch, where the client edge still shows a few rows above where the
-wrapped bar covers it in Windows, and High Contrast White at both sizes,
-whose items Disabled and Selected stand two pixels further right in
-Windows.
+drew the first row alone. In High Contrast White the items Disabled and
+Selected stood one and two pixels left of Windows': the scheme's menu font
+is MS Sans Serif made bold by GDI, and the extent of such a text has the
+overhang of one pixel more than its characters ("Normal" 40, not 39;
+`tools/test_menu_temp_host.py`). Left, and listed by the test: the three
+extra large High Contrast schemes and High Contrast White extra large at 96
+dots per inch, where the client edge still shows a few rows above where the
+wrapped bar covers it in Windows; `DrawMenuBarTemp` draws and answers as
+Windows for their font (Arial of 30 pixels), so the cause lies elsewhere.
 
 
 ## Display, Effects
@@ -335,9 +344,15 @@ display of 8 bits per pixel.) Neo98 draws the same now
 (`src/gdi_truetype.cpp`, `Draw`): the driver's grey image of the glyph
 (`GGO_GRAY4_BITMAP`) rounded to those five levels, blended into the target;
 from 18 pixels on the text has as many grey pixels as in Windows 98. At 8
-pixels, where the `gasp` table asks for grey without grid fitting, Windows
-has about twice as many (Arial 165, Neo98 81). Windows 95 OSR2 without Plus!
-answers 0.
+pixels the `gasp` tables of the three faces ask for grey without grid
+fitting: Windows scales the glyph from the outline alone, without the font
+program, and advances each glyph by its unhinted width. Neo98 drew the
+hinted glyph there, with about half Windows' grey pixels; it asks the
+driver for the glyph without the font program now (flag 1000h), and of the
+23 rows of "Agw Smooth" in the three faces at 8 pixels all are as in Windows
+but three pixels of Arial where two glyphs overlap
+(`tools/test_smooth_glyph_host.py`, measured with
+`tools/smooth_glyph_fixture.c`). Windows 95 OSR2 without Plus! answers 0.
 
 "Use large icons" stores `Shell Icon Size` and sets the icon
 spacing (`SPI_ICONHORIZONTALSPACING`, `SPI_ICONVERTICALSPACING`), "Show
@@ -361,16 +376,39 @@ What Windows 98 does and Neo98 does the same way
   USER posts `WM_SYSCOMMAND` with `SC_SCREENSAVE` to the active window (the
   desktop window when there is none); `DefWindowProc` starts the saver
   with `/s`. A program that answers the message itself keeps the saver
-  away. The saver says it runs with `SPI_SETSCREENSAVERRUNNING`, and
-  `SPI_GETSCREENSAVERRUNNING` answers it.
+  away. The saver says it runs with `SPI_SETSCREENSAVERRUNNING`. (Neo98's
+  `SPI_GETSCREENSAVERRUNNING` answers 1 then; Windows 98 SE answered 0
+  while Flying Windows ran, started with `/s`,
+  `tools/saver_password_fixture.c`.)
 - The preview of the page starts the saver with `/p` and the handle of the
   little screen; the saver draws into it as a child window. "Settings"
   starts it with `/c` and the page's handle, "Preview" with `/s`.
 - The power timeouts put the display to low power and off; in Neo98 the
   host shows a black picture then, until the next key or movement.
 
-A saver with "Password protected" asks for the password on its way out
-through `VerifyScreenSavePwd` of `PASSWORD.CPL`; that was not driven here.
+The password, measured in Windows 98 SE under QEMU with Flying Windows and
+`tools/saver_password_fixture.c` (`tools/test_saver_password_host.py`):
+
+- "Change" on the page starts the saver with `/a` and the handle of the
+  sheet; the saver opens MPR's dialog "Change Password" (new password and
+  its confirmation), owned by that window, and after OK the box "The
+  password has been successfully changed." The password is stored as
+  `ScreenSave_Data` under `HKCU\Control Panel\Desktop`, binary data
+  holding text: the hex of the password in capitals in the saver's cipher
+  and a zero ("ABC" gives `09AC35`).
+- With `ScreenSaveUsePassword` 1, the saver asks on its way out with the
+  dialog "Windows Screen Saver" of `PASSWORD.CPL`
+  (`VerifyScreenSavePwd`), owned by the saver's window. Its field has
+  `ES_PASSWORD` and `ES_UPPERCASE`; a wrong password brings the box
+  "Passwords": "The password that you typed is not correct. Try typing it
+  again." and the dialog stays; the right one is taken.
+- An edit with `ES_UPPERCASE` turns every text it takes in to capitals:
+  typed, pasted, set with `WM_SETTEXT` or `EM_REPLACESEL`, and the text it
+  is created with (USER's insertion of text does it; `ES_LOWERCASE` takes
+  the same path to small letters, not measured). Neo98's edit ignored
+  the style, so the password typed in small letters was refused and the
+  saver never let the user back; it folds the text now with the guest's
+  `CharUpperBuff` (`EditCaseFold`, `src/user.cpp`).
 
 
 ## The context menu of an edit control
@@ -424,17 +462,17 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 
 ## Limits
 
-- "Smooth edges of screen fonts": at 8 pixels, where the `gasp` table asks
-  for grey without grid fitting, Windows draws about twice the grey pixels.
+- "Smooth edges of screen fonts": at 8 pixels, where two glyphs of Arial
+  overlap, three pixels are a level lighter or darker than in Windows; the
+  extents of such text were not measured.
 - Pointer trails are not drawn in the seamless view, where the host's own
   pointer shows the cursor.
 - Neo98 answers the actions 2000h to 2005h as Windows 98 does (above), but
   has no lock of the foreground behind `SPI_GETFOREGROUNDLOCKTIMEOUT`: a
   background process that calls `SetForegroundWindow` within the time after
   the user's last key or click gets the foreground all the same.
-- The password of a screen saver was not tried.
-- The preview of the extra large High Contrast schemes and of High
-  Contrast White differs in a few hundred pixels (Display, Appearance).
+- The preview of the four extra large High Contrast schemes at 96 dots per
+  inch differs in a few hundred pixels (Display, Appearance).
 
 
 ## Tests
@@ -451,9 +489,12 @@ moves the focus instead; `keydown=11`, `key=09`, `keyup=11` switch the page.
 | `tools/test_edit_menu_host.py` | the context menu of a plain, a read-only and a password edit control, and from the keyboard |
 | `tools/test_process_count_host.py` | 64 processes at once, the error beyond |
 | `tools/test_screen_saver_host.py` | the saver started after the wait with `/s`, its window over the screen, the display off, the picture back after a movement |
+| `tools/test_saver_password_host.py` | the password of Flying Windows set with `/a` and stored, asked for on the way out, a wrong one refused and the right one taken, as Windows 98 SE did |
+| `tools/test_smooth_glyph_host.py` | smoothed text at 8, 9 and 18 pixels, row by row, and the glyphs of `GetGlyphOutline`, as Windows 98 SE drew them |
 | `tools/test_appearance_scheme_host.py` | a scheme applied on the Appearance page, its fonts stored as Windows stores them |
 | `tools/test_appearance_preview_host.py` | the preview of every scheme at 96 and 120 dots per inch, cut at the preview control's rectangle, against Windows 98 SE |
 | `tools/test_menu_bar_look_host.py`, `tools/test_border_colour_host.py` | the menu bar and `DrawMenuBarTemp` as the preview draws them, and the ring of a thin border, as Windows 98 SE drew them |
+| `tools/test_menu_temp_host.py` | `DrawMenuBarTemp` with the menu fonts of the High Contrast schemes: metrics, extents, answer and picture, as Windows 98 SE drew them |
 | `tools/test_pointer_scheme_host.py` | a scheme of the fixture: the arrow already shown turns into the scheme's cursor, the handles loaded before draw it, the animated busy cursor steps; `SetSystemCursor`; the originals back without values; the scheme in a new session and in a 16-bit program; the Pointers page with "Animated Hourglasses" |
 | `tools/test_mouse_trails_host.py` | `SPI_GETMOUSETRAILS` and `SPI_SETMOUSETRAILS`, the broadcast, the stored value, a new session; five arrows behind a moving pointer and one at rest, also in a mode of 16 bits per pixel; the Motion page switching the trail off and on |
 | `tools/test_mouse_acceleration_host.py` | `mouse_event` with relative movements for five settings of the thresholds and six of the pointer speed: every movement as Windows 98 and 95 made it, what is left below a pixel included |

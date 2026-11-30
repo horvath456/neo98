@@ -158,7 +158,7 @@ unsigned Application::WindowExportApi(ApiName name, const unsigned *a)
                 if (!saved.used || saved.cookie != a[2]) continue;
                 for (unsigned i = 0; i < saved.count; ++i)
                 {
-                    Win98Frame::SetSystemColor(i, saved.colours[i]);
+                    Win98Frame::SetTemporarySystemColor(i, saved.answers[i], saved.colours[i]);
                     if (i < 32) system_brushes[i] = saved.brushes[i];
                 }
                 saved = SystemColourSave{};
@@ -171,16 +171,23 @@ unsigned Application::WindowExportApi(ApiName name, const unsigned *a)
         SystemColourSave *slot = nullptr;
         for (auto &saved : system_colour_saves) if (!saved.used) { slot = &saved; break; }
         if (!slot) { last_error = 8; return 0; }
-        const unsigned *table = Win98Frame::SystemColors();
+        const unsigned *table = Win98Frame::SystemColors(), *answers = Win98Frame::SystemColorAnswers();
         slot->count = a[2];
         for (unsigned i = 0; i < a[2]; ++i)
         {
             slot->colours[i] = table[i];
+            slot->answers[i] = answers[i];
             slot->brushes[i] = i < 32 ? system_brushes[i] : 0;
             unsigned colour = 0, brush = 0;
             if (!Read(a[0] + i * 4, &colour, 4) || !Read(a[1] + i * 4, &brush, 4)) return 0;
-            Win98Frame::SetSystemColor(i, ((colour & 0xff) << 16) | (colour & 0xff00) |
-                                              ((colour >> 16) & 0xff));
+            // USER fills with the caller's brushes; GetSysColor answers the
+            // caller's colours (the Appearance page makes its brushes of the
+            // nearest colours the display shows, and keeps its colours).
+            const unsigned given = (colour & 0xff000000) | ((colour & 0xff) << 16) | (colour & 0xff00) |
+                                   ((colour >> 16) & 0xff);
+            const unsigned filled = Gdi::SolidBrushColour(brush, colour);
+            Win98Frame::SetTemporarySystemColor(i, given, ((filled & 0xff) << 16) | (filled & 0xff00) |
+                                                              ((filled >> 16) & 0xff));
             if (i < 32) system_brushes[i] = brush;
         }
         slot->used = true;

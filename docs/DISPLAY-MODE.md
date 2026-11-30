@@ -76,3 +76,56 @@ The monitor Setup found on its machine (`Enum\MONITOR\Default_Monitor\0001`,
 "(Unknown Monitor)" on a card without DDC) gives way to the port's monitor
 on the same driver key `Monitor\0000`, without the old INF and its modes, so
 the Device Manager has one monitor.
+
+## Colours at 16 bits per pixel
+
+The display of 16 bits per pixel is 5-5-5, in Windows 98 SE under QEMU's
+Cirrus as in Neo98. DIBENG, the DIB engine every display driver of Windows
+98 and 95 builds on, draws the screen, the bitmaps compatible with it and
+the DIB sections of 16 bits alike, and has its own idea of the levels: a
+five-bit level stands for 0, then 16, 24 ... 248 for 1 to 30, and 255 for
+31 (six bits: 0, 8, 12 ... 252, 255); the nearest pixel of a channel is
+(value - 4) >> 3 ((value - 2) >> 2), and GetPixel, GetNearestColor and a pen
+answer that level's value. Neo98 had all of that already.
+
+A solid brush whose colour the layout cannot show is not the nearest colour
+but a dither of the two neighbouring levels of each channel (DIBENG's brush
+realization, `1EFC` for 5-5-5 and `1FEE` for 5-6-5): each channel takes the
+level at or below its value, and where what is left over (twice that for
+six bits) is above the threshold of the pixel's place in a 4x4 matrix
+
+    0 6 1 7
+    4 2 5 3
+    1 7 0 6
+    5 3 4 2
+
+it takes the next level. The 4x4 pattern repeats over the brush's 8x8 and
+is turned to the brush origin, which is the DC's (a window's client area),
+not the screen's. A colour whose nearest pixel is black fills black: the
+check answers the nearest pixel for a colour it cannot show and nothing for
+an exact one, and its caller takes nothing, which black is, for exact.
+Pens, text, `SetPixel` and the background of `ExtTextOut` take the nearest
+colour. Neo98 filled every brush flat with the nearest colour
+(`Win98DibDither::Pattern16`, `RealizeBrush` in `src/gdi.cpp`).
+
+USER keeps the colours of `SetSysColors` at the nearest the display shows
+(`GetNearestColor`), except `COLOR_BACKGROUND`, `COLOR_ACTIVEBORDER`,
+`COLOR_INACTIVEBORDER`, `COLOR_APPWORKSPACE` and `COLOR_INFOBK`, whose
+brushes dither: at 16 bits per pixel `COLOR_3DLIGHT` DFDFDF is E0E0E0 and
+`COLOR_GRADIENTACTIVECAPTION` 1084D0 is 1088D0. Neo98 kept them at the
+nearest only on a display with a palette (`src/user_draw.cpp`). Under
+`SetSysColorsTemp` USER fills with the caller's brushes and answers the
+caller's colours: the Appearance page makes its brushes of the nearest
+colours, all but seven, and hands its scheme's colours as they are, so the
+faces of the preview are flat and its gradients and some borders dither
+([CONTROL-PANEL.md](CONTROL-PANEL.md), Display, Appearance). Neo98 put the
+colours into its table and drew with them.
+
+Measured with `tools/brush_dither_fixture.c` (`tools/test_brush_dither_host.py`)
+on the screen, a compatible bitmap and DIB sections of 5-5-5 and 5-6-5, every
+grey, the channels alone and a few colours of schemes. QEMU's Cirrus blitter
+draws a pattern of 16 bits skewed on the screen (the left half of each of
+its rows one row lower, the first row's left half not at all); the test
+takes the screen's pictures back to the pattern, which DIBENG's own
+drawing into the bitmaps and DIB sections shows unskewed. Windows 95 OSR2's
+DIBENG has the same tables.

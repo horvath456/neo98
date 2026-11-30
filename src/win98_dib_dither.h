@@ -35,6 +35,43 @@ inline bool StaticSlot(U color, U &slot)
         }
     return false;
 }
+// DIBENG on 16 bits per pixel (1EFC for 5-5-5, 1FEE for 5-6-5): a solid
+// colour the layout cannot show exactly is spread over two neighbouring
+// levels of each channel. A level stands for these values (the expansion
+// table at 0167): 0, then 16, 24 ... 248 for 1 to 30, and 255 for 31; six
+// bits: 0, then 8, 12 ... 252 for 1 to 62, and 255 for 63. Each channel takes
+// the level at or below its value; what is left over (twice that for six
+// bits) above the threshold of a pixel's place in the 4x4 matrix takes the
+// next level. The 4x4 pattern repeats over the brush's 8x8.
+constexpr unsigned char Threshold16[16] = {0, 6, 1, 7, 4, 2, 5, 3, 1, 7, 0, 6, 5, 3, 4, 2};
+inline U Level16(U value, bool six)
+{
+    if (value == 255) return six ? 63 : 31;
+    if (value < (six ? 8u : 16u)) return 0;
+    return six ? value / 4 - 1 : value / 8 - 1;
+}
+inline U Base16(U level, bool six)
+{
+    if (!level) return 0;
+    if (level == (six ? 63u : 31u)) return 255;
+    return six ? (level + 1) * 4 : (level + 1) * 8;
+}
+inline void Pattern16(U color, bool rgb565, U (&out)[64])
+{
+    U levels[3], rest[3];
+    const bool sixes[3] = {false, rgb565, false};
+    for (U c = 0; c < 3; ++c) {
+        const U value = (color >> (8 * c)) & 255;
+        levels[c] = Level16(value, sixes[c]);
+        rest[c] = (value - Base16(levels[c], sixes[c])) << (sixes[c] ? 1 : 0);
+    }
+    for (U y = 0; y < 8; ++y)
+        for (U x = 0; x < 8; ++x) {
+            const U t = Threshold16[(y & 3) * 4 + (x & 3)];
+            const U r = levels[0] + (rest[0] > t), g = levels[1] + (rest[1] > t), b = levels[2] + (rest[2] > t);
+            out[y * 8 + x] = (r << (rgb565 ? 11 : 10)) | (g << 5) | b;
+        }
+}
 // Build a 64-entry, row-major dither pattern for a COLORREF.
 inline void Pattern(U color, unsigned char (&out)[64])
 {

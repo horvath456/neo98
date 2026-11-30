@@ -205,15 +205,18 @@ before the program set anything gave it the range 0 to 100 of a window's
 bars, and `SetScrollPos(50)` moved the thumb to the middle where Windows
 keeps it at 0.
 
-## What is left
-
-- When `SetScrollPos` or `SetScrollRange` redraw a scroll bar control with a
-  border, USER of Windows 98 and 95 draws the track and thumb in the
-  control's window DC at the coordinates of its client area, one border
-  width up and left, over the top row of the border, until the next
-  `WM_PAINT` (`tools/frame_direct_fixture.c`, `sbctl.set`); Neo98 draws them
-  in place. `tools/test_control_frame_host.py` lists the two lines this
-  changes as known.
+When `SetScrollInfo`, `SetScrollPos` or `SetScrollRange` redraw a scroll bar
+control, USER of Windows 98 and 95 draws the track and the thumb at once
+(DrawThumb, not the arrows) in the control's window DC but at the
+coordinates of its client area: with a border they land one border width
+up and left, over the top and left rows of the border, and stay so until
+the control paints again. It does so also when nothing changed
+(`SetScrollPos(50)` at the range of 0 to 0). Measured with
+`tools/frame_direct_fixture.c`, `sbctl.set`, `sbctl.range` and
+`sbctl.range50`, each row (`tools/test_frame_direct_host.py`). Neo98 drew
+the whole bar in place, and `tools/test_control_frame_host.py` listed the
+two lines this changes as known; it draws as Windows now
+(`PaintControlTrack`, `src/user_scroll_family_draw.inc`).
 
 The checkered track and the inverted page of a held track cannot be measured
 under QEMU: its display (Cirrus at 16 bits per pixel) fills a pattern brush
@@ -242,6 +245,16 @@ Measured in Windows 95 OSR2 and Windows 98 SE with
   new frame with `SWP_NOREDRAW` and then sends `WM_SYNCPAINT` to every
   visible top-level window, those of the calling thread included
   (`SendSyncPaints`, [FONT-SIZE.md](FONT-SIZE.md)).
+  The erase reaches a child only through a parent with `WS_CLIPCHILDREN`
+  (measured in Windows 98 SE with `tools/sync_erase_fixture.c`,
+  `tools/test_sync_erase_host.py`): under a parent without it, the child is
+  erased by its own `BeginPaint`, after the parent's `WM_PAINT`, so what
+  the parent paints over it does not stay. Neo98 erased every child at
+  once, and a parent that fills its client itself covered them: the
+  Contents tree of Windows Help, a child of a tab control without
+  `WS_CLIPCHILDREN`, was grey with white boxes behind its items.
+  `SyncPaints` and `DefWindowProc` of 88h now descend only through such
+  parents (`RedrawImmediate` with 4, not 8).
 - **Caption buttons.** A press on a caption button reaches the window as
   `WM_NCLBUTTONDOWN` with the button's hit code (HTCLOSE...), and USER draws
   the button pushed and released at once, in the window's DC: the window
