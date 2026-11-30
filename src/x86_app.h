@@ -2836,7 +2836,21 @@ private:
     PrintJob *PrintJobOf(unsigned handle);
     bool PrintQueryAbort(unsigned hdc);
     unsigned PrintClassifyPort(const char *port);
-    int PrintOpenJob(unsigned output, unsigned title, unsigned hdc);
+    int PrintOpenJob(unsigned output, unsigned title, unsigned hdc, const char *datatype = nullptr);
+    int PrintJournal(unsigned job, const void *data, unsigned bytes);
+    int PrintJournalFrom(unsigned job, unsigned data, unsigned bytes);
+    int PrintSpoolStartDoc(PrintDc &, unsigned name, unsigned output);
+    void PrintSpoolDevmode(PrintDc &, bool always);
+    int PrintSpoolStartPage(PrintDc &);
+    int PrintSpoolEndPage(PrintDc &);
+    int PrintSpoolEndDoc(PrintDc &);
+    int PrintSpoolAbortDoc(PrintDc &);
+    bool PrintSpoolFileName(unsigned job, char *name, unsigned capacity);
+    void PrintJobKeepDc(unsigned job, unsigned hdc);
+    unsigned PrintPlaySpoolStream(const unsigned *a);
+    int PrintPlayJournal(unsigned printer, unsigned port, unsigned job_id, unsigned records, unsigned count_slot,
+                         unsigned &hdc);
+    void PrintFullDevmode(PrintDc &, unsigned device, unsigned port);
     int PrintStartSpoolPage(unsigned handle);
     bool PrintFlushJob(PrintJob &job);
     int PrintWriteSpool(unsigned handle, unsigned data, unsigned bytes);
@@ -2853,7 +2867,7 @@ private:
     void PrintResetDc(PrintDc &);
     bool PrintRecordPage(PrintDc &);
     void PrintDropPage(PrintDc &);
-    int PrintPlayBands(PrintDc &, unsigned page);
+    int PrintPlayBands(PrintDc &, unsigned page, bool spooler = false);
     bool PrintRecording(unsigned hdc);
     int PrinterStartDoc(PrintDc &, unsigned docinfo);
     int PrinterStartPage(PrintDc &);
