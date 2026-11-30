@@ -5689,11 +5689,12 @@ void Application::EnqueueInput(const User::InputPacket &p)
             return;
         }
     }
+    // A full queue loses what comes on top, as the system queue of USER does
+    // when the program reads it too slowly for the hand that types ahead
+    // (Windows beeps then, which this does not). It ended the program: a
+    // burst of 128 keys did that while it was busy.
     if (input_count == 256)
-    {
-        Fail("Native input queue capacity exceeded");
         return;
-    }
     input_packets[(input_head + input_count++) % 256] = p;
 }
 // The thread that routes this process's hardware input. Win98 hands a hardware
