@@ -88,8 +88,45 @@ unsigned Application::GdiEscapeApi(ApiName name, const unsigned *a)
     if (Gdi::InformationDC(a[0]))
         return 0;
     // A printer driver answers for itself (src/x86_print_document.cpp).
+    // GDI32's Escape asks it about a number only where GDI32 would let that
+    // number through itself; ExtEscape asks about any (measured with PSCRIPT
+    // and the text-only printer: QUERYESCSUPPORT of NEWFRAME, STARTDOC or
+    // GETTECHNOLOGY answers 0 through Escape, 1 through ExtEscape).
     if (PrinterDC(a[0]))
+    {
+        if (escape == 8 && !extended)
+        {
+            unsigned short queried = 0;
+            if (!a[3] || !Read(a[3], &queried, 2))
+                return 0;
+            const unsigned number = unsigned(short(queried)) & 0xffffu;
+            const unsigned queried_route = EscapeRouteOf(number);
+            if (queried_route == EscapeReject || (queried_route == EscapeVersion && ExpectedWindowsVersion() >= 0x400))
+                return 0;
+        }
+        // GETPENWIDTH, SELECTPAPERSOURCE, GETSETPAPERBINS and
+        // GETSETPRINTORIENT of a 32-bit program answer -1 with error 87
+        // whatever the driver knows (measured with PSCRIPT and the text-only
+        // printer through ExtEscape; Escape refuses them before).
+        if (extended && (escape == 16 || escape == 18 || escape == 29 || escape == 30))
+        {
+            last_error = 87;
+            return ~0u;
+        }
+        // ExtEscape(GETEXTENDEDTEXTMETRICS): GDI32 hands the driver the
+        // address of cbOutput as lpInData, four bytes.
+        if (extended && escape == 0x100)
+        {
+            const unsigned size = Allocate(4);
+            if (!size)
+                return 0;
+            Write32(size, a[4]);
+            const unsigned result = PrinterEscape(a[0], escape, 4, size, a[5]);
+            Free(size);
+            return result;
+        }
         return PrinterEscape(a[0], escape, a[2], a[3], extended ? a[5] : a[4]);
+    }
     if (escape == 8)
     {
         // QUERYESCSUPPORT. DIBENG answers the marker 0x5250 for the

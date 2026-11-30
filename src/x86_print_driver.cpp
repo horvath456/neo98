@@ -294,6 +294,39 @@ unsigned Application::PrinterCreateDC(unsigned driver_text, unsigned device_text
         if (!ok || !done)
             return fail(1797);
     }
+    // GDI.EXE's fix-up of the GDIINFO after Enable: RC_DIBTODEV (20h of
+    // dpRaster) as the driver answers QUERYESCSUPPORT(QUERYDIBSUPPORT); the
+    // two words at 60h and 64h 0B505h when both are empty (GetDeviceCaps of
+    // the indices 95 to 101 reads them, measured); dpText's 2000h kept only
+    // with RC_BITMAP64 and without 400h of dpRaster, which then goes, and
+    // dpCaps1 2 for a driver with RC_BITBLT then.
+    if (!information)
+    {
+        Win16Word(dc->scratch.memory + 0x1f0, 0xc01);
+        const unsigned query[] = {dc->pdevice.selector, 0, 8, dc->scratch.selector, 0x1f0, 0, 0};
+        const unsigned supported = PrintCall(*driver, DdiControl, query, 7, ok) & 0xffff;
+        unsigned raster = (info[0x26] | info[0x27] << 8) & ~0x20u;
+        if (ok && supported)
+            raster |= 0x20;
+        info[0x26] = (unsigned char)raster;
+        info[0x27] = (unsigned char)(raster >> 8);
+        if (!(info[0x60] | info[0x61] | info[0x62] | info[0x63] | info[0x64] | info[0x65] | info[0x66] | info[0x67]))
+        {
+            info[0x60] = info[0x64] = 0x05;
+            info[0x61] = info[0x65] = 0xb5;
+        }
+        if (info[0x23] & 0x20)
+        {
+            if (!(info[0x26] & 0x10) || (info[0x27] & 4))
+            {
+                info[0x23] &= ~0x20;
+                info[0x27] &= ~4;
+                if (info[0x26] & 1)
+                    info[0x5e] |= 2;
+            }
+        }
+        Store(dc->gdiinfo.memory, info, sizeof info);
+    }
     // sizes and resolutions must not be zero.
     auto word = [&](unsigned at) { return unsigned(info[at] | info[at + 1] << 8); };
     if (!word(4) || !word(6) || !word(8) || !word(10) || !word(0x58) || !word(0x5a))

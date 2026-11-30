@@ -36,6 +36,7 @@ if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture; docs/BUILDING.md
 
 import argparse
 import hashlib
+import re
 import shutil
 import subprocess
 import sys
@@ -185,6 +186,16 @@ def build_fixture(out):
     return exe
 
 
+# The sha256 of the PostScript jobs Windows 98 SE wrote, without their
+# %%CreationDate line (29 November 2026): the letter and the landscape variant.
+PS_JOBS = {'letter': 'ff28a55ba8e2b568230837e712699f87c098cdf9700b2b044992bead0c99359b',
+           'landscape': '13db3f8df377a47508a9f75875f0a5508c72efa57710341fad3942cc6e6f7e4f'}
+
+
+def undated(job):
+    return hashlib.sha256(re.sub(r'%%CreationDate:[^\n]*\n', '', job).encode('latin-1')).hexdigest()
+
+
 def in_order(text, lines):
     """The lines that are not in `text` in this order."""
     body = [line.rstrip() for line in text.replace('\r', '\n').split('\n')]
@@ -242,6 +253,8 @@ def main():
           [(a, b) for a, b in zip(answers, ANSWERS) if a != b][:3] or (len(answers), len(ANSWERS)))
     missing = in_order(job, LETTER_LINES)
     check('letter: the PostScript lines Windows 98 wrote, in order', not missing, missing[:3])
+    check('letter: the job is the bytes Windows 98 wrote, but for the date', undated(job) == PS_JOBS['letter'],
+          undated(job))
     answers, job = run('landscape', PS, 'PSCRIPT', 'landscape')
     expected = [line for line in ANSWERS if not line.startswith(('devmode', 'caps'))]
     check('landscape: A4, landscape, two copies as on Windows 98',
@@ -251,6 +264,8 @@ def main():
           expected, answers[:6])
     missing = in_order(job, LANDSCAPE_LINES)
     check('landscape: the PostScript lines Windows 98 wrote, in order', not missing, missing[:3])
+    check('landscape: the job is the bytes Windows 98 wrote, but for the date', undated(job) == PS_JOBS['landscape'],
+          undated(job))
     expected = [TTY_ANSWERS.get(line, line) for line in ANSWERS if line not in TTY_DROPPED]
     ends = iter(TTY_END_PAGES)
     expected = [next(ends) if line == 'EndPage 1' else line for line in expected]

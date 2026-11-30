@@ -54,6 +54,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <vector>
 #include <new>
 // Needs calloc and free from <stdlib.h>.
 #include "win98_gdi_flood.h"
@@ -146,6 +147,12 @@ struct Context {
     void *device_context = nullptr;
     int (*device_escape)(void *, unsigned, unsigned (&)[2]) = nullptr;
     const DeviceDraw *device_draw = nullptr;
+    // The 16-bit entries of USER's (src/win16_gdi_entries.cpp): the visible
+    // regions SaveVisRgn keeps, the region InquireVisRgn answers, the DC hook
+    // of SetDCHook with its data and the flags of SetHookFlags.
+    std::vector<unsigned> saved_visible;
+    HGDIOBJ visible_handle = 0;
+    unsigned hook_procedure = 0, hook_data = 0, hook_flags = 2;
 };
 void ReleasePath(Context &); // src/gdi_paths.inc
 struct DibRecord;
@@ -1300,6 +1307,13 @@ bool DeleteDC(HDC handle)
     ReleaseState(c->current);
     for (auto *saved=c->saved;saved;saved=saved->previous) ReleaseState(saved->state);
     ReleasePath(*c);
+    if (!c->saved_visible.empty() || c->visible_handle) {
+        RegionSerial serial;
+        for (const unsigned raw : c->saved_visible) region_store.Destroy(raw);
+        c->saved_visible.clear();
+        if (c->visible_handle && RawRegion(c->visible_handle)) DeleteObject(c->visible_handle);
+        c->visible_handle = 0;
+    }
     delete[] c->device_info; c->device_info = nullptr;
     Free(c->default_bitmap); Free(c->default_brush); Free(c->default_font); Free(c->default_pen); Free(handle);
     return true;
@@ -1327,6 +1341,13 @@ HDC CreateDeviceDC(const unsigned char *gdiinfo,unsigned bytes,bool information)
         if(!page||!ReplaceClip(c->current,page,false)){DeleteDC(handle);return 0;}
     }
     return handle;
+}
+bool SwapDeviceContexts(HDC a,HDC b)
+{
+    Object *x=Find(a,DCObject),*y=Find(b,DCObject);
+    if(!x||!y||!x->context||!y->context)return false;
+    Context *t=x->context;x->context=y->context;y->context=t;
+    return true;
 }
 bool DeviceInfo(HDC handle,const unsigned char *&gdiinfo,unsigned &bytes)
 {
@@ -1899,6 +1920,122 @@ int IntersectClipRegion(HDC handle,const RECT*rectangles,unsigned count){
     unsigned previous=CopyClip(c->current,false);if(!previous){region_store.Destroy(input);return 0;}
     unsigned result=Win98Region::Combine(region_store,region_store.state,previous,previous,input,1);region_store.Destroy(input);
     if(!result){region_store.Destroy(previous);return 0;}return ReplaceClip(c->current,previous,false)?EffectiveClipType(c->current):0;
+}
+
+// The visible region of a DC for the 16-bit entries USER.EXE calls in
+// Windows (GDI.73, 98, 102, 105, 129 to 131): the system region of the
+// state; a DC without one has its surface. Measured on Windows 98 SE with a
+// memory DC of 64 by 32 (tools/gdi_entries_win16_fixture.asm): InquireVisRgn
+// answers a region of the bitmap, IntersectVisRect, ExcludeVisRect and
+// OffsetVisRgn the type of the new region, which drawing keeps to;
+// RestoreVisRgn after SaveVisRgn the type of the region it brings back;
+// SelectVisRgn 1.
+namespace {
+unsigned VisibleCopy(Context &c) { return CopyClip(c.current, false); }
+int SetVisible(Context &c, unsigned raw)
+{
+    const unsigned type = Win98Region::Complexity(region_store, raw);
+    return ReplaceClip(c.current, raw, false) ? int(type) : 0;
+}
+}
+HGDIOBJ InquireVisRgn(HDC handle)
+{
+    auto *c = DC(handle); if (!c) return 0;
+    RegionSerial serial; if (!region_store.Initialize()) return 0;
+    const unsigned raw = VisibleCopy(*c); if (!raw) return 0;
+    if (c->visible_handle) { const unsigned old = RawRegion(c->visible_handle); if (old) DeleteObject(c->visible_handle); }
+    c->visible_handle = PublishRegion(raw);
+    return c->visible_handle;
+}
+int VisibleRectangle(HDC handle, int left, int top, int right, int bottom, bool exclude)
+{
+    auto *c = DC(handle); if (!c) return 0;
+    RegionSerial serial; if (!region_store.Initialize()) return 0;
+    const unsigned raw = VisibleCopy(*c); if (!raw) return 0;
+    if (right < left) { const int t = left; left = right; right = t; }
+    if (bottom < top) { const int t = top; top = bottom; bottom = t; }
+    const unsigned rectangle = region_store.Create({unsigned(left), unsigned(top), unsigned(right), unsigned(bottom)});
+    if (!rectangle) { region_store.Destroy(raw); return 0; }
+    const unsigned type = Win98Region::Combine(region_store, region_store.state, raw, raw, rectangle, exclude ? 4 : 1);
+    region_store.Destroy(rectangle);
+    if (!type) { region_store.Destroy(raw); return 0; }
+    return SetVisible(*c, raw);
+}
+int OffsetVisRgn(HDC handle, int x, int y)
+{
+    auto *c = DC(handle); if (!c) return 0;
+    RegionSerial serial; if (!region_store.Initialize()) return 0;
+    const unsigned raw = VisibleCopy(*c); if (!raw) return 0;
+    Win98Region::Offset(region_store, raw, unsigned(x), unsigned(y));
+    return SetVisible(*c, raw);
+}
+int SelectVisRgn(HDC handle, HGDIOBJ region)
+{
+    auto *c = DC(handle); if (!c) return 0;
+    RegionSerial serial; if (!region_store.Initialize()) return 0;
+    const unsigned source = RawRegion(region); if (!source) return 0;
+    const unsigned raw = region_store.Clone(source); if (!raw) return 0;
+    return SetVisible(*c, raw) ? 1 : 0;
+}
+HGDIOBJ SaveVisRgn(HDC handle)
+{
+    auto *c = DC(handle); if (!c) return 0;
+    RegionSerial serial; if (!region_store.Initialize()) return 0;
+    const unsigned raw = VisibleCopy(*c); if (!raw) return 0;
+    const unsigned copy = region_store.Clone(raw);
+    const HGDIOBJ published = copy ? PublishRegion(copy) : 0;
+    c->saved_visible.push_back(raw);
+    return published;
+}
+int RestoreVisRgn(HDC handle)
+{
+    auto *c = DC(handle); if (!c || c->saved_visible.empty()) return 0;
+    RegionSerial serial; if (!region_store.Initialize()) return 0;
+    const unsigned raw = c->saved_visible.back();
+    c->saved_visible.pop_back();
+    return SetVisible(*c, raw);
+}
+// GetDCState (GDI.179): a new DC holding the state of this one; SetDCState
+// (GDI.180) puts a state of that kind back (both answer as Windows 98: a
+// handle, then 1).
+HDC GetDCState(HDC handle)
+{
+    auto *c = DC(handle); if (!c) return 0;
+    const HDC copy = CreateCompatibleDC(handle); if (!copy) return 0;
+    auto *d = DC(copy);
+    ReleaseState(d->current);
+    d->current = c->current;
+    RetainState(d->current, copy);
+    return copy;
+}
+bool SetDCState(HDC handle, HDC saved)
+{
+    auto *c = DC(handle), *d = DC(saved); if (!c || !d) return false;
+    const State keep = d->current;
+    RetainState(keep, handle);
+    ReleaseState(c->current);
+    c->current = keep;
+    return true;
+}
+// SetDCHook (GDI.190), GetDCHook (GDI.191), SetHookFlags (GDI.192).
+bool SetDCHook(HDC handle, unsigned procedure, unsigned data)
+{
+    auto *c = DC(handle); if (!c) return false;
+    c->hook_procedure = procedure; c->hook_data = data;
+    return procedure != 0;
+}
+unsigned GetDCHook(HDC handle, unsigned &data)
+{
+    auto *c = DC(handle); if (!c) { data = 0; return 0; }
+    data = c->hook_data;
+    return c->hook_procedure;
+}
+unsigned SetHookFlags(HDC handle, unsigned flags)
+{
+    auto *c = DC(handle); if (!c) return 0;
+    const unsigned previous = c->hook_flags;
+    if (flags == 1 || flags == 2) c->hook_flags = flags;
+    return previous;
 }
 
 // Native window-region providers for USER's visible regions. They read and drive
