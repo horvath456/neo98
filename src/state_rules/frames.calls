@@ -53,7 +53,7 @@ entry      X86::Application::StartWin16::lambda::call sites=1  # starts the main
 resumable  X86::Application::FaultBox sites=1  # final exception UI recorded separately; after load Close terminates the process
 resumable  X86::Application::Api sites=13  # callback/modal gates preserve their stated tail; GetMessage/PeekMessage record only a requested native settings section and its original arguments
 resumable  X86::Application::BuildMessageBox sites=2  # record HostMessageBox, when it is the handler of its gate (TakeFresh); FinishMessageBox is the rest
-resumable  X86::Application::CallWindowProcedure sites=5  # hands the tail CallWindow passes on to the procedure of the window and to DialogProcedure, on the straight way only; CallWindow passes none when a WH_CALLWNDPROCRET hook waits for the answer
+resumable  X86::Application::CallWindowProcedure sites=6  # hands the tail CallWindow passes on to the procedure of the window (the MS-DOS window and its text area among them) and to DialogProcedure, on the straight way only; CallWindow passes none when a WH_CALLWNDPROCRET hook waits for the answer
 resumable  X86::Application::SendDispatch sites=2  # passes the tail on the straight window path and on the one synchronous cross path (another process or thread) when the sender has no WH_CALLWNDPROCRET hook to call after the answer
 resumable  X86::Application::DialogMessage sites=3  # out of the modal loop: Enter, Escape and the final button mnemonic command keep their continuation
 resumable  X86::Application::DialogProcedure sites=1  # record HostDialogProcedure around the procedure of the program; entered again, it does not reset the result
@@ -253,6 +253,7 @@ resumable  X86::Application::PifAdvancedDialog sites=3  # records only the initi
 resumable  X86::Application::PifPageMessage sites=2  # only command 4008 preserves the post-Advanced enable/real-mode control update and TRUE return
 resumable  X86::Application::DosVmToolbarCommand sites=2  # a recorded Properties/Font caller (a button of the strip or an item of the system menu) preserves timer/flags/window invalidation and the outer mouse reset
 resumable  X86::Application::DosVmWindowMessage sites=3  # hands the window-message tail on to its toolbar clicks (a press, and the host's properties request) and to the WINOLDAP items of the system menu; other messages do not gain a record
+resumable  X86::Application::DosVmGrabMessage sites=2  # hands the window-message tail on to the window's own handling of the mouse (DosVmWindowMessage) and to USER's default procedure; it paints and scrolls without a record
 resumable  X86::Application::ServeOpenRequests sites=1  # the GetMessage/PeekMessage owner preserves its arguments; each settings request uses its own PIF record
 
 # Native PropertySheet preparation and release callbacks.

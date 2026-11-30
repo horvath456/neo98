@@ -2931,7 +2931,8 @@ bool ValidateDosUiFields(Source &source, const DosVm::Launch &expected, char *er
     const std::pair<const char *, uint64_t> values[] = {{"memory_mb",expected.memory_mb},{"xms",expected.xms},
         {"ems",expected.ems},{"fullscreen",expected.fullscreen},{"close_on_exit",expected.close_on_exit},
         {"idle_sensitivity",expected.idle_sensitivity},{"lines",expected.lines},{"fast_paste",expected.fast_paste},
-        {"voodoo_host",expected.voodoo_host}};
+        {"voodoo_host",expected.voodoo_host},{"conventional_top",expected.conventional_top},{"conventional_start",expected.conventional_start},
+        {"xms_kb",expected.xms_kb},{"dpmi_kb",expected.dpmi_kb},{"dpmi",expected.dpmi}};
     for (const auto &value : values) {
         const auto scalar = reader->observed.find(std::string("launch.") + value.first);
         if (scalar == reader->observed.end() || scalar->second != value.second) {

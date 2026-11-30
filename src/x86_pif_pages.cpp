@@ -849,8 +849,16 @@ constexpr unsigned ErrorQuery = 3334, ErrorUpdate = 3335;
 // receives the guest path of the file.
 unsigned Application::PifWoaCells(unsigned (*cells)[2], unsigned capacity, char *path, unsigned path_capacity)
 {
-    unsigned handle = 0, size = 0, done = 0, count = 0;
+    unsigned handle = 0;
     if (!DosVmOpenWoaFont(handle, path, path_capacity)) return 0;
+    return PifFonCells(handle, cells, capacity);
+}
+
+// The raster cells of an open .FON file, its FNT resources 1 to 31 in
+// order; the file is closed.
+unsigned Application::PifFonCells(unsigned handle, unsigned (*cells)[2], unsigned capacity)
+{
+    unsigned size = 0, done = 0, count = 0;
     unsigned char *font = nullptr;
     if (!files.Size(handle, size) && size > 64 && size < (1u << 20))
     {
@@ -873,50 +881,113 @@ unsigned Application::PifWoaCells(unsigned (*cells)[2], unsigned capacity, char 
     return count;
 }
 
-// The size list of the Font page, : "Auto", then the raster sizes of
-// the Terminal face of the WOAFont of SYSTEM.INI (DosVmOpenWoaFont) when bitmap
-// fonts are allowed, then the TrueType sizes when those are. The item data
-// is the cell, width in the low byte and height in the next, 0x8000 for a
-// TrueType size and 0xffff for Auto; the text is "%2d x %2d" (
-// writes it with tab stops for the owner drawn list).
+// PIFMGR's table of sizes, as it enumerates them for the Font page and the
+// box of the MS-DOS window's toolbar (measured in Windows 95 and 98 with
+// tools/dos_resize_fixture.c): the family "Terminal" gives the system's OEM
+// font first (oemfonts.fon of SYSTEM.INI, VGAOEM.FON's 8 x 12) and then
+// the sizes of the WOAFont in the order of its file, each cell once; then
+// come the TrueType sizes (DosVmTrueTypeCells). The item data of a raster
+// size is eight times its place in that table, of a TrueType size the
+// height it was asked for in the high word (Courier New's 6 x 12 is 13) and
+// eight times its place after the raster ones in the low word. `listed`: only what the list shows, as the FNT flags
+// allow it (4 raster, 8 TrueType), a TrueType size with the cell of a raster
+// one left out, by width and then height (Windows 98: 22 sizes and Auto).
+unsigned Application::DosVmFontSizes(DosVmFontSize *sizes, unsigned capacity, unsigned flags, bool listed)
+{
+    unsigned raster[40][2], rasters = 0;
+    {
+        char name[128] = {};
+        MciProfile("boot", "oemfonts.fon", name, sizeof name, true);
+        if (!name[0]) snprintf(name, sizeof name, "%s", "VGAOEM.FON");
+        char path[192];
+        unsigned handle = 0, status = 0;
+        snprintf(path, sizeof path, "C:\\WINDOWS\\FONTS\\%s", name);
+        bool opened = !files.Open(path, 1, 3, 3, 0x80, handle, status);
+        if (!opened) { snprintf(path, sizeof path, "C:\\WINDOWS\\SYSTEM\\%s", name); opened = !files.Open(path, 1, 3, 3, 0x80, handle, status); }
+        if (opened) rasters = PifFonCells(handle, raster, 1);
+        if (!rasters) { raster[0][0] = 8; raster[0][1] = 12; rasters = 1; }
+        unsigned woa[32][2];
+        const unsigned count = PifWoaCells(woa, 32);
+        for (unsigned i = 0; i < count && rasters < 40; ++i)
+        {
+            bool known = false;
+            for (unsigned k = 0; k < rasters; ++k) known = known || (raster[k][0] == woa[i][0] && raster[k][1] == woa[i][1]);
+            if (!known) { raster[rasters][0] = woa[i][0]; raster[rasters][1] = woa[i][1]; ++rasters; }
+        }
+    }
+    unsigned truetype[32][2], asked[32];
+    const unsigned truetypes = DosVmTrueTypeCells(truetype, 32, asked);
+    unsigned n = 0;
+    for (unsigned i = 0; i < rasters && n < capacity; ++i)
+        if (!listed || (flags & 4)) sizes[n++] = {raster[i][0], raster[i][1], i * 8, false};
+    for (unsigned i = 0; i < truetypes && n < capacity; ++i)
+    {
+        bool same = false;
+        for (unsigned k = 0; k < rasters && listed && (flags & 4); ++k)
+            same = same || (raster[k][0] == truetype[i][0] && raster[k][1] == truetype[i][1]);
+        if (!listed || ((flags & 8) && !same)) sizes[n++] = {truetype[i][0], truetype[i][1], asked[i] << 16 | (rasters + i) * 8, true};
+    }
+    if (listed)
+        for (unsigned i = 1; i < n; ++i)
+            for (unsigned k = i; k > 0 && (sizes[k - 1].width > sizes[k].width ||
+                                         (sizes[k - 1].width == sizes[k].width && sizes[k - 1].height > sizes[k].height)); --k)
+            {
+                const DosVmFontSize swap = sizes[k];
+                sizes[k] = sizes[k - 1];
+                sizes[k - 1] = swap;
+            }
+    return n;
+}
+
+// The cell of an item's data (DosVmFontSizes); false for Auto.
+bool Application::DosVmFontData(unsigned data, unsigned &width, unsigned &height, bool &truetype)
+{
+    if (data == DosVmAutoData || data == 0xffff) return false;
+    DosVmFontSize sizes[80];
+    const unsigned count = DosVmFontSizes(sizes, 80, 0xc, false);
+    for (unsigned i = 0; i < count; ++i)
+        if (sizes[i].data == data)
+        {
+            width = sizes[i].width;
+            height = sizes[i].height;
+            truetype = sizes[i].truetype;
+            return true;
+        }
+    return false;
+}
+
+// The size list of the Font page: "Auto" (FFFEh), then the sizes of
+// DosVmFontSizes as the FNT flags allow them; the text "\t 8\tx\t12" of
+// PIFMGR, which the owner drawn list draws with its columns.
 void Application::PifFontList(unsigned hwnd, const unsigned char *fnt)
 {
     PifUi ui{*this, hwnd};
     ui.Send(1055, LbResetContent);
     const unsigned flags = Word(fnt);
-    auto add = [&](unsigned w, unsigned h, bool tt) {
+    DosVmFontSize sizes[80];
+    const unsigned count = DosVmFontSizes(sizes, 80, flags, true);
+    for (unsigned i = 0; i < count; ++i)
+    {
         char text[32];
-        snprintf(text, sizeof text, "%2u x %2u", w, h);
+        snprintf(text, sizeof text, "\t%2u\tx\t%2u", sizes[i].width, sizes[i].height);
         const unsigned at = ui.SendText(1055, LbAddString, 0, text);
-        if (at < 0x8000) ui.Send(1055, LbSetItemData, at, w | h << 8 | (tt ? 0x8000u : 0));
-    };
-    if (flags & 4)
-    {
-        // The raster sizes of the font file of the tree.
-        unsigned cells[32][2];
-        const unsigned count = PifWoaCells(cells, 32);
-        for (unsigned i = 0; i < count; ++i) add(cells[i][0], cells[i][1], false);
+        if (at < 0x8000) ui.Send(1055, LbSetItemData, at, sizes[i].data);
     }
-    if (flags & 8)
-    {
-        // The TrueType list (ds:0x550 after filled it).
-        unsigned cells[32][2];
-        const unsigned count = DosVmTrueTypeCells(cells, 32);
-        for (unsigned i = 0; i < count; ++i) add(cells[i][0], cells[i][1], true);
-    }
-    char automatic[32];
-    PifPagesString(3330, automatic, sizeof automatic);
+    // The item's string keeps the byte 01h before "Auto", as PIFMGR's has it.
+    char automatic[32] = "\x01";
+    PifPagesString(3330, automatic + 1, sizeof automatic - 1);
     const unsigned at = ui.SendText(1055, LbInsertString, 0, automatic);
-    ui.Send(1055, LbSetItemData, at, 0xffff);
+    ui.Send(1055, LbSetItemData, at, DosVmAutoData);
     // select the size of the group, or Auto.
     unsigned selected = 0;
     if (!(flags & 0x10))
-    {
-        const unsigned want = Word(fnt + 8) | Word(fnt + 0xa) << 8 | ((flags & 0x800) ? 0x8000u : 0);
-        const unsigned count = ui.Send(1055, LbGetCount);
-        for (unsigned i = 0; i < count && i < 256; ++i)
-            if (ui.Send(1055, LbGetItemData, i) == want) { selected = i; break; }
-    }
+        for (unsigned i = 0; i < count; ++i)
+            if (sizes[i].width == Word(fnt + 8) && sizes[i].height == Word(fnt + 0xa) &&
+                sizes[i].truetype == ((flags & 0x800) != 0))
+            {
+                selected = i + 1;
+                break;
+            }
     ui.Send(1055, LbSetCurSel, selected);
 }
 
@@ -1207,15 +1278,16 @@ unsigned Application::PifPageMessage(unsigned hwnd, unsigned message, unsigned w
             {
                 // the cell of the selection into the group.
                 const unsigned at = ui.Send(1055, LbGetCurSel);
-                const unsigned data = at < 0x8000 ? ui.Send(1055, LbGetItemData, at) : 0xffff;
-                unsigned flags = Word(p.fnt);
-                if (data == 0xffff) flags |= 0x10;
+                const unsigned data = at < 0x8000 ? ui.Send(1055, LbGetItemData, at) : DosVmAutoData;
+                unsigned flags = Word(p.fnt), width = 0, height = 0;
+                bool truetype = false;
+                if (!DosVmFontData(data, width, height, truetype)) flags |= 0x10;
                 else
                 {
                     flags &= ~0x810u;
-                    if (data & 0x8000) flags |= 0x800;
-                    PutWord(p.fnt + 8, data & 0xff);
-                    PutWord(p.fnt + 0xa, (data >> 8) & 0x7f);
+                    if (truetype) flags |= 0x800;
+                    PutWord(p.fnt + 8, width);
+                    PutWord(p.fnt + 0xa, height);
                 }
                 PutWord(p.fnt, flags);
                 User::InvalidateRect(hwnd, nullptr, true);
@@ -1574,6 +1646,9 @@ unsigned Application::PifFontDrawItem(unsigned lp, bool compact)
     Read(lp + 0x1c, rect, 16);
     const unsigned data = Read32(lp + 0x2c);
     if (item == 0xffffffffu) return 1;
+    unsigned cell_width = 0, cell_height = 0;
+    bool truetype = false;
+    const bool automatic = !DosVmFontData(data, cell_width, cell_height, truetype);
     const bool selected = (state & 1) != 0;
     const unsigned brush_args[] = {selected ? 13u : 5u};
     const unsigned brush = Api("GetSysColorBrush", brush_args);
@@ -1588,9 +1663,9 @@ unsigned Application::PifFontDrawItem(unsigned lp, bool compact)
     const unsigned mode[] = {dc, 1};
     Api("SetBkMode", mode);
     char text[40];
-    if (data == 0xffff) PifPagesString(3330, text, sizeof text);
-    else snprintf(text, sizeof text, "%2u x %2u", data & 0xff, (data >> 8) & 0x7f);
-    if ((data & 0x8000) && data != 0xffff && PifPagesModule())
+    if (automatic) PifPagesString(3330, text, sizeof text);
+    else snprintf(text, sizeof text, "%2u x %2u", cell_width, cell_height);
+    if (truetype && !automatic && PifPagesModule())
     {
         auto &s = *pif_pages;
         unsigned offset = 0, bytes = 0;
@@ -1630,7 +1705,7 @@ unsigned Application::PifFontDrawItem(unsigned lp, bool compact)
     {
         // The list of the Font page keeps a column for the mark before every
         // size; the size box of the toolbar indents only a TrueType size.
-        const int indent = compact ? ((data & 0x8000) && data != 0xffff ? 14 : 2) : 16;
+        const int indent = compact ? (truetype && !automatic ? 14 : 2) : 16;
         const unsigned out[] = {dc, (unsigned)(rect[0] + indent), (unsigned)(rect[1] + 1), t, (unsigned)strlen(text)};
         Api("TextOutA", out);
         Free(t);
