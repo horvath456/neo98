@@ -314,11 +314,15 @@ U Space::CommitMapping(Backend &e, U page, U count, U flags)
 {
     return Commit(e, page, count, flags, Owner::Mapping);
 }
+U Space::CommitMapping(Backend &e, U page, U count, U flags, U attached)
+{
+    return Commit(e, page, count, flags, Owner::Mapping, attached);
+}
 U Space::CommitHeap(Backend &e, U page, U count)
 {
     return Commit(e, page, count, 0x60000, Owner::Heap);
 }
-U Space::Commit(Backend &e, U page, U count, U flags, Owner owner)
+U Space::Commit(Backend &e, U page, U count, U flags, Owner owner, U attached)
 {
     if (!count || page >= 0xc0000 || count > 0xc0000 - page || flags & ~0x60000u)
         return 0;
@@ -332,7 +336,10 @@ U Space::Commit(Backend &e, U page, U count, U flags, Owner owner)
     U added = 0;
     for (U i = first; i < first + count; ++i)
         added += !r->states[i];
-    if (added > 65536 - committed)
+    // Attached pages share the frames of pages this commit also counts.
+    if (attached > added)
+        return 0;
+    if (added - attached > 65536 - committed)
         return 0; // 256 MiB committed private/shared backing in this prototype.
     struct Snapshot
     {
@@ -412,7 +419,7 @@ U Space::Commit(Backend &e, U page, U count, U flags, Owner owner)
         }
     for (U i = first; i < first + count; ++i)
         r->states[i] &= ~0x80u;
-    committed += added;
+    committed += added - attached;
     return 1;
 }
 bool Space::Decommit(Backend &e, Region &r, U first, U count)
@@ -449,6 +456,10 @@ U Space::ReleaseMapping(Backend &e, U base)
 {
     return Release(e, base, Owner::Mapping);
 }
+U Space::ReleaseMapping(Backend &e, U base, U attached)
+{
+    return Release(e, base, Owner::Mapping, attached);
+}
 U Space::DecommitHeap(Backend &e, U page, U count)
 {
     if (!count || page >= 0xc0000 || count > 0xc0000 - page)
@@ -460,11 +471,18 @@ U Space::ReleaseHeap(Backend &e, U base)
 {
     return Release(e, base, Owner::Heap);
 }
-U Space::Release(Backend &e, U base, Owner owner)
+U Space::Release(Backend &e, U base, Owner owner, U attached)
 {
     auto *r = Containing(base, 1);
-    if (!r || r->owner != owner || r->base != base || !Decommit(e, *r, 0, r->pages))
+    if (!r || r->owner != owner || r->base != base)
         return 0;
+    // The decommit below takes every page off the count, the attached ones too.
+    committed += attached;
+    if (!Decommit(e, *r, 0, r->pages))
+    {
+        committed -= attached;
+        return 0;
+    }
     Remove(*r);
     return 1;
 }
