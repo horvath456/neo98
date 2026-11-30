@@ -294,9 +294,9 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
     }
     switch (name.id)
     {
-    case API_ID("BitBlt"):
     case API_ID("StretchBlt"):
     {
+        // (BitBlt is MetafileRecordMore's, as META_DIBBITBLT.)
         // GDI : META_DIBSTRETCHBLT (StretchBlt) and META_DIBBITBLT (BitBlt)
         // embed the entire source bitmap as a DIB, omitting its HDC from the
         // reversed WORD arguments; without a source the HDC's WORD stays and
@@ -365,74 +365,6 @@ bool Application::MetafileRecord(ApiName name, const unsigned *a, unsigned &resu
             result = MetafileWrite(e, function, reinterpret_cast<unsigned short *>(payload), (head + bytes) / 2);
         free(payload);
         Free(scratch);
-        return true;
-    }
-    case API_ID("StretchDIBits"):
-    case API_ID("SetDIBitsToDevice"):
-    {
-        // GDI : META_STRETCHDIB and META_SETDIBTODEV carry the DIB as the
-        // program gave it, its header, colour table and bits (of every row
-        // for StretchDIBits, of the scan lines given for SetDIBitsToDevice),
-        // after the reversed WORD arguments. A DIB of BI_BITFIELDS is not
-        // recorded, and of 32 bits a DWORD more follows its bits (measured in
-        // Windows 98 SE, tools/metafile_bitmap_fixture.c).
-        result = 0;
-        const bool stretch = API_IS(name, "StretchDIBits");
-        const unsigned header_at = stretch ? a[10] : a[10], bits_at = a[9];
-        unsigned header[10] = {};
-        if (!header_at || !Read(header_at, header, sizeof header)) return true;
-        const unsigned header_size = header[0], depth = header[3] >> 16, compression = header[4];
-        const int dib_height = int(header[2]);
-        if (header_size != 40 || (header[3] & 65535) != 1 || compression ||
-            (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32))
-            return true;
-        const unsigned usage = stretch ? a[11] : a[11];
-        const unsigned used = header[8];
-        const unsigned colors = depth <= 8 ? (used ? used : 1u << depth) : 0;
-        const unsigned entry = usage == 1 ? 2 : 4;
-        const unsigned rows = stretch ? unsigned(dib_height < 0 ? -dib_height : dib_height) : a[8];
-        const unsigned long long stride = ((static_cast<unsigned long long>(header[1]) * depth + 31) / 32) * 4;
-        const unsigned long long pixel_bytes = stride * rows;
-        const unsigned table = (colors * entry + 3) & ~3u;
-        const unsigned extra = depth == 32 ? 4 : 0;
-        if (!header[1] || !rows || !bits_at || pixel_bytes + 40 + table + extra + 40 > MetafileLimit) {
-            last_error = 8;
-            return true;
-        }
-        unsigned short parameters[11];
-        unsigned count = 0;
-        if (stretch)
-        {
-            parameters[count++] = (unsigned short)a[12];
-            parameters[count++] = (unsigned short)(a[12] >> 16);
-            parameters[count++] = (unsigned short)usage;
-            parameters[count++] = (unsigned short)a[8];
-            parameters[count++] = (unsigned short)a[7];
-            parameters[count++] = (unsigned short)a[6];
-            parameters[count++] = (unsigned short)a[5];
-        }
-        else
-        {
-            parameters[count++] = (unsigned short)usage;
-            parameters[count++] = (unsigned short)a[8];
-            parameters[count++] = (unsigned short)a[7];
-            parameters[count++] = (unsigned short)a[6];
-            parameters[count++] = (unsigned short)a[5];
-        }
-        parameters[count++] = (unsigned short)a[4];
-        parameters[count++] = (unsigned short)a[3];
-        parameters[count++] = (unsigned short)a[2];
-        parameters[count++] = (unsigned short)a[1];
-        const unsigned head = count * 2, bytes = 40 + table + unsigned(pixel_bytes) + extra;
-        auto *payload = static_cast<unsigned char *>(calloc(1, head + bytes));
-        if (!payload) { last_error = 8; return true; }
-        memcpy(payload, parameters, head);
-        if (Read(header_at, payload + head, 40 + table) && Read(bits_at, payload + head + 40 + table, unsigned(pixel_bytes)))
-            result = MetafileWrite(e, stretch ? 0x0f43 : 0x0d33, reinterpret_cast<unsigned short *>(payload),
-                                   (head + bytes) / 2);
-        free(payload);
-        if (result && !stretch)
-            result = rows;
         return true;
     }
     case API_ID("SelectObject"):
@@ -673,12 +605,18 @@ unsigned Application::MetafilePackedDib(unsigned info, unsigned bits, unsigned r
     const unsigned compression = core ? 0 : Get32(header + 16);
     const unsigned used = core ? 0 : Get32(header + 32);
     const unsigned colors = used ? used : depth <= 8 ? 1u << depth : 0;
-    const unsigned table = colors * (usage == 1 ? 2 : core ? 3 : 4) + (compression == 3 ? 12 : 0);
+    // Measured in Windows 98 SE (tools/metafile_bitmap_fixture.c): a DIB of
+    // BI_BITFIELDS is not recorded, and after the bits of a DIB of 32 bits
+    // GDI copies a DWORD more.
+    if (!core && compression == 3)
+        return 0;
+    const unsigned table = colors * (usage == 1 ? 2 : core ? 3 : 4);
     const unsigned long long stride = ((unsigned long long)width * depth + 31) / 32 * 4;
     const unsigned long long pixels = compression == 1 || compression == 2 ? Get32(header + 20) : stride * rows;
-    if (pixels > MetafileLimit || size + table + pixels > MetafileLimit)
+    const unsigned extra = !core && depth == 32 ? 4 : 0;
+    if (pixels > MetafileLimit || size + table + pixels + extra > MetafileLimit)
         return 0;
-    const unsigned total = size + table + unsigned(pixels);
+    const unsigned total = size + table + unsigned(pixels) + extra;
     out = static_cast<unsigned char *>(calloc(1, total + 1));
     if (!out || !Read(info, out, size + table) || (pixels && !Read(bits, out + size + table, unsigned(pixels))))
     {
