@@ -3354,6 +3354,10 @@ private:
     // at the time it was saved at (src/x86_state_machine.cpp).
     static void SetNow(unsigned long long machine_microseconds);
     static unsigned long long HostNow();
+    // The clock of the turns of the threads (turn_start): the host's clock
+    // in microseconds, at the grain of its scheduler tick where a finer
+    // reading costs a system call. No program sees it.
+    static unsigned long long TurnNow();
     void TestTurnPause() const;
     static void PauseMachine(bool pause);
     static bool MachinePaused();

@@ -49,6 +49,8 @@ asm(".text\n.global neo98_native_fault\nneo98_native_fault:\nint3\nud2\n");
 
 // While guest RDTSC is trapped, glibc's vDSO clock would trap as well. Host
 // clock calls use the kernel in that interval, with no guest-process stop.
+// The coarse clocks are the exception: the vDSO reads them from its data page
+// at the last tick, without the TSC (Application::TurnNow).
 thread_local bool neo98_direct_clock_trap = false;
 // Guest code traps on RDTSC and, where the processor can (CPUID faulting),
 // on CPUID: the guest sees the clock of the machine and a processor of its
@@ -68,9 +70,10 @@ inline int GuestTraps(bool on)
 thread_local unsigned char *neo98_direct_dispatch_selector = nullptr;
 extern "C" int clock_gettime(clockid_t clock, timespec *out) noexcept
 {
-    if (neo98_direct_clock_trap) return int(syscall(SYS_clock_gettime, clock, out));
     using Clock = int (*)(clockid_t, timespec *);
     static const auto next = reinterpret_cast<Clock>(dlsym(RTLD_NEXT, "clock_gettime"));
+    const bool coarse = clock == CLOCK_MONOTONIC_COARSE || clock == CLOCK_REALTIME_COARSE;
+    if (neo98_direct_clock_trap && !(coarse && next)) return int(syscall(SYS_clock_gettime, clock, out));
     return next ? next(clock, out) : int(syscall(SYS_clock_gettime, clock, out));
 }
 

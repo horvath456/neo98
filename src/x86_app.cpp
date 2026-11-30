@@ -3453,7 +3453,7 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
         }
     }
     a.slice_blocks += a.slice_armed;
-    bool late = a.turn_start && Now() - a.turn_start >= TurnMicroseconds;
+    bool late = a.turn_start && TurnNow() - a.turn_start >= TurnMicroseconds;
     // The time it takes to bring this guest to the addresses it runs at is
     // not time of its turn. On Linux x64 the guests share the 32-bit
     // addresses of the host, and the first run of a turn after another
@@ -3470,7 +3470,7 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
         SwitchCost cost;
         if (cpu.SwitchCosts(cost) && cost.microseconds > a.turn_switches)
         {
-            const unsigned long long now = Now(), spent = cost.microseconds - a.turn_switches;
+            const unsigned long long now = TurnNow(), spent = cost.microseconds - a.turn_switches;
             a.turn_start += spent < now - a.turn_start ? spent : now - a.turn_start;
             a.turn_switches = cost.microseconds;
             late = now - a.turn_start >= TurnMicroseconds;
@@ -3559,7 +3559,7 @@ void Application::DirectGate(unsigned address)
         cpu->Stop();
         return;
     }
-    const bool free_call = !slice_stop && Now() - turn_start < TurnMicroseconds;
+    const bool free_call = !slice_stop && TurnNow() - turn_start < TurnMicroseconds;
     slice_stop = false;
     if (!free_call) --budget;
     slice_blocks = 0;
@@ -4665,7 +4665,7 @@ bool Application::Step()
                 return false;
         }
     }
-    const bool free_call = budget && !slice_stop && Now() - turn_start < TurnMicroseconds;
+    const bool free_call = budget && !slice_stop && TurnNow() - turn_start < TurnMicroseconds;
     slice_stop = false;
     if (!budget)
         Suspend(Running);
@@ -4884,7 +4884,7 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     t.block = 0;
     t.deadline = 0;
     budget = remaining > 8 ? 8 : remaining;
-    turn_start = Now(); slice_stop = false;
+    turn_start = TurnNow(); slice_stop = false;
     {
         SwitchCost cost;
         turn_switches = cpu->SwitchCosts(cost) ? cost.microseconds : 0;
