@@ -343,6 +343,34 @@ unsigned requested_foreground=0,foreground_requests=0;
 Win98Activation::Globals activation_globals;
 struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;unsigned system=0;bool input=false;unsigned deactivate_by=0,deactivate_for=0;} thread_queues[256];
 unsigned active_process=0,active_thread=0;
+// Beside the window table: whether each slot is in use and which thread
+// and process own it, which a window keeps from its creation to its end.
+// The walks that look for the windows of the bound task (the scheduler asks
+// them for every waiting thread at every frame: PendingControlPaint,
+// WaitQueueStatus, the owner-drawn bars) read these few bytes and open the
+// window record only for the task's own windows; the records are kilobytes
+// each. window_top is one past the highest slot in use: CreateWindow takes
+// the lowest free slot, so the slots above it are all free.
+struct WindowOwner { unsigned thread = 0, process = 0; bool used = false; };
+WindowOwner window_owners[MaxWindows];
+unsigned window_top = 0;
+void NoteWindowOwner(unsigned i)
+{
+    window_owners[i] = {windows[i].thread, windows[i].process, true};
+    if (window_top <= i) window_top = i + 1;
+}
+void ForgetWindowOwner(unsigned i)
+{
+    window_owners[i] = {};
+    while (window_top && !window_owners[window_top - 1].used) --window_top;
+}
+// A slot whose window belongs to the bound task (or any window when none is
+// bound), as the walks test it with the record.
+inline bool TaskSlot(unsigned i)
+{
+    const auto &o = window_owners[i];
+    return o.used && (!active_thread || o.thread == active_thread) && (!active_process || o.process == active_process);
+}
 ProcessContext* Process(unsigned pid){for(auto*p=processes;p;p=p->next)if(p->pid==pid&&pid)return p;return nullptr;}
 
 Win98Activation::Queue activation_queue;
@@ -2864,6 +2892,7 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
         w.class_style=c?class_fields[1]:0;
         InitializeWindowDCs(Handle(i),w);
         w.thread=thread;w.process=active_process;
+        NoteWindowOwner(i);
         // USER knows nothing about the common-control classes. It sends every
         // window the messages of its class procedure, and COMCTL32's own code
         // paints SysListView32, ToolbarWindow32, SysTabControl32 and
@@ -2961,7 +2990,7 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
         w.nonclient_flags = expected >= 0x400 ? 0x00400000 : 0;
         NormalizeEdge(w);
         Layout(Handle(i));
-        if (edit && !AdoptEdit(Handle(i),title)) { w.used=false; return 0; }
+        if (edit && !AdoptEdit(Handle(i),title)) { w.used=false; ForgetWindowOwner(i); return 0; }
         if(w.visible){w.update.Add(Client(w));w.erase_pending=true;}
         const HWND h = Handle(i); w.popup = h;
         w.extended |= OwnerTopmost(w);
@@ -3050,6 +3079,7 @@ bool DestroyWindow(HWND h)
     Unlink(h, *w);
     if(w->class_record){unsigned body=Win98Classes::Body(class_store,w->class_record);class_store.Write16(body,class_store.Read16(body)-1);}
     const unsigned generation = w->generation % 63 + 1; *w = Window{}; w->generation = generation;
+    ForgetWindowOwner(unsigned(w - windows));
     // Native generation ownership: an unsupported style/owner mutation must
     // not leave the registration pointing at this now-freed record. The core
     // above retains the original USER destruction predicate unchanged.
@@ -5670,7 +5700,7 @@ bool EndPaint(HWND h,const Paint &paint)
 // thread is bound.
 bool PaintInProgress()
 {
-    for(unsigned i=0;i<MaxWindows;++i){const auto &w=windows[i];
+    for(unsigned i=0;i<window_top;++i){if(!TaskSlot(i))continue;const auto &w=windows[i];
         if(!w.used||(active_thread&&w.thread!=active_thread)||(active_process&&w.process!=active_process))continue;
         for(unsigned l=0;l<w.leases;++l)if(w.lease[l].paint)return true;}
     for(unsigned l=0;l<desktop.leases;++l)if(desktop.lease[l].paint)return true;
@@ -5718,7 +5748,7 @@ unsigned WaitQueueStatus(bool observe,unsigned mask){
   unsigned bits=!e.genuine?0x108:(m==0x200||m==0xa0)?2:(m>=0x100&&m<=0x109)?1:4;
   current|=bits;changed|=bits&~e.wait_observed;if(observe)e.wait_observed|=bits&mask;
  }
- for(unsigned i=0;i<MaxWindows;++i){auto&w=windows[i];
+ for(unsigned i=0;i<window_top;++i){if(!TaskSlot(i))continue;auto&w=windows[i];
   if(w.used&&(!active_thread||w.thread==active_thread)&&(!active_process||w.process==active_process)&&w.redraw&&(Custom(w)||w.label)&&(w.update.count||w.frame_update_pending||w.internal_paint)&&IsVisible(Handle(i))&&RedrawChain(Handle(i))){
    current|=0x20;if(!w.wait_paint_observed)changed|=0x20;if(observe&&(mask&0x20))w.wait_paint_observed=true;
   }
@@ -6589,7 +6619,7 @@ bool TrackMouseLeave(HWND h,bool enable){auto*w=Find(h);if(!w)return false;w->tr
 void QueryMouseTrack(unsigned &flags,HWND &window,unsigned &hover_time)
 {
     flags=0;window=0;hover_time=0;
-    for(unsigned i=0;i<MaxWindows;++i){const auto&w=windows[i];
+    for(unsigned i=0;i<window_top;++i){if(!TaskSlot(i))continue;const auto&w=windows[i];
         if(!w.used||(active_thread&&w.thread!=active_thread)||(active_process&&w.process!=active_process))continue;
         if(w.track_mouse_hover||w.track_mouse_leave){
             flags=(w.track_mouse_hover?1u:0u)|(w.track_mouse_leave?2u:0u);
@@ -6623,7 +6653,7 @@ bool TrackMouse(HWND h,unsigned flags,unsigned hover_time)
 static void MouseHoverTick()
 {
     const unsigned now=MouseTimerClock();
-    for(unsigned i=0;i<MaxWindows;++i){auto&w=windows[i];
+    for(unsigned i=0;i<window_top;++i){if(!TaskSlot(i))continue;auto&w=windows[i];
         if(!w.used||!w.track_mouse_hover||w.hover_pending||(active_thread&&w.thread!=active_thread)||
            (active_process&&w.process!=active_process)||now-w.hover_started<w.hover_time)continue;
         // Like USER's driver timer, this becomes a WM_SYSTIMER callback.
@@ -7661,8 +7691,9 @@ bool PendingControlPaint()
 {
     SettleGeometry();
     if (PendingPopupInput() || PendingPopupPaint() || PendingOwnerBars()) return true;
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < window_top; ++i)
     {
+        if (!TaskSlot(i)) continue;
         const auto &w = windows[i];
         if (!w.used || !ControlContent(w) || !w.redraw) continue;
         if (active_thread && w.thread != active_thread) continue;
@@ -7740,9 +7771,10 @@ unsigned ServeControlPaints()
     serving_controls = true;
     unsigned painted = 0;
     // Callbacks can create or destroy windows. Resolve every handle again
-    // before painting.
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    // before painting. Every paint below is for a window of the bound task.
+    for (unsigned i = 0; i < window_top; ++i)
     {
+        if (!TaskSlot(i)) continue;
         const auto h = Handle(i);
         const auto *w = Find(h);
         if (w && w->edit && w->edit_color_pending && (!active_thread || w->thread == active_thread) &&
@@ -7794,8 +7826,9 @@ unsigned ServeDragIcons()
     if (!drag_icon || serving_controls || serving_drag_icons || rendering) return 0;
     serving_drag_icons = true;
     unsigned asked = 0;
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < window_top; ++i)
     {
+        if (!TaskSlot(i)) continue;
         const auto h = Handle(i);
         const auto *w = Find(h);
         if (!w || !w->used || w->icon_drag_asked) continue;
