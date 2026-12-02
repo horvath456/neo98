@@ -7,6 +7,7 @@
 #include "user.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 namespace X86
 {
 namespace
@@ -15,18 +16,27 @@ namespace
 // procedure and loads the DLL into every process an event of the hook's type
 // happens in. A DLL is code for one kind of processor: a process of the other
 // kind (ARM64 beside x86) cannot load it, and the hook is not called there.
+//
+// A hook for one thread of another process is kept here as well. Measured in
+// Windows 98 SE (tools/thread_hook_fixture.c): its module comes into that
+// process with the first event of the thread, it stands before the hooks of
+// the session, the latest first, it stays when the program that set it ends
+// and goes with the thread.
 struct SessionHook
 {
     unsigned id = 0;
+    unsigned handle = 0; // the same in every process
+    unsigned thread = 0; // the thread of another process it is for, or 0
     int type = 0;
-    Application *owner = nullptr;
+    Application *owner = nullptr; // of a hook for the session: it ends with this process
     bool arm64 = false;
+    bool program = false; // the procedure lies in the program `module`, no DLL
     unsigned offset = 0; // of the procedure in its module
     int kind = -1;       // of the procedure, for an ARM64 module (Arm64::CallbackTarget)
     char module[260] = {};
 };
 constexpr unsigned Missing = Application::ModuleCapacity;
-SessionHook session_hooks[16];
+SessionHook session_hooks[Application::SessionHookCapacity];
 unsigned session_hook_serial = 0, session_hook_generation = 0;
 // The journal hooks of the session. Windows 98 calls a journal hook in the
 // thread that set it, when that thread reads its messages, whichever thread
@@ -210,6 +220,22 @@ unsigned Application::MessageHook(int type, int code, unsigned wp, User::Message
     Free(scratch);
     return result;
 }
+// An entry in the chain of `thread`, or in the global chain of this process.
+unsigned Application::LinkHook(HookEnvironment &e, unsigned handle, int type, unsigned thread, unsigned procedure)
+{
+    for (auto &slot : hooks)
+        if (!slot.handle)
+        {
+            slot.handle = handle;
+            slot.record = {};
+            slot.record.type = type;
+            slot.record.task = thread;
+            slot.record.procedure = procedure;
+            Win98Hooks::Link(e, handle);
+            return handle;
+        }
+    return 0;
+}
 // Brings the global chain of this process in step with the hooks of the
 // session: a mirror entry for each hook whose module this process can run,
 // with the module loaded here and the procedure at its place in it; gone
@@ -245,14 +271,39 @@ void Application::SyncSessionHooks()
     // DOS process has run native code only; the first x86 module it loads,
     // the hook's, brings its processor (Application::AttachProcessor).
     const bool able = (HasProcessor() || dos_vm) && state != Failed && state != Exited;
-    for (unsigned i = 0; able && i < 16; ++i)
+    bool waiting = false; // a hook for another thread of this process is not in its chain yet
+    for (unsigned last = 0; able;)
     {
-        // By value: loading a module runs guest code, and the table may change.
-        const SessionHook hook = session_hooks[i];
-        if (!hook.id || hook.arm64 != Arm64Process()) continue;
+        // In the order they were set. By value: loading a module runs guest
+        // code, and the table may change.
+        SessionHook hook;
+        for (const auto &candidate : session_hooks)
+            if (candidate.id > last && (!hook.id || candidate.id < hook.id)) hook = candidate;
+        if (!hook.id) break;
+        last = hook.id;
+        if (hook.arm64 != Arm64Process()) continue;
         bool mirrored = false;
         for (const auto &mirror : session_hook_mirrors) mirrored = mirrored || mirror.session == hook.id;
         if (mirrored) continue;
+        if (hook.thread)
+        {
+            const unsigned task = e.TaskIndex(hook.thread);
+            if (!task || threads[task - 1].done) continue;
+            // The module comes in with the first event of the thread itself.
+            if (ThreadId() != hook.thread) { waiting = true; continue; }
+            if (hook.program)
+            {
+                // The procedure of a program: at its place in this process
+                // when that runs the same program, else nowhere.
+                unsigned local = 0;
+                if (!strcasecmp(hook.module, modules[0].path) && e.AddOwner(hook.thread))
+                    local = LinkHook(e, hook.handle, hook.type, hook.thread,
+                                     Arm64::CallbackEntry(*cpu, image.Base() + hook.offset, hook.kind));
+                for (auto &mirror : session_hook_mirrors)
+                    if (!mirror.session) { mirror = {hook.id, local}; break; }
+                continue;
+            }
+        }
         const unsigned saved_error = last_error;
         CpuContext *flat = nullptr;
         unsigned flat_top = 0;
@@ -279,21 +330,15 @@ void Application::SyncSessionHooks()
         last_error = saved_error;
         // The hook holds the module for as long as the process lives.
         ++modules[index].references;
-        if (hook_serial >= 65535) continue;
-        for (auto &slot : hooks)
-            if (!slot.handle)
-            {
-                slot.handle = 0x4b480000 | ++hook_serial;
-                slot.record = {};
-                slot.record.type = hook.type;
-                slot.record.task = 0;
-                slot.record.procedure = Arm64::CallbackEntry(*cpu, modules[index].handle + hook.offset, hook.kind);
-                Win98Hooks::Link(e, slot.handle);
-                for (auto &mirror : session_hook_mirrors)
-                    if (!mirror.session) { mirror = {hook.id, slot.handle}; break; }
-                break;
-            }
+        if (hook.thread && !e.AddOwner(hook.thread)) continue;
+        const unsigned local = LinkHook(e, hook.handle, hook.type, hook.thread,
+                                        Arm64::CallbackEntry(*cpu, modules[index].handle + hook.offset, hook.kind));
+        if (!local) continue;
+        for (auto &mirror : session_hook_mirrors)
+            if (!mirror.session) { mirror = {hook.id, local}; break; }
     }
+    // The other thread brings its hook in when it uses the chains.
+    if (waiting) session_hooks_seen = ~session_hook_generation;
     session_hooks_busy = false;
 }
 // The hooks of the whole session for System Information's "System Hooks"
@@ -344,7 +389,7 @@ unsigned Application::HookCensus(HookCensusRow *rows, unsigned capacity)
         }
     }
     for (const auto &hook : session_hooks)
-        if (hook.id && hook.owner && count < capacity && hook.type >= -1 && hook.type <= 12)
+        if (hook.id && !hook.thread && hook.owner && count < capacity && hook.type >= -1 && hook.type <= 12)
         {
             auto &row = rows[count++];
             row.type = hook.type;
@@ -353,16 +398,105 @@ unsigned Application::HookCensus(HookCensusRow *rows, unsigned capacity)
         }
     return count;
 }
-// The process ends: the hooks it set for the session end with it.
-void Application::RemoveSessionHooks()
+// The process ends: the hooks it set for the session end with it. A hook it
+// set for a thread of another process stays until that thread ends; one for a
+// thread of this process ends with the thread (RemoveThreadHooks), at the
+// latest when the process is gone.
+void Application::RemoveSessionHooks(bool process_gone)
 {
     ForgetJournal(0, 0);
     for (auto &hook : session_hooks)
-        if (hook.owner == this)
+    {
+        if (!hook.id) continue;
+        bool ends = !hook.thread && hook.owner == this;
+        if (hook.thread && process_gone)
+            for (const auto &thread : threads) ends = ends || thread.id == hook.thread;
+        if (hook.thread && hook.owner == this) hook.owner = nullptr;
+        if (ends)
         {
             hook = {};
             ++session_hook_generation;
         }
+    }
+}
+// The process of a live thread, of the whole session.
+Application *Application::HookThreadOwner(unsigned thread)
+{
+    if (!thread) return nullptr;
+    for (Application *process : session_processes)
+    {
+        if (!process || process->state == Exited || process->state == Failed) continue;
+        for (const auto &t : process->threads)
+            if (t.id == thread && !t.done) return process;
+    }
+    return nullptr;
+}
+// A hook handle is a handle of the session: the DLL of a hook keeps it in a
+// shared section and calls the next hook with it in whichever process it
+// runs. The low word counts round and passes over the handles in use.
+unsigned Application::NewHookHandle()
+{
+    static unsigned serial = 0;
+    for (unsigned tried = 0; tried < 65535; ++tried)
+    {
+        serial = serial >= 65535 ? 1 : serial + 1;
+        const unsigned handle = 0x4b480000 | serial;
+        bool taken = false;
+        for (const auto &hook : session_hooks) taken = taken || (hook.id && hook.handle == handle);
+        for (const Application *process : session_processes)
+            if (process)
+                for (const auto &slot : process->hooks) taken = taken || slot.handle == handle;
+        if (!taken) return handle;
+    }
+    return 0;
+}
+// SetWindowsHookEx for a thread of another process.
+unsigned Application::SetForeignThreadHook(int type, unsigned address, unsigned module, unsigned thread)
+{
+    // A 16-bit procedure belongs to the task of its program.
+    if (Win16IsMark(address)) return 0;
+    if (!virtual_memory.Executable(address))
+    {
+        last_error = 87;
+        return 0;
+    }
+    int kind = -1;
+    const unsigned procedure = Arm64::CallbackTarget(*cpu, address, kind);
+    // Windows takes a hook without a module and calls the bare address in the
+    // other process, which holds the same code there only when it runs the
+    // same program. A procedure in a DLL is taken as if the DLL was named.
+    // modules[0] is the program.
+    unsigned index = Missing;
+    for (unsigned i = 0; i < module_watermark; ++i)
+        if ((!i || modules[i].kind == 3) && modules[i].pe && procedure >= modules[i].handle &&
+            procedure - modules[i].handle < modules[i].pe->SizeOfImage())
+            index = i;
+    if (index == Missing || (module && module != modules[index].handle))
+    {
+        last_error = 1428;
+        return 0;
+    }
+    for (auto &hook : session_hooks)
+    {
+        if (hook.id) continue;
+        const unsigned handle = NewHookHandle();
+        if (!handle) break;
+        hook = {};
+        hook.id = ++session_hook_serial;
+        hook.handle = handle;
+        hook.thread = thread;
+        hook.type = type;
+        hook.owner = this;
+        hook.arm64 = Arm64Process();
+        hook.program = !index;
+        hook.offset = procedure - modules[index].handle;
+        hook.kind = kind;
+        snprintf(hook.module, sizeof hook.module, "%s", modules[index].path);
+        ++session_hook_generation;
+        return handle;
+    }
+    last_error = 8;
+    return 0;
 }
 void Application::RemoveThreadHooks(unsigned thread)
 {
@@ -379,6 +513,15 @@ void Application::RemoveThreadHooks(unsigned thread)
     for (auto &slot : hooks)
         if (slot.handle && slot.record.task == thread)
             Win98Hooks::Remove(e, slot.handle);
+    // Those another process set for this thread go with it as well.
+    for (auto &hook : session_hooks)
+        if (hook.id && hook.thread == thread)
+        {
+            for (auto &mirror : session_hook_mirrors)
+                if (mirror.session == hook.id) mirror = {};
+            hook = {};
+            ++session_hook_generation;
+        }
 }
 // The journal entry of a hook that goes: `handle` of this process, or every
 // hook of this process when it is 0 and `thread` is 0. A playback hook that
@@ -720,7 +863,7 @@ bool Application::CallWndHookPresent() const
     for (const auto &slot : hooks)
         if (slot.handle && (slot.record.type == 4 || slot.record.type == 12)) return true;
     for (const auto &hook : session_hooks)
-        if (hook.id && (hook.type == 4 || hook.type == 12)) return true;
+        if (hook.id && (hook.type == 4 || hook.type == 12) && (!hook.thread || HookThreadOwner(hook.thread) == this)) return true;
     return false;
 }
 // WH_CALLWNDPROCRET runs after the window procedure of a sent message has
@@ -774,7 +917,7 @@ void Application::ShellHook(unsigned code, unsigned hwnd, unsigned parameter)
     for (const auto &slot : hooks)
         any = any || (slot.handle && slot.record.type == 10);
     for (const auto &hook : session_hooks)
-        any = any || (hook.id && hook.type == 10);
+        any = any || (hook.id && hook.type == 10 && (!hook.thread || HookThreadOwner(hook.thread) == this));
     if (!any) return;
     HookEnvironment e(*this);
     if (const unsigned first = Win98Hooks::First(e, 10))
@@ -801,17 +944,23 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
     API_CASE("UnhookWindowsHookEx")
     {
         ForgetJournal(a[0], 0);
-        // The handle of a hook for the session is the one of its entry in
-        // the process that set it; with it the hook leaves every process.
-        for (auto &mirror : session_hook_mirrors)
-            if (mirror.session && mirror.local == a[0])
-                for (auto &hook : session_hooks)
-                    if (hook.id == mirror.session && hook.owner == this)
+        // A hook for the session, or for a thread of another process, has one
+        // handle everywhere, and whichever process gives it takes the hook out
+        // of all of them (measured: the process the hook was called in).
+        for (auto &hook : session_hooks)
+            if (hook.id && hook.handle == a[0])
+            {
+                const unsigned id = hook.id;
+                hook = {};
+                ++session_hook_generation;
+                for (auto &mirror : session_hook_mirrors)
+                    if (mirror.session == id)
                     {
-                        hook = {};
-                        ++session_hook_generation;
+                        Win98Hooks::Remove(e, mirror.local);
                         mirror = {};
                     }
+                return 1;
+            }
         return Win98Hooks::Remove(e, a[0]);
     }
     API_CASE("SetWindowsHookExA")
@@ -836,7 +985,8 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
             JournalHook *journal = nullptr;
             for (auto &j : journal_hooks)
                 if (!j.handle && !journal) journal = &j;
-            if (!journal || hook_serial >= 65535)
+            const unsigned handle = journal ? NewHookHandle() : 0;
+            if (!handle)
             {
                 last_error = 8;
                 return 0;
@@ -844,7 +994,7 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
             for (auto &slot : hooks)
                 if (!slot.handle)
                 {
-                    slot.handle = 0x4b480000 | ++hook_serial;
+                    slot.handle = handle;
                     slot.record = {};
                     slot.record.type = type;
                     slot.record.task = 0;
@@ -895,12 +1045,15 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
             SessionHook *free_hook = nullptr;
             for (auto &hook : session_hooks)
                 if (!hook.id && !free_hook) free_hook = &hook;
-            if (!free_hook)
+            const unsigned handle = free_hook ? NewHookHandle() : 0;
+            if (!handle)
             {
                 last_error = 8;
                 return 0;
             }
+            *free_hook = {};
             free_hook->id = ++session_hook_serial;
+            free_hook->handle = handle;
             free_hook->type = type;
             free_hook->owner = this;
             free_hook->arm64 = Arm64Process();
@@ -922,26 +1075,20 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
         // A 16-bit hook procedure arrives as the mark of its far pointer
         // (Win16Procedure, src/win16_user.cpp), not as an executable flat
         // address; Application::Call enters it through Win16HookCallback.
-        if ((!executable_global&&(!task||threads[task-1].done)) ||
-            (!virtual_memory.Executable(a[1]) && !Win16IsMark(a[1])))
+        if (!executable_global && (!task || threads[task - 1].done))
+        {
+            // A thread of another process, or none at all: Windows 98 answers
+            // 0 for that and leaves the last error alone (measured).
+            return HookThreadOwner(a[3]) ? SetForeignThreadHook(type, a[1], a[2], a[3]) : 0;
+        }
+        if (!virtual_memory.Executable(a[1]) && !Win16IsMark(a[1]))
         {
             last_error = 87;
             return 0;
         }
-        if (hook_serial < 65535)
-            for (auto &slot : hooks)
-                if (!slot.handle)
-                {
-                    if (a[3]&&!e.AddOwner(a[3]))
-                        break;
-                    slot.handle = 0x4b480000 | ++hook_serial;
-                    slot.record = {};
-                    slot.record.type = type;
-                    slot.record.task = a[3];
-                    slot.record.procedure = a[1];
-                    Win98Hooks::Link(e, slot.handle);
-                    return slot.handle;
-                }
+        if (!a[3] || e.AddOwner(a[3]))
+            if (const unsigned handle = NewHookHandle())
+                if (LinkHook(e, handle, type, a[3], a[1])) return handle;
         last_error = 8;
         return 0;
     }

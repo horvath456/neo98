@@ -98,6 +98,7 @@ class Application final : private Pe32::AddressSpace
     // with the web view of the Control Panel holds 32 modules before OLE32
     // loads the class of the folder, which is where the old table of 32 ran out.
     static constexpr unsigned ModuleCapacity = 128;
+    static constexpr unsigned SessionHookCapacity = 32;
     // The dependency edges of one module, one bit per table slot.
     struct ModuleSet
     {
@@ -468,18 +469,23 @@ private:
         unsigned handle = 0;
         Win98Hooks::Record record;
     } hooks[128];
-    unsigned hook_serial = 0, hook_heads[129][14]{}, hook_owners[129]{}, current_hooks[17]{};
-    // Hooks for all threads of the session (SetWindowsHookEx with thread 0):
-    // the session keeps module and procedure, each process whose code is of
-    // the kind of that module loads it and carries an entry in its own
-    // global chain (src/x86_hooks.cpp).
-    struct SessionHookMirror { unsigned session = 0, local = 0; } session_hook_mirrors[16];
+    unsigned hook_heads[129][14]{}, hook_owners[129]{}, current_hooks[17]{};
+    // Hooks for all threads of the session (SetWindowsHookEx with thread 0)
+    // and for one thread of another process: the session keeps module and
+    // procedure, each process whose code is of the kind of that module loads
+    // it and carries an entry in its own global chain, or the process of the
+    // one thread in the chain of that thread (src/x86_hooks.cpp).
+    struct SessionHookMirror { unsigned session = 0, local = 0; } session_hook_mirrors[SessionHookCapacity];
     unsigned session_hooks_seen = 0;
     bool session_hooks_busy = false;
     void SyncSessionHooks();
     struct HookCensusRow { int type = 0; Application *owner = nullptr; char module[260] = {}; };
     unsigned HookCensus(HookCensusRow *rows, unsigned capacity);
-    void RemoveSessionHooks();
+    void RemoveSessionHooks(bool process_gone = false);
+    unsigned NewHookHandle();
+    unsigned LinkHook(HookEnvironment &, unsigned handle, int type, unsigned thread, unsigned procedure);
+    static Application *HookThreadOwner(unsigned thread);
+    unsigned SetForeignThreadHook(int type, unsigned procedure, unsigned module, unsigned thread);
     struct CbtDestroyEnvironment;
     unsigned CbtDestroyWindow(unsigned,bool);
     void DestroyThreadWindows(unsigned);
