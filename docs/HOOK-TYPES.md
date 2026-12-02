@@ -20,6 +20,34 @@ producer for and 1426 for an unknown type, and refused `WH_SYSMSGFILTER`,
 `WH_HARDWARE`, `WH_DEBUG`, `WH_SHELL`, `WH_FOREGROUNDIDLE` and
 `WH_CALLWNDPROCRET`.
 
+## A hook for a thread of another process
+
+`SetWindowsHookEx` takes the thread of any process (measured in Windows 98 SE
+under QEMU with `tools/thread_hook_fixture.c`):
+
+- The module is the hook's DLL, none, or the program itself. Without a module
+  Windows calls the bare address in the other process, which holds the same
+  code there only when it runs the same program. Neo98 calls a procedure of a
+  program only in a process of that program, and takes a procedure in a DLL as
+  if the DLL was named.
+- The DLL comes into the other process with the first event of the thread.
+  Only that thread hears the hook: its own hooks before those of the session,
+  the latest first. The next one runs when the procedure calls
+  `CallNextHookEx` with the handle; with 0 for the handle it does not.
+- A handle is the same in every process. Whichever process gives it to
+  `UnhookWindowsHookEx` takes the hook away, the one it is called in too; that
+  holds for a hook of the session as well. The second call answers 0 and
+  leaves the last error.
+- The hook stays when the program that set it ends, and ends with the thread.
+  A hook of the session ends with its program.
+- For a thread that does not exist the answer is 0, and the last error stays.
+
+Neo98 answered 0 with error 87 for every thread of another process, and each
+process counted its own handles, so that the procedure of a session hook
+could not call the next one with the handle its DLL keeps in a shared section.
+The hooks are in `session_hooks` (`src/x86_hooks.cpp`); the process of the
+thread takes its entry when that thread uses the chains.
+
 ## Before and after the window procedure
 
 `WH_CALLWNDPROC` runs before the procedure of a sent message with a
@@ -171,5 +199,8 @@ order and the structures of both window procedure hooks for a message of
 the thread, of another thread, a dispatched one, `CallWindowProc`,
 `CreateWindowEx` and a dialog, the shell events of five kinds of windows,
 and the journal lines as Neo98 answers them today.
+
+`tools/test_thread_hooks_host.py` runs `tools/thread_hook_fixture.c` with its
+hook DLL and compares each line with Windows 98 SE.
 
 `tools/test_shell_walk_host.py` compares the WinEvents above with Windows 98 SE.

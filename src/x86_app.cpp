@@ -2215,7 +2215,7 @@ Application::Application(Logger logger) : log(logger)
 }
 Application::~Application()
 {
-    RemoveSessionHooks();
+    RemoveSessionHooks(true);
     delete[] host_desktop_mask;
     DeleteKeyboardDriverTables();
     OpenGLRelease();
