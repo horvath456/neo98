@@ -21,7 +21,7 @@ FORBIDDEN = {
     'computer_name_tables.h', 'system_assets.h', 'notepad_program.h',
     'notepad-fixedsys.fnt', 'text_fonts.h', 'marlett_glyphs.h', 'win98_font.h',
     'winmine_bitmaps.h', 'win98_registry_data.h', 'unicorn_user32.h',
-    'gdi_palette_tables.h', 'gdi_object_tables.h', 'win98_timezone_registry_data.h', 'winmm_messages.h', 'crt_locale_data.h',
+    'gdi_palette_tables.h', 'gdi_object_tables.h', 'win98_timezone_registry_data.h', 'winmm_messages.h', 'crt_locale_data.h', 'kernel_nls_names.h',
 }
 FORBIDDEN_PATHS = {'serialui-assets/templates.h', 'property-sheet-assets/templates.h'}
 

@@ -4,13 +4,13 @@
 #include "win98_crt_time_format.h"
 #include "win98_nls.h"
 #ifdef NEO98_RUNTIME_CONTENT
-#include "windows_runtime_data.h"
+#include "windows_runtime_locale.h"
 #else
 #include "../build/generated/nls_tables.h"
+#include "../build/crt-locale/kernel_nls_names.h"
 #endif
 #include "x86_app.h"
 #include "win98_datetime_format.h"
-#include "windows_runtime_locale.h"
 #include <algorithm>
 #include <string.h>
 #include <stdio.h>

@@ -80,6 +80,56 @@ def calendar_data(data):
         calendars.append((number, locale_text(data, base + 2 * half(data, base + 6)), eras))
     return calendars
 
+def kernel_names(locale, narrow):
+    """The locales of LOCALE.NLS and KERNEL32's names of languages, countries
+    and code pages, as tools/host_windows_locale.h reads them when a host
+    starts: the string table from 1024 up, RCDATA by the language identifier
+    and the resources of the type CODEPAGE by the page's number."""
+    import pefile
+    kernel = ROOT / 'build/programs/KERNEL32.DLL'
+    if not kernel.exists():
+        win98_c.copy('::/WINDOWS/SYSTEM/KERNEL32.DLL', str(kernel))
+    pe = pefile.PE(str(kernel))
+    found = {'OriginalLanguageNames': {}, 'OriginalCountryNames': {}, 'OriginalCodePageNames': {}}
+    def ansi(data):
+        units = struct.unpack('<%dH' % (len(data) // 2), data[:len(data) // 2 * 2])
+        return bytes(narrow(c) for c in units).split(b'\0')[0]
+    for kind in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+        table = {6: 'OriginalLanguageNames', 10: 'OriginalCountryNames'}.get(kind.id)
+        if kind.name is not None and str(kind.name) == 'CODEPAGE':
+            table = 'OriginalCodePageNames'
+        if not table:
+            continue
+        for entry in kind.directory.entries:
+            if entry.id is None:
+                continue
+            languages = entry.directory.entries
+            chosen = next((x for x in languages if x.id == 0x409), languages[0]).data.struct
+            data = pe.get_data(chosen.OffsetToData, chosen.Size)
+            if table != 'OriginalLanguageNames':
+                found[table][entry.id] = ansi(data)
+                continue
+            at = 0
+            for i in range(16):
+                if at + 2 > len(data):
+                    break
+                count, number = half(data, at), (entry.id - 1) * 16 + i
+                if count and number >= 1024:
+                    found[table][number] = ansi(data[at + 2:at + 2 + 2 * count])
+                at += 2 + 2 * count
+    pe.close()
+    ids = [word(locale, 12 + i * 8) for i in range(word(locale, 0))]
+    lines = ['// Original local Win98 locale names. Do not redistribute.', '#pragma once', '#include <vector>',
+             'struct KernelName { unsigned id; const char *text; };',
+             'static const std::vector<unsigned> OriginalLocaleIds = {' + ','.join(map(str, ids)) + '};']
+    for table, names in found.items():
+        lines.append(f'static const std::vector<KernelName> {table} = {{')
+        lines += ['{%d,"%s"},' % (number, ''.join('\\%03o' % c for c in name)) for number, name in names.items()]
+        lines.append('};')
+    path, contents = OUT / 'kernel_nls_names.h', '\n'.join(lines) + '\n'
+    if not path.exists() or path.read_text() != contents:
+        path.write_text(contents)
+
 def generate():
     OUT.mkdir(exist_ok=True)
     provenance = json.loads((ROOT/'build/generated/provenance.json').read_text())['source']
@@ -202,6 +252,7 @@ def generate():
         value=pe_bytes(crt,at,128).split(b'\0')[0].decode('ascii')
         text.append(json.dumps(value)+',')
     text.append('};')
+    kernel_names(locale, narrow)
     path=OUT/'crt_locale_data.h';contents='\n'.join(text)+'\n'
     if not path.exists() or path.read_text()!=contents:path.write_text(contents)
     report={'source_sha256':hashes,'locale':0x409,'locales':list(locales),'codepage':1252,'fields':len(fields),
