@@ -69,6 +69,15 @@ OpenGL and Glide go to the GPU through one interface, `Gpu::Backend` in
 `src/gpu_backend.h`: on the Mac through Metal (`tools/host_metal.mm`), with
 Direct3D shaders translated to the Metal shading language
 (`src/d3d_shader_msl.cpp`), on Linux through Vulkan (`tools/host_vulkan.cpp`).
+
+A picture the GPU drew stays there as long as no program reads its bytes. For
+a full-screen program on Linux it then goes to the screen without a copy
+through memory (`tools/vulkan_present.h`): into the X11 window, or, in
+`neo98-kms`, as a buffer the display shows as it is. Where the pointer, a gamma
+ramp or an overlay lies over it, and where the display does not take the
+buffer, the picture is read back and drawn by the CPU.
+`NEO98_VULKAN_PRESENT=copy` always does that.
+
 Sound from all programs is mixed in `src/sound*` and played through SDL. SDL
 also provides the window and input. The menu bar is native on both: AppKit on
 the Mac (`tools/host_menu.mm`), GTK on Linux (`tools/host_gtk_linux.h`).

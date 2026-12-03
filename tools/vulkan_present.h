@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Included by host_vulkan.cpp. WSI resources share the renderer's queue and
-// command fence. A semaphore per swapchain image stays alive until reacquire.
+// Included by host_vulkan.cpp. Where the picture of the guest goes without a
+// readback: an X11 window (Desktop) or buffers the screen shows as they are
+// (Buffers, neo98-kms). Both share the renderer's queue and command fence. A
+// semaphore per swapchain image stays alive until reacquire.
 #pragma once
 #include <X11/Xlib.h>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #include <vulkan/vulkan_xlib.h>
 #undef None
 #undef Status
 namespace HostVulkan::Presentation
 {
-class Desktop
+// The pass that draws the guest's picture into an image of the screen.
+class Painter
 {
+  protected:
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
     unsigned family = 0;
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkRenderPass pass = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -24,10 +29,8 @@ class Desktop
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
-    VkSemaphore acquired = VK_NULL_HANDLE;
     std::vector<VkImageView> views;
     std::vector<VkFramebuffer> frames;
-    std::vector<VkSemaphore> finished;
     VkExtent2D extent{};
     unsigned index = 0;
     bool Good(VkResult result, const char *operation)
@@ -36,63 +39,23 @@ class Desktop
         fprintf(stderr, "Vulkan presentation %s: %d\n", operation, result);
         return false;
     }
-    void DropSwapchain()
+    void DropFrames()
     {
-        if (!device) return;
-        vkQueueWaitIdle(queue);
         for (auto f : frames) vkDestroyFramebuffer(device, f, nullptr);
         for (auto v : views) vkDestroyImageView(device, v, nullptr);
-        for (auto s : finished) vkDestroySemaphore(device, s, nullptr);
-        frames.clear(); views.clear(); finished.clear();
+        frames.clear(); views.clear();
         if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
         if (pass) vkDestroyRenderPass(device, pass, nullptr);
-        if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
-        pipeline = VK_NULL_HANDLE; pass = VK_NULL_HANDLE; swapchain = VK_NULL_HANDLE;
+        pipeline = VK_NULL_HANDLE; pass = VK_NULL_HANDLE;
     }
-    bool MakeSwapchain(int w, int h)
+    bool MakePass(VkFormat format, VkImageLayout final_layout)
     {
-        DropSwapchain();
-        VkSurfaceCapabilitiesKHR caps{};
-        if (!Good(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps), "capabilities")) return false;
-        extent = caps.currentExtent;
-        if (extent.width == UINT32_MAX)
-            extent = {std::clamp(unsigned(w), caps.minImageExtent.width, caps.maxImageExtent.width),
-                      std::clamp(unsigned(h), caps.minImageExtent.height, caps.maxImageExtent.height)};
-        if (!extent.width || !extent.height) return false;
-        unsigned count = 0;
-        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, nullptr);
-        std::vector<VkSurfaceFormatKHR> formats(count);
-        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, formats.data());
-        auto format = std::find_if(formats.begin(), formats.end(), [](auto f) {
-            return (f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) &&
-                    f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-        });
-        if (format == formats.end() || !(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) return false;
-        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &count, nullptr);
-        std::vector<VkPresentModeKHR> modes(count);
-        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &count, modes.data());
-        VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
-        for (auto preferred : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
-            if (std::find(modes.begin(), modes.end(), preferred) != modes.end()) mode = preferred;
-        VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
-        info.surface = surface;
-        info.minImageCount = std::max(3u, caps.minImageCount);
-        if (caps.maxImageCount) info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
-        info.imageFormat = format->format; info.imageColorSpace = format->colorSpace;
-        info.imageExtent = extent; info.imageArrayLayers = 1;
-        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        info.preTransform = caps.currentTransform;
-        info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-        if (!(caps.supportedCompositeAlpha & info.compositeAlpha))
-            info.compositeAlpha = VkCompositeAlphaFlagBitsKHR(caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha);
-        info.presentMode = mode; info.clipped = VK_TRUE;
-        if (!Good(vkCreateSwapchainKHR(device, &info, nullptr, &swapchain), "swapchain")) return false;
         VkAttachmentDescription attachment{};
-        attachment.format = format->format; attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+        attachment.format = format; attachment.samples = VK_SAMPLE_COUNT_1_BIT;
         attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED; attachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED; attachment.finalLayout = final_layout;
         VkAttachmentReference reference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
         VkSubpassDescription sub{}; sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         sub.colorAttachmentCount = 1; sub.pColorAttachments = &reference;
@@ -138,35 +101,23 @@ class Desktop
         pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = layout; pi.renderPass = pass;
         const bool made = Good(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pi, nullptr, &pipeline), "pipeline");
         for (auto shader : shaders) vkDestroyShaderModule(device, shader, nullptr);
-        if (!made) return false;
-        vkGetSwapchainImagesKHR(device, swapchain, &count, nullptr);
-        std::vector<VkImage> images(count);
-        vkGetSwapchainImagesKHR(device, swapchain, &count, images.data());
-        views.resize(count); frames.resize(count); finished.resize(count);
-        for (unsigned i = 0; i < count; ++i) {
-            VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            view.image = images[i]; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = format->format;
-            view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            if (!Good(vkCreateImageView(device, &view, nullptr, &views[i]), "image view")) return false;
-            VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-            fb.renderPass = pass; fb.attachmentCount = 1; fb.pAttachments = &views[i];
-            fb.width = extent.width; fb.height = extent.height; fb.layers = 1;
-            if (!Good(vkCreateFramebuffer(device, &fb, nullptr, &frames[i]), "framebuffer")) return false;
-            VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-            if (!Good(vkCreateSemaphore(device, &si, nullptr, &finished[i]), "semaphore")) return false;
-        }
-        fprintf(stderr, "NEO98 Vulkan direct presentation %ux%u mode=%u\n", extent.width, extent.height, mode);
-        return true;
+        return made;
     }
-  public:
-    bool Open(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, VkQueue q, unsigned fam, void *display, unsigned long window)
+    bool AddFrame(VkImage image, VkFormat format)
     {
-        instance = inst; physical = phys; device = dev; queue = q; family = fam;
-        VkXlibSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR};
-        info.dpy = static_cast<Display *>(display); info.window = window;
-        if (!Good(vkCreateXlibSurfaceKHR(instance, &info, nullptr, &surface), "surface")) return false;
-        VkBool32 supported = VK_FALSE;
-        if (!Good(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &supported), "queue") || !supported) return false;
+        VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        view.image = image; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = format;
+        view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        views.push_back(VK_NULL_HANDLE);
+        if (!Good(vkCreateImageView(device, &view, nullptr, &views.back()), "image view")) return false;
+        VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fb.renderPass = pass; fb.attachmentCount = 1; fb.pAttachments = &views.back();
+        fb.width = extent.width; fb.height = extent.height; fb.layers = 1;
+        frames.push_back(VK_NULL_HANDLE);
+        return Good(vkCreateFramebuffer(device, &fb, nullptr, &frames.back()), "framebuffer");
+    }
+    bool MakeLayout()
+    {
         VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         dl.bindingCount = 1; dl.pBindings = &binding;
@@ -185,20 +136,123 @@ class Desktop
         VkSamplerCreateInfo sp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         sp.magFilter = sp.minFilter = VK_FILTER_NEAREST;
         sp.addressModeU = sp.addressModeV = sp.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        if (!Good(vkCreateSampler(device, &sp, nullptr, &sampler), "sampler")) return false;
+        return Good(vkCreateSampler(device, &sp, nullptr, &sampler), "sampler");
+    }
+    void Paint(VkCommandBuffer command, VkImageView source, const VkViewport &viewport, const unsigned *maximum)
+    {
+        VkDescriptorImageInfo image{sampler, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set; write.descriptorCount = 1; write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &image;
+        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        VkClearValue clear{}; clear.color.float32[3] = 1;
+        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rp.renderPass = pass; rp.framebuffer = frames[index]; rp.renderArea.extent = extent;
+        rp.clearValueCount = 1; rp.pClearValues = &clear;
+        vkCmdBeginRenderPass(command, &rp, VK_SUBPASS_CONTENTS_INLINE);
+        VkRect2D scissor{{0, 0}, extent};
+        vkCmdSetViewport(command, 0, 1, &viewport); vkCmdSetScissor(command, 0, 1, &scissor);
+        vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(command, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, maximum);
+        vkCmdDraw(command, 3, 1, 0, 0);
+        vkCmdEndRenderPass(command);
+    }
+  public:
+    virtual ~Painter()
+    {
+        if (!device) return;
+        DropFrames();
+        if (sampler) vkDestroySampler(device, sampler, nullptr);
+        if (pool) vkDestroyDescriptorPool(device, pool, nullptr);
+        if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
+        if (descriptors) vkDestroyDescriptorSetLayout(device, descriptors, nullptr);
+    }
+};
+class Desktop final : public Painter
+{
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    VkSemaphore acquired = VK_NULL_HANDLE;
+    std::vector<VkSemaphore> finished;
+    void DropSwapchain()
+    {
+        if (!device) return;
+        vkQueueWaitIdle(queue);
+        DropFrames();
+        for (auto s : finished) vkDestroySemaphore(device, s, nullptr);
+        finished.clear();
+        if (swapchain) vkDestroySwapchainKHR(device, swapchain, nullptr);
+        swapchain = VK_NULL_HANDLE;
+    }
+    bool MakeSwapchain(int w, int h)
+    {
+        DropSwapchain();
+        VkSurfaceCapabilitiesKHR caps{};
+        if (!Good(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps), "capabilities")) return false;
+        extent = caps.currentExtent;
+        if (extent.width == UINT32_MAX)
+            extent = {std::clamp(unsigned(w), caps.minImageExtent.width, caps.maxImageExtent.width),
+                      std::clamp(unsigned(h), caps.minImageExtent.height, caps.maxImageExtent.height)};
+        if (!extent.width || !extent.height) return false;
+        unsigned count = 0;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, nullptr);
+        std::vector<VkSurfaceFormatKHR> formats(count);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, formats.data());
+        auto format = std::find_if(formats.begin(), formats.end(), [](auto f) {
+            return (f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) &&
+                    f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        });
+        if (format == formats.end() || !(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) return false;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &count, nullptr);
+        std::vector<VkPresentModeKHR> modes(count);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &count, modes.data());
+        VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
+        for (auto preferred : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
+            if (std::find(modes.begin(), modes.end(), preferred) != modes.end()) mode = preferred;
+        VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+        info.surface = surface;
+        info.minImageCount = std::max(3u, caps.minImageCount);
+        if (caps.maxImageCount) info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
+        info.imageFormat = format->format; info.imageColorSpace = format->colorSpace;
+        info.imageExtent = extent; info.imageArrayLayers = 1;
+        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        info.preTransform = caps.currentTransform;
+        info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if (!(caps.supportedCompositeAlpha & info.compositeAlpha))
+            info.compositeAlpha = VkCompositeAlphaFlagBitsKHR(caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha);
+        info.presentMode = mode; info.clipped = VK_TRUE;
+        if (!Good(vkCreateSwapchainKHR(device, &info, nullptr, &swapchain), "swapchain")) return false;
+        if (!MakePass(format->format, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)) return false;
+        vkGetSwapchainImagesKHR(device, swapchain, &count, nullptr);
+        std::vector<VkImage> images(count);
+        vkGetSwapchainImagesKHR(device, swapchain, &count, images.data());
+        finished.resize(count);
+        for (unsigned i = 0; i < count; ++i) {
+            if (!AddFrame(images[i], format->format)) return false;
+            VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            if (!Good(vkCreateSemaphore(device, &si, nullptr, &finished[i]), "semaphore")) return false;
+        }
+        fprintf(stderr, "NEO98 Vulkan direct presentation %ux%u mode=%u\n", extent.width, extent.height, mode);
+        return true;
+    }
+  public:
+    bool Open(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, VkQueue q, unsigned fam, void *display, unsigned long window)
+    {
+        instance = inst; physical = phys; device = dev; queue = q; family = fam;
+        VkXlibSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR};
+        info.dpy = static_cast<Display *>(display); info.window = window;
+        if (!Good(vkCreateXlibSurfaceKHR(instance, &info, nullptr, &surface), "surface")) return false;
+        VkBool32 supported = VK_FALSE;
+        if (!Good(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &supported), "queue") || !supported) return false;
+        if (!MakeLayout()) return false;
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         return Good(vkCreateSemaphore(device, &si, nullptr, &acquired), "acquire semaphore");
     }
     ~Desktop()
     {
         DropSwapchain();
-        if (device) {
-            if (acquired) vkDestroySemaphore(device, acquired, nullptr);
-            if (sampler) vkDestroySampler(device, sampler, nullptr);
-            if (pool) vkDestroyDescriptorPool(device, pool, nullptr);
-            if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
-            if (descriptors) vkDestroyDescriptorSetLayout(device, descriptors, nullptr);
-        }
+        if (device && acquired) vkDestroySemaphore(device, acquired, nullptr);
         if (surface) vkDestroySurfaceKHR(instance, surface, nullptr);
     }
     bool Acquire(int w, int h)
@@ -213,26 +267,9 @@ class Desktop
     }
     void Record(VkCommandBuffer command, VkImageView source, int w, int h, const unsigned *maximum)
     {
-        VkDescriptorImageInfo image{sampler, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet = set; write.descriptorCount = 1; write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        write.pImageInfo = &image;
-        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-        VkClearValue clear{}; clear.color.float32[3] = 1;
-        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rp.renderPass = pass; rp.framebuffer = frames[index]; rp.renderArea.extent = extent;
-        rp.clearValueCount = 1; rp.pClearValues = &clear;
-        vkCmdBeginRenderPass(command, &rp, VK_SUBPASS_CONTENTS_INLINE);
         const float scale = std::min(float(extent.width) / w, float(extent.height) / h);
-        VkViewport viewport{std::floor((extent.width - w * scale) / 2),
-                            std::floor((extent.height - h * scale) / 2), w * scale, h * scale, 0, 1};
-        VkRect2D scissor{{0, 0}, extent};
-        vkCmdSetViewport(command, 0, 1, &viewport); vkCmdSetScissor(command, 0, 1, &scissor);
-        vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
-        vkCmdPushConstants(command, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, maximum);
-        vkCmdDraw(command, 3, 1, 0, 0);
-        vkCmdEndRenderPass(command);
+        Paint(command, source, {std::floor((extent.width - w * scale) / 2),
+                                std::floor((extent.height - h * scale) / 2), w * scale, h * scale, 0, 1}, maximum);
     }
     VkSemaphore Available() const { return acquired; }
     VkSemaphore Finished() const { return finished[index]; }
@@ -245,6 +282,187 @@ class Desktop
         const auto result = vkQueuePresentKHR(queue, &info);
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) { DropSwapchain(); return true; }
         return Good(result, "present");
+    }
+};
+// Two pictures of the screen's size in memory the display engine reads: the
+// one it shows and the one that is drawn. They leave as dmabufs (XRGB8888);
+// the fence of the drawing goes into the buffer, so the flip waits for the
+// GPU and nobody else does.
+class Buffers final : public Painter
+{
+    struct Picture
+    {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkSemaphore drawn = VK_NULL_HANDLE;
+        ScreenBuffer buffer;
+    };
+    static constexpr VkFormat Format = VK_FORMAT_B8G8R8A8_UNORM;
+    Picture pictures[2];
+    PFN_vkGetMemoryFdKHR get_memory = nullptr;
+    PFN_vkGetSemaphoreFdKHR get_semaphore = nullptr;
+    PFN_vkGetImageDrmFormatModifierPropertiesEXT get_modifier = nullptr;
+    uint32_t outside = VK_QUEUE_FAMILY_EXTERNAL;
+
+    // Of the layouts the screen shows, those this GPU draws into and hands
+    // out in one piece.
+    std::vector<uint64_t> Usable(const std::vector<uint64_t> &shown) const
+    {
+        const auto formats = PFN_vkGetPhysicalDeviceFormatProperties2KHR(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFormatProperties2KHR"));
+        const auto images = PFN_vkGetPhysicalDeviceImageFormatProperties2KHR(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceImageFormatProperties2KHR"));
+        if (!formats || !images) return {};
+        VkDrmFormatModifierPropertiesListEXT list{VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
+        VkFormatProperties2 properties{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &list};
+        formats(physical, Format, &properties);
+        std::vector<VkDrmFormatModifierPropertiesEXT> known(list.drmFormatModifierCount);
+        list.pDrmFormatModifierProperties = known.data();
+        formats(physical, Format, &properties);
+        std::vector<uint64_t> usable;
+        for (const auto &k : known)
+        {
+            if (k.drmFormatModifierPlaneCount != 1 || !(k.drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) ||
+                std::find(shown.begin(), shown.end(), k.drmFormatModifier) == shown.end()) continue;
+            VkPhysicalDeviceImageDrmFormatModifierInfoEXT layout{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT};
+            layout.drmFormatModifier = k.drmFormatModifier; layout.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            VkPhysicalDeviceExternalImageFormatInfo external{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO, &layout,
+                                                             VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+            VkPhysicalDeviceImageFormatInfo2 info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2, &external};
+            info.format = Format; info.type = VK_IMAGE_TYPE_2D; info.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+            info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            VkExternalImageFormatProperties handed{VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES};
+            VkImageFormatProperties2 limits{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2, &handed};
+            if (images(physical, &info, &limits) == VK_SUCCESS && limits.imageFormatProperties.maxExtent.width >= extent.width &&
+                limits.imageFormatProperties.maxExtent.height >= extent.height &&
+                (handed.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT))
+                usable.push_back(k.drmFormatModifier);
+        }
+        return usable;
+    }
+    bool Make(Picture &p, const std::vector<uint64_t> &layouts)
+    {
+        VkImageDrmFormatModifierListCreateInfoEXT list{VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT};
+        list.drmFormatModifierCount = unsigned(layouts.size()); list.pDrmFormatModifiers = layouts.data();
+        VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, &list,
+                                                 VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+        VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &external};
+        info.imageType = VK_IMAGE_TYPE_2D; info.format = Format; info.extent = {extent.width, extent.height, 1};
+        info.mipLevels = info.arrayLayers = 1; info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT; info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (!Good(vkCreateImage(device, &info, nullptr, &p.image), "screen image")) return false;
+        VkMemoryRequirements needs;
+        vkGetImageMemoryRequirements(device, p.image, &needs);
+        VkPhysicalDeviceMemoryProperties memory;
+        vkGetPhysicalDeviceMemoryProperties(physical, &memory);
+        unsigned type = 0;
+        while (type < memory.memoryTypeCount && !((needs.memoryTypeBits >> type & 1) &&
+               (memory.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))) ++type;
+        if (type == memory.memoryTypeCount) return false;
+        VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, p.image};
+        VkExportMemoryAllocateInfo exported{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &dedicated,
+                                            VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &exported, needs.size, type};
+        if (!Good(vkAllocateMemory(device, &allocation, nullptr, &p.memory), "screen memory") ||
+            !Good(vkBindImageMemory(device, p.image, p.memory, 0), "screen memory")) return false;
+        VkMemoryGetFdInfoKHR get{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, p.memory, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+        if (!Good(get_memory(device, &get, &p.buffer.fd), "screen buffer")) return false;
+        VkImageDrmFormatModifierPropertiesEXT chosen{VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT};
+        if (!Good(get_modifier(device, p.image, &chosen), "screen layout")) return false;
+        const VkImageSubresource plane{VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, 0, 0};
+        VkSubresourceLayout rows;
+        vkGetImageSubresourceLayout(device, p.image, &plane, &rows);
+        p.buffer.offset = unsigned(rows.offset); p.buffer.stride = unsigned(rows.rowPitch);
+        p.buffer.width = extent.width; p.buffer.height = extent.height;
+        p.buffer.modifier = chosen.drmFormatModifier;
+        VkExportSemaphoreCreateInfo fence{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, nullptr, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &fence};
+        return Good(vkCreateSemaphore(device, &semaphore, nullptr, &p.drawn), "screen semaphore") && AddFrame(p.image, Format);
+    }
+
+  public:
+    // What Open needs beyond Vulkan 1.0.
+    static constexpr const char *InstanceExtensions[] = {
+        VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
+        VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME};
+    static constexpr const char *DeviceExtensions[] = {
+        VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+        VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME, VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, VK_KHR_BIND_MEMORY_2_EXTENSION_NAME,
+        VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME, VK_KHR_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
+        VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME};
+
+    bool Open(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, VkQueue q, unsigned fam, unsigned w, unsigned h,
+              const std::vector<uint64_t> &shown, bool foreign)
+    {
+        instance = inst; physical = phys; device = dev; queue = q; family = fam;
+        extent = {w, h};
+        if (foreign) outside = VK_QUEUE_FAMILY_FOREIGN_EXT;
+        get_memory = PFN_vkGetMemoryFdKHR(vkGetDeviceProcAddr(device, "vkGetMemoryFdKHR"));
+        get_semaphore = PFN_vkGetSemaphoreFdKHR(vkGetDeviceProcAddr(device, "vkGetSemaphoreFdKHR"));
+        get_modifier = PFN_vkGetImageDrmFormatModifierPropertiesEXT(vkGetDeviceProcAddr(device, "vkGetImageDrmFormatModifierPropertiesEXT"));
+        if (!get_memory || !get_semaphore || !get_modifier) return false;
+        VkPhysicalDeviceExternalSemaphoreInfo kind{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO, nullptr, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+        VkExternalSemaphoreProperties fences{VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+        const auto semaphores = PFN_vkGetPhysicalDeviceExternalSemaphorePropertiesKHR(
+            vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceExternalSemaphorePropertiesKHR"));
+        if (semaphores) semaphores(physical, &kind, &fences);
+        if (!(fences.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT)) return false;
+        const auto layouts = Usable(shown);
+        if (layouts.empty())
+        {
+            fprintf(stderr, "Vulkan presentation: the GPU draws into none of the screen's %zu layouts\n", shown.size());
+            return false;
+        }
+        if (!MakeLayout() || !MakePass(Format, VK_IMAGE_LAYOUT_GENERAL)) return false;
+        for (auto &p : pictures) if (!Make(p, layouts)) return false;
+        fprintf(stderr, "NEO98 Vulkan direct presentation %ux%u layout=%llx\n", w, h, pictures[0].buffer.modifier);
+        return true;
+    }
+    ~Buffers() override
+    {
+        if (!device) return;
+        vkQueueWaitIdle(queue);
+        DropFrames();
+        for (auto &p : pictures)
+        {
+            if (p.drawn) vkDestroySemaphore(device, p.drawn, nullptr);
+            if (p.image) vkDestroyImage(device, p.image, nullptr);
+            if (p.memory) vkFreeMemory(device, p.memory, nullptr);
+            if (p.buffer.fd >= 0) close(p.buffer.fd);
+        }
+    }
+    // The picture the screen does not show is the next one to draw.
+    void Next() { index ^= 1; }
+    // Draws it anew: `area` of it is the
+    // guest's, the rest black.
+    void Record(VkCommandBuffer command, VkImageView source, const VkViewport &area, const unsigned *maximum)
+    {
+        Paint(command, source, area, maximum);
+        VkImageMemoryBarrier out{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        out.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        out.oldLayout = out.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        out.srcQueueFamilyIndex = family; out.dstQueueFamilyIndex = outside;
+        out.image = pictures[index].image; out.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
+                             0, nullptr, 0, nullptr, 1, &out);
+    }
+    VkSemaphore Finished() const { return pictures[index].drawn; }
+    // After the submission. fenced: the buffer itself knows when it is
+    // drawn; otherwise the caller waits before it shows it.
+    bool Take(ScreenBuffer &shown, bool &fenced)
+    {
+        auto &p = pictures[index];
+        VkSemaphoreGetFdInfoKHR get{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, nullptr, p.drawn, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+        int fence = -1;
+        if (!Good(get_semaphore(device, &get, &fence), "screen fence")) return false;
+        // -1: drawn already.
+        fenced = fence < 0;
+        if (fence >= 0)
+        {
+            struct { uint32_t flags; int32_t fd; } sync{DMA_BUF_SYNC_WRITE, fence};
+            fenced = !ioctl(p.buffer.fd, _IOW(DMA_BUF_BASE, 3, sync), &sync);   // DMA_BUF_IOCTL_IMPORT_SYNC_FILE, Linux 6.0
+            close(fence);
+        }
+        shown = p.buffer;
+        return true;
     }
 };
 }
