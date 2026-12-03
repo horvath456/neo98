@@ -1047,6 +1047,14 @@ class Drive final : public Volume::Backend
             folder.records.push_back(record);
             folder.dirty = true;
         }
+        // Hidden, not left out: the guest can still delete a directory that
+        // holds them. Also for records an earlier run wrote without the bit.
+        for (auto &record : folder.records)
+            if (!record.tombstone && !record.pin && !(record.attributes & 2) && LegacyData::IsMacMetadata(record.name))
+            {
+                record.attributes = (record.attributes & ~128u) | 2u;
+                folder.dirty = true;
+            }
         auto &stored = folders.emplace(key, std::move(folder)).first->second;
         for (auto &record : stored.records)
             if (record.alias.empty() && !record.tombstone)

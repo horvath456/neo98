@@ -28,6 +28,13 @@ inline bool IsMetadata(const std::string &name)
 {
     return name.rfind(".neo98-", 0) == 0 || name.rfind("." + Brand(true) + "-", 0) == 0;
 }
+// What macOS leaves on a volume without showing it in Finder: AppleDouble
+// files and the folders and files of its own services.
+inline bool IsMacMetadata(const std::string &name)
+{
+    return name.rfind("._", 0) == 0 || name == ".DS_Store" || name == ".fseventsd" || name == ".Spotlight-V100" ||
+           name == ".Trashes" || name == ".TemporaryItems" || name == ".DocumentRevisions-V100";
+}
 inline std::string MigrateDirectory(const std::string &old, const std::string &target)
 {
     namespace fs = std::filesystem;

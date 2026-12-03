@@ -57,6 +57,32 @@ int main(int argc, char **argv)
     unsigned handle = 0, other = 0, status = 0, done = 0, id = 0;
     char text[256] = {};
 
+    // --- What macOS leaves on a volume is hidden, also when an index of an
+    // earlier run lists it without the attribute; the user's files are not.
+    {
+        const std::string stick = scratch + "/stick";
+        CHECK(!mkdir(stick.c_str(), 0755) && !mkdir((stick + "/.fseventsd").c_str(), 0755) &&
+              !mkdir((stick + "/.Spotlight-V100").c_str(), 0755));
+        for (const char *name : {"._.neo98-index", "PLAIN.TXT", ".profile"})
+        {
+            FILE *file = fopen((stick + "/" + name).c_str(), "w");
+            CHECK(file);
+            fclose(file);
+        }
+        FILE *index = fopen((stick + "/.neo98-index").c_str(), "w");
+        CHECK(index);
+        fputs("0\t16\t0,0,0\tFSEVEN~1\t.fseventsd\n", index);
+        fclose(index);
+        HostVolume::Drive volume;
+        CHECK(volume.Open(stick.c_str(), true, "STICK"));
+        Volume::Entry entry;
+        CHECK(volume.Find("F:\\.fseventsd", entry) && entry.attributes == 18);
+        CHECK(volume.Find("F:\\.Spotlight-V100", entry) && entry.attributes == 18);
+        CHECK(volume.Find("F:\\._.neo98-index", entry) && entry.attributes == 34);
+        CHECK(volume.Find("F:\\PLAIN.TXT", entry) && entry.attributes == 32);
+        CHECK(volume.Find("F:\\.profile", entry) && entry.attributes == 32);
+    }
+
     // --- First run: everything the guest can do to a volume -----------------
     {
         Volume::Clear();
