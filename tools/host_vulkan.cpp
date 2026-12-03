@@ -61,8 +61,9 @@ class Vulkan final : public Gpu::Backend
     VkPhysicalDeviceProperties properties = {};
     VkPhysicalDeviceFeatures features = {};
     VkQueue queue = VK_NULL_HANDLE;
-    bool presentation_support = false;
+    bool presentation_support = false, buffer_support = false, foreign_support = false;
     std::unique_ptr<Presentation::Desktop> desktop;
+    std::unique_ptr<Presentation::Buffers> buffers;
     unsigned family = 0;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer command = VK_NULL_HANDLE;
@@ -1068,6 +1069,7 @@ class Vulkan final : public Gpu::Backend
         {
             Wait();
             desktop.reset();
+            buffers.reset();
             DropTarget();
             for (auto &t : textures)
                 Drop(t->image);
@@ -1146,6 +1148,9 @@ class Vulkan final : public Gpu::Backend
             extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
             presentation_support = true;
         }
+        buffer_support = std::all_of(std::begin(Presentation::Buffers::InstanceExtensions), std::end(Presentation::Buffers::InstanceExtensions), extension);
+        if (buffer_support)
+            extensions.insert(extensions.end(), std::begin(Presentation::Buffers::InstanceExtensions), std::end(Presentation::Buffers::InstanceExtensions));
         const char *validation = "VK_LAYER_KHRONOS_validation";
         VkValidationFeatureEnableEXT synchronization =
             VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
@@ -1218,8 +1223,15 @@ class Vulkan final : public Gpu::Backend
         available.resize(extension_count);
         vkEnumerateDeviceExtensionProperties(physical, nullptr, &extension_count, available.data());
         presentation_support &= extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-        const char *swapchain_extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-        if (presentation_support) { di.enabledExtensionCount = 1; di.ppEnabledExtensionNames = &swapchain_extension; }
+        extensions.clear();
+        if (presentation_support) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        buffer_support &= std::all_of(std::begin(Presentation::Buffers::DeviceExtensions), std::end(Presentation::Buffers::DeviceExtensions), extension);
+        foreign_support = buffer_support && extension(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+        if (buffer_support)
+            extensions.insert(extensions.end(), std::begin(Presentation::Buffers::DeviceExtensions), std::end(Presentation::Buffers::DeviceExtensions));
+        if (foreign_support) extensions.push_back(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+        di.enabledExtensionCount = unsigned(extensions.size());
+        di.ppEnabledExtensionNames = extensions.data();
         if (!Good(vkCreateDevice(physical, &di, nullptr, &device), "device"))
             return false;
         vkGetDeviceQueue(device, family, 0, &queue);
@@ -1946,7 +1958,16 @@ class Vulkan final : public Gpu::Backend
         desktop = std::move(made);
         return true;
     }
-    void Detach() { Wait(); desktop.reset(); }
+    bool AttachScreen(unsigned w, unsigned h, const std::vector<uint64_t> &layouts)
+    {
+        // No display engine shows the memory of a software renderer.
+        if (!buffer_support || failed || properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) return false;
+        auto made = std::make_unique<Presentation::Buffers>();
+        if (!made->Open(instance, physical, device, queue, family, w, h, layouts, foreign_support)) return false;
+        buffers = std::move(made);
+        return true;
+    }
+    void Detach() { Wait(); desktop.reset(); buffers.reset(); }
     bool CanScanout(const unsigned char *bits) const override
     {
         auto usable = [&](const Gpu::Surface &s, bool invalid, bool initialized) {
@@ -1954,17 +1975,15 @@ class Vulkan final : public Gpu::Backend
                 ((s.bit_count == 16 && s.r_mask == 0x7c00 && s.g_mask == 0x3e0 && s.b_mask == 0x1f) ||
                  (s.bit_count == 32 && s.r_mask == 0xff0000 && s.g_mask == 0xff00 && s.b_mask == 0xff));
         };
-        return desktop && !failed && (usable(target, color_invalid, color_initialized) ||
+        return (desktop || buffers) && !failed && (usable(target, color_invalid, color_initialized) ||
             usable(spare.surface, spare.invalid, spare.initialized));
     }
-    bool Present(const unsigned char *bits, int w, int h, int canvas_width, int canvas_height)
+    // Draws the picture at `bits` with `record`, behind the commands that are
+    // still being recorded, and submits both.
+    template <class Record>
+    bool Show(const unsigned char *bits, bool append, int canvas_width, int canvas_height, Record &&record,
+              VkSemaphore available, VkSemaphore finished)
     {
-        if (!CanScanout(bits)) return false;
-        // A recording already owns an idle command buffer. Append the desktop
-        // pass to it, so presentation needs no intermediate submit/fence wait.
-        const bool append = recording;
-        if (!append && !Wait()) return false;
-        if (!desktop->Acquire(w, h)) return false;
         if (append)
         {
             recording = active = false;
@@ -1982,10 +2001,34 @@ class Vulkan final : public Gpu::Backend
         unsigned maximum[] = {255, 255, 255, 0, unsigned(canvas_width ? canvas_width : s.width),
                               unsigned(canvas_height ? canvas_height : s.height), 0, 0};
         if (s.bit_count == 16) maximum[0] = maximum[1] = maximum[2] = 31;
-        desktop->Record(command, image.view, int(maximum[4]), int(maximum[5]), maximum);
+        record(image.view, maximum);
         Barrier(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
-        if (!FinishCommand(desktop->Available(), desktop->Finished())) return false;
-        return desktop->Present();
+        return FinishCommand(available, finished);
+    }
+    bool Present(const unsigned char *bits, int w, int h, int canvas_width, int canvas_height)
+    {
+        if (!desktop || !CanScanout(bits)) return false;
+        // A recording already owns an idle command buffer. Append the desktop
+        // pass to it, so presentation needs no intermediate submit/fence wait.
+        const bool append = recording;
+        if (!append && !Wait()) return false;
+        if (!desktop->Acquire(w, h)) return false;
+        return Show(bits, append, canvas_width, canvas_height, [&](VkImageView view, unsigned *maximum) {
+                   desktop->Record(command, view, int(maximum[4]), int(maximum[5]), maximum);
+               }, desktop->Available(), desktop->Finished()) && desktop->Present();
+    }
+    bool Draw(const unsigned char *bits, const ScreenArea &area, int canvas_width, int canvas_height, ScreenBuffer &shown)
+    {
+        if (!buffers || !CanScanout(bits) || area.width <= 0 || area.height <= 0) return false;
+        const bool append = recording;
+        if (!append && !Wait()) return false;
+        buffers->Next();
+        bool fenced = false;
+        if (!Show(bits, append, canvas_width, canvas_height, [&](VkImageView view, unsigned *maximum) {
+                maximum[6] = unsigned(area.width); maximum[7] = unsigned(area.height);
+                buffers->Record(command, view, {float(area.x), float(area.y), float(area.width), float(area.height), 0, 1}, maximum);
+            }, VK_NULL_HANDLE, buffers->Finished()) || !buffers->Take(shown, fenced)) return false;
+        return fenced || Wait();
     }
     void Sync(const Gpu::Surface &surface, bool will_write) override
     {
@@ -2247,6 +2290,11 @@ bool AttachX11(void *display, unsigned long window)
     auto *backend = static_cast<Vulkan *>(Install());
     return backend && backend->AttachX11(display, window);
 }
+bool AttachScreen(unsigned width, unsigned height, const unsigned long long *layouts, unsigned count)
+{
+    auto *backend = static_cast<Vulkan *>(Install());
+    return backend && backend->AttachScreen(width, height, {layouts, layouts + count});
+}
 void Detach() { if (installed) installed->Detach(); }
 bool CanPresent(const unsigned char *bits)
 {
@@ -2255,6 +2303,10 @@ bool CanPresent(const unsigned char *bits)
 bool Present(const unsigned char *bits, int width, int height, int canvas_width, int canvas_height)
 {
     return installed && installed->Present(bits, width, height, canvas_width, canvas_height);
+}
+bool Draw(const unsigned char *bits, const ScreenArea &area, int canvas_width, int canvas_height, ScreenBuffer &shown)
+{
+    return installed && installed->Draw(bits, area, canvas_width, canvas_height, shown);
 }
 void ReadScanout(const unsigned char *bits)
 {

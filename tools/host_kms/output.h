@@ -20,6 +20,7 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include <drm_fourcc.h>
+#include <gbm.h>
 namespace HostKms
 {
 // A picture to draw into: 0x00RRGGBB, `stride` pixels from row to row.
@@ -50,13 +51,20 @@ class Output
     virtual std::string RenderNode() const { return {}; }
     // A dmabuf of the screen's size shown as it is, without a copy, until
     // the next Present. False: the output cannot, the host copies.
+    enum Source { Kodi, Gpu, Sources };
     struct Buffer
     {
+        Source source = Kodi;
         int fd = -1;
         uint32_t offset = 0, stride = 0, width = 0, height = 0, format = 0;
         uint64_t modifier = 0;
     };
     virtual bool PresentBuffer(const Buffer &) { return false; }
+    // The layouts (DRM format modifiers) of XRGB8888 such a buffer may have;
+    // none: the output shows no buffers of the GPU.
+    virtual std::vector<unsigned long long> Layouts() { return {}; }
+    // Front has the pictures of PresentBuffer too.
+    virtual bool FrontHasBuffers() const { return false; }
 };
 
 // A picture in memory: NEO98_KMS_OUTPUT=image:WIDTHxHEIGHT.
@@ -80,6 +88,113 @@ class Image final : public Output
     std::string Describe() const override { return "image " + std::to_string(width) + "x" + std::to_string(height); }
 };
 
+// The same for the buffers of the GPU (tests): Front reads the one shown last
+// through the OpenGL driver, by its layout and after its fence, as a display
+// engine would.
+// NEO98_KMS_OUTPUT=gpu-image:WIDTHxHEIGHT, NEO98_KMS_LAYOUT for a layout
+// other than rows (a DRM format modifier in hexadecimal digits).
+class GpuImage final : public Output
+{
+    Image image;
+    unsigned width, height;
+    int fd = -1;
+    gbm_device *device = nullptr;
+    gbm_bo *shown = nullptr;
+    void Read()
+    {
+        if (!shown) return;
+        pollfd drawn{gbm_bo_get_fd(shown), POLLIN, 0};
+        if (poll(&drawn, 1, 1000) != 1) fprintf(stderr, "NEO98 KMS: the GPU's buffer is never drawn\n");
+        close(drawn.fd);
+        uint32_t stride = 0;
+        void *handle = nullptr;
+        const auto *rows = static_cast<const unsigned char *>(gbm_bo_map(shown, 0, 0, width, height, GBM_BO_TRANSFER_READ, &stride, &handle));
+        const Frame to = image.Back();
+        for (unsigned y = 0; y < height; ++y)
+            for (unsigned x = 0; x < width; ++x)
+                to.pixels[size_t(y) * to.stride + x] = rows ? reinterpret_cast<const uint32_t *>(rows + size_t(y) * stride)[x] & 0xffffff : 0xff00ff;
+        if (rows) gbm_bo_unmap(shown, handle);
+        image.Present();
+        Drop();
+    }
+    void Drop() { if (shown) gbm_bo_destroy(shown); shown = nullptr; }
+
+  public:
+    GpuImage(unsigned w, unsigned h) : image(w, h), width(w), height(h) {}
+    ~GpuImage() override
+    {
+        Drop();
+        if (device) gbm_device_destroy(device);
+        if (fd >= 0) close(fd);
+    }
+    bool Open(std::string &error) override
+    {
+        fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
+        device = fd < 0 ? nullptr : gbm_create_device(fd);
+        if (!device) { error = "no GPU (/dev/dri/renderD128)"; return false; }
+        return image.Open(error);
+    }
+    bool Ready() override { return true; }
+    Frame Back() override { return image.Back(); }
+    void Present() override { Drop(); image.Present(); }
+    Frame Front() override { Read(); return image.Front(); }
+    std::string Describe() const override { return "GPU " + image.Describe(); }
+    std::vector<unsigned long long> Layouts() override
+    {
+        const char *chosen = getenv("NEO98_KMS_LAYOUT");
+        return {chosen ? strtoull(chosen, nullptr, 16) : DRM_FORMAT_MOD_LINEAR};
+    }
+    bool FrontHasBuffers() const override { return true; }
+    bool PresentBuffer(const Buffer &b) override
+    {
+        if (b.source != Gpu || b.width != width || b.height != height) return false;
+        gbm_import_fd_modifier_data data{};
+        data.width = b.width; data.height = b.height; data.format = b.format; data.num_fds = 1;
+        data.fds[0] = b.fd; data.strides[0] = int(b.stride); data.offsets[0] = int(b.offset); data.modifier = b.modifier;
+        Drop();
+        shown = gbm_bo_import(device, GBM_BO_IMPORT_FD_MODIFIER, &data, 0);
+        if (!shown) fprintf(stderr, "NEO98 KMS: the GPU's buffer cannot be read (%s)\n", strerror(errno));
+        return shown != nullptr;
+    }
+};
+
+// The layouts of XRGB8888 the primary plane of a CRTC takes.
+inline std::vector<unsigned long long> PlaneLayouts(int fd, uint32_t crtc)
+{
+    std::vector<unsigned long long> layouts;
+    unsigned position = 0;
+    if (drmModeRes *resources = drmModeGetResources(fd))
+    {
+        for (int i = 0; i < resources->count_crtcs; ++i) if (resources->crtcs[i] == crtc) position = unsigned(i);
+        drmModeFreeResources(resources);
+    }
+    drmModePlaneRes *planes = drmModeGetPlaneResources(fd);
+    for (unsigned i = 0; planes && i < planes->count_planes && layouts.empty(); ++i)
+    {
+        drmModePlane *plane = drmModeGetPlane(fd, planes->planes[i]);
+        const bool here = plane && (plane->possible_crtcs & (1u << position));
+        drmModeFreePlane(plane);
+        drmModeObjectProperties *list = here ? drmModeObjectGetProperties(fd, planes->planes[i], DRM_MODE_OBJECT_PLANE) : nullptr;
+        bool primary = false;
+        uint32_t formats = 0;
+        for (unsigned k = 0; list && k < list->count_props; ++k)
+            if (drmModePropertyRes *property = drmModeGetProperty(fd, list->props[k]))
+            {
+                if (!strcmp(property->name, "type")) primary = list->prop_values[k] == DRM_PLANE_TYPE_PRIMARY;
+                if (!strcmp(property->name, "IN_FORMATS")) formats = uint32_t(list->prop_values[k]);
+                drmModeFreeProperty(property);
+            }
+        if (list) drmModeFreeObjectProperties(list);
+        drmModePropertyBlobRes *blob = primary && formats ? drmModeGetPropertyBlob(fd, formats) : nullptr;
+        drmModeFormatModifierIterator at{};
+        while (blob && drmModeFormatModifierBlobIterNext(blob, &at))
+            if (at.fmt == DRM_FORMAT_XRGB8888) layouts.push_back(at.mod);
+        if (blob) drmModeFreePropertyBlob(blob);
+    }
+    if (planes) drmModeFreePlaneResources(planes);
+    return layouts;
+}
+
 // The screen through DRM/KMS: NEO98 is DRM master, finds a connected output,
 // sets its preferred mode (NEO98_KMS_MODE=WIDTHxHEIGHT chooses another) and
 // flips between two dumb buffers. NEO98_KMS_CARD names the card.
@@ -97,7 +212,7 @@ class Drm final : public Output
     drmModeCrtc *saved = nullptr;
     Dumb buffers[2];
     unsigned back = 1;
-    bool flipping = false, refused = false;
+    bool flipping = false, refused[Sources] = {};
     std::string card, render;
     // Framebuffers of a client's dmabufs, by the buffer's file.
     struct Imported { dev_t device = 0; ino_t inode = 0; uint32_t handle = 0, fb = 0; };
@@ -261,9 +376,10 @@ class Drm final : public Output
         return card + " " + std::to_string(mode.hdisplay) + "x" + std::to_string(mode.vdisplay) + " " + std::to_string(Refresh() / 1000) + " Hz";
     }
     std::string RenderNode() const override { return render; }
+    std::vector<unsigned long long> Layouts() override { return PlaneLayouts(fd, crtc); }
     bool PresentBuffer(const Buffer &b) override
     {
-        if (refused || b.width != mode.hdisplay || b.height != mode.vdisplay) return false;
+        if (refused[b.source] || b.width != mode.hdisplay || b.height != mode.vdisplay) return false;
         struct stat info{};
         if (fstat(b.fd, &info)) return false;
         uint32_t fb = 0;
@@ -271,17 +387,17 @@ class Drm final : public Output
         if (!fb)
         {
             Imported entry{info.st_dev, info.st_ino};
-            if (drmPrimeFDToHandle(fd, b.fd, &entry.handle)) { refused = true; return false; }
+            if (drmPrimeFDToHandle(fd, b.fd, &entry.handle)) { refused[b.source] = true; return false; }
             const uint32_t handles[4] = {entry.handle}, pitches[4] = {b.stride}, offsets[4] = {b.offset};
             const uint64_t modifiers[4] = {b.modifier};
             if (drmModeAddFB2WithModifiers(fd, b.width, b.height, b.format, handles, pitches, offsets, modifiers, &entry.fb, DRM_MODE_FB_MODIFIERS))
             {
                 // A buffer the display engine cannot show (place, layout):
                 // copies from now on.
-                fprintf(stderr, "NEO98 KMS: Kodi's buffer cannot be shown directly (%s); copying\n", strerror(errno));
+                fprintf(stderr, "NEO98 KMS: %s buffer cannot be shown directly (%s); copying\n", b.source == Kodi ? "Kodi's" : "the GPU's", strerror(errno));
                 drm_gem_close close_handle{entry.handle, 0};
                 drmIoctl(fd, DRM_IOCTL_GEM_CLOSE, &close_handle);
-                refused = true;
+                refused[b.source] = true;
                 return false;
             }
             if (imported.size() >= 8)
@@ -300,13 +416,16 @@ class Drm final : public Output
     }
 };
 
-// NEO98_KMS_OUTPUT: "image:WIDTHxHEIGHT", otherwise the screen.
+// NEO98_KMS_OUTPUT: "image:WIDTHxHEIGHT" or "gpu-image:WIDTHxHEIGHT",
+// otherwise the screen.
 inline std::unique_ptr<Output> Choose()
 {
     const char *chosen = getenv("NEO98_KMS_OUTPUT");
     unsigned w = 0, h = 0;
     if (chosen && sscanf(chosen, "image:%ux%u", &w, &h) == 2 && w >= 320 && h >= 200 && w <= 7680 && h <= 4320)
         return std::make_unique<Image>(w, h);
+    if (chosen && sscanf(chosen, "gpu-image:%ux%u", &w, &h) == 2 && w >= 320 && h >= 200 && w <= 4096 && h <= 4096)
+        return std::make_unique<GpuImage>(w, h);
     return std::make_unique<Drm>();
 }
 

@@ -103,7 +103,8 @@ int main(int argc, char **argv)
     X86::Application::SetSessionEndHook(&session_end, EndSession);
     static HostAudio::Device audio;
     audio.Install();
-    X86::Application::SetGpuBackend(HostGpu::Install());
+    Gpu::Backend *gpu = HostGpu::Install();
+    X86::Application::SetGpuBackend(gpu);
     if (!session.Start(true, {}, [&](X86::Application &, const unsigned short *) {
 #ifdef NEO98_WITH_HOST_MEDIA
             if (!HostMediaSeed::Seed()) fprintf(stderr, "NEO98 HOST media: Media Center 98 is missing beside the host program\n");
@@ -112,6 +113,30 @@ int main(int argc, char **argv)
         }))
         return session.forwarded ? 0 : 1;
     User::ShowPointer(true);
+    // A full-screen program the GPU draws: its picture goes to the screen as
+    // it is. The guest reads it back only when it looks at the bytes
+    // (User::DeferScreenRead). NEO98_VULKAN_PRESENT=copy: always the copy.
+    bool direct = false;
+#ifdef NEO98_WITH_VULKAN
+    if (gpu && !(getenv("NEO98_VULKAN_PRESENT") && !strcmp(getenv("NEO98_VULKAN_PRESENT"), "copy")))
+    {
+        const auto layouts = output->Layouts();
+        const auto frame = output->Back();
+        direct = !layouts.empty() && HostVulkan::AttachScreen(frame.width, frame.height, layouts.data(), unsigned(layouts.size()));
+    }
+    auto leave_direct = [&] {
+        if (!direct) return;
+        direct = false;
+        User::SetHostScanoutProvider(nullptr, nullptr);
+        HostVulkan::Detach();
+    };
+    if (direct)
+        User::SetHostScanoutProvider(nullptr, [](void *, const unsigned char *bits, bool read) {
+            if (read) { HostVulkan::ReadScanout(bits); return true; }
+            return HostVulkan::CanPresent(bits);
+        });
+    struct DirectEnd { decltype(leave_direct) &leave; ~DirectEnd() { leave(); } } direct_end{leave_direct};
+#endif
 
     const bool german = HostKeymap::German();
     unsigned modifiers = 0, buttons = 0;
@@ -164,6 +189,7 @@ int main(int argc, char **argv)
     // Kodi's buffer on the screen without a copy, and the one before it,
     // which goes back to Kodi once the flip away from it is done.
     unsigned screen_serial = 0, release_serial = 0;
+    unsigned long long direct_frames = 0;
     const void *last_console = nullptr;
     auto last_present = std::chrono::steady_clock::now() - std::chrono::seconds(1);
     auto render = [&](bool force) {
@@ -177,11 +203,7 @@ int main(int argc, char **argv)
         last_console = console;
         int width = 800, height = 600;
         const uint32_t *pixels = reinterpret_cast<const uint32_t *>(console);
-        if (!pixels)
-        {
-            User::PixelsSize(width, height);
-            pixels = reinterpret_cast<const uint32_t *>(User::Pixels());
-        }
+        if (!pixels) User::PixelsSize(width, height);
         const auto frame = output->Back();
         placement = HostKms::Place(unsigned(width), unsigned(height), frame.width, frame.height);
         // Where Kodi's picture shows : Media Center 98's
@@ -206,6 +228,24 @@ int main(int argc, char **argv)
         // Kodi draws at the size of the screen; the area shows the video's
         // part of it.
         compositor.Configure(frame.width, frame.height);
+#ifdef NEO98_WITH_VULKAN
+        // The GPU's picture itself. A screenshot needs it in memory.
+        if (direct && !pixels && areas.empty() && (!force || output->FrontHasBuffers()) && User::DeferScreenRead())
+        {
+            HostVulkan::ScreenBuffer drawn;
+            if (HostVulkan::Draw(User::ScanoutBits(), {placement.x, placement.y, placement.width, placement.height}, width, height, drawn) &&
+                output->PresentBuffer({HostKms::Output::Gpu, drawn.fd, drawn.offset, drawn.stride, drawn.width, drawn.height, DRM_FORMAT_XRGB8888, drawn.modifier}))
+            {
+                if (screen_serial) { release_serial = screen_serial; screen_serial = 0; }
+                last_present = now;
+                ++direct_frames;
+                return;
+            }
+            fprintf(stderr, "NEO98 KMS: the GPU's pictures go through memory from now on\n");
+            leave_direct();
+        }
+#endif
+        if (!pixels) pixels = reinterpret_cast<const uint32_t *>(User::Pixels());
         // The whole screen with nothing of Windows on it: Kodi's buffer
         // itself on the real screen, no copy.
         bool covered = !areas.empty() && areas[0].fill;
@@ -214,7 +254,7 @@ int main(int argc, char **argv)
         HostWayland::Scanout buffer;
         if (covered && compositor.Buffer(buffer) &&
             (buffer.serial == screen_serial ||
-             output->PresentBuffer({buffer.fd, buffer.offset, buffer.stride, buffer.width, buffer.height, buffer.format, buffer.modifier})))
+             output->PresentBuffer({HostKms::Output::Kodi, buffer.fd, buffer.offset, buffer.stride, buffer.width, buffer.height, buffer.format, buffer.modifier})))
         {
             if (buffer.serial != screen_serial)
             {
@@ -294,6 +334,7 @@ int main(int argc, char **argv)
             poll(fds, 4, 4);
         }
     }
+    if (direct_frames) fprintf(stderr, "NEO98 KMS pictures shown without a copy: %llu\n", direct_frames);
     if (expired || !options.quiet) session.Describe();
     if (!options.screenshot.empty() && !shot(options.screenshot)) return 1;
     if (session.app->Status() == X86::Application::Failed) { fprintf(stderr, "%s\n", session.app->Error()); session.Report("guest-failed"); }
