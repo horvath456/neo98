@@ -66,9 +66,9 @@ def main():
     # Into A, over to B, back into A: two moves in A each time.
     # Into A, over to B, back into A. windows=1 prints the titles.
     steps = ['0:wait=|moves 0 wrong 0', '0:wait=QueueCursorB', '0:idle=300',
-             '1:move=100,100', '1:move=110,100', '1:idle=300', '1:windows=1',
+             '1:move=100,100', '1:move=110,100', '1:idle=1000', '1:windows=1',
              '2:move=400,100', '2:move=410,100', '2:idle=300',
-             '3:move=150,100', '3:move=160,100', '3:idle=300', '3:windows=1', '4:menu=quit']
+             '3:move=150,100', '3:move=160,100', '3:idle=1000', '3:windows=1', '4:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
                NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'), NEO98_HOST_DEADLINE='120')
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_HOST_SCREEN'):

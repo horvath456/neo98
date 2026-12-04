@@ -109,6 +109,7 @@ int main(int argc, char **argv)
         };
         // A work area above a 40 pixel strip, as a taskbar leaves it.
         User::SystemSettings().work[3] = 560;
+        Pump(200); // the window has painted itself
         Frame();
         const unsigned corner = screen_pixel(rect.left, rect.top), beside = screen_pixel(rect.left + 1, rect.top);
         Press(rect.right - 2, rect.bottom - 2);

@@ -150,7 +150,9 @@ def main():
         tap = WORK / f'tap{count[0]}.raw'
         env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:640x480',
                    NEO98_AUDIO_TAP=str(tap), NEO98_HOST_INPUT=';'.join(steps))
-        for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'NEO98_KMS_CARD', 'NEO98_HOST_MENU', 'NEO98_CPU'):
+        # GTK of the windowed host needs the display; neo98-kms runs without.
+        for variable in (() if windowed else ('DISPLAY', 'WAYLAND_DISPLAY')) + \
+                ('NEO98_KMS_CARD', 'NEO98_HOST_MENU', 'NEO98_CPU'):
             env.pop(variable, None)
         line = (exe + ' ' + command).strip()
         if windowed:

@@ -2689,6 +2689,8 @@ void Shutdown()
     property_cleanup = nullptr; property_context = nullptr;
     FreeWindowDCs(desktop); FreeWindowRegion(desktop); ResetShown();
     if(desktop_region)Gdi::DeleteObject(desktop_region); desktop_region=0;
+    // The fonts of the captions and the menus go with their provider's session.
+    for (auto &font : metric_fonts) { if (font) Gdi::DeleteObject(font); font = 0; }
     ReleaseRedrawScratch();
     SetThreadQueueProvider(nullptr);
     ResetHotKeys();
