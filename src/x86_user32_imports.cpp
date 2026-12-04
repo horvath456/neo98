@@ -383,7 +383,16 @@ unsigned Application::User32ImportApi(ApiName name, const unsigned *a)
         char text[64] = {};
         const unsigned control = User::GetDlgItem(a[0], a[1]);
         bool okay = control != 0;
-        if (okay) User::GetWindowText(control, text, sizeof text);
+        // The text is what the control answers to WM_GETTEXT: the edit field
+        // of a combo box holds what was typed or set, not the box itself.
+        if (const unsigned block = okay ? Allocate(sizeof text) : 0)
+        {
+            const unsigned ask[] = {control, 0x0d, sizeof text, block};
+            const unsigned length = Api("SendMessageA", ask);
+            if (state == Failed) return 0;
+            if (length) Read(block, text, sizeof text - 1);
+            Free(block);
+        }
         unsigned value = 0;
         const char *p = text;
         while (*p == ' ' || *p == '\t') ++p;
