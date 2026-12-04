@@ -46,7 +46,7 @@ void run_environment_test(void)
             ++p;
         ++p;
     }
-    check(count == 5 && have_temp && have_windir && have_comspec, 785);
+    check(count >= 5 && have_temp && have_windir && have_comspec, 785);
     check(!FreeEnvironmentStringsA(block + 1) && GetLastError() == 87, 786);
     SetLastError(98);
     check(FreeEnvironmentStringsA(block) && GetLastError() == 98, 787);

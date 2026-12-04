@@ -141,10 +141,13 @@ void run_user_hooks_test(U instance)
     check(!SetWindowsHookExA(0, (U)head, 0, thread), 3216);
     key_hook = SetWindowsHookExA(2, (U)keyboard, 0, thread);
     check(key_hook && PostMessageA(0, 0x100, 0x41, 0x001e0001), 3241);
-    check(PeekMessageA(&m, 0, 0x100, 0x100, 0) && key_calls == 1 && key_codes[0] == (3 | 0x41 << 8 | 0x1e << 16), 3242);
-    check(GetMessageA(&m, 0, 0x100, 0x100) && m.wp == 0x41 && key_calls == 2 && key_codes[1] == (0 | 0x41 << 8 | 0x1e << 16), 3243);
+    /* A posted key is none of the devices: the hook does not hear it and
+       discards none (docs/HOOK-TYPES.md; tools/test_hook_types_host.py has
+       the keys of the devices). */
+    check(PeekMessageA(&m, 0, 0x100, 0x100, 0) && !key_calls, 3242);
+    check(GetMessageA(&m, 0, 0x100, 0x100) && m.wp == 0x41 && !key_calls, 3243);
     check(PostMessageA(0, 0x100, 0x42, 0x00300001) && PostMessageA(0, 0x100, 0x43, 0x002e0001), 3244);
-    check(GetMessageA(&m, 0, 0x100, 0x100) && m.wp == 0x43 && key_calls == 4, 3245);
+    check(GetMessageA(&m, 0, 0x100, 0x100) && m.wp == 0x42 && GetMessageA(&m, 0, 0x100, 0x100) && m.wp == 0x43 && !key_calls, 3245);
     check(UnhookWindowsHookEx(key_hook), 3246);
     m.hwnd = 0; m.message = 0x8001; m.wp = 0; m.lp = 0;
     check(!CallNextHookEx(0, 7, 0, (U)&m), 3217); /* Original Win98 rejects zero. */
@@ -192,7 +195,7 @@ void run_user_hooks_test(U instance)
     proc_watch = hwnd;
     check(proc_hook, 3247);
     SendMessageA(hwnd, 0x8002, 5, 6);
-    check(proc_calls == 1 && proc_seen[0] == 6 && proc_seen[1] == 5 && proc_seen[2], 3248);
+    check(proc_calls == 1 && proc_seen[0] == 6 && proc_seen[1] == 5 && !proc_seen[2], 3248); /* wParam 0: docs/HOOK-TYPES.md */
     check(PostMessageA(hwnd, 0x8002, 7, 8) && GetMessageA(&m, hwnd, 0x8002, 0x8002), 3249);
     DispatchMessageA(&m);
     check(proc_calls == 1 && UnhookWindowsHookEx(proc_hook), 3250);

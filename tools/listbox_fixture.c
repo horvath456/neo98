@@ -294,7 +294,7 @@ void run_listbox_test(U inst)
     pump();
     check(send(multi, 0x197, 0, 0) == 0, 1850);
     before = deleted;
-    check(send(variable, 0x184, 0, 0) == 0 && deleted == before + 5 && send(variable, 0x18b, 0, 0) == 0,
+    check(send(variable, 0x184, 0, 0) == 1 && deleted == before + 5 && send(variable, 0x18b, 0, 0) == 0,
           1851);
     check(DestroyWindow(parent) && !IsWindow(plain) && !IsWindow(multi) && !IsWindow(variable), 1852);
     U dlg = CreateDialogParamA(inst, 24, 0, dialog, 0);

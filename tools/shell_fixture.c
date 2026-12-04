@@ -102,8 +102,9 @@ void run_shell_test(U instance)
     empty(listener);
     check(GetForegroundWindow() == target, 1912);
     SetFocus(owned);
-    // Focus now uses the activation path; owned popups are not independent native shell candidates.
-    empty(listener);
+    // Focus uses the activation path; an owned window has no button of its
+    // own and presses that of its owner.
+    expect(listener, message, 4, target);
     SetFocus(target);
     expect(listener, message, 4, target);
     check(SetWindowTextA(target, "Renamed by unchanged x86 code"), 1913);

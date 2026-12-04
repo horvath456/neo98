@@ -105,9 +105,9 @@ static void adjustment(void)
     r = (Rect){0, 0, 100, 60};
     check(AdjustWindowRectEx(&r, CAPTION_FRAME, 0, 0) == 1 && equals(&r, -4, -23, 104, 64), 3552);
     r = (Rect){0, 0, 100, 60};
-    check(AdjustWindowRectEx(&r, CAPTION_FRAME, 1, 0) == 1 && equals(&r, -4, -43, 104, 64), 3553);
+    check(AdjustWindowRectEx(&r, CAPTION_FRAME, 1, 0) == 1 && equals(&r, -4, -42, 104, 64), 3553);
     r = (Rect){0, 0, 100, 60};
-    check(AdjustWindowRectEx(&r, CAPTION_FRAME, 0, 0x80) == 1 && equals(&r, -4, -21, 104, 64), 3554);
+    check(AdjustWindowRectEx(&r, CAPTION_FRAME, 0, 0x80) == 1 && equals(&r, -4, -20, 104, 64), 3554);
     /* The original adjustment does not reserve either scrollbar. */
     r = (Rect){0, 0, 100, 60};
     check(AdjustWindowRectEx(&r, CHILD_FRAME_SCROLL, 0, 0x200) == 1 && equals(&r, -3, -3, 103, 63), 3555);
@@ -115,7 +115,7 @@ static void adjustment(void)
     r = (Rect){0x12340001, 0x23450002, 0x34560065, 0x4567003e};
     check(AdjustWindowRectEx(&r, CAPTION_FRAME, 0x10000, 0) == 1 && equals(&r, -3, -21, 105, 66), 3556);
     r = (Rect){0, 0, 100, 60};
-    check(AdjustWindowRectEx(&r, CAPTION_FRAME, 0x10001, 0) == 1 && equals(&r, -4, -43, 104, 64), 3557);
+    check(AdjustWindowRectEx(&r, CAPTION_FRAME, 0x10001, 0) == 1 && equals(&r, -4, -42, 104, 64), 3557);
     r = (Rect){0x12348000, 0x1234ffff, 0x56747fff, 0x76540000};
     check(AdjustWindowRect(&r, 0x80000000u, 0x10000) == 1 && equals(&r, -32768, -1, 32767, 0), 3558);
     /* Inflation wraps as signed 16-bit rectangle arithmetic. */
@@ -125,9 +125,9 @@ static void adjustment(void)
 
 static void tiny_windows(void)
 {
-    /* HSCROLL needs height >17; VSCROLL needs width >=17. */
+    /* Bars of 16: HSCROLL needs height >16; VSCROLL needs width >=16. */
     static const int cases[][4] = {
-        {17, 17, 0, 17}, {18, 18, 1, 1}, {16, 18, 16, 1}, {18, 16, 1, 16}, {0, 18, 0, 18}};
+        {16, 16, 0, 16}, {17, 17, 1, 1}, {15, 17, 15, 1}, {17, 15, 1, 15}, {0, 17, 0, 17}};
     for (U i = 0; i < sizeof cases / sizeof *cases; ++i)
     {
         U h = window(0, 0x80300000u, 20, 30, cases[i][0], cases[i][1], 0, 0);
@@ -165,13 +165,14 @@ static void menu_geometry(void)
     Rect narrow, wide, extra;
     check(GetClientRect(h, &narrow) && narrow.l == 0 && narrow.t == 0 && narrow.r == 112, 3611);
     /* Font measurement is the native provider. Regardless of its glyph widths,
-     * multiple ordinary rows cost 19 pixels each plus one border pixel total. */
+     * multiple ordinary rows cost 18 pixels each (MenuHeight of WindowMetrics) plus
+     * one border pixel total. */
     int menu_height = 233 - narrow.b;
-    check(menu_height >= 39 && menu_height <= 115 && (menu_height - 1) % 19 == 0, 3612);
+    check(menu_height >= 37 && menu_height <= 109 && (menu_height - 1) % 18 == 0, 3612);
     origin(h, 44, 73 + menu_height, 3613);
     check(SetWindowPos(h, 0, 0, 0, 700, 260, SIZE_ONLY) && DrawMenuBar(h), 3614);
-    check(GetClientRect(h, &wide) && equals(&wide, 0, 0, 692, 213) && wide.b > narrow.b, 3615);
-    origin(h, 44, 93, 3616);
+    check(GetClientRect(h, &wide) && equals(&wide, 0, 0, 692, 214) && wide.b > narrow.b, 3615);
+    origin(h, 44, 92, 3616);
     /* DrawMenuBar is SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOSIZE |
      * SWP_NOMOVE) in Win98 (USER over ). A menu change that keeps
      * the bar's height leaves the client area valid; its pixels stay. */
@@ -181,11 +182,11 @@ static void menu_geometry(void)
     check(!GetUpdateRect(h, &update, 0), 3639);
     /* An explicit new row must also update an already attached menu. */
     check(AppendMenuA(menu, 0x40, 106, "Last row") && DrawMenuBar(h), 3617);
-    check(GetClientRect(h, &extra) && equals(&extra, 0, 0, 692, 194), 3618);
+    check(GetClientRect(h, &extra) && equals(&extra, 0, 0, 692, 196), 3618);
     /* The bar grew and the client area moved, but the window is hidden:
      * RedrawWindow gives up, nothing becomes invalid. */
     check(!GetUpdateRect(h, &update, 0), 3640);
-    origin(h, 44, 112, 3619);
+    origin(h, 44, 110, 3619);
     check(SetMenu(h, 0) && !GetMenu(h) && DrawMenuBar(h), 3620);
     client(h, 692, 233, 3621);
     origin(h, 44, 73, 3622);
@@ -195,8 +196,8 @@ static void menu_geometry(void)
     check(menu && AppendMenuA(menu, 0, 200, "Menu at creation"), 3624);
     h = window(0x80, CAPTION_FRAME, 40, 50, 300, 200, 0, menu);
     check(h && GetMenu(h) == menu, 3625);
-    client(h, 292, 155, 3626);
-    origin(h, 44, 91, 3627);
+    client(h, 292, 157, 3626);
+    origin(h, 44, 89, 3627);
     check(SetMenu(h, 0) && DestroyMenu(menu) && DestroyWindow(h), 3628);
 }
 
@@ -224,13 +225,13 @@ void run_nonclient_test(U module)
     client(normal, 292, 173, 3564);
     outer(normal, 100, 80, 400, 280, 3565);
     origin(normal, 104, 103, 3566);
-    client(tool, 292, 175, 3567);
-    origin(tool, 424, 121, 3568);
+    client(tool, 292, 176, 3567);
+    origin(tool, 424, 120, 3568);
     check((GetWindowLongA(normal, -20) & 0x100) && (GetWindowLongA(tool, -20) & 0x180) == 0x180, 3569);
 
     U child = window(0x200, CHILD_FRAME_SCROLL, 11, 13, 200, 100, normal, 42);
     check(child != 0, 3570);
-    client(child, 177, 77, 3571);
+    client(child, 178, 78, 3571);
     outer(child, 115, 116, 315, 216, 3572);
     origin(child, 118, 119, 3573);
     Point p = {0, 0};
@@ -274,8 +275,8 @@ void run_nonclient_test(U module)
     SetWindowLongA(normal, -20, 0x80);
     client(normal, 288, 169, 3648);
     check(SetWindowPos(normal, 0, 0, 0, 0, 0, FRAME_CHANGED), 3649);
-    client(normal, 292, 175, 3587);
-    origin(normal, 124, 111, 3588);
+    client(normal, 292, 176, 3587);
+    origin(normal, 124, 110, 3588);
 
     /* The new border hit path sends WM_NCLBUTTONDOWN to native EDIT controls.
      * Its default handling must not enter the unsupported-edit-message trap. */

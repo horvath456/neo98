@@ -611,6 +611,7 @@ private:
     // A linear range of the session window and the oldest heap HeapDestroy
     // gave back, handed out again when the window or the records run out
 
+    static bool SessionRangeFree(unsigned base, unsigned bytes);
     unsigned ReserveSessionRange(unsigned bytes);
     static bool RecycleRetiredSessionHeap();
     static unsigned session_retire_clock;
@@ -638,10 +639,11 @@ private:
     bool SessionHeapAddress(unsigned address) const;
     unsigned CommitSessionHeap(unsigned page, unsigned count);
     unsigned DecommitSessionHeap(unsigned page, unsigned count);
-    unsigned CommitSessionView(unsigned page, unsigned count);
+    unsigned CommitSessionView(unsigned page, unsigned count, unsigned protection = 0x60000);
     void RetireSessionHeap(unsigned base);
-    // device: memory of a card, which does not count as committed memory.
-    unsigned ReserveSessionView(const char *name, unsigned bytes, bool device = false);
+    // device: memory of a card, which does not count as committed memory;
+    // at: the address a new block has to have (MapViewOfFileEx).
+    unsigned ReserveSessionView(const char *name, unsigned bytes, bool device = false, unsigned at = 0);
     bool IsSharedVirtual(unsigned address);
     unsigned ReserveSharedVirtual(unsigned page, unsigned pages, unsigned flags);
     unsigned CommitSharedVirtual(unsigned page, unsigned pages, unsigned flags);

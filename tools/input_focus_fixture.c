@@ -163,8 +163,10 @@ void run_input_focus_test(U module)
     check(second_root && second_child, 2528);
     check(SetForegroundWindow(root), 2532);
     wake("Mouse focus contract 3");
-    check(mouse_activation == 2 && GetFocus() == second_child && GetActiveWindow() == second_root, 2529);
-    keys(second_child, 'S');
+    // The activation gives the focus to the top window; a click alone gives a
+    // plain child none (docs, tools/test_click_focus_host.py).
+    check(mouse_activation == 2 && GetFocus() == second_root && GetActiveWindow() == second_root, 2529);
+    keys(second_root, 'S');
     clear_messages();
     check(DestroyWindow(root) && DestroyWindow(second_root), 2530);
     check(!GetFocus() && !GetActiveWindow(), 2531);

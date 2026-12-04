@@ -498,7 +498,8 @@ bool Application::AttachSessionBlock(SessionBlock &block, bool loaded_section)
         const unsigned protection = block.committed[i];
         while (i < pages && block.committed[i] == protection) ++i;
         if (!CommitSessionPages(block, (block.base >> 12) + first, i - first,
-                                block.kind == KindVirtual ? (protection - 1) << 16 : 0x60000))
+                                block.kind == KindVirtual || (block.kind == KindView && protection > 1)
+                                    ? (protection - 1) << 16 : 0x60000))
         {
             ReleaseSessionBlock(block);
             return false;
@@ -516,13 +517,17 @@ unsigned Application::CommitSessionPages(SessionBlock &block, unsigned page, uns
     const unsigned result = block.kind == KindVirtual
                                 ? virtual_memory.Commit(backend, page, count, protection)
                                 : block.kind == KindView
-                                ? virtual_memory.CommitMapping(backend, page, count, 0x60000)
+                                ? virtual_memory.CommitMapping(backend, page, count, protection)
                                 : virtual_memory.CommitHeap(backend, page, count);
     if (!result) return 0;
     for (unsigned i = 0; i < count; ++i)
     {
         auto &stored = block.committed[page - (block.base >> 12) + i];
-        if (!stored) stored = block.kind == KindVirtual ? (protection >> 16) + 1 : 1;
+        // A view keeps the rights of its commits together, as the one page
+        // table of the shared area does: a view that may write makes the
+        // pages of the object writable for all.
+        if (block.kind == KindView) stored = ((stored ? stored - 1 : 0) | (protection >> 16)) + 1;
+        else if (!stored) stored = block.kind == KindVirtual ? (protection >> 16) + 1 : 1;
     }
     for (auto *process : session_processes)
     {
@@ -531,7 +536,7 @@ unsigned Application::CommitSessionPages(SessionBlock &block, unsigned page, uns
         if (block.kind == KindVirtual)
             process->virtual_memory.Commit(peer, page, count, protection);
         else if (block.kind == KindView)
-            process->virtual_memory.CommitMapping(peer, page, count, 0x60000);
+            process->virtual_memory.CommitMapping(peer, page, count, protection);
         else
             process->virtual_memory.CommitHeap(peer, page, count);
     }
@@ -845,10 +850,10 @@ unsigned Application::DecommitSessionHeap(unsigned page, unsigned count)
     auto *block = FindSessionBlock(page << 12);
     return block && block->kind == KindHeap ? DecommitSessionPages(*block, page, count) : 0;
 }
-unsigned Application::CommitSessionView(unsigned page, unsigned count)
+unsigned Application::CommitSessionView(unsigned page, unsigned count, unsigned protection)
 {
     auto *block = FindSessionBlock(page << 12);
-    return block && block->kind == KindView ? CommitSessionPages(*block, page, count) : 0;
+    return block && block->kind == KindView ? CommitSessionPages(*block, page, count, protection) : 0;
 }
 void Application::RetireSessionHeap(unsigned base)
 {
@@ -920,7 +925,7 @@ bool Application::RecycleRetiredSessionHeap()
 }
 // The view of a named file mapping. Every process gets the same address, so a
 // pointer stored inside the block means the same thing on both sides.
-unsigned Application::ReserveSessionView(const char *name, unsigned bytes, bool device)
+unsigned Application::ReserveSessionView(const char *name, unsigned bytes, bool device, unsigned at)
 {
     if (!name || !*name || !bytes) return 0;
     auto *block = FindSessionName(KindView, name);
@@ -929,9 +934,12 @@ unsigned Application::ReserveSessionView(const char *name, unsigned bytes, bool 
         if (block->size < RoundPages(bytes)) return 0;
         return AttachSessionBlock(*block) ? block->base : 0;
     }
-    const unsigned base = ReserveSessionRange(bytes);
-    if (!base) return 0;
     const unsigned size = (RoundPages(bytes) + (Granularity - 1)) & ~(Granularity - 1);
+    if (at && !SessionRangeFree(at, size)) return 0;
+    const unsigned base = at ? at : ReserveSessionRange(bytes);
+    if (!base) return 0;
+    if (at && at >= session_plan.next && at < Win98SessionArena::Limit)
+        session_plan.next = (at + size + Granularity - 1) & ~(Granularity - 1);
     block = CreateSessionBlock(KindView, base, size, name);
     if (!block) return 0;
     block->device = device;
@@ -944,6 +952,16 @@ unsigned Application::ReserveSessionView(const char *name, unsigned bytes, bool 
     }
     PublishSessionBlock(*block);
     return base;
+}
+// A range of the shared arena nothing of any process lies in.
+bool Application::SessionRangeFree(unsigned base, unsigned bytes)
+{
+    if (base < 0x80000000 || base >= 0xbfc00000 || bytes > 0xbfc00000 - base) return false;
+    for (const auto &other : session_blocks)
+        if (other.kind && base < other.base + other.size && other.base < base + bytes) return false;
+    for (auto *process : session_processes)
+        if (process && !process->AvailableImageAddress(base, bytes)) return false;
+    return true;
 }
 // MEM_SHARED is an allocation in the Win98 shared arena, not merely an
 // address hint. WINSPOOL passes these buffers directly to SPOOL32.
@@ -974,11 +992,7 @@ unsigned Application::ReserveSharedVirtual(unsigned page, unsigned pages, unsign
                 if (process && !process->AvailableImageAddress(candidate, bytes)) available = false;
             if (available) { base = candidate; break; }
         }
-    if (base < 0x80000000 || base >= 0xbfc00000 || bytes > 0xbfc00000 - base) return ~0u;
-    for (const auto &other : session_blocks)
-        if (other.kind && base < other.base + other.size && other.base < base + bytes) return ~0u;
-    for (auto *process : session_processes)
-        if (process && !process->AvailableImageAddress(base, bytes)) return ~0u;
+    if (!SessionRangeFree(base, bytes)) return ~0u;
     auto *block = CreateSessionBlock(KindVirtual, base, bytes, "VirtualAlloc MEM_SHARED");
     if (!block) return ~0u;
     block->virtual_protection = flags;

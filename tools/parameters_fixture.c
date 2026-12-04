@@ -40,7 +40,7 @@ void run_parameters_test(void)
 {
     unsigned char data[360], copy[60];
     const U actions[] = {1, 5, 10, 13, 14, 16, 18, 22, 24, 25, 27, 35, 38};
-    U expected[] = {1, 1, 31, 75, 0, 0, 1, 1, 75, 1, 0, 1, 0};
+    U expected[] = {1, 1, 15, 75, 0, 0, 1, 0, 75, 1, 0, 1, 0};
     /* USER reads the screen saver's timeout and switch at start from
        HKCU\Control Panel\Desktop into DS:DAh, negative while inactive
        (src/x86_user.cpp LoadUserStartSettings). The registry of every run is
@@ -69,7 +69,7 @@ void run_parameters_test(void)
     check(SystemParametersInfoA(0x4b, 1, 0, 0) == 0, 1542);
     fill(data, sizeof data);
     check(SystemParametersInfoA(3, 0, data + 4, 0), 1504);
-    check(value(data + 4) == 6 && value(data + 8) == 10 && value(data + 12) == 1 &&
+    check(value(data + 4) == 2 && value(data + 8) == 0 && value(data + 12) == 1 && /* USER's own, without [windows] */
               value(data + 16) == 0xcdcdcdcd,
           1505);
     check(SystemParametersInfoA(48, 0, data + 4, 0), 1506);
@@ -77,13 +77,14 @@ void run_parameters_test(void)
           1507);
     fill(data, sizeof data);
     check(SystemParametersInfoA(31, 60, data + 4, 0), 1508);
-    check(value(data + 4) == (U)-11 && value(data + 20) == 400 && value(data + 64) == 0xcdcdcdcd, 1509);
+    check(value(data + 4) == (U)-8 && value(data + 20) == 400 && value(data + 64) == 0xcdcdcdcd, 1509);
     const char face[] = "MS Sans Serif";
     for (U i = 0; i < sizeof face; ++i)
         check(data[32 + i] == face[i], 1510);
     U font = CreateFontIndirectA(data + 4);
     check(font && GetObjectA(font, 60, copy) == 60, 1511);
-    for (U i = 0; i < 60; ++i)
+    // Up to the end of the face name; what Windows stored behind it stays.
+    for (U i = 0; i < 28 + sizeof face; ++i)
         check(copy[i] == data[4 + i], 1512);
     check(DeleteObject(font), 1513);
     const U metrics[] = {41, 43, 45}, sizes[] = {340, 20, 76};
@@ -97,13 +98,13 @@ void run_parameters_test(void)
                   value(data + 4 + sizes[i]) == 0xcdcdcdcd,
               1515);
         if (i == 0)
-            check(value(data + 8) == 1 && value(data + 12) == 17 && value(data + 28) == (U)-11 &&
+            check(value(data + 8) == 1 && value(data + 12) == 16 && value(data + 28) == (U)-11 &&
                       value(data + 44) == 700,
                   1516);
         if (i == 1)
             check(value(data + 8) == 154 && value(data + 12) == 0 && value(data + 20) == 8, 1517);
         if (i == 2)
-            check(value(data + 8) == 75 && value(data + 12) == 75 && value(data + 20) == (U)-11, 1518);
+            check(value(data + 8) == 75 && value(data + 12) == 75 && value(data + 20) == (U)-8, 1518);
         fill(data, sizeof data);
         *(U *)(data + 4) = sizes[i] + 4;
         check(!SystemParametersInfoA(metrics[i], sizes[i], data + 4, 0), 1519);
@@ -119,7 +120,7 @@ void run_parameters_test(void)
     check(GetSystemMetrics(32) == (int)(value(data + 4) + 1) * GetSystemMetrics(5) + GetSystemMetrics(45),
           1534);
     check(GetSystemMetrics(28) == 112 && GetSystemMetrics(29) == 27, 1535);
-    check(GetSystemMetrics(51) == 17 && GetSystemMetrics(38) == 75 && GetSystemMetrics(36) == 4, 1536);
+    check(GetSystemMetrics(51) == 16 && GetSystemMetrics(38) == 75 && GetSystemMetrics(36) == 4, 1536);
     check(GetSystemMetrics(17) == 600 - GetSystemMetrics(4) && GetSystemMetrics(61) == 808, 1537);
     SetLastError(9898);
     check(!GetSystemMetrics(-1) && !GetSystemMetrics(82) && !GetSystemMetrics(0x7fffffff), 1538);
@@ -129,6 +130,7 @@ void run_parameters_test(void)
     check(value(data) == 0xcdcdcdcd, 1523);
     check(!SystemParametersInfoA(31, 60, 0, 0), 1524);
     check(!SystemParametersInfoA(41, 340, data, 4) && GetLastError() == 87, 1525);
-    check(!SystemParametersInfoA(0xffff, 0, data, 0) && GetLastError() == 120, 1526);
+    SetLastError(9898);
+    check(!SystemParametersInfoA(0xffff, 0, data, 0) && GetLastError() == 9898, 1526); /* no error for an action USER lacks */
     check(value(data) == 0xcdcdcdcd, 1527);
 }

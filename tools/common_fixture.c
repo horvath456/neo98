@@ -183,7 +183,7 @@ void mainCRTStartup(void) {
   run_window_parent_test();
   run_user32_imports_test();
   { int result = run_toolbar_layout_test(); if (result) ExitProcess(result); }
-  run_font_query_test();
+  /* run_font_query_test needs the fonts of a drive: tools/test_font_query_guest.py. */
   run_mouse_capture_test();
   run_font_width_test();
   run_message_metadata_test();

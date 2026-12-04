@@ -473,7 +473,10 @@ struct Application::MappingSystem
             AnonymousSession(*record);
             if (record->session)
             {
-                const U base = app.ReserveSessionView(record->name, active->size);
+                // 80060000h asks for any address, another page is the one
+                // MapViewOfFileEx named.
+                const U base = app.ReserveSessionView(record->name, active->size, false,
+                                                      page == 0x80060000 ? 0 : page << 12);
                 if (base || !record->anonymous) return base ? base : ~0u;
                 record->session = record->anonymous = false;
                 record->name[0] = 0;
@@ -503,7 +506,9 @@ struct Application::MappingSystem
         // A commit inside a session block reaches every process that holds it,
         // so a view of the same object has the same committed pages on both
         // sides.
-        const U result = session ? app.CommitSessionView(page, count)
+        // The views of a named object were always writable here; those of one
+        // without a name have the rights they were mapped with.
+        const U result = session ? app.CommitSessionView(page, count, session_record->anonymous ? flags & 0x60000 : 0x60000)
                                  : app.CommitMappingPages(page, count, flags & 0x60000);
         if (result)
             if (auto *record = Find(*active))
@@ -576,7 +581,7 @@ struct Application::MappingSystem
             const U first = address >> 12, count = ((address + bytes - 1) >> 12) - first + 1;
             auto *record = Find(o);
             const bool session = record && record->session;
-            const U result = session ? app.CommitSessionView(first, count)
+            const U result = session ? app.CommitSessionView(first, count, record->anonymous && !(o.protection & 4) ? 0x40000 : 0x60000)
                                      : app.CommitMappingPages(first, count, o.protection & 4 ? 0x60000 : 0x40000);
             if (!result) return 0;
             if (record)

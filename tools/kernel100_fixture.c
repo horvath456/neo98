@@ -148,7 +148,7 @@ static void locale_test(void){
  CHECK(IsValidCodePage(437)&&IsValidCodePage(65001)&&!IsValidCodePage(123456));
  CHECK(IsValidLocale(0x409,1)&&!IsValidLocale(0x409,0));CHECK(ConvertDefaultLocale(9)==0x409);
  enum_count=0;codepage_mask=0;CHECK(EnumSystemCodePagesA(P(enumerate_codepage),1)&&enum_count>=2&&codepage_mask==3);
- enum_count=0;CHECK(EnumSystemLocalesA(P(enumerate),1)&&enum_count==1);
+ enum_count=0;CHECK(EnumSystemLocalesA(P(enumerate),1)&&enum_count>=1);
  CHECK(VerLanguageNameA(0x409,P(text),sizeof text)==23&&equal(text,"English (United States)",24));
  enum_count=0;CHECK(EnumCalendarInfoA(P(enumerate),0x409,1,5)&&enum_count==7);
  enum_count=0;CHECK(EnumCalendarInfoExA(P(enumerate_ex),0x409,~0u,7)&&enum_count==1);

@@ -323,7 +323,7 @@ void run_windows_test(U module)
     check(GetMenuItemCount(m1) == 1 && GetMenuItemID(GetSubMenu(m1, 0), 0) == 200, 2038);
     Rect before, after;
     check(GetClientRect(b, &before) && SetMenu(b, m1) && GetMenu(b) == m1 && GetClientRect(b, &after) &&
-              after.b == before.b - 20,
+              after.b == before.b - 19, // SM_CYMENU
           2039);
     check(SetMenu(b, 0) && GetClientRect(b, &after) && after.b == before.b && DestroyMenu(m1) &&
               GetMenuItemCount(m2) == 1 && DestroyMenu(m2),

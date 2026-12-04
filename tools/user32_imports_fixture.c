@@ -661,7 +661,7 @@ void run_user32_imports_test(void)
                                parent, 2001, 0, 0);
         check(list != 0, 14210);
         /* Only the drives: every drive is [-x-] and nothing else is listed. */
-        check(SendMessageA(list, 0x184, 0, 0) == 0, 14211);   /* LB_RESETCONTENT */
+        check(SendMessageA(list, 0x184, 0, 0) == 1, 14211);   /* LB_RESETCONTENT */
         SendMessageA(list, 0x18d, 0xd000, (U)"*.*");          /* LB_DIR, drives only */
         count = SendMessageA(list, 0x18b, 0, 0);              /* LB_GETCOUNT */
         check(count > 0, 14212);

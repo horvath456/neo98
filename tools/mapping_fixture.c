@@ -342,20 +342,22 @@ static void native_capacity_contract(void)
     /* These are explicit ARM provider limits, not original Windows maxima. */
     const char object_name[] = "neo98-mapping-object-capacity";
     const char failed_name[] = "neo98-mapping-capacity-failure";
-    U objects[64];
-    for (U i = 0; i < 64; ++i)
+    U objects[512];
+    for (U i = 0; i < 512; ++i)
     {
         objects[i] = CreateFileMappingA(~0u, 0, PAGE_READWRITE, 0, 4096, i ? 0 : object_name);
         check(objects[i] && !GetLastError(), 4030);
     }
     check(!CreateFileMappingA(~0u, 0, PAGE_READWRITE, 0, 4096, failed_name) && GetLastError() == 8, 4031);
     check(!OpenFileMappingA(0, 0, failed_name) && GetLastError() == 123, 4032);
+    /* The table of handles is as full; one place for the next two. */
+    check(CloseHandle(objects[511]) && CloseHandle(objects[510]), 4036);
     U existing = CreateFileMappingA(~0u, 0, PAGE_READONLY, 12, 0, object_name);
     check(existing && GetLastError() == 183, 4033);
     U opened = OpenFileMappingA(0, 0, object_name);
     check(opened && opened != existing, 4034);
     check(CloseHandle(existing) && CloseHandle(opened), 4035);
-    for (U i = 0; i < 64; ++i)
+    for (U i = 0; i < 510; ++i)
         check(CloseHandle(objects[i]), 4036);
     check(!OpenFileMappingA(0, 0, object_name) && GetLastError() == 123, 4037);
     U h = CreateFileMappingA(~0u, 0, PAGE_READWRITE, 0, 4096, failed_name);
