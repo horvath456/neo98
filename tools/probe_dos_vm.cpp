@@ -351,9 +351,11 @@ static bool twin(Session &s, const char *out)
 // The sound of a DOS program at the mixer: the capture buffer of the
 // silent provider takes the mixed frames while the program plays; its peak
 // and loudness say whether the machine's sound arrived.
-static std::vector<short> sound_capture(44100 * 2 * 120);
+static std::vector<short> sound_capture(44100 * 2 * 30);
 static void sound_measure(Session &s, const char *name)
 {
+    // The buffer anew: the scenarios before may have filled it.
+    Sound::SetCapture(sound_capture.data(), (unsigned)(sound_capture.size() / 2));
     const unsigned before = Sound::Captured();
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (s.pump() && std::chrono::steady_clock::now() < until) {}
