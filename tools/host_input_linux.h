@@ -5,6 +5,7 @@
 #include "../src/usb_keys.h"
 #include "host_menu_linux.h"
 #include "guest_screen_scale.h"
+#include "host_savestate.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -193,7 +194,7 @@ class Script
         const bool german = HostKeymap::German();
         const auto now = std::chrono::steady_clock::now();
         if (app.SystemRunnable()) busy_at = now;
-        const double real = std::chrono::duration<double>(now - start).count();
+        const double real = std::chrono::duration<double>(now - start).count() - HostSaveState::SaveSeconds();
         while (at < steps.size() && real - paused >= steps[at].time && !(hold_steps && hold_steps()))
         {
             const auto &step = steps[at];

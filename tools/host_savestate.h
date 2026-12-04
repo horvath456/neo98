@@ -10,6 +10,7 @@
 #pragma once
 #include "host_game_machine.h"
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -869,12 +870,27 @@ inline void Prune(const std::string &folder, const std::string &spared = std::st
         if (automatic[i].second != spared && automatic[i].second != current)
             Delete(folder, automatic[i].second, error);
 }
+// The seconds this host stood still in Save. The flushes to the disk take many
+// of them while the disk is busy (a game machine that was just copied), and
+// the clock of the input script of a test (NEO98_HOST_INPUT) stands meanwhile:
+// the steps that came due would all reach the machine at once.
+inline double &SaveSeconds()
+{
+    static double seconds = 0;
+    return seconds;
+}
+struct SaveClock
+{
+    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+    ~SaveClock() { SaveSeconds() += std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count(); }
+};
 // Writes a state of the game machine as it lies on the disk now. The caller
 // holds the machine still and has written out what it kept in memory (the
 // sidecars of the layers, the registry journal). The state comes from the
 // one the machine stands on, and the machine stands on the new one after.
 inline bool Save(const std::string &folder, const Request &request, std::string &id, std::string &error)
 {
+    const SaveClock clock;
     id.clear();
     HostSettings::Settings settings;
     if (!HostGameMachine::LoadSettings(folder, settings))

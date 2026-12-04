@@ -1273,7 +1273,8 @@ int main(int argc, char **argv)
     while (running && !interrupted && !quit_requested && !session.Finished())
     {
         if (deadline && *deadline &&
-            std::chrono::steady_clock::now() - start >= std::chrono::seconds(strtol(deadline, nullptr, 10)))
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() - HostSaveState::SaveSeconds() >=
+                double(strtol(deadline, nullptr, 10)))
         {
             printf("NEO98 HOST deadline %s s reached\n", deadline);
             fflush(stdout);

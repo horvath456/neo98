@@ -5005,7 +5005,8 @@ int main(int real_argc, char **real_argv)
         {
             static const char *deadline = getenv("NEO98_HOST_DEADLINE");
             if (deadline && *deadline &&
-                std::chrono::steady_clock::now() - host_start >= std::chrono::seconds(strtol(deadline, nullptr, 10))) {
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - host_start).count() - HostSaveState::SaveSeconds() >=
+                    double(strtol(deadline, nullptr, 10))) {
                 printf("NEO98 HOST deadline %s s reached\n", deadline);
                 fflush(stdout);
                 running = false;
@@ -5124,7 +5125,7 @@ int main(int real_argc, char **real_argv)
                     }
                 }
             }
-            const double real = std::chrono::duration<double>(now - started).count();
+            const double real = std::chrono::duration<double>(now - started).count() - HostSaveState::SaveSeconds();
             // No step while a state is being taken or put in: the next one
             // meets the machine as it is afterwards.
             while (running && !state_job.active && !state_start.waiting && !state_start.settling && next_step < steps.size() &&
@@ -6796,7 +6797,8 @@ int main(int real_argc, char **real_argv)
             const char *deadline = getenv("NEO98_HOST_DEADLINE");
             while (running) {
                 if (deadline && *deadline &&
-                    std::chrono::steady_clock::now() - host_start >= std::chrono::seconds(strtol(deadline, nullptr, 10))) {
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - host_start).count() - HostSaveState::SaveSeconds() >=
+                        double(strtol(deadline, nullptr, 10))) {
                     printf("NEO98 HOST deadline %s s reached\n", deadline);
                     fflush(stdout);
                     break;
