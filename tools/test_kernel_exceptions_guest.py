@@ -35,9 +35,6 @@ local_objects=OUT/'objects';local_objects.mkdir(exist_ok=True)
 if args.rebuild_affected:
  for n in ['x86_app']:
   target=local_objects/(n+'.cpp.o');run(n,['clang++',*FLAGS,'-c',RUN/'src'/(n+'.cpp'),'-o',target]);objects[objects.index(OBJECTS/(n+'.cpp.o'))]=target
-else:
- for n in ['x86_app']:
-  target=local_objects/(n+'.cpp.o');assert target.exists();objects[objects.index(OBJECTS/(n+'.cpp.o'))]=target
 
 library=ROOT/'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib';binary=GUEST/'test-kernel-exceptions';sys.path.insert(0,str(RUN/'tools'));import native_app;run('guest-link',['clang++',*FLAGS,RUN/'tools/test_kernel_exceptions_guest.cpp',*objects,*native_app.engine_link_extra(),*_native_app().unicorn_link(library),'-o',binary]);result=run('guest',[binary,exe,font]);print(result)
 (GUEST/'results.json').write_text(json.dumps({'status':'PASS','result':result,'runner_sha256':sha(binary),'guest_sha256':sha(exe),'font_sha256':sha(font),'runtime_sha256':{str(p.relative_to(RUN)):sha(p)for p in sorted((RUN/'src').iterdir())if p.name!='win98_class_public.h' and p.suffix in('.h','.cpp','.inc','.S')}},indent=2)+'\n')
