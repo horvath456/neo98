@@ -102,7 +102,9 @@ The device now has no limit of its own. A ring is bounded by what bounds
 any commit: the private arena for its 2N pages, and the commit limit of the
 process for its N pages (`VirtualMemory::Space::CommitMapping` with the
 attached pages, which count once: the second half is the first half's
-memory again, as `_PageAttach` makes it). The block of host memory is a
+memory again, as `_PageAttach` makes it). The 64 MB of video memory the display
+driver maps into every process that uses DirectDraw are the card's and do
+not count; with them the ring did not fit beside the renderer. The block of host memory is a
 memory file or allocator pages that the host fills only where the guest
 touches them.
 

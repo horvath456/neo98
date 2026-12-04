@@ -505,7 +505,7 @@ bool Application::HalCreateDriverObject()
     // address in every process, made once and kept for the session.
     if (!h.heap.host)
     {
-        const unsigned guest = ReserveSessionView("NEO98 DirectDraw video memory", DirectDrawHal::HeapBytes);
+        const unsigned guest = ReserveSessionView("NEO98 DirectDraw video memory", DirectDrawHal::HeapBytes, true);
         unsigned char *host = guest && CommitSessionView(guest >> 12, DirectDrawHal::HeapBytes >> 12)
                                   ? SessionBytes(guest, DirectDrawHal::HeapBytes) : nullptr;
         if (!host)

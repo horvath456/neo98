@@ -185,6 +185,17 @@ U Space::ReserveSession(Backend &e, U page, U pages, U flags, bool mapped)
 {
     return Reserve(e, page, pages, flags, mapped ? Owner::Mapping : Owner::Heap);
 }
+bool Space::SetDevice(U base)
+{
+    auto *r = Containing(base, 1);
+    if (!r || r->base != base || r->owner != Owner::Mapping)
+        return false;
+    for (U i = 0; i < r->pages; ++i)
+        if (r->states[i])
+            return false;
+    r->device = true;
+    return true;
+}
 void Space::Forget(U base, U size)
 {
     auto *r = Containing(base, size);
@@ -339,7 +350,8 @@ U Space::Commit(Backend &e, U page, U count, U flags, Owner owner, U attached)
     // Attached pages share the frames of pages this commit also counts.
     if (attached > added)
         return 0;
-    if (added - attached > 65536 - committed)
+    const U counted = r->device ? 0 : added - attached;
+    if (counted > 65536 - committed)
         return 0; // 256 MiB committed private/shared backing in this prototype.
     struct Snapshot
     {
@@ -419,7 +431,7 @@ U Space::Commit(Backend &e, U page, U count, U flags, Owner owner, U attached)
         }
     for (U i = first; i < first + count; ++i)
         r->states[i] &= ~0x80u;
-    committed += added - attached;
+    committed += counted;
     return 1;
 }
 bool Space::Decommit(Backend &e, Region &r, U first, U count)
@@ -437,7 +449,8 @@ bool Space::Decommit(Backend &e, Region &r, U first, U count)
         if (!e.Unmap(r.base + begin * 4096, (i - begin) * 4096))
             return false;
         memset(r.states + begin, 0, i - begin);
-        committed -= i - begin;
+        if (!r.device)
+            committed -= i - begin;
     }
     return true;
 }

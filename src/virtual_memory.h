@@ -38,6 +38,10 @@ class Space
     // ordinary mapping and heap entries above, with a backend that hands
     // Unicorn the host bytes of the block.
     U ReserveSession(Backend &, U page, U pages, U flags, bool mapped);
+    // The reservation holds memory of a device, such as the display card's
+    // aperture: its pages are no memory of the machine and do not count
+    // against the commit. Called before its first commit.
+    bool SetDevice(U base);
     bool SetProtection(U base, U size, U protection);
     bool Overlaps(U base, U size) const;
     // Lowest free private-arena address for a range of this size, 0 when none.
@@ -86,6 +90,7 @@ class Space
         unsigned char *states = nullptr;
         Owner owner = Owner::Tracked;
         Win98VmmArena::Block *block = nullptr;
+        bool device = false;
     } regions[RegionCapacity];
     struct Exclusion
     {

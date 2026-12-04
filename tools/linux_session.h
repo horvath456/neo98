@@ -350,7 +350,8 @@ class Session
         // the processor exists, ConfigureKeyboardLayout refuses (as the Mac
         // host calls it right after making the application).
         // The map follows the keyboard of the host (tools/host_keymap_machine.h).
-        app->ConfigureKeyboardLayout(HostKeymap::Machine().map);
+        // The standard output of the command-line host is the program's alone.
+        app->ConfigureKeyboardLayout(HostKeymap::Machine(status_stream).map);
         for (const auto &name : options.native_modules)
             if (!app->AddNativeModule(name.c_str())) { fprintf(stderr, "Cannot override %s\n", name.c_str()); return false; }
         if (before_start) { const int result = before_start(*app, fields); if (result) return result > 0; }

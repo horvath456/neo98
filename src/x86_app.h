@@ -640,7 +640,8 @@ private:
     unsigned DecommitSessionHeap(unsigned page, unsigned count);
     unsigned CommitSessionView(unsigned page, unsigned count);
     void RetireSessionHeap(unsigned base);
-    unsigned ReserveSessionView(const char *name, unsigned bytes);
+    // device: memory of a card, which does not count as committed memory.
+    unsigned ReserveSessionView(const char *name, unsigned bytes, bool device = false);
     bool IsSharedVirtual(unsigned address);
     unsigned ReserveSharedVirtual(unsigned page, unsigned pages, unsigned flags);
     unsigned CommitSharedVirtual(unsigned page, unsigned pages, unsigned flags);

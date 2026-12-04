@@ -230,6 +230,8 @@ struct Application::SessionBlock
     // session: a process that attaches later gets exactly the pages the
     // others have, because Win98 has one page table for the shared area.
     unsigned char *committed = nullptr;
+    // Memory of a device (VirtualMemory::Space::SetDevice).
+    bool device = false;
     char name[NameBytes]{};
     Application *holders[Win98SessionArena::HolderCapacity]{};
     // Whether that holder registered the range itself. A section inside an
@@ -484,6 +486,8 @@ bool Application::AttachSessionBlock(SessionBlock &block, bool loaded_section)
         : virtual_memory.ReserveSession(backend, block.base >> 12, block.size >> 12, 0x60000, block.kind == KindView);
     if (reserved != block.base)
         return false;
+    if (block.device)
+        virtual_memory.SetDevice(block.base);
     block.holders[slot] = this;
     ++block.references;
     const unsigned pages = block.size >> 12;
@@ -916,7 +920,7 @@ bool Application::RecycleRetiredSessionHeap()
 }
 // The view of a named file mapping. Every process gets the same address, so a
 // pointer stored inside the block means the same thing on both sides.
-unsigned Application::ReserveSessionView(const char *name, unsigned bytes)
+unsigned Application::ReserveSessionView(const char *name, unsigned bytes, bool device)
 {
     if (!name || !*name || !bytes) return 0;
     auto *block = FindSessionName(KindView, name);
@@ -930,6 +934,7 @@ unsigned Application::ReserveSessionView(const char *name, unsigned bytes)
     const unsigned size = (RoundPages(bytes) + (Granularity - 1)) & ~(Granularity - 1);
     block = CreateSessionBlock(KindView, base, size, name);
     if (!block) return 0;
+    block->device = device;
     if (!AttachSessionBlock(*block))
     {
         delete[] block->storage;
