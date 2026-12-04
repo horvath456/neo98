@@ -124,6 +124,28 @@ class Vulkan final : public Gpu::Backend
     bool active = false, recording = false, failed = false, pending = false, dirty = false, depth_dirty = false,
          has_depth = false;
     bool color_invalid = true, depth_invalid = true;
+    // The depth buffer of an OpenGL context lives on the GPU only: its `bits`
+    // are a name, not memory (gpu_only_depth). What it holds is kept here
+    // while another depth buffer is attached.
+    struct KeptDepth { unsigned owner = 0, handle = 0; int width = 0, height = 0; std::vector<unsigned char> values; };
+    std::vector<KeptDepth> kept_depths;
+    void KeepDepth(const unsigned char *values)
+    {
+        for (size_t i = 0; i < kept_depths.size(); ++i)
+            if (kept_depths[i].owner == depth.owner && kept_depths[i].handle == depth.handle)
+                kept_depths.erase(kept_depths.begin() + long(i--));
+        kept_depths.push_back({depth.owner, depth.handle, width, height, {values, values + size_t(width) * height * 5}});
+    }
+    bool RestoreDepth(const Gpu::Surface &z, unsigned char *values)
+    {
+        for (const auto &kept : kept_depths)
+            if (kept.owner == z.owner && kept.handle == z.handle && kept.width == width && kept.height == height)
+            {
+                memcpy(values, kept.values.data(), kept.values.size());
+                return true;
+            }
+        return false;
+    }
     bool color_initialized = false;
     bool staging_current = false;
     char name[320] = {};
@@ -357,6 +379,12 @@ class Vulkan final : public Gpu::Backend
         HostReadBarrier();
         if (!FinishCommand() || !Wait())
             return;
+        if (depth.gpu_only_depth)
+        {
+            KeepDepth(static_cast<unsigned char *>(depth_pixels.mapped));
+            depth_dirty = false;
+            return;
+        }
         const unsigned zb = depth.z_bits ? depth.z_bits : depth.bit_count, bytes = (depth.bit_count + 7) / 8;
         const uint64_t mask = zb == 32 ? 0xffffffffull : (1ull << zb) - 1;
         auto *values = static_cast<float *>(depth_pixels.mapped);
@@ -1426,16 +1454,17 @@ class Vulkan final : public Gpu::Backend
         auto *stencil = static_cast<unsigned char *>(depth_pixels.mapped) + size_t(width) * height * 4;
         unsigned zb = depth.z_bits ? depth.z_bits : depth.bit_count, bytes = (depth.bit_count + 7) / 8;
         uint64_t mask = zb == 32 ? 0xffffffffull : zb ? (1ull << zb) - 1 : 0;
-        if (!keep_depth)
+        const bool memory_depth = z && !z->gpu_only_depth;
+        if (!keep_depth && !(z && z->gpu_only_depth && RestoreDepth(*z, static_cast<unsigned char *>(depth_pixels.mapped))))
             for (int y = 0; y < height; ++y)
                 for (int x = 0; x < width; ++x)
                 {
                     unsigned value = 0;
-                    if (z)
+                    if (memory_depth)
                         memcpy(&value, z->bits + y * z->pitch + x * bytes, bytes);
-                    depth_values[size_t(y) * width + x] = z ? float(double(value & mask) / double(mask)) : 1;
+                    depth_values[size_t(y) * width + x] = memory_depth ? float(double(value & mask) / double(mask)) : 1;
                     stencil[size_t(y) * width + x] =
-                        z && z->stencil_bits ? static_cast<unsigned char>(value >> zb) : 0;
+                        memory_depth && z->stencil_bits ? static_cast<unsigned char>(value >> zb) : 0;
                 }
         if (!StartCommand() || !Good(vkResetDescriptorPool(device, descriptor_pool, 0), "descriptor reset"))
             return false;
@@ -2093,6 +2122,9 @@ class Vulkan final : public Gpu::Backend
             depth_dirty = false;
             depth_invalid = true;
         }
+        for (size_t i = 0; i < kept_depths.size(); ++i)
+            if (kept_depths[i].owner == owner && kept_depths[i].handle == handle)
+                kept_depths.erase(kept_depths.begin() + long(i--));
         if (spare.surface.owner == owner && spare.surface.handle == handle)
             DropSpare();
     }
