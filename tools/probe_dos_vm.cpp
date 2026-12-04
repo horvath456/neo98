@@ -22,6 +22,7 @@
 #include <cassert>
 #include <cmath>
 #include <vector>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -503,6 +504,17 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
     {
         lit = lit_client_pixels(hwnd, client, black);
         if (lit >= sc.minimum_lit && black > lit && User::GetForegroundWindow() == hwnd) break;
+    }
+    // The window takes the size of its text a moment after the first picture.
+    for (auto quiet = std::chrono::steady_clock::now() + std::chrono::milliseconds(800), end = quiet + std::chrono::seconds(8);
+         s.pump() && std::chrono::steady_clock::now() < std::min(quiet, end);)
+    {
+        Gdi::RECT now = {};
+        if (User::ClientScreenRect(hwnd, &now) && memcmp(&now, &client, sizeof now))
+        {
+            lit = lit_client_pixels(hwnd, client, black);
+            quiet = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
+        }
     }
     char klass[64] = {}, title[256] = {};
     User::GetClassName(hwnd, klass, sizeof klass);

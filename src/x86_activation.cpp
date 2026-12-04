@@ -526,6 +526,11 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
     const unsigned requester = carried && carried != ~0u ? User::ForegroundRequester(carried) : 0;
     const bool deferred = old && old != target && (!carried || (requester && requester != old));
     User::SetForegroundQueue(target);
+    // USER notes the queue that had the foreground at every switch (ds:152h):
+    // when the window in front goes, the window that was active in that queue
+    // is the first to take its place (Win98Activation::Target).
+    const unsigned noted = User::ActivationGlobals().previous_queue;
+    User::ActivationGlobals().previous_queue = old;
     // Otherwise the receiving queue temporarily reuses the foreground record
     // to deactivate the previous window. Its owner still reads its own active
     // window and focus during WM_NCACTIVATE / WM_ACTIVATE callbacks.
@@ -572,11 +577,13 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
             const auto mine = User::ActivationQueue();
             User::PostQueueDeactivation(old, 0, 0);
             User::SetForegroundQueue(old);
+            User::ActivationGlobals().previous_queue = noted;
             User::WriteActivationQueue(before);
             User::WriteThreadActivation(target, mine);
             return 0;
         }
         User::SetForegroundQueue(old);
+        User::ActivationGlobals().previous_queue = noted;
         User::WriteThreadActivation(target, parked);
         return 0;
     }
@@ -661,6 +668,8 @@ void Application::HandForegroundOn(unsigned thread)
     User::WriteActivationQueue(q);
     const unsigned taking = User::WindowThread(next);
     User::SetForegroundQueue(taking);
+    // The queue in front is the ending one's, which nothing may go back to.
+    User::ActivationGlobals().previous_queue = 0;
     User::PostQueueActivation(taking, next);
 }
 // USER with a null window: no queue of the guest is the foreground
@@ -703,6 +712,7 @@ void Application::LeaveForeground(bool any_queue, bool keep_focus)
         return;
     const unsigned focus = User::ActivationQueue().focus;
     User::SetForegroundQueue(0);
+    User::ActivationGlobals().previous_queue = queue;
     User::WriteActivationQueue({});
     Win98Activation::Queue left = {};
     left.previous = old;
