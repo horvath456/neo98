@@ -2,6 +2,7 @@
 #pragma once
 #include "../../src/host_devices_abi.h"
 #include <SDL.h>
+#include <cstdlib>
 namespace HostDeviceService
 {
 inline AH_Power PowerStatus(SDL_PowerState state, int seconds, int percent)
@@ -18,6 +19,8 @@ inline AH_Power PowerStatus(SDL_PowerState state, int seconds, int percent)
 }
 inline AH_Power ReadPower()
 {
+    // For tests: a battery of so many percent on the mains, whatever the host has.
+    if (const char *test=getenv("NEO98_TEST_BATTERY");test&&*test) return PowerStatus(SDL_POWERSTATE_CHARGED,-1,atoi(test));
     int seconds=-1, percent=-1;
     const auto state=SDL_GetPowerInfo(&seconds,&percent);
     return PowerStatus(state,seconds,percent);

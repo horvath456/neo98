@@ -284,6 +284,15 @@ unsigned DibEncode(unsigned color, unsigned depth, bool rgb565,
   }
   return Win98DibColor::Swap(color);
 }
+// The pixel a background colour is in a bitmap of more than eight bits, for
+// the blit of colours to monochrome. DIBENG has realized the colours of a DC
+// with the table it uses for brushes and for the colour table of a DIB, where
+// 80h is 15 of 31, and not by cutting as between two direct-colour formats,
+// where it is 16: with that, the teal around the pictures of SETUPX's strip of
+// device icons was not the background 008080h any more.
+unsigned MonoKey(unsigned color, unsigned depth, bool rgb565) {
+  return DibEncode(color & 0xffffff, depth, rgb565, true);
+}
 unsigned DibConvert(DibFormat &source_format, const DibEng::Bitmap &source,
                     int x, int y, unsigned depth, bool rgb565) {
   if (source.depth <= 8) {
@@ -583,9 +592,11 @@ bool BlitDib(Context &context, DibFormat &format, const DibEng::Bitmap &source,
           if (source.depth <= 8)
             pixel = DibEng::ReadPixel(source, px, py) == key_index;
           else {
-            const unsigned v = Win98DibRaster::To32(DibEng::ReadPixel(source, px, py), source.depth, format.rgb565);
-            const unsigned color = ((v & 255) << 16) | (v & 0xff00) | ((v >> 16) & 255);
-            pixel = (color & 0xffffff) == (*mono_key & 0xffffff);
+            // The background as a pixel of the source (MonoKey).
+            const unsigned v = DibEng::ReadPixel(source, px, py);
+            const unsigned key = MonoKey(*mono_key, unsigned(source.depth), format.rgb565);
+            const unsigned mask = source.depth == 16 ? (format.rgb565 ? 0xffffu : 0x7fffu) : 0xffffffu;
+            pixel = (v & mask) == (key & mask);
           }
         } else if (encoded_lookup)
           pixel = source_encoding(DibEng::ReadPixel(source, px, py));
@@ -694,10 +705,13 @@ unsigned CreateDibDdb(BitmapIO &io, unsigned dc, unsigned header,
   if (!ReadDibFormat(io, header, usage, geometry, nullptr, false))
     return 0;
   const auto *context = DC(dc);
-  // Without a DC the bitmap is one of the display, as for a resource bitmap.
+  // Without a DC the bitmap is one of the display, as for a resource bitmap
+  // and the colours of GetIconInfo. SETUPX selects those into a memory DC to
+  // add a device class to its strip of icons, and SelectObject refuses a
+  // device bitmap of another depth.
   const unsigned depth =
       context ? Find(context->current.bitmap, BitmapObject)->bitmap.depth
-              : PaletteDisplay() ? unsigned(display_depth) : 32;
+              : unsigned(display_depth);
   // A palettized target is a bitmap of the palettized display: its pixels are
   // slots of the system palette. Any other one has no table to write into.
   const bool device = (depth == 4 || depth == 8) && PaletteDisplay() && int(depth) == display_depth;

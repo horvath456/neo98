@@ -13,9 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import runner_windows  # noqa: E402
 
+# The cases of the runner's main: the number of the bug, 1 the word handles.
+CASES = (1, 6103, 6104, 6105, 6106, 6107, 6113, 6114, 6115)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--case', type=int, default=6103)
+    parser.add_argument('--case', type=int, action='append', help='only these cases (all by default)')
     parser.add_argument('--source', type=Path, default=ROOT / 'src/user.cpp')
     parser.add_argument('--gdi-source', type=Path, default=ROOT / 'src/gdi.cpp')
     parser.add_argument('--label', default='after')
@@ -38,13 +42,12 @@ def main():
     else:
         environment, _ = runner_windows.build(out, [ROOT / 'tools/test_user_gdi_limits.cpp'], binary,
                                               replaced=replaced, flags=flags)
-    stages = [('run', [str(binary), str(args.case)])]
+    stages = [(f'{case}-{args.label}-run', [str(binary), str(case)]) for case in args.case or CASES]
     try:
         for stage, cmd in stages:
             result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=environment)
-            (out / f'{args.case}-{args.label}-{stage}.log').write_text(result.stdout + result.stderr)
-            if result.returncode or stage == 'run':
-                print(result.stdout + result.stderr, end='', flush=True)
+            (out / f'{stage}.log').write_text(result.stdout + result.stderr)
+            print(result.stdout + result.stderr, end='', flush=True)
             result.check_returncode()
     finally:
         shutil.rmtree(str(binary) + '.dSYM', ignore_errors=True)

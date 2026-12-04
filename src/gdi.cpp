@@ -1748,6 +1748,14 @@ HGDIOBJ SelectObject(HDC handle, HGDIOBJ object)
 {
     auto *c = DC(handle);
     if (!c) return 0;
+    // A 16-bit program names the DC and the object by the low word of their
+    // handles. The comparisons below and the state of the DC are of full
+    // handles: the stock bitmap of memory DCs, whose word goes back here in
+    // every "select the old bitmap", was not known again once its slot had
+    // been used before, the program's bitmap stayed selected and could go
+    // into no other DC (the icons of the Device Manager were black).
+    handle = FullHandle(handle);
+    if (const HGDIOBJ full = FullHandle(object)) object = full;
     Kind kind = BitmapObject;
     if (bitmap_store.state.empty_bitmap && object == bitmap_store.Native(bitmap_store.state.empty_bitmap))
         object = c->default_bitmap;
@@ -2411,7 +2419,7 @@ bool ConvertDepth(const DibEng::Bitmap &source, const State &state, bool source5
             }
             else if (depth == 1 && mono_key)
             {
-                const unsigned key = Win98DibRaster::Convert(*mono_key & 0xffffff, 32, false, unsigned(source.depth), source565);
+                const unsigned key = MonoKey(Pixel(*mono_key), unsigned(source.depth), source565); // back to COLORREF
                 const unsigned mask = source.depth == 16 ? (source565 ? 0xffffu : 0x7fffu) : 0xffffffu;
                 value = (value & mask) == (key & mask);
             }

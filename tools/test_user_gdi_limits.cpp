@@ -99,6 +99,59 @@ static void savedc()
     Gdi::ShutdownBitmaps();
 }
 
+struct NoMemory:Gdi::BitmapIO {
+    bool Read(unsigned,void*,unsigned)override{std::abort();}
+    bool Write(unsigned,const void*,unsigned)override{std::abort();}
+    bool Probe(unsigned,bool)override{std::abort();}
+    void Error(unsigned)override{}
+    void Fault(const char*)override{std::abort();}
+};
+static unsigned bitmap(unsigned width,unsigned height,unsigned depth)
+{
+    NoMemory io;const unsigned args[]={width,height,1,depth,0};return Gdi::BitmapApi("CreateBitmap",args,io);
+}
+static unsigned get_pixel(unsigned dc,int x,int y)
+{
+    NoMemory io;const unsigned args[]={dc,unsigned(x),unsigned(y)};return Gdi::PixelApi("GetPixel",args,io);
+}
+// A 16-bit program names DCs and objects by the low word of their handles.
+// SETUPX takes its strip of device icons out of a DC with the stock bitmap it
+// got from SelectObject and puts it into another one.
+static void words()
+{
+    for(unsigned round=0;round<3;++round){
+        unsigned used[16];
+        for(unsigned &dc:used)CHECK(dc=Gdi::CreateCompatibleDC(0));
+        for(const unsigned dc:used)CHECK(Gdi::DeleteDC(dc));
+    }
+    Gdi::SetDisplayCaps(800,600,16);
+    Gdi::ShutdownBitmaps(); // the stock bitmap is made anew, in a used slot
+    const unsigned a=Gdi::CreateCompatibleDC(0),b=Gdi::CreateCompatibleDC(0);CHECK(a&&b);
+    const unsigned strip=bitmap(4,1,16),mask=bitmap(4,1,1);CHECK(strip&&mask);
+    const unsigned stock=Gdi::SelectObject(a&0xffff,strip&0xffff);
+    CHECK(stock>0xffff&&a>0xffff); // the case in question
+    CHECK(Gdi::SelectObject(a&0xffff,stock&0xffff)==strip);
+    CHECK(Gdi::SelectObject(b&0xffff,strip&0xffff)==stock);
+    CHECK(!Gdi::SelectObject(a,strip));
+    CHECK(Gdi::SelectObject(a&0xffff,mask&0xffff)==stock);
+    // In 16 bits a colour goes to the mask where it is the background of the
+    // source: one realized by the brush, and one read back with GetPixel.
+    const unsigned teal=Gdi::CreateSolidBrush(0x808000);CHECK(teal);
+    const unsigned brush=Gdi::SelectObject(b&0xffff,teal);CHECK(brush);
+    CHECK(Gdi::PatBlt(b,0,0,2,1,0xf00021));CHECK(Gdi::PatBlt(b,2,0,2,1,0x42));
+    CHECK(Gdi::SelectObject(b&0xffff,brush&0xffff)==teal);CHECK(Gdi::DeleteObject(teal));
+    const unsigned keys[]={0x808000,get_pixel(b,0,0)};
+    for(const unsigned key:keys){
+        Gdi::SetBkColor(b,key);
+        CHECK(Gdi::BitBlt(a,0,0,4,1,b,0,0,0xcc0020));
+        CHECK(get_pixel(a,0,0)==0xffffff&&get_pixel(a,1,0)==0xffffff);
+        CHECK(!get_pixel(a,2,0)&&!get_pixel(a,3,0));
+    }
+    CHECK(Gdi::DeleteDC(a)&&Gdi::DeleteDC(b));
+    CHECK(Gdi::DeleteObject(strip)&&Gdi::DeleteObject(mask));
+    Gdi::SetDisplayCaps(800,600,32);Gdi::ShutdownBitmaps();
+}
+
 static unsigned set_pixel(unsigned dc,int x,int y,unsigned color)
 {
     struct IO:Gdi::BitmapIO {
@@ -357,6 +410,7 @@ int main(int argc,char **argv)
     else if(test==6113)classes();
     else if(test==6114)dce_recovery();
     else if(test==6115)gdi_objects();
+    else if(test==1)words();
     else return 2;
     std::printf("B-%u PASS: %u checks, ASan/UBSan\n",test,checks);
 }
