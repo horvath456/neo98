@@ -69,7 +69,7 @@ constexpr unsigned long long VoodooReadWait = 1000, VoodooReadSpan = 1000000;
 // from y 5, the buttons from x 100 at y 4, a gap of 8 before Full screen,
 // before Properties and before Font.
 constexpr int ToolbarHeight = 28, ButtonWidth = 23, ButtonHeight = 22, ComboLeft = 0, ComboWidth = 92, ComboTop = 5,
-              ComboFieldHeight = 13, ButtonTop = 4, ButtonsLeft = ComboLeft + ComboWidth + 8, GroupGap = 8;
+              ButtonTop = 4, ButtonsLeft = ComboLeft + ComboWidth + 8, GroupGap = 8;
 // A gap before these buttons.
 constexpr bool GapBefore(unsigned i) { return i == 3 || i == 4 || i == 6; }
 // The left edge of button i in the strip.
@@ -3199,11 +3199,10 @@ void Application::DosVmFontBox()
         Free(klass);
         Free(text);
         if (!d.font_box) return;
-        const unsigned font[] = {d.font_box, 0x30, stock[13], 0}; // WM_SETFONT
+        // WINOLDAP's font of the box is DEFAULT_GUI_FONT (WINOA386.MOD
+        // 2:3CE6h), and its width is made for eight digits of it.
+        const unsigned gui[] = {17}, font[] = {d.font_box, 0x30, Api("GetStockObject", gui), 0}; // WM_SETFONT
         Api("SendMessageA", font);
-        // The open list is wider than the box, so "10 x 18" with its mark fits.
-        const unsigned width[] = {d.font_box, 0x160, 84, 0}; // CB_SETDROPPEDWIDTH
-        Api("SendMessageA", width);
         DosVmFillFontBox();
     }
     if (d.font_box && want != d.font_box_shown)
@@ -4309,12 +4308,12 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         }
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x002b: // WM_DRAWITEM of the size box
-        if (d && lp && Read32(lp + 4) == DosVmFontBoxId) return PifFontDrawItem(lp, true);
+        if (d && lp && Read32(lp + 4) == DosVmFontBoxId) return PifFontDrawItem(lp);
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x002c: // WM_MEASUREITEM of the size box
-        // The field 13 high, so the box is 19 as WINOLDAP's; the items of
-        // the open list 16.
-        if (d && lp && Read32(lp + 4) == DosVmFontBoxId) { Write32(lp + 0x10, Read32(lp + 8) == 0xffffffffu ? ComboFieldHeight : 16); return 1; }
+        // The field, which makes the box 19 high as WINOLDAP's, and the items
+        // of the open list alike.
+        if (d && lp && Read32(lp + 4) == DosVmFontBoxId) { Write32(lp + 0x10, PifFontItemHeight); return 1; }
         return DefaultWindowMessage(hwnd, message, wp, lp);
     case 0x0113: // WM_TIMER: the service turn while the property sheet is open
         if (wp == DosVmServiceTimer)
@@ -4360,7 +4359,11 @@ unsigned Application::DosVmGrabMessage(unsigned hwnd, unsigned message, unsigned
     {
     case 0x000f: // WM_PAINT
     {
+        // The sunken edge first: the window takes the size of its text, and the
+        // right and bottom edge have their new place then.
         User::Paint paint = {};
+        SendFramePaint(hwnd);
+        if (!User::IsWindow(hwnd)) return 0;
         const unsigned dc = User::BeginPaint(hwnd, paint);
         if (!dc) return 0;
         Gdi::RECT client = {};

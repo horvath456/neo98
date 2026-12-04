@@ -79,6 +79,31 @@ static bool screenshot(const char *directory, const char *name)
     printf("DOSVM_SHOT name=%s\n", name);
     return true;
 }
+// The MS-DOS window (src/x86_dos_vm.cpp): the toolbar of 28 pixels, if it is
+// shown, and below it the picture with the sunken edge of two pixels on every
+// side.
+static constexpr int ToolbarHeight = 28, TextEdge = 2, ButtonMiddle = 4 + 11;
+// The middle of a button of the toolbar: Mark, Copy, Paste, Full screen,
+// Properties, Background, Font. A gap is before Full screen, Properties and Font.
+static int button_center(int i)
+{
+    return 100 + 23 * i + 8 * ((i >= 3) + (i >= 4) + (i >= 6)) + 11;
+}
+// The height of the toolbar: where the text area, the child ttyGrab, begins.
+static int strip_height(unsigned hwnd)
+{
+    Gdi::RECT client = {}, area = {};
+    unsigned nodes[64], count = 0;
+    if (User::Style(hwnd) & 0x80000000u) return 0; // the full screen
+    if (!User::ClientScreenRect(hwnd, &client) || !User::WindowSnapshot(hwnd, nodes, 64, count)) return 0;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        char klass[32] = {};
+        User::GetClassName(nodes[i], klass, sizeof klass);
+        if (!strcmp(klass, "ttyGrab") && User::GetWindowRect(nodes[i], &area)) return area.top - client.top;
+    }
+    return 0;
+}
 // How many pixels of the client area of the window are not black, on the
 // composed screen, and how many are. Text on the DOS screen lights a few
 // hundred; the rest of the DOS screen is black once the machine's picture is
@@ -91,12 +116,8 @@ static unsigned lit_client_pixels(unsigned hwnd, Gdi::RECT &client, unsigned &bl
     User::Render();
     const auto *pixels = User::Pixels();
     unsigned lit = 0;
-    // A client area a little taller than the DOS picture carries the toolbar
-    // strip above it, whose grey must not count as the program's text. The
-    // full screen is 800x600.
-    // The text mode in its raster font is 300 pixels high (8x12), the VGA
-    // picture 400; either with the 28 pixels of the strip above it.
-    const int height = client.bottom - client.top, strip = height % 100 == 28 ? 28 : height > 400 && height <= 450 ? height - 400 : 0;
+    // The grey of the toolbar is no text of the program.
+    const int strip = strip_height(hwnd);
     for (int y = (client.top < 0 ? 0 : client.top) + strip; y < client.bottom && y < 600; ++y)
         for (int x = client.left < 0 ? 0 : client.left; x < client.right && x < 800; ++x)
         {
@@ -132,6 +153,11 @@ struct Session
             std::chrono::steady_clock::now().time_since_epoch()).count());
         if (!app->SystemRunnable()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
         return true;
+    }
+    void run_for(double seconds)
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (std::chrono::steady_clock::now() < until && pump()) {}
     }
     // CreateProcessA with the command line, as the shell would call it.
     unsigned create_process(const char *command, unsigned &process_handle)
@@ -381,11 +407,9 @@ static bool game(Session &s, const char *command, const char *script, const char
         User::ClientScreenRect(hwnd, &client);
         int cx = 0, cy = 0;
         sscanf(at, "%d,%d", &cx, &cy);
-        const int height = client.bottom - client.top, width = client.right - client.left;
-        const bool toolbar = height % 100 == 28 || (height - 28) * 4 == width * 3;
-        const int strip = (User::Style(hwnd) & 0x80000000u) ? 0 : toolbar ? 28 : 0;
-        x = client.left + cx;
-        y = client.top + strip + cy;
+        const bool full = User::Style(hwnd) & 0x80000000u;
+        x = client.left + (full ? 0 : TextEdge) + cx;
+        y = client.top + (full ? 0 : strip_height(hwnd) + TextEdge) + cy;
     };
     std::string steps = script;
     size_t at = 0;
@@ -491,6 +515,22 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
         printf("DOSVM_RESULT FAIL %s create\n", name);
         return false;
     }
+    if (!strcmp(name, "emptybat"))
+    {
+        // A batch file that prints nothing leaves no window behind, also
+        // without "Close on exit": one line of output would have kept it.
+        unsigned code = 259;
+        while (s.pump() && (code = s.exit_code(process)) == 259) {}
+        for (unsigned i = 0; i < 20; ++i) s.pump();
+        const bool gone = !find_tty(), okay = !code && gone;
+        printf("DOSVM_EXIT scenario=%s code=%u window_gone=%u windows=%u children=%u\n", name, code, gone, User::LiveWindows(),
+               X86::Application::LiveChildren());
+        printf("DOSVM_RESULT %s %s\n", okay ? "PASS" : "FAIL", name);
+        fflush(stdout);
+        const unsigned close[] = {process};
+        s.app->ThreadApi("CloseHandle", close);
+        return okay;
+    }
     unsigned hwnd = 0;
     while (s.pump() && !(hwnd = find_tty())) {}
     if (!hwnd) { printf("DOSVM_RESULT FAIL %s no-window\n", name); return false; }
@@ -535,7 +575,7 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
     {
         // The Properties button of the strip opens the window's sheet; the
         // machine plays on meanwhile, then Cancel closes the sheet.
-        const int bx = client.left + 184 + 11, by = client.top + 14;
+        const int bx = client.left + button_center(4), by = client.top + ButtonMiddle;
         s.app->MouseButtons(bx, by, 0); s.app->MouseButtons(bx, by, 1);
         for (unsigned i = 0; i < 4; ++i) s.app->Pump();
         s.app->MouseButtons(bx, by, 0);
@@ -625,9 +665,8 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
     }
     if (sc.toolbar_click)
     {
-        // The toolbar: 28 pixels above the DOS screen, the Full screen
-        // button is the fourth, after the gap. Its click covers the screen.
-        const int bx = client.left + 4 + 62 + 8 + 3 * 23 + 8 + 11, by = client.top + 3 + 11;
+        // The Full screen button of the toolbar covers the screen.
+        const int strip = strip_height(hwnd), bx = client.left + button_center(3), by = client.top + ButtonMiddle;
         s.app->MouseButtons(bx, by, 0);
         s.app->MouseButtons(bx, by, 1);
         for (unsigned i = 0; i < 4; ++i) s.app->Pump();
@@ -640,10 +679,7 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
             full_lit = lit_client_pixels(hwnd, full, full_black);
             if (full.left == 0 && full.top == 0 && full.right == 800 && full.bottom == 600) break;
         }
-        // The strip above a text picture of 300 (8x12 cells) or a VGA picture of 400.
-        const int client_height = client.bottom - client.top;
-        const int measured_strip = client_height % 100 == 28 ? client_height - (client_height / 100) * 100 : client_height - 400;
-        printf("DOSVM_TOOLBAR scenario=%s strip=%d client=%d,%d,%d,%d lit=%u\n", name, measured_strip, full.left, full.top,
+        printf("DOSVM_TOOLBAR scenario=%s strip=%d client=%d,%d,%d,%d lit=%u\n", name, strip, full.left, full.top,
                full.right, full.bottom, full_lit);
         if (!(full.left == 0 && full.top == 0 && full.right == 800 && full.bottom == 600)) okay = false;
         alt_enter(s);
@@ -665,7 +701,7 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
         const unsigned set[] = {1, handle};
         assert(s.app->Api("SetClipboardData", set) == handle);
         assert(s.app->Api("CloseClipboard", open));
-        const int bx = client.left + 4 + 62 + 8 + 2 * 23 + 11, by = client.top + 3 + 11;
+        const int bx = client.left + button_center(2), by = client.top + ButtonMiddle;
         s.app->MouseButtons(bx, by, 0);
         s.app->MouseButtons(bx, by, 1);
         for (unsigned i = 0; i < 4; ++i) s.app->Pump();
@@ -676,14 +712,15 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
     {
         // Mark, drag over the first 24 cells of the top line, Copy: the
         // clipboard then carries the line the program printed.
-        // The toolbar strip is 28 pixels; the text rows start below it.
-        const int strip = 28;
-        const int mark_x = client.left + 4 + 62 + 8 + 11, copy_x = mark_x + 23, by = client.top + 3 + 11;
+        // The text rows start below the toolbar.
+        const int strip = strip_height(hwnd), cell = (client.right - client.left - 2 * TextEdge) / 80,
+                  row = (client.bottom - client.top - strip - 2 * TextEdge) / 25;
+        const int mark_x = client.left + button_center(0), copy_x = client.left + button_center(1), by = client.top + ButtonMiddle;
         s.app->MouseButtons(mark_x, by, 0); s.app->MouseButtons(mark_x, by, 1);
         for (unsigned i = 0; i < 4; ++i) s.app->Pump();
         s.app->MouseButtons(mark_x, by, 0);
         for (unsigned i = 0; i < 4; ++i) s.pump();
-        const int x0 = client.left + 3, y0 = client.top + strip + 8, x1 = client.left + 23 * 8 + 3;
+        const int x0 = client.left + TextEdge + 3, y0 = client.top + strip + TextEdge + row / 2, x1 = x0 + 23 * cell;
         s.app->MouseButtons(x0, y0, 0); s.app->MouseButtons(x0, y0, 1);
         for (unsigned i = 0; i < 4; ++i) s.pump();
         s.app->MouseButtons((x0 + x1) / 2, y0, 1);
@@ -723,7 +760,8 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
         printf("DOSVM_COPY scenario=%s text=", name);
         hex_text(copied);
         putchar('\n');
-        if (strcmp(copied, "NEO98 DOS VM press a key")) okay = false;
+        // Every row ends with CR LF, the last one too, as WINOLDAP copies.
+        if (strcmp(copied, "NEO98 DOS VM press a key\r\n")) okay = false;
     }
     if (sc.close_question)
     {
@@ -752,9 +790,9 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
     }
     if (!strcmp(name, "fontbox"))
     {
-        // The size box of the strip: a click opens its list, a click on
-        // "8 x 8" (Auto, 4x6, 5x12, 6x8, 7x12, 10x18, 12x16, 8x8: the eighth
-        // item, 16 pixels each) chooses it.
+        // The size box of the strip: a click opens its list, which begins
+        // with Auto, 2 x 4, 3 x 5 and 4 x 6 (13 pixels each); a click
+        // chooses 4 x 6.
         unsigned box = 0, items = 0;
         {
             unsigned nodes[64], count = 0;
@@ -774,9 +812,9 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
             s.app->MouseButtons(ax, ay, 0); s.app->MouseButtons(ax, ay, 1);
             for (unsigned i = 0; i < 4; ++i) s.app->Pump();
             s.app->MouseButtons(ax, ay, 0);
-            for (unsigned i = 0; i < 20; ++i) s.pump();
+            s.run_for(0.6); // the list slides open
             screenshot(out, "fontbox-open");
-            const int ix = box_rect.left + 20, iy = box_rect.bottom + 2 + 7 * 16 + 8;
+            const int ix = box_rect.left + 20, iy = box_rect.bottom + 2 + 3 * 13 + 6;
             s.app->MouseButtons(ix, iy, 0); s.app->MouseButtons(ix, iy, 1);
             for (unsigned i = 0; i < 4; ++i) s.app->Pump();
             s.app->MouseButtons(ix, iy, 0);
@@ -784,13 +822,13 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
         Gdi::RECT now = {};
         const auto size_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
         while (s.pump() && std::chrono::steady_clock::now() < size_deadline &&
-               !(User::ClientScreenRect(hwnd, &now) && now.bottom - now.top == 228)) {}
+               !(User::ClientScreenRect(hwnd, &now) && now.bottom - now.top == 182)) {}
         for (unsigned i = 0; i < 20; ++i) s.pump();
         User::ClientScreenRect(hwnd, &now);
         printf("DOSVM_FONTBOX items=%u client=%dx%d\n", items, now.right - now.left, now.bottom - now.top);
         fflush(stdout);
         screenshot(out, "fontbox-chosen");
-        if (now.bottom - now.top != 228) okay = false;
+        if (now.bottom - now.top != 182) okay = false;
         // The keyboard is the DOS window's again.
         while (s.pump() && std::chrono::steady_clock::now() < size_deadline && User::GetForegroundWindow() != hwnd) {}
     }
@@ -835,8 +873,8 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
             s.app->MouseButtons(ax, ay, 0); s.app->MouseButtons(ax, ay, 1);
             for (unsigned i = 0; i < 4; ++i) s.app->Pump();
             s.app->MouseButtons(ax, ay, 0);
-            for (unsigned i = 0; i < 20; ++i) s.pump();
-            const int ix = box_rect.left + 20, iy = box_rect.bottom + 2 + 7 * 16 + 8; // "8 x 8"
+            s.run_for(0.6); // the list slides open
+            const int ix = box_rect.left + 20, iy = box_rect.bottom + 2 + 3 * 13 + 6; // "4 x 6"
             s.app->MouseButtons(ix, iy, 0); s.app->MouseButtons(ix, iy, 1);
             for (unsigned i = 0; i < 4; ++i) s.app->Pump();
             s.app->MouseButtons(ix, iy, 0);
@@ -873,7 +911,12 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
         // MS-DOS window back.
         Gdi::RECT window_rect = {};
         User::GetWindowRect(hwnd, &window_rect);
-        const int x = 400, y = window_rect.bottom + 20;
+        int x = 400, y = window_rect.bottom + 20;
+        // Where the window lies depends on the scenarios before: below it
+        // when Notepad reaches there, else on Notepad's caption above it.
+        Gdi::RECT pad = {};
+        if (const unsigned notepad = find_class("Notepad", 0); notepad && User::GetWindowRect(notepad, &pad) && y >= pad.bottom)
+            x = pad.left + 200, y = pad.top + 12;
         s.app->MouseButtons(x, y, 0); s.app->MouseButtons(x, y, 1);
         for (unsigned i = 0; i < 4; ++i) s.app->Pump();
         s.app->MouseButtons(x, y, 0);
@@ -908,7 +951,7 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
     if (!strcmp(name, "mouseabs"))
     {
         const int height = client.bottom-client.top;
-        const int strip = height%100==28 ? 28 : 0;
+        const int strip = strip_height(hwnd);
         s.app->MouseButtons(client.left + (client.right-client.left)/2,
                             client.top + strip + (height-strip)/2, 0);
         for(unsigned i=0;i<50;++i)s.pump();
@@ -919,12 +962,12 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
         // doubled below the toolbar strip): first somewhere else, then at
         // (200, 100) of the picture area, which is DOS pixel (100, 50) and
         // INT 33h place (200, 50).
-        const int strip = (client.bottom - client.top) - 400;
-        s.app->MouseButtons(client.left + 600, client.top + strip + 350, 0);
+        const int strip = strip_height(hwnd) + TextEdge, left = client.left + TextEdge;
+        s.app->MouseButtons(left + 560, client.top + strip + 350, 0);
         for (unsigned i = 0; i < 20; ++i) s.pump();
         for (int step = 1; step <= 8; ++step)
         {
-            s.app->MouseButtons(client.left + 600 - step * 50, client.top + strip + 350 - step * 250 / 8, 0);
+            s.app->MouseButtons(left + 560 - step * 45, client.top + strip + 350 - step * 250 / 8, 0);
             for (unsigned i = 0; i < 6; ++i) s.pump();
         }
         for (unsigned i = 0; i < 30; ++i) s.pump();
@@ -950,15 +993,21 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
     if (sc.stays)
     {
         // The window keeps the last screen and "Finished - " in the title.
+        // A program that ended at the last key of a paste, without asking for
+        // another, leaves the window as it was (the Paste button down and the
+        // title without "Finished - "); Close takes it away without a question.
+        const bool pasted = sc.action && !strcmp(sc.action, "paste");
+        const auto pasted_until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         char finished[256] = {};
-        while (s.pump() && User::IsWindow(hwnd) && (User::GetWindowText(hwnd, finished, sizeof finished), strncmp(finished, "Finished - ", 11))) {}
+        while (s.pump() && User::IsWindow(hwnd) && (!pasted || std::chrono::steady_clock::now() < pasted_until) &&
+               (User::GetWindowText(hwnd, finished, sizeof finished), strncmp(finished, "Finished - ", 11))) {}
         code = s.exit_code(process);
         printf("DOSVM_FINISHED scenario=%s window=%u code=%u title=", name, User::IsWindow(hwnd), code);
         hex_text(finished);
         putchar('\n');
         snprintf(shot, sizeof shot, "%s-finished", name);
         screenshot(out, shot);
-        if (!User::IsWindow(hwnd) || strncmp(finished, "Finished - ", 11)) { printf("DOSVM_RESULT FAIL %s not-finished\n", name); return false; }
+        if (!User::IsWindow(hwnd) || (pasted ? strcmp(finished, title) : strncmp(finished, "Finished - ", 11))) { printf("DOSVM_RESULT FAIL %s not-finished\n", name); return false; }
         if (!strcmp(name, "fullend"))
         {
             // The end gives the display back: the window with its frame at

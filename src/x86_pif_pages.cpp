@@ -1332,7 +1332,7 @@ unsigned Application::PifPageMessage(unsigned hwnd, unsigned message, unsigned w
     }
     if (p.kind == PageFont && message == WmMeasureItem && lp)
     {
-        Write32(lp + 0x10, 16);
+        Write32(lp + 0x10, PifFontItemHeight);
         return 1;
     }
     if (p.kind == PageFont && message == WmDrawItem && lp) return PifFontDrawItem(lp);
@@ -1636,81 +1636,91 @@ unsigned Application::PifAdvancedMessage(unsigned hwnd, unsigned message, unsign
     return 0;
 }
 
-// The owner drawn size list: a TrueType mark from bitmap 100 of the module
-// (two 10x12 marks side by side, 4 bits) in front of TrueType sizes, and
-// the text.
-unsigned Application::PifFontDrawItem(unsigned lp, bool compact)
+// An item of the size lists, the list box of the Font page and the combo box
+// of the MS-DOS window's toolbar, after PIFMGR.DLL 1:2321h: the mark of a
+// TrueType size from bitmap 100 of the module (20 x 24, the upper half for a
+// selected row) at the left edge, the text 20 pixels from it, its parts right
+// aligned to tab stops at three, five and eight digits ("\t%2d\tx\t%2d").
+unsigned Application::PifFontDrawItem(unsigned lp)
 {
-    const unsigned item = Read32(lp + 8), state = Read32(lp + 0x10), dc = Read32(lp + 0x18);
+    const unsigned item = Read32(lp + 8), action = Read32(lp + 0xc), state = Read32(lp + 0x10), window = Read32(lp + 0x14),
+                   dc = Read32(lp + 0x18);
     int rect[4];
     Read(lp + 0x1c, rect, 16);
     const unsigned data = Read32(lp + 0x2c);
     if (item == 0xffffffffu) return 1;
+    const unsigned focus[] = {dc, lp + 0x1c};
+    if (action & 4) // ODA_FOCUS
+    {
+        if (state & 1) Api("DrawFocusRect", focus);
+        return 1;
+    }
     unsigned cell_width = 0, cell_height = 0;
     bool truetype = false;
     const bool automatic = !DosVmFontData(data, cell_width, cell_height, truetype);
     const bool selected = (state & 1) != 0;
-    const unsigned brush_args[] = {selected ? 13u : 5u};
-    const unsigned brush = Api("GetSysColorBrush", brush_args);
-    const unsigned rect_memory = Allocate(64);
-    if (!rect_memory) return 1;
-    Store(rect_memory, rect, 16);
-    const unsigned fill[] = {dc, rect_memory, brush};
+    const unsigned enabled[] = {window};
+    const unsigned brush_args[] = {selected ? 13u : 5u}, ink_args[] = {selected ? 14u : Api("IsWindowEnabled", enabled) ? 8u : 17u};
+    const unsigned background = Api("GetSysColor", brush_args);
+    const unsigned fill[] = {dc, lp + 0x1c, Api("GetSysColorBrush", brush_args)};
     Api("FillRect", fill);
-    const unsigned color_args[] = {selected ? 14u : 8u};
-    const unsigned color[] = {dc, Api("GetSysColor", color_args)};
-    Api("SetTextColor", color);
-    const unsigned mode[] = {dc, 1};
-    Api("SetBkMode", mode);
+    const unsigned ink[] = {dc, Api("GetSysColor", ink_args)}, back[] = {dc, background};
+    const unsigned old_ink = Api("SetTextColor", ink), old_back = Api("SetBkColor", back);
+    constexpr int Indent = 20;
     char text[40];
     if (automatic) PifPagesString(3330, text, sizeof text);
-    else snprintf(text, sizeof text, "%2u x %2u", cell_width, cell_height);
+    else snprintf(text, sizeof text, "\t%2u\tx\t%2u", cell_width, cell_height);
+    const unsigned scratch = Allocate(64), t = scratch ? String(text) : 0;
+    if (t)
+    {
+        const unsigned digit = String("0"), measure[] = {dc, digit, 1, scratch};
+        if (digit) Api("GetTextExtentPointA", measure), Free(digit);
+        const int width = (int)Read32(scratch);
+        const int stops[3] = {-3 * width, -5 * width, -8 * width};
+        Store(scratch, stops, sizeof stops);
+        const unsigned out[] = {dc, (unsigned)(rect[0] + Indent), (unsigned)rect[1], t, (unsigned)strlen(text), 3, scratch,
+                                (unsigned)Indent};
+        Api("TabbedTextOutA", out);
+        Free(t);
+    }
+    if (scratch) Free(scratch);
     if (truetype && !automatic && PifPagesModule())
     {
         auto &s = *pif_pages;
         unsigned offset = 0, bytes = 0;
+        constexpr int MarkWidth = 20, MarkHeight = 12;
         if (s.image.ResourceAt(0x8002, 0x8000 | 100, nullptr, offset, bytes) && bytes >= 40 + 64)
         {
             const unsigned bits = Allocate(bytes + 16);
             if (bits)
             {
                 Store(bits, s.module + offset, bytes);
-                // Magenta (FF00FFh) is the transparent colour of the mark:
-                // it takes the colour of the row, selected or not.
-                const unsigned background_args[] = {selected ? 13u : 5u};
-                const unsigned background = Api("GetSysColor", background_args);
+                // COMMCTRL's CreateMappedBitmap with its own map: the colours
+                // of the buttons, blue is the highlight, magenta the window.
+                static const unsigned map[6][2] = {{0x000000, 18}, {0x808080, 16}, {0xc0c0c0, 15}, {0xffffff, 20}, {0x0000ff, 13}, {0xff00ff, 5}};
                 for (unsigned entry = 0; entry < 16; ++entry)
                 {
-                    unsigned char quad[4] = {};
-                    Read(bits + 40 + entry * 4, quad, 4);
-                    if (quad[0] == 0xff && quad[1] == 0 && quad[2] == 0xff)
-                    {
-                        const unsigned char colour[4] = {(unsigned char)(background >> 16), (unsigned char)(background >> 8),
-                                                         (unsigned char)background, 0};
-                        Store(bits + 40 + entry * 4, colour, 4);
-                    }
+                    const unsigned colour = Read32(bits + 40 + entry * 4) & 0xffffff; // 00RRGGBB
+                    for (const auto &pair : map)
+                        if (pair[0] == colour)
+                        {
+                            const unsigned index[] = {pair[1]}, to = Api("GetSysColor", index);
+                            Write32(bits + 40 + entry * 4, (to & 255) << 16 | (to & 0xff00) | (to >> 16 & 255));
+                        }
                 }
-                // The first mark of the strip, bottom-up rows.
-                const int w = 10, h = 12;
-                const unsigned blit[] = {dc, (unsigned)(rect[0] + 2), (unsigned)(rect[1] + (rect[3] - rect[1] - h) / 2),
-                                         (unsigned)w, (unsigned)h, 0, 0, 0, (unsigned)Word(s.module + offset + 8),
-                                         bits + 40 + 64, bits, 0};
+                // Bottom-up rows: the half of an unselected row lies first.
+                const unsigned blit[] = {dc, (unsigned)rect[0], (unsigned)(rect[1] + (rect[3] - rect[1] - MarkHeight) / 2),
+                                         (unsigned)MarkWidth, (unsigned)MarkHeight, 0, selected ? (unsigned)MarkHeight : 0u, 0,
+                                         (unsigned)Word(s.module + offset + 8), bits + 40 + 64, bits, 0};
                 Api("SetDIBitsToDevice", blit);
                 Free(bits);
             }
         }
     }
-    const unsigned t = String(text);
-    if (t)
-    {
-        // The list of the Font page keeps a column for the mark before every
-        // size; the size box of the toolbar indents only a TrueType size.
-        const int indent = compact ? (truetype && !automatic ? 14 : 2) : 16;
-        const unsigned out[] = {dc, (unsigned)(rect[0] + indent), (unsigned)(rect[1] + 1), t, (unsigned)strlen(text)};
-        Api("TextOutA", out);
-        Free(t);
-    }
-    Free(rect_memory);
+    const unsigned ink_back[] = {dc, old_ink}, back_back[] = {dc, old_back};
+    Api("SetTextColor", ink_back);
+    Api("SetBkColor", back_back);
+    if (state & 0x10) Api("DrawFocusRect", focus); // ODS_FOCUS
     return 1;
 }
 

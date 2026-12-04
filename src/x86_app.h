@@ -4359,7 +4359,9 @@ private:
     bool DosVmFontData(unsigned data, unsigned &width, unsigned &height, bool &truetype);
     static constexpr unsigned DosVmAutoData = 0xfffe;
     bool PifFontCell(const unsigned char *fnt, const unsigned char *win, unsigned &width, unsigned &height, bool &truetype);
-    unsigned PifFontDrawItem(unsigned lp, bool compact = false);
+    // The items of PIFMGR's size lists: the height of DEFAULT_GUI_FONT, 12 at least.
+    static constexpr unsigned PifFontItemHeight = 13;
+    unsigned PifFontDrawItem(unsigned lp);
     unsigned PifFontPreview(unsigned index, unsigned hwnd);
     void PifProgramIcon(unsigned index);
     void PifProgramEnable(unsigned index);
