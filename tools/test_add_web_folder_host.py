@@ -64,7 +64,8 @@ def main():
     # My Computer at 38,22 on the desktop; Web Folders at 268,210 in its
     # window; Add Web Folder at 193,135 in that folder.
     steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer',
-             '6:dblclick=268,210@CabinetWClass|My Computer', '10:dblclick=193,135@CabinetWClass|Web Folders']
+             '6:idle=800', '6:dblclick=268,210@CabinetWClass|My Computer',
+             '7:wait=CabinetWClass|Web Folders', '10:idle=1000', '10:dblclick=193,135@CabinetWClass|Web Folders']
     steps += [f'{10.3 + i * 0.03:.2f}:shot={out}/f{i:02d}.ppm' for i in range(FRAMES)]
     # The script ends the host; the deadline of the clock only guards
     # against a hang (the script's clock stops while it waits for the shell,
