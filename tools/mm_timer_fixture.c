@@ -254,9 +254,9 @@ void mainCRTStartup(void)
     check(DrvDefDriverProc(0, 0, 1, 0, 0) == 1, 43761);
     check(DefDriverProc(0, 0, 0, 0, 0) == 0, 43762);
     /* PlaySound has a device now; a name that is neither an alias nor a file
-     * falls through to the default sound of the scheme, and the tree of the
-     * test runner registers none, so the answer stays FALSE. */
-    check(PlaySoundA("nosuchsound.wav", 0, 0) == 0, 43734);
+     * falls through to the default sound of the scheme unless SND_NODEFAULT
+     * refuses it. */
+    check(PlaySoundA("nosuchsound.wav", 0, 2) == 0, 43734);
     check(mciSendStringA("open nosuchdevice", text, sizeof text, 0) == 287, 43735);
     check(mmioWrite(0, "x", 1) == ~0u, 43736);
 

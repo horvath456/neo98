@@ -223,6 +223,7 @@ int main(int argc,char **argv){
     printf("COMMON APP state=%u code=%u calls=%u callbacks=%u tree_rendered=%u list_rendered=%u gdi_rendered=%u paint_rendered=%u listbox_rendered=%u windows_rendered=%u error=%s\n",
            app->Status(), app->ExitCode(), app->ApiCalls(), app->Callbacks(), captured, captured_list, captured_gdi, captured_paint, captured_listbox, captured_windows,
            app->Error());
+    fflush(stdout);
     assert(app->Status() == X86::Application::Exited && app->ExitCode() == 0 && captured && captured_list && captured_gdi && captured_paint && captured_listbox && captured_windows);
     assert(CrtExitContractResult());
     // The fixture denies one end of session and agrees to the next; only the

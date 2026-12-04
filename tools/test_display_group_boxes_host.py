@@ -103,7 +103,9 @@ def main():
     else:
         steps += ['1.5:idle=1500', '2:key=0d', f'2:wait=#32770|{keep}', '2:idle=1000', '2.5:key=0d',
                   '2.5:idle=2000', f'2.5:shot={after}', '3:quit=1']
-    env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768',
+    # Without the Glide page, which a machine with a GPU has and which makes a
+    # second row of tabs: the points below are those of one row.
+    env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:1024x768', NEO98_NO_GLIDE='1',
                NEO98_HOST_INPUT=';'.join(steps))
     for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'NEO98_KMS_CARD'):
         env.pop(variable, None)

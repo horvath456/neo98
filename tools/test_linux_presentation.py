@@ -12,6 +12,13 @@ import neo98
 import win98_c
 
 
+def same_but_caret(before, after):
+    """The two pictures are the same; Notepad's caret may blink between them."""
+    from PIL import Image, ImageChops
+    box = ImageChops.difference(*(Image.open(path).convert('RGB') for path in (before, after))).getbbox()
+    return box is None or (box[2] - box[0] <= 2 and box[3] - box[1] <= 20)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runner', type=Path)
@@ -72,7 +79,7 @@ def main():
             assert shots['before'].read_bytes() == shots['resized'].read_bytes(), 'Resize changed the static guest frame'
             assert 1 <= uploads <= 3 and presents > uploads, (uploads, presents)
         elif name == 'resize-type':
-            assert shots['before'].read_bytes() == shots['resized'].read_bytes(), 'Resize changed the guest framebuffer'
+            assert same_but_caret(shots['before'], shots['resized']), 'Resize changed the guest framebuffer'
             assert shots['before'].read_bytes() != shots['typed'].read_bytes(), 'Typing did not reach the guest image'
             # GTK may coalesce the resize with a guest caret blink. The
             # static resize case above checks the extra presentation alone.

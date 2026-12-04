@@ -53,7 +53,8 @@ void run_cbt_hooks_test(void){
  mode=6;before=seen[3];U e=window();check(e&&seen[3]==before&&!older,9430);
  mode=0;
  U v=CreateWindowExA(0,"CbtPort","default",0xc00000,(int)0x80000000,(int)0x80000000,(int)0x80000000,(int)0x80000000,0,0,0,0);
- check(v&&GetWindowRect(v,r)&&r[0]==64&&r[1]==55&&r[2]-r[0]==672,9435);check(DestroyWindow(v),9436);
+ /* USER's cascade (docs/WINDOW-CREATION.md): steps of SM_CXSIZE + SM_CXFRAME, three quarters of the width of 800. */
+ check(v&&GetWindowRect(v,r)&&r[0]>=0&&r[0]==r[1]&&r[0]%22==0&&r[2]-r[0]==600,9435);check(DestroyWindow(v),9436);
  older=SetWindowsHookExA(5,(U)tail,0,GetCurrentThreadId());check(older&&UnhookWindowsHookEx(hook),9437);hook=SetWindowsHookExA(5,(U)cbt,0,GetCurrentThreadId());check(hook,9437);
  for(U i=0;i<260;++i){v=window();check(v&&DestroyWindow(v),9438);}
  check(UnhookWindowsHookEx(older),9439);

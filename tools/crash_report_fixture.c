@@ -18,7 +18,7 @@ API U GetLastError(void);
 API U CreateEventA(void *, U, U, const char *);
 API U WaitForSingleObject(U, U);
 API void Sleep(U);
-/* Deliberately not an export of the native KERNEL32: the loader binds it to a
+/* Deliberately not an export of the native NEO98TOUCH: the loader binds it to a
  * gate with an unknown argument count, and the first call stops the process. */
 API U Neo98NotImplemented(void);
 

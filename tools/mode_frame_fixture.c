@@ -62,7 +62,7 @@ void mainCRTStartup(void)
     screen = GetDC(0);
     check(screen != 0, 14);
     border = GetPixel(screen, 102, 250);     /* inside the sizing border */
-    caption = GetPixel(screen, 104 + 30, 100 + 4 + 8); /* the title bar, right of the icon */
+    caption = GetPixel(screen, 104, 100 + 4 + 8); /* the title bar where its gradient begins, left of the icon */
     ReleaseDC(0, screen);
     check(near(border, GetSysColor(15)), 20);     /* COLOR_3DFACE */
     check(near(caption, GetSysColor(2)), 21);     /* COLOR_ACTIVECAPTION */

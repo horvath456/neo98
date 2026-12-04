@@ -56,6 +56,7 @@ static void ok(int condition, U id)
     ++checks;
     if (!condition)
     {
+        if (bad < 5) records[R_COUNTERS + bad] = id; /* the first five by number */
         ++bad;
         if (!last_fail) last_fail = id;
     }

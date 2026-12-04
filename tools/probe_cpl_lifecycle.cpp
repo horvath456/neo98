@@ -97,7 +97,10 @@ static unsigned descendant(unsigned root, const char *klass, unsigned index)
 }
 static void run(X86::Application &a, unsigned slices)
 {
-    for (unsigned i = 0; i < slices; ++i) a.Pump();
+    // A slice that finds nothing to do lets time pass: a list or a menu slides
+    // open on a timer.
+    for (unsigned i = 0; i < slices; ++i)
+        if (a.Pump() == X86::Application::Idle) std::this_thread::sleep_for(std::chrono::milliseconds(20));
 }
 int main(int argc, char **argv)
 {
@@ -256,8 +259,8 @@ int main(int argc, char **argv)
         for (unsigned i = 0; i < count; ++i)
             if (a->ComboOfList(nodes[i]) == combo && User::IsVisible(nodes[i])) { list = nodes[i]; break; }
         if (!list) { printf("CPL_RESULT FAIL no-dropdown combo=%u\n", combo); return 4; }
-        // Windows 98 resolves a popup's child owner to its top-level ancestor.
-        if (User::Owner(list) != frame || User::Parent(list)) {
+        // The list is a child of the desktop without an owner (docs/CONTROLS.md).
+        if (User::Owner(list) || (User::Parent(list) && User::Parent(list) != User::GetDesktopWindow())) {
             printf("CPL_RESULT FAIL dropdown-owner list=%u owner=%u frame=%u\n",
                    list, User::Owner(list), frame);
             return 4;
@@ -290,6 +293,7 @@ int main(int argc, char **argv)
         point.x -= origin.x;
         point.y -= origin.y;
         a->Mouse(point.x, point.y, true, false);
+        run(*a, 4);
         a->Mouse(point.x, point.y, false, true);
         run(*a, 12);
         unsigned after = a->Send(combo, 0x147, 0, 0);

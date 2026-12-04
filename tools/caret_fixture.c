@@ -3,7 +3,7 @@ typedef unsigned U;
 #define API __declspec(dllimport) __stdcall
 API void ExitProcess(U);API void Sleep(U);API U GetTickCount(void);API U GetLastError(void);API void SetLastError(U);
 API U RegisterClassA(const void*);API U CreateWindowExA(U,const char*,const char*,U,int,int,int,int,U,U,U,void*);API U DefWindowProcA(U,U,U,U);API U DestroyWindow(U);API U ShowWindow(U,int);API U SetFocus(U);API U SendMessageA(U,U,U,U);API U ValidateRect(U,const void*);API U GetDC(U);API U ReleaseDC(U,U);API U GetPixel(U,int,int);API U FillRect(U,const void*,U);
-API U CreateCaret(U,U,int,int);API U DestroyCaret(void);API U ShowCaret(U);API U HideCaret(U);API U SetCaretPos(int,int);API U GetCaretPos(void*);API U SetCaretBlinkTime(U);API U GetCaretBlinkTime(void);API U PeekMessageA(void*,U,U,U,U);
+API U CreateCaret(U,U,int,int);API U DestroyCaret(void);API U ShowCaret(U);API U HideCaret(U);API U SetCaretPos(int,int);API U GetCaretPos(void*);API U SetCaretBlinkTime(U);API U GetCaretBlinkTime(void);API U PeekMessageA(void*,U,U,U,U);API U DispatchMessageA(const void*);
 API U GetObjectA(U,U,void*);API U CreateSolidBrush(U);API U DeleteObject(U);API U CreateBitmap(int,int,U,U,const void*);API U GetModuleHandleA(const char*);API U GetProcAddress(U,const char*);API U CreateThread(void*,U,void*,void*,U,U*);API U WaitForSingleObject(U,U);API U CloseHandle(U);
 static void check(int ok,U code){if(!ok)ExitProcess(code);}static U brush,window,other,worker_window,worker_bitmap;
 static U __stdcall procedure(U h,U m,U w,U l){return DefWindowProcA(h,m,w,l);}
@@ -21,7 +21,8 @@ void run_caret_test(void){
  check(CreateCaret(other,1,4,4)&&GetCaretPos(p)&&p[0]==6&&p[1]==7,12719);check(!HideCaret(window)&&ShowCaret(other),12720);check(pixel(116,17)!=pixel(117,17),12721);check(DestroyCaret()&&!DestroyCaret(),12722);
  unsigned char bits[4]={0x80,0,0x40,0};U bitmap=CreateBitmap(2,2,1,1,bits);U object[6];check(bitmap&&CreateCaret(window,bitmap,99,99)&&DeleteObject(bitmap)&&GetObjectA(bitmap,24,object)==24,12723);check(SetCaretPos(6,7)&&ShowCaret(window)&&pixel(16,17)==0&&pixel(17,17)==0xffffff&&pixel(17,18)==0,12724);check(DestroyCaret()&&DeleteObject(bitmap),12725);
  check(CreateCaret(window,0,0,0)&&SetCaretPos(6,7)&&ShowCaret(window)&&pixel(16,17)==0&&pixel(17,17)==0xffffff,12726);
- check(SetCaretBlinkTime(20),12727);U initial=pixel(16,17),start=GetTickCount();int changed=0;for(U i=0;i<100&&GetTickCount()-start<1000;++i){Sleep(5);if(pixel(16,17)!=initial){changed=1;break;}}check(changed,12728);U message[7];check(!PeekMessageA(message,0,0x113,0x113,1),12729);check(SetCaretBlinkTime(60000)&&DestroyCaret(),12730);
+ check(SetCaretBlinkTime(20),12727);U initial=pixel(16,17),start=GetTickCount();int changed=0;U message[7];
+ for(U i=0;i<100&&GetTickCount()-start<1000;++i){Sleep(5);/* The blink is WM_SYSTIMER of the caret's thread. */if(PeekMessageA(message,0,0x118,0x118,1))DispatchMessageA(message);if(pixel(16,17)!=initial){changed=1;break;}}check(changed,12728);check(!PeekMessageA(message,0,0x113,0x113,1),12729);check(SetCaretBlinkTime(60000)&&DestroyCaret(),12730);
  /* Single-line EDIT uses its one-pixel inset, not the multiline border inset. */
  // A borderless Win98 EDIT starts its formatting area and caret at (0,0).
  U edit=CreateWindowExA(0,"EDIT","",0x50000000,5,25,65,20,window,44,0,0);int format[4]={-1,-1,-1,-1};

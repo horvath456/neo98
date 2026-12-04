@@ -7,9 +7,7 @@ API void SetLastError(U);
 API U GetLastError(void);
 API U GetNumberFormatA(U,U,const char*,const void*,char*,U);
 API U GetCurrencyFormatA(U,U,const char*,const void*,char*,U);
-API U RegCreateKeyExA(U,const char*,U,char*,U,U,void*,U*,U*);
-API U RegSetValueExA(U,const char*,U,U,const void*,U);
-API U RegCloseKey(U);
+API U SetLocaleInfoA(U,U,const char*);
 static void check(int okay,U code){if(!okay)ExitProcess(code);}
 static U length(const char*s){U n=0;while(s[n])++n;return n;}
 struct Vector{U currency;const char*value;U flags,capacity,locale,custom,fields[5],result,error;const char*output;U unchanged;};
@@ -55,13 +53,12 @@ static const struct Vector vectors[]={
     {0,"-12.345",0u,256u,1033,0,{0,0,0,0,0},11,1985229328u,"12::3450 ~",0},
     {0,"-12.345",2147483648u,256u,1033,0,{0,0,0,0,0},7,1985229328u,"-12.35",0},
 };
+/* The user's values are those the session read first; only SetLocaleInfoA
+   changes them (docs/LOCALES.md). */
 static void overrides(void){
-    static const char*names[]={"iDigits","sDecimal","sThousand","sGrouping","iNegNumber","sNegativeSign"};
+    static const U types[]={0x11,0x0e,0x0f,0x10,0x1010,0x51};
     static const char*values[]={"4","::","_","2;0","4","~"};
-    U key=0,disposition=0;
-    check(!RegCreateKeyExA(0x80000001u,"Control Panel\\International",0,0,0,0xf003f,0,&key,&disposition),21400);
-    for(U i=0;i<6;++i)check(!RegSetValueExA(key,names[i],0,1,values[i],length(values[i])+1),21401+i);
-    check(!RegCloseKey(key),21407);
+    for(U i=0;i<6;++i)check(SetLocaleInfoA(0x400,types[i],values[i]),21401+i);
 }
 void run_number_format_test(void){
     for(U i=0;i<sizeof vectors/sizeof vectors[0];++i){

@@ -132,7 +132,8 @@ int main(int argc, char **argv)
     const char *command = !strcmp(mode, "spin") ? "spin"
                           : !strcmp(mode, "wait") ? "wait"
                           : !strcmp(mode, "frames") ? "frames" : "missing";
-    assert(a->Start(exe.data(), exe.size(), font.data(), font.size(), "CRASHRPT.EXE", command));
+    if (!a->Start(exe.data(), exe.size(), font.data(), font.size(), "CRASHRPT.EXE", command))
+    { fprintf(stderr, "the fixture does not start: %s\n", a->Error()); return 1; }
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     unsigned last_calls = a->ApiCalls(), quiet = 0;

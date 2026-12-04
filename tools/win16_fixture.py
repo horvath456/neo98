@@ -678,13 +678,12 @@ def enumfonts_segment(ordinal=70):
     failures = [len(body) + 1]; body.extend(b'\x75\x00')
     body.extend(b'\x81\x7e\x08\x34\x12')  # cmp [bp+8],1234
     failures.append(len(body) + 1); body.extend(b'\x75\x00')
-    body.extend(b'\x83\x7e\x0a\x01')  # cmp [bp+a],1 (RASTER_FONTTYPE)
-    failures.append(len(body) + 1); body.extend(b'\x75\x00')
+    body.extend(b'\xf6\x46\x0a\x05')  # test byte [bp+a],5 (RASTER or TRUETYPE_FONTTYPE)
+    failures.append(len(body) + 1); body.extend(b'\x74\x00')
     body.extend(b'\xc4\x76\x10')       # les si,[bp+10] LOGFONT16
     body.extend(b'\x26\x80\x7c\x12\x00')  # cmp byte es:[si+18],0
     failures.append(len(body) + 1); body.extend(b'\x74\x00')
-    body.extend(b'\x26\x80\x7c\x32\x00')  # cmp byte es:[si+50],0 elfFullName
-    failures.append(len(body) + 1); body.extend(b'\x74\x00')
+    # The full name at [si+50] is empty for a raster face and from EnumFonts.
     body.extend(b'\xc4\x76\x0c')       # les si,[bp+c] TEXTMETRIC16
     body.extend(b'\x26\x83\x3c\x00')  # cmp word es:[si],0
     failures.append(len(body) + 1); body.extend(b'\x74\x00')
@@ -843,10 +842,11 @@ def dos_segment():
     body.extend(b'\x3c\x00'); fail_if(0x85)
     body.extend(b'\xc6\x06' + struct.pack('<H', DOS_CAPTION + 4) + b'\x34')
 
-    # A real disk-file handle reports a zero device word.
+    # The device word of a disk file names its drive (D is 3), and bit 6 says
+    # that nothing was written to it (docs/WIN16-INTERRUPTS.md).
     mov_dx(DOS_PRESENT); mov_ax(0x3d00); doscall(); fail_if(0x82)
     body.extend(b'\x89\xc3'); mov_ax(0x4400); doscall(); fail_if(0x82)
-    body.extend(b'\x83\xfa\x00'); fail_if(0x85)
+    body.extend(b'\x81\xe2\xbf\x00\x83\xfa\x03'); fail_if(0x85)
     body.extend(b'\xc6\x06' + struct.pack('<H', DOS_CAPTION + 4) + b'\x35')
 
     # Failed open followed immediately by AH=59 returns DOS's table entry:

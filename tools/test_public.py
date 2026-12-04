@@ -78,12 +78,16 @@ def arguments_for(script, objects, out_root):
         out = out_root / script.stem
         out.mkdir(parents=True, exist_ok=True)
         arguments += ['--out', str(out)]
-    if isinstance(objects, Path) and ("'--objects'" in text or '"--objects"' in text):
+    # A test whose runner reads the tables of Windows when it starts links the
+    # objects compiled that way, which it asks for itself; with these it ran on
+    # two versions of the same tables. The objects are current: no test gets
+    # --rebuild-affected, which compiles through the links of the object
+    # directory into the cache every other test links from.
+    content = 'runner_windows' in text or 'object_directory(content=True)' in text
+    if isinstance(objects, Path) and not content and ("'--objects'" in text or '"--objects"' in text):
         arguments += ['--objects', str(objects)]
     if "'--binary'" in text or '"--binary"' in text:
         arguments += ['--binary', str(ROOT / 'build/native-app/neo98-host')]
-    if "'--rebuild-affected'" in text:
-        arguments += ['--rebuild-affected']
     return arguments
 
 

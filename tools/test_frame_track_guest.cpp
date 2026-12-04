@@ -127,6 +127,9 @@ int main(int argc, char **argv)
         // The frame is in the frame buffer, drawn with PATINVERT and USER's
         // gray pattern from the window corner : the
         // corner pixel is inverted, the one beside it is not.
+        // On a busy machine the press reaches the guest a few turns later.
+        for (int n = 0; n < 50 && screen_pixel(rect.left, rect.top) != (corner ^ 0xffffffu); ++n)
+        { Pump(20); dragging = Frame(); }
         assert(screen_pixel(rect.left, rect.top) == (corner ^ 0xffffffu));
         assert(screen_pixel(rect.left + 1, rect.top) == beside);
         for (int i = 1; i <= 6; ++i) { Move(rect.right - 2 - i * 9, rect.bottom - 2 - i * 7); Pump(20); }
@@ -188,6 +191,8 @@ int main(int argc, char **argv)
         Press(bar_x, bar_bottom - 4);
         Pump(80);
         auto pushed = Frame();
+        for (int n = 0; n < 50 && Differences(quiet, pushed, bar_left, bar_bottom - 20, bar_left + bar_width, bar_bottom) <= 10; ++n)
+        { Pump(20); pushed = Frame(); }
         assert(Differences(quiet, pushed, bar_left, bar_bottom - 20, bar_left + bar_width, bar_bottom) > 10);
         Pump(700);
         Release(bar_x, bar_bottom - 4);

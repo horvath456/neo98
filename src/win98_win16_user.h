@@ -555,7 +555,7 @@ inline const Ordinal *UserOrdinals(U &count)
         {456, 2, "LoadIconHandler"}, {460, 5, "GetInternalWindowPos"}, {461, 6, "SetInternalWindowPos"},
         {462, 2, "CalcChildScroll"}, {463, 5, "ScrollChildren"}, {610, 2, "DestroyIcon32"},
         {622, 9, "ChangeDisplaySettingsEx"}, {670, 1, "BlockInput"}, {671, 4, "SendInput"},
-        {672, 13, "SetWinEventHook"}, {673, 2, "UnhookWinEvent"}, {674, 4, "GetWindowModuleFileName"},
+        {672, 14, "SetWinEventHook"}, {673, 2, "UnhookWinEvent"}, {674, 4, "GetWindowModuleFileName"},
         {675, 2, "GetCursorInfo"}, {676, 4, "GetGUIThreadInfo"},
         {416, 8, "TrackPopupMenu"}, {417, 0, "GetMenuCheckMarkDimensions"},
         {418, 5, "SetMenuItemBitmaps"}, {428, 7, "TileWindows"}, {429, 7, "CascadeWindows"},

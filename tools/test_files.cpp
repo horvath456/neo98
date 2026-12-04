@@ -23,7 +23,7 @@ int main()
     assert(!a.SetDirectory("C:\\Documents"));
     assert(!a.FullPath("..\\..\\TEMP\\a", path) && !strcmp(path, "C:\\TEMP\\a"));
     assert(!a.FullPath("C:file.txt", path) && !strcmp(path, "C:\\Documents\\file.txt"));
-    assert(a.FullPath("D:\\x", path) == 15);
+    assert(a.FullPath("D:\\x", path) == 3); // ERROR_PATH_NOT_FOUND, as Windows 98 answers a missing drive
     assert(a.FullPath("C:\\AUX.txt", path) == 120);
     assert(a.FullPath("C:\\bad*name", path) == 123);
     assert(a.SetDirectory("C:\\missing") == 2);

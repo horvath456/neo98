@@ -107,6 +107,7 @@ int main()
     assert(User::Render());
     fill(parent,180,100,Gdi::RGB(0,0,255));
     assert(User::ServeControlPaints()>=1);assert(User::Render());
+    for(unsigned n=0;n<4&&User::PendingControlPaint();++n)User::ServeControlPaints();
     assert(!User::PendingControlPaint());
     assert(User::MoveWindow(child,20,20,80,30));
     assert(!User::PendingControlPaint());

@@ -36,8 +36,10 @@ void run_font_charset_test(void){
  result[6]=1;result[7]=0xffffffff;check(TranslateCharsetInfo((U)(result+6),result,3)&&result[0]==0&&result[1]==1252&&result[6]==1&&!result[7],12321);
  SetLastError(99);check(GetTextCharsetInfo(dc,(void*)1,0)==1&&GetLastError()==99,12322);check(!TranslateCharsetInfo(0,(void*)1,1)&&GetLastError()==99,12323);
  check(!TranslateCharsetInfo(1,result,3),12324); // invalid input pointer is probed.
- unsigned char locale[36];SetLastError(99);U locale_result=GetLocaleInfoA(0x409,0x58,locale,34),locale_error=GetLastError();check(!locale_result&&locale_error==87,12325);
- for(U i=0;i<8;++i)result[i]=0xabcdef01;SetLastError(99);check(!TranslateCharsetInfo(0x10409,result,0x1000)&&GetLastError()==locale_error,12326);check(result[0]==0xabcdef01&&result[1]==0xabcdef01&&result[6]==0xabcdef01&&!result[7],12327);
+ // The font signature of a locale and the character set it asks for
+ // (tools/test_windows_entries3_host.py, measured in Windows 98 SE).
+ unsigned char locale[36];SetLastError(99);check(GetLocaleInfoA(0x409,0x58,locale,34)==32&&GetLastError()==99&&*(U*)(locale+24)==0x3f00ff,12325);
+ for(U i=0;i<8;++i)result[i]=0xabcdef01;check(TranslateCharsetInfo(0x409,result,0x1000)&&!result[0]&&result[1]==1252,12326);check(result[6]==0x3f00ff&&!result[7],12327);for(U i=2;i<6;++i)check(!result[i],12327);
  U mod=GetModuleHandleA("GDI32.DLL");typedef U(__stdcall*Info)(U,void*,U);Info info=(Info)GetProcAddress(mod,(const char*)304);check(info&&!info(dc,result,0),12328);Info translate=(Info)GetProcAddress(mod,(const char*)430);check(translate&&translate(1252,result,2)&&result[1]==1252,12329);
  check(DeleteDC(dc)&&GetTextCharset(dc)==1&&!GetFontLanguageInfo(dc),12330);for(U i=0;i<6;++i)result[i]=0x12345678;check(GetTextCharsetInfo(dc,result,0)==1,12331);for(U i=0;i<6;++i)check(!result[i],12332);
 }

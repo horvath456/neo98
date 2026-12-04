@@ -563,6 +563,8 @@ bool Application::InitializeNls()
         NlsSystem::session_pages[i] = nls_system->pages[i];
     NlsSystem::session_locale = nls_system->locale;
     default_locale.user = system_locale.user;
+    // Read from the registry just now, so nothing of it is out of date.
+    default_locale.generation = NlsSystem::cache_generation;
     return true;
 }
 void Application::FreeNls()

@@ -45,6 +45,7 @@ int main(int argc, char **argv)
     printf("IMPORTS2 status=%u code=%u calls=%u read=%u\n", app.Status(), app.ExitCode(),
            app.ApiCalls(), read ? 1 : 0);
     printf("IMPORTS2 error=%s\n", app.Error());
-    printf("IMPORTS2 checks=%u bad=%u first=%u\n", words[0], words[1], words[2]);
+    printf("IMPORTS2 checks=%u bad=%u first=%u,%u,%u,%u,%u\n", words[0], words[1], words[3], words[4], words[5],
+           words[6], words[7]);
     return 0;
 }
