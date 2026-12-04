@@ -21,8 +21,8 @@ static U S procedure(U h,U m,U w,U l){return DefWindowProcA(h,m,w,l);}
 static U S worker(void *unused)
 {
  (void)unused;
- U h=CreateWindowExA(0,"CaptureThread","capture",0x90000000,250,200,150,80,0,0,0x400000,0);
- ShowWindow(h,4); // SW_SHOWNOACTIVATE, foreground stays on thread 1.
+ U h=CreateWindowExA(0,"CaptureThread","capture",0x80000000,250,200,150,80,0,0,0x400000,0);
+ ShowWindow(h,4); // SW_SHOWNOACTIVATE: created visible, a new thread's window would take the foreground.
  if(GetForegroundWindow()!=first)ExitProcess(504501);
  SetCapture(h);
  if(GetCapture()!=h)ExitProcess(504502);

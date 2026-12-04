@@ -621,18 +621,18 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
         User::NotifyActivation(hwnd);
     return result;
 }
-// A process ends while one of its threads owns the foreground. Win98 destroys
+// A process ends, or a thread of it (`thread`), that owns the foreground. Win98 destroys
 // the windows of the ending thread in USER's cleanup, and the active one
 // hands activation to the next window; because the
 // ending queue is the foreground, that moves the foreground too. NEO98 takes
 // the windows down natively later, so the hand-off happens here, to the next
-// eligible window of another process.
-void Application::HandForegroundOn()
+// eligible window of another process or thread.
+void Application::HandForegroundOn(unsigned thread)
 {
     const unsigned foreground = User::ForegroundQueue();
     bool mine = false;
     for (const auto &t : threads)
-        if (t.fiber && foreground && t.id == foreground)
+        if (t.fiber && foreground && t.id == foreground && (!thread || t.id == thread))
             mine = true;
     if (!mine)
         return;
@@ -646,7 +646,7 @@ void Application::HandForegroundOn()
         next = Win98Activation::Candidate(e, next, 0, 0);
         if (!next || next == active)
             return;
-        if (User::WindowProcess(next) != process_id)
+        if (User::WindowProcess(next) != process_id || (thread && User::WindowThread(next) != thread))
             break;
     }
     if (!next || !User::IsWindow(next))
@@ -659,9 +659,9 @@ void Application::HandForegroundOn()
     q.active = 0;
     q.focus = 0;
     User::WriteActivationQueue(q);
-    const unsigned thread = User::WindowThread(next);
-    User::SetForegroundQueue(thread);
-    User::PostQueueActivation(thread, next);
+    const unsigned taking = User::WindowThread(next);
+    User::SetForegroundQueue(taking);
+    User::PostQueueActivation(taking, next);
 }
 // USER with a null window: no queue of the guest is the foreground
 // any more, because a window outside the guest took it (the host's

@@ -1166,7 +1166,7 @@ unsigned Application::ThreadApi(ApiName name, const unsigned *a)
     API(ExitThread)
     {
         auto &t = threads[current_thread];
-        if (user_initialized) DestroyThreadWindows(t.id);
+        if (user_initialized) { HandForegroundOn(t.id); DestroyThreadWindows(t.id); }
         t.done = true;
         t.result = a[0];
         // At queue shutdown, answer incoming sends and remove this thread's

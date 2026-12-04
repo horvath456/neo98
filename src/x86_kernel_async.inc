@@ -61,7 +61,7 @@ unsigned Application::KernelAsyncApi(ApiName name,const unsigned *a){
     if(a[0]!=0xfffffffe){auto *h=FindKernelHandle(a[0]);if(!h||h->kind!=2){last_error=6;return 0;}index=h->object;}
     auto &t=threads[index];
     if(API_IS(name,"TerminateThread")){
-        if(user_initialized){DestroyThreadWindows(t.id);User::ForgetThreadQueue(t.id);}
+        if(user_initialized){HandForegroundOn(t.id);DestroyThreadWindows(t.id);User::ForgetThreadQueue(t.id);}
         t.done=true;t.result=a[1];t.apc_count=0;User::ReleaseWindowUpdateLock(process_id,t.id);User::DropScreenThread(process_id,t.id);
         for(auto &m:kernel_mutexes)if(m.owner==t.id){m.owner=0;m.recursion=0;m.abandoned=true;}return 1;
     }

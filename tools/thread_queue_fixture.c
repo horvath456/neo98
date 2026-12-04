@@ -3,9 +3,11 @@
    activation queue, and only one queue is the foreground (USER ds:0AA6).
    1. The main thread shows W1; the process still holds the initial activation permission, so W1 becomes the foreground window.
    2. A second thread creates the hidden window W2 and sets the focus to it,
-      as the dialog manager does for scanregw's hidden dialog. The activation
-      stays in that thread's queue (no permission left), so W2 is the
-      thread's active window and focus, while the foreground stays W1.
+      as the dialog manager does for scanregw's hidden dialog. W2 is the
+      thread's active window and focus. The thread's first use of its queue
+      renewed the permission (docs/ACTIVATION-QUEUES.md), so its queue is the
+      foreground while it lives; W1 stays the active window of the main
+      thread and is the foreground again when the second thread has ended.
    3. A child process shows its first window; a new process may take the
       foreground once, so its window becomes the foreground.
    Exit code zero means every check held; codes 4760..4779. */
@@ -81,7 +83,8 @@ void mainCRTStartup(void)
     check(w2 != 0, 4765);
     check(thread_active == w2, 4766);
     check(thread_focus == w2, 4767);
-    check(foreground_seen == w1, 4768);
+    check(foreground_seen == w2, 4768);
+    pump(10);
     check(GetForegroundWindow() == w1, 4769);
     check(GetActiveWindow() == w1, 4770);
 

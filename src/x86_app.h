@@ -3168,7 +3168,7 @@ private:
     unsigned SwitchForeground(unsigned hwnd, unsigned flags, unsigned carried = 0);
     unsigned SendActivation(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned SetForegroundApi(unsigned hwnd);
-    void HandForegroundOn();
+    void HandForegroundOn(unsigned thread = 0);
     void LeaveForeground(bool any_queue = false, bool keep_focus = true);
     Win98Activation::Queue OwnQueue() { return User::ThreadActivation(ThreadId()); }
     void WriteOwnQueue(const Win98Activation::Queue &q) { User::WriteThreadActivation(ThreadId(), q); }
