@@ -74,7 +74,8 @@ static U S proc(U h,U m,U w,U l){
     result=answer;
    }else if(mode=='G'){
     result=SendMessageA(target,0xd,sizeof received,(U)received);
-    if(!equal(received,payload)||received[14]!='?'||received[30]!='?')ExitProcess(29821);
+    /* The whole buffer comes back, zeros behind the text (Windows 95 and 98). */
+    if(!equal(received,payload)||received[14]||received[30])ExitProcess(29821);
    }else result=SendMessageA(target,mode=='C'?0x4a:mode=='S'?0xc:mode=='V'?0x100:ASK,mode=='Z'?main_window:mode=='V'?'M':0,mode=='C'?(U)copy:mode=='S'?(U)payload:0);
    char line[256];wsprintfA(line,"result=%u\ncomplete=%u\nentered=%u\nfinished=%u\nback_entered=%u\nback_finished=%u\nextra=%u\nerror=%u\n",result,complete,entered,finished,back_entered,back_finished,GetMessageExtraInfo(),GetLastError());
    text_file("D:\\ANSWER.TXT",line);SetWindowTextA(main_window,"SendStateDone");SetForegroundWindow(main_window);SetFocus(main_window);if(!SetTimer(main_window,2,500,0))ExitProcess(29819);
