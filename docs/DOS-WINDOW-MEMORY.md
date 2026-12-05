@@ -124,14 +124,34 @@ directories, reads and writes of any size (in pieces through a buffer of
 section. Addresses are physical ones (no paging), so 0501h gives addresses
 in the machine's memory, and 0800h the address it was given.
 
-0300h-0302h answer only through the registers structure, as the
-specification says: every register of the client comes back as it was,
-AX the function. DJGPP's `__dpmi_int` leaves its frame through EBP right
-after INT 31h; while the host returned the registers of real mode, a DJGPP
-program ran into its startup again after its first DOS call and ended with
-exception 06h. `tools/test_dos_dpmi_registers_native.py` checks it in the
-core alone, a client of 16 and one of 32 bits
-(`tools/dos_dpmi_registers_fixture.asm`); it was not measured in Windows.
+What DOS extenders found, checked in the core alone by
+`tools/test_dos_dpmi_client_native.py` (`tools/dos_dpmi_client_fixture.asm`,
+a client of 16 and one of 32 bits); none of it was measured in Windows:
+
+- 0300h-0302h answer only through the registers structure, as the
+  specification says: every register of the client comes back as it was,
+  AX the function. DJGPP's `__dpmi_int` leaves its frame through EBP right
+  after INT 31h; while the host returned the registers of real mode, a
+  DJGPP program ran into its startup again after its first DOS call and
+  ended with exception 06h.
+- 0501h gives blocks as long as there is memory (room for 4096, the PIF's
+  64 MB in pieces of 16 KB). A heap grows in pieces: Watcom's runtime
+  under DOS/4GW, PMODE/W and DOS32/A by 64 KB, DJGPP's sbrk one block for
+  each; with room for 64 blocks malloc failed after 4 MB.
+- A client that ends by INT 21h AH=4Ch in protected mode leaves no high
+  words to real mode. A DOS/4GW program started after another one (WCC386
+  twice, or WCL386 calling WCC386 and then WLINK) found the high word of
+  the other's EBP, ran its kernel on a stack beyond its segment and ended
+  with a general protection fault (exit code FFh). Windows gives a DPMI
+  client its memory above 80000000h, so the same high words there would
+  break the second program as well; that it did not is why the host is
+  taken to leave none.
+
+Open Watcom 1.9's compiler and linker (DOS/4GW) and one program linked
+for DOS/4GW, PMODE/W, CauseWay and DOS32/A, and a DJGPP program (its
+exceptions through signals, a real-mode callback, the timer through its
+wrapper, 150 blocks of sbrk) ran with these; CauseWay took the VCPI of the
+EMS driver, not the host (below).
 
 Not served: watchpoints never fire; 0E01h keeps the coprocessor bits it is
 given without emulating anything (Windows answers them in 0E00h the same).
@@ -301,7 +321,8 @@ Of the programs of the drive DEBUG.EXE asks for two of these (its XS
 command: 5402h, the handles, and 5800h, the mappable pages); answering 28
 pages would need DOSBox's driver to map pages into conventional memory.
 A program that asked for VCPI (INT 67h DE00h) made Windows offer to run it
-in MS-DOS mode.
+in MS-DOS mode. Neo98's machine answers VCPI with DOSBox's EMS driver (KNOWN-GAPS.md):
+CauseWay uses it there instead of the DPMI host.
 
 ## Long file names
 

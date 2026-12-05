@@ -177,7 +177,11 @@ struct DpmiState
     Bit16u depth, pad2;
     DpmiClient clients[4];
     DpmiFrame frames[32];
-    struct { Bit32u linear, bytes; Bit32s handle; Bit8u owner, pad[3]; } blocks[64];
+    // 0501h's blocks: as many as the PIF's 64 MB in pieces of 16 KB. A
+    // heap grows in pieces of 64 KB (Watcom's runtime under DOS/4GW,
+    // PMODE/W and DOS32/A; DJGPP's sbrk keeps 256 blocks); with 64 here
+    // malloc failed after 4 MB with the memory still free.
+    struct { Bit32u linear, bytes; Bit32s handle; Bit8u owner, pad[3]; } blocks[4096];
     struct { Bit16u sel, seg, count; Bit8u owner, pad; } dos_blocks[32];
     struct { Bit16u seg, sel; } segments[32]; // 0002h: one selector per segment
     Bit8u ldt_owner[DpmiLdtEntries];        // 0 free, 1-4 a client, 0xff the host
@@ -1938,7 +1942,18 @@ Bitu DpmiPmEntry()
         {
         case 0x31: DpmiInt31(); return CBRET_NONE;
         case 0x21:
-            if (reg_ah == 0x4c) { DpmiReflect(0x21); return CBRET_NONE; }
+            if (reg_ah == 0x4c)
+            {
+                // DOS ends the client in real mode, and what runs after it
+                // finds no 32-bit values of the client in the high words: a
+                // DOS/4GW program started after another one found the high
+                // word of the other's EBP, ran its kernel on a stack beyond
+                // its segment and ended with a general protection fault.
+                reg_eax &= 0xffff; reg_ebx &= 0xffff; reg_ecx &= 0xffff; reg_edx &= 0xffff;
+                reg_esi &= 0xffff; reg_edi &= 0xffff; reg_ebp &= 0xffff;
+                DpmiReflect(0x21);
+                return CBRET_NONE;
+            }
             if (reg_ah == 0x00) { DpmiIllegalEnd(0x21); return CBRET_NONE; }
             DpmiInt21();
             return CBRET_NONE;
