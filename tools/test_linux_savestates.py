@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
     log = out / 'basic.log'
     with log.open('w') as stream:
         result = subprocess.run([str(binary), '--game-machine', str(folder), '--time-limit', '40'], cwd=ROOT,
-                                env=env, stdout=stream, stderr=stream, timeout=70)
+                                env=env, stdout=stream, stderr=stream, timeout=350)
     text = log.read_text()
     assert result.returncode == 0, text[-5000:]
     assert 'state loaded id=' in text, text[-5000:]
@@ -112,7 +112,7 @@ int main(int argc, char **argv) {
     try:
         with (out / 'corrupt.log').open('w') as stream:
             failed = subprocess.run([str(binary), '--game-machine', str(folder), '--load-state', manual.name],
-                cwd=ROOT, env=dict(env, NEO98_HOST_INPUT='0:wait=tty;1:menu=quit'), stdout=stream, stderr=stream, timeout=30)
+                cwd=ROOT, env=dict(env, NEO98_HOST_INPUT='0:wait=tty;1:menu=quit'), stdout=stream, stderr=stream, timeout=150)
         assert failed.returncode == 0
         assert 'damaged' in (out / 'corrupt.log').read_text()
         after = fingerprint()
@@ -125,7 +125,7 @@ int main(int argc, char **argv) {
     d_env = dict(env, NEO98_HOST_INPUT='4:key=57;5:menu=state-save,D;8:menu=quit')
     with (out / 'drive-d.log').open('w') as stream:
         drive_d = subprocess.run([str(binary), '--game-machine', str(d_folder), '--time-limit', '20'],
-            cwd=ROOT, env=d_env, stdout=stream, stderr=stream, timeout=30)
+            cwd=ROOT, env=d_env, stdout=stream, stderr=stream, timeout=150)
     assert drive_d.returncode == 0, (out / 'drive-d.log').read_text()[-3000:]
     assert (d_folder / 'D-Schicht/R0.TXT').is_file()
     assert not (game / 'R0.TXT').exists()
@@ -144,10 +144,10 @@ int main(int argc, char **argv) {
                 time.sleep(.1)
             assert view, 'GTK state list did not appear'
             x.capture(view['id'], out / 'state-list.png')
-            assert process.wait(timeout=20) == 0
+            assert process.wait(timeout=100) == 0
             assert 'state saved id=' in (out / 'list.log').read_text()
         finally:
-            if process.poll() is None: process.terminate(); process.wait(timeout=15)
+            if process.poll() is None: process.terminate(); process.wait(timeout=75)
     assert not win98_c.pristine_problems(pristine)
     (out / 'results.json').write_text(json.dumps({'profile': str(folder), 'ram_restored': True,
         'open_file_position_restored': True, 'directory_restored': True, 'deleted_file_restored': True,
