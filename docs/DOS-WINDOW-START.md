@@ -330,12 +330,19 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   `COMMAND.COM /C` in C:\, then COMMAND.COM itself in the Windows folder,
   with that environment (and BLASTER for its Sound Blaster); `exit` ends
   the machine, and so does `win`, as DOS is asked to run WIN.COM in MS-DOS
-  mode (`DBP_Neo98WindowsAgain`); the window closes and the desktop is
-  there again. Neo98's session stays meanwhile: the programs that ran keep
-  running, and nothing of Windows' start (run=, StartUp) runs again.
-  Before, the machine ran its own shell in the folder of the program that
-  chose it, `ver` named DOSBox and DOS 5.00, and `win` answered "This
-  version of Windows does not run on MS-DOS 7.00 or earlier."
+  mode (`DBP_Neo98WindowsAgain`). Windows goes for it as for any end of
+  the session: the program that chose MS-DOS mode ends the session the way
+  ExitWindowsEx does (WM_QUERYENDSESSION and WM_ENDSESSION, lParam 0,
+  "SystemExit"; a program that refuses keeps Windows and nothing runs), with
+  USER's code EW_EXITANDEXECAPP (44h, `Application::SessionExitToDos`); the
+  host starts again with that program alone, without Windows' sound and
+  logon, and when it has ended, with Windows, which starts as at any start:
+  the startup sound, run=, StartUp. Before, Neo98's session stayed: the
+  programs that ran kept running, and nothing of Windows' start ran again;
+  and before that, the machine ran its own shell in the folder of the
+  program that chose it, `ver` named DOSBox and DOS 5.00, and `win`
+  answered "This version of Windows does not run on MS-DOS 7.00 or
+  earlier."
 
 `tools/test_dos_title_host.py` compares Neo98 with these answers;
 `tools/test_dos_pif_search_host.py`, `tools/test_dos_auto_font_host.py`,

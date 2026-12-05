@@ -2057,6 +2057,24 @@ int main(int real_argc, char **real_argv)
     // command line is that start (the app does it); a machine whose
     // SYSTEM.INI names another shell gets that one, as under Win98.
     static std::string machine_shell;
+    // The start in MS-DOS mode after Windows ended for it (the session end
+    // with X86::Application::SessionExitToDos): the program that chose it
+    // runs alone, in place of the shell, without the sound and the logon of
+    // Windows; when it has ended, Windows boots again (NEO98_DOS_MODE).
+    static std::string dos_mode_program, dos_mode_command;
+    if (const char *program = getenv("NEO98_DOS_MODE"); program && *program) {
+        dos_mode_program = program;
+        const char *line = getenv("NEO98_DOS_MODE_COMMAND");
+        dos_mode_command = line ? line : "";
+        unsetenv("NEO98_DOS_MODE");
+        unsetenv("NEO98_DOS_MODE_COMMAND");
+        tree_options.exe = dos_mode_program.c_str();
+        command = dos_mode_command.empty() ? nullptr : dos_mode_command.c_str();
+        X86::Application::SetDosModeBoot(true);
+        DosVm::EndWithProgram(true);
+        printf("NEO98 HOST MS-DOS mode: %s\n", dos_mode_program.c_str());
+        fflush(stdout);
+    }
     // Windows starts here, not a program: MSGSRV32.EXE plays the startup
     // sound before it starts the shell (X86::Application::PlayStartupSound).
     // A program started on its own (--exe, a game machine with its game in
@@ -4957,7 +4975,7 @@ int main(int real_argc, char **real_argv)
             session_end_requested = false;
             printf("NEO98 HOST exitwindows flags=%08x code=%u\n", session_end_flags, session_end_code);
             fflush(stdout);
-            if (session_powers_off(session_end_flags)) quit_requested = 1;
+            if (session_end_code != X86::Application::SessionExitToDos && session_powers_off(session_end_flags)) quit_requested = 1;
             else {
                 reboot_reason = "exitwindows";
                 reboot = true;
@@ -5096,6 +5114,8 @@ int main(int real_argc, char **real_argv)
             if (!parsed) {
                 parsed = true;
                 if (const char *once = getenv("NEO98_HOST_INPUT_ONCE"); once && *once == '1') host_input_once = true;
+                // A restart before the first step goes on with all of them.
+                if (const char *script = getenv("NEO98_HOST_INPUT"); script && host_input_once) host_input_remaining = script;
                 if (const char *script = getenv("NEO98_HOST_INPUT")) {
                     std::string text = script;
                     size_t at = 0;
@@ -6784,9 +6804,18 @@ int main(int real_argc, char **real_argv)
             // Without a screen nobody can close the window, and the deadline
             // of a run counts here as well.
             if (const char *video = SDL_GetCurrentVideoDriver(); video && !strcmp(video, "dummy")) running = false;
+            // MS-DOS mode ends with its program (`exit`, `win`): Windows
+            // boots again, as WIN.COM starts it.
+            if (X86::Application::DosModeBoot()) {
+                printf("NEO98 HOST MS-DOS mode ends; Windows starts again\n");
+                fflush(stdout);
+                reboot_reason = "ms-dos mode";
+                reboot = true;
+                running = false;
+            }
             // A game machine ends with its game; nobody has to close a last
             // picture. After a failure the person learns where the report is.
-            if (!game_machine_folder.empty()) {
+            else if (!game_machine_folder.empty()) {
                 printf("NEO98 HOST game machine ends (%s)\n", a->Status() == X86::Application::Exited ? "the game has ended" : "the game failed");
                 fflush(stdout);
                 if (a->Status() == X86::Application::Failed)
@@ -6858,6 +6887,13 @@ int main(int real_argc, char **real_argv)
         for (auto &argument : host_arguments) arguments.push_back(argument.data());
         arguments.push_back(nullptr);
         if (host_input_once) setenv("NEO98_HOST_INPUT", host_input_remaining.c_str(), 1);
+        // Windows ended for MS-DOS mode: the next start is that of the
+        // program alone.
+        if (!strcmp(reboot_reason, "exitwindows") && session_end_code == X86::Application::SessionExitToDos &&
+            *X86::Application::DosModeProgram()) {
+            setenv("NEO98_DOS_MODE", X86::Application::DosModeProgram(), 1);
+            setenv("NEO98_DOS_MODE_COMMAND", X86::Application::DosModeCommand(), 1);
+        }
         const char *program = restart_program.empty() ? real_argv[0] : restart_program.c_str();
         HostSingle::KeepAcrossExec();
         // The processes are not torn down here, their machine is: no thread

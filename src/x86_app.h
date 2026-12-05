@@ -4469,6 +4469,18 @@ public:
     // True once an ExitWindowsEx has its WM_QUERYENDSESSION answered yes and
     // is sending WM_ENDSESSION; flags and code are the ones the hook gets.
     static bool SessionCommitted(unsigned &flags, unsigned &code);
+    // Restart in MS-DOS mode (a PIF set to MS-DOS mode, flPrgInit 8): Windows
+    // ends its session the way ExitWindowsExec does, with USER's code
+    // EW_EXITANDEXECAPP, and the program runs in DOS without Windows. The
+    // hook gets that code; the host starts the machine again with the
+    // program alone (DosModeProgram, DosModeCommand) and marks that start
+    // with SetDosModeBoot, in which the program runs in its machine and
+    // Windows boots again once it has ended.
+    static constexpr unsigned SessionExitToDos = 0x44;
+    static void SetDosModeBoot(bool);
+    static bool DosModeBoot();
+    static const char *DosModeProgram();
+    static const char *DosModeCommand();
 
   private:
     void NotifyCrash(const char *reason);
@@ -4484,6 +4496,8 @@ public:
     static SessionEndHook session_end_hook;
     static bool session_committed;
     static unsigned session_committed_flags, session_committed_code;
+    static bool dos_mode_boot;
+    static char dos_mode_program[260], dos_mode_command[1024];
 
   public:
     bool trace_calls = false;

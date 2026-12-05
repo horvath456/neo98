@@ -17,8 +17,8 @@
  *
  * DOSSTART.BAT ends with a line that asks for the command ("TYPE EXIT NOW",
  * "TYPE WIN NOW"): the machine that measures Windows reads the screen and
- * types it. Where this program outlives the restart (Neo98, whose session
- * stays), it types the command itself once DOSMODE.COM has written its
+ * types it (in Neo98 the script of its host). Where this program outlives
+ * the restart, it types the command itself once DOSMODE.COM has written its
  * lines, waits for the MS-DOS mode to end and goes on with the next phase.
  *
  * C:\MEAS\DOSMODE.TXT (and COM1, when it opens) gets name=value lines.

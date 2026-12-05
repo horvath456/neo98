@@ -375,7 +375,7 @@ class Session
         {
             // The shell of SYSTEM.INI started without a command line is the
             // start of Windows; its logon comes first.
-            if (options.command.empty()) app->LogonAtStart();
+            if (options.command.empty() && !X86::Application::DosModeBoot()) app->LogonAtStart();
             if (!options.directory.empty() && app->files.SetDirectory(options.directory.c_str()))
                 fprintf(stderr, "Could not open guest working directory: %s\n", options.directory.c_str());
         }

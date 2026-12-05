@@ -423,6 +423,13 @@ const char *Application::DosSettingsPath(unsigned window)
     return app && app->dos_vm ? app->dos_vm->props_path : nullptr;
 }
 
+bool Application::dos_mode_boot = false;
+char Application::dos_mode_program[260] = {}, Application::dos_mode_command[1024] = {};
+void Application::SetDosModeBoot(bool on) { dos_mode_boot = on; }
+bool Application::DosModeBoot() { return dos_mode_boot; }
+const char *Application::DosModeProgram() { return dos_mode_program; }
+const char *Application::DosModeCommand() { return dos_mode_command; }
+
 bool Application::StartDosVm(const unsigned char *font, unsigned font_length, const char *name, const char *command)
 {
     const auto *provider = DosVm::Current();
@@ -538,6 +545,14 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         }
         DosVmMachineSettings(*record, prg, mem, vid);
         delete record;
+        // What the start in MS-DOS mode runs, should this program end the
+        // session for it (RunDosVm): the file it was started by, with the
+        // command line it was given.
+        if (d.launch.dos_mode && !dos_mode_boot)
+        {
+            snprintf(dos_mode_program, sizeof dos_mode_program, "%s", path);
+            snprintf(dos_mode_command, sizeof dos_mode_command, "%s", command ? command : "");
+        }
         // The command line: the program, then the parameters, the program
         // quoted when its path has a space (PIFMGR ).
         const char *line = reinterpret_cast<const char *>(prg + Win98PifMgr::PrgCmdLine);
@@ -650,7 +665,8 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     // DOSSTART.BAT found the screen empty, the cursor at the top and the
     // current folder C:\; what it wrote stayed above the banner, and the
     // prompt was C:\WINDOWS>). `exit` ends it, and `win`
-    // (DBP_Neo98WindowsAgain); Windows comes back either way. The machine
+    // (DBP_Neo98WindowsAgain); Windows comes back either way, as the host
+    // starts it again (RunDosVm, Application::SessionExitToDos). The machine
     // runs the drive's COMMAND.COM, so its answers (`ver`: "Windows 98
     // [Version 4.10.2222]") are Windows' own.
     if (d.launch.dos_mode && SameText(Leaf(dos_program), "COMMAND.COM"))
@@ -2998,6 +3014,25 @@ void Application::RunDosVm()
 {
     auto &d = *dos_vm;
     const auto *provider = DosVm::Current();
+    // MS-DOS mode leaves Windows: the program ends the session as
+    // ExitWindowsExec does (WM_QUERYENDSESSION and WM_ENDSESSION with no
+    // flags, "SystemExit", ExitKernel with EW_EXITANDEXECAPP), and the host
+    // starts the machine again with this program alone, in DOS, and Windows
+    // after it (Application::SessionExitToDos). A program that refuses the
+    // end of the session keeps Windows, and nothing runs. Without a host
+    // that can start again the program runs in the session, full screen.
+    if (d.launch.dos_mode && !dos_mode_boot && HasSessionEndHook())
+    {
+        if (log)
+        {
+            char text[400];
+            snprintf(text, sizeof text, "DOSVM MS-DOS mode: Windows ends for %s", dos_mode_program);
+            log(text);
+        }
+        EndSession(0, SessionExitToDos);
+        DosVmExit(0);
+        return;
+    }
     if (!DosVmCreateWindow()) { ReportDosFailure(d.props_path, Error()); DosVmExit(0xc0000142u); return; }
     char error[256] = {};
 #ifdef NEO98_DOS_VOODOO

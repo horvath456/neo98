@@ -11,6 +11,11 @@ MS-DOS mode"): the DOS version, Windows' answers to INT 2Fh AX=1600h and
 160Ah (none there), the screen DOSSTART.BAT finds, the current folder,
 `ver`, the environment, and that Windows comes back.
 
+Windows ends for MS-DOS mode, so the program does not outlive it: the host
+starts again with "Exit To Dos.pif" alone, its script types `exit` and `win`
+at the prompt as the measuring machine did, and the host starts Windows
+again each time, which starts the program again.
+
     build/analysis-venv/bin/python tools/test_dos_mode_host.py [--no-build]
 """
 from __future__ import annotations
@@ -91,9 +96,14 @@ def main():
     (drive / 'MEAS').mkdir(exist_ok=True)
     for name in ('DOSMODE.EXE', 'DOSMODE.COM'):
         shutil.copy(out / name, drive / 'MEAS' / name)
+    # In each start in MS-DOS mode: the DOS window, DOSSTART.BAT's lines, then
+    # the command. The wait for the second window comes well after the first
+    # command, when that machine has gone.
+    steps = ['0:wait=tty', '15:type=exit', '15.5:key=0d', '25:wait=tty', '40:type=win', '40.5:key=0d']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_DEADLINE='600',
-               NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'), NEO98_KEYMAP='US')
-    for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_HOST_INPUT'):
+               NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'), NEO98_KEYMAP='US',
+               NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_INPUT_ONCE='1')
+    for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_DOS_MODE', 'NEO98_DOS_MODE_COMMAND'):
         env.pop(key, None)
     log_path = out / 'log.txt'
     with log_path.open('wb') as log:
@@ -115,6 +125,12 @@ def main():
         checks[label if mine == value else f'{label}\n      got      {mine}\n      expected {value}'] = mine == value
 
     check('the fixture ran to its end', got.get('done'), ['1'])
+    host = log_path.read_text(errors='replace')
+    check('Windows ended twice for MS-DOS mode, and the host started "Exit To Dos.pif" alone',
+          sum(line.lower().endswith('\\exit to dos.pif') for line in host.splitlines()
+              if line.startswith('NEO98 HOST MS-DOS mode: ')), 2)
+    check('both times Windows started again when MS-DOS mode ended',
+          host.count('NEO98 HOST MS-DOS mode ends; Windows starts again'), 2)
     for key, value in EXPECTED.items():
         check(f'{key}: as in Windows 98', got.get(key), value)
     for label, passed in checks.items():
