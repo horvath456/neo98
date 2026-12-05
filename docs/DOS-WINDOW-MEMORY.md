@@ -124,6 +124,15 @@ directories, reads and writes of any size (in pieces through a buffer of
 section. Addresses are physical ones (no paging), so 0501h gives addresses
 in the machine's memory, and 0800h the address it was given.
 
+0300h-0302h answer only through the registers structure, as the
+specification says: every register of the client comes back as it was,
+AX the function. DJGPP's `__dpmi_int` leaves its frame through EBP right
+after INT 31h; while the host returned the registers of real mode, a DJGPP
+program ran into its startup again after its first DOS call and ended with
+exception 06h. `tools/test_dos_dpmi_registers_native.py` checks it in the
+core alone, a client of 16 and one of 32 bits
+(`tools/dos_dpmi_registers_fixture.asm`); it was not measured in Windows.
+
 Not served: watchpoints never fire; 0E01h keeps the coprocessor bits it is
 given without emulating anything (Windows answers them in 0E00h the same).
 
