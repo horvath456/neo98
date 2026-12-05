@@ -2,12 +2,18 @@
 #include "gdi.h"
 #include <cstdlib>
 #include <cstring>
+// The caller's BITMAPINFO at 1000h and bits at 10000h; the DIB section's own
+// BITMAPINFO and the word CreateDIBSection answers its bits in at 2000h.
 struct TransferMemory final : Gdi::DibIO {
   unsigned char *info, *bits;
+  unsigned char own[64] = {};
+  unsigned char *section = nullptr; // the host bytes of the DIB section
   unsigned error = 0;
   unsigned char *Pointer(unsigned p, unsigned n) {
     if (p >= 0x1000 && p - 0x1000 <= 1080 && n <= 1080 - (p - 0x1000))
       return info + (p - 0x1000);
+    if (p >= 0x2000 && p - 0x2000 <= sizeof own && n <= sizeof own - (p - 0x2000))
+      return own + (p - 0x2000);
     if (p >= 0x10000 && p - 0x10000 <= 65536 && n <= 65536 - (p - 0x10000))
       return bits + (p - 0x10000);
     return nullptr;
@@ -29,21 +35,34 @@ struct TransferMemory final : Gdi::DibIO {
   bool Probe(unsigned p, bool) override { return Pointer(p, 1); }
   void Error(unsigned e) override { error = e; }
   void Fault(const char *) override { abort(); }
-  bool AllocateDib(unsigned, Gdi::DibLease &) override { return false; }
+  static void Free(void *, const Gdi::DibLease &lease) { free(lease.host); }
+  bool AllocateDib(unsigned bytes, Gdi::DibLease &lease) override {
+    auto *p = static_cast<unsigned char *>(calloc(1, bytes));
+    if (!p)
+      return false;
+    lease = {0x80000000u, bytes, p, this, Free};
+    section = p;
+    return true;
+  }
   TransferMemory(unsigned char *i, unsigned char *b) : info(i), bits(b) {}
 };
 extern "C" unsigned dib_transfer(const unsigned *a, unsigned char *info,
                                  unsigned char *bits, unsigned char *device) {
-  Gdi::BITMAPINFO bi{};
-  bi.bmiHeader = {40, int(a[1]), -int(a[2]), 1, (unsigned short)a[3], 0, 0,
-                  0,  0,         0,          0};
-  void *host = nullptr;
-  unsigned bitmap = Gdi::CreateDIBSection(0, &bi, 0, &host);
+  // The device is a top-down DIB section as a program makes it, monochrome
+  // with black and white as the original's device has.
+  TransferMemory io(info, bits);
+  const Gdi::BITMAPINFOHEADER header = {40, int(a[1]), -int(a[2]), 1, (unsigned short)a[3],
+                                        0,  0,         0,          0, 0, 0};
+  memcpy(io.own, &header, sizeof header);
+  const unsigned white = 0xffffff;
+  memcpy(io.own + 44, &white, 4);
+  const unsigned create[] = {0, 0x2000, 0, 0x2030, 0, 0};
+  unsigned bitmap = Gdi::DibApi("CreateDIBSection", create, io);
   if (!bitmap)
     abort();
+  unsigned char *host = io.section;
   unsigned stride = ((a[1] * a[3] + 31) & ~31u) >> 3;
   memcpy(host, device, stride * a[2]);
-  TransferMemory io(info, bits);
   unsigned result = 0;
   if (a[0] < 2) {
     // GDI wants a DC for the colours even when the bitmap is not in it.

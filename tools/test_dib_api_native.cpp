@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <cstdlib>
+// The C library's own headers come before the macro below: libstdc++'s
+// stdlib.h says `using std::malloc`, which the macro would turn into a name
+// std does not have.
+#include <stdlib.h>
 static int fail_after = -1;
 static void *DibTestMalloc(size_t n) {
   if (fail_after == 0) {
@@ -241,18 +245,20 @@ int main() {
   CHECK(!DeleteObject(section));
   CHECK(RestoreDC(dc, -1));
   CHECK(SelectObject(dc, old) == section);
-  CHECK(m.Call("GetDIBits", {0, section, 0, 3, 0x11000, 0x10000, 0}) == 3);
+  // GDI wants a DC for GetDIBits and SetDIBits (Windows 98 SE answers 87
+  // without one); the section is no longer selected into it.
+  CHECK(m.Call("GetDIBits", {dc, section, 0, 3, 0x11000, 0x10000, 0}) == 3);
   CHECK(!memcmp(m.data + 0x1000, physical, sizeof physical));
   // One bottom scan is replaced; the other two rows and high source bytes
   // survive.
   unsigned line[] = {0xaaff0000, 0xaa00ff00, 0xaa0000ff, 0xaaffffff};
   memcpy(m.data + 0x1000, line, sizeof line);
-  CHECK(m.Call("SetDIBits", {0, section, 0, 1, 0x11000, 0x10000, 0}) == 1);
+  CHECK(m.Call("SetDIBits", {dc, section, 0, 1, 0x11000, 0x10000, 0}) == 1);
   CHECK(!memcmp(m.Pointer(bits, 16), line, 16));
   CHECK(!memcmp(m.Pointer(bits + 16, 32), physical + 4, 32));
   // Query and partial GetObject use the same shared bits lease.
   m.Header(0);
-  CHECK(m.Call("GetDIBits", {0, section, 0, 0, 0, 0x10000, 0}) == 3);
+  CHECK(m.Call("GetDIBits", {dc, section, 0, 0, 0, 0x10000, 0}) == 3);
   CHECK(m.R(0x10004) == 4 && m.R(0x10008) == 3 && m.R(0x10014) == 48);
   CHECK(DibGetObject(section, 84, 0x11000, m) == 84 && m.R(0x11014) == bits);
   CHECK(DeleteObject(section));
