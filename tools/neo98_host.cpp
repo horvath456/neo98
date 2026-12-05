@@ -3196,8 +3196,15 @@ int main(int real_argc, char **real_argv)
     // `directory` mounted under the next free letter for the session.
     auto guest_path = [&](const std::string &path, const std::string &directory, std::string &guest) {
         if (GuestPathOf(path, guest)) return true;
+        // The new drive is announced as every other medium (WM_DEVICECHANGE,
+        // DBT_DEVICEARRIVAL), as the Linux host does: SHELL32 keeps the type
+        // of a drive once it asked for it, and an installation that knew
+        // the letter before asked while it started. Without the news the
+        // drive kept DRIVE_NO_ROOT_DIR there, and its folder opened from My
+        // Computer had the icon of a document (the drive's ID list carried
+        // 21h for 23h).
         const char letter = FreeLetter();
-        if (!letter || !SwapMedium(*a, letter, directory, false, false) || !GuestPathOf(path, guest)) return false;
+        if (!letter || !SwapMedium(*a, letter, directory, false) || !GuestPathOf(path, guest)) return false;
         dos_directories[letter - 'A'] = directory;
         refresh_dos_drives();
         if (letter == 'D') {
