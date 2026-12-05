@@ -5,6 +5,13 @@
 // request a shorter period, and timeEndPeriod releases that request. A period
 // change takes effect at the next timer reload. Neo98 uses host microseconds
 // for the counter and PIT ticks for interrupt phase.
+//
+// The counter starts when VMM starts the timer device, and Windows has
+// loaded its drivers, Explorer and the tray before the first program runs.
+// The machine here starts with that program, so the counter begins at the
+// time Windows 98 took to come up (Boot). Programs that look at the counter
+// once some seconds have passed (WININET's RAS check is one) find them
+// passed, as on the original.
 #pragma once
 
 namespace Win98Clock
@@ -15,6 +22,7 @@ struct SystemClock
     static constexpr unsigned Periods = 0x36;   // the longest period that has a counter
     static constexpr unsigned MinTimeSlice = 16; // Default [386Enh] time slice
     static constexpr unsigned TimeoutUpdateLimit = 0x32; // Short waits refresh time
+    static constexpr unsigned Boot = 10000; // ms from the timer device to the first program
 
     unsigned char requests[Periods + 1] = {}; // VTD 100228 - 1 + period
     unsigned long long count = FullCount;     // programmed PIT count (VTD +30h)
@@ -71,8 +79,9 @@ struct SystemClock
         Interrupts(now);
         if (now > updated) updated = now;
     }
-    // The VMM cell: whole milliseconds up to the last update.
-    unsigned Cell() const { return unsigned(updated / 1000); }
+    // The VMM cell: whole milliseconds up to the last update, from the start
+    // of Windows.
+    unsigned Cell() const { return unsigned(updated / 1000) + Boot; }
     // GetTickCount: the cell as the interrupts have left it.
     unsigned TickCount(unsigned long long now)
     {

@@ -12,6 +12,7 @@
 // state the host shows a black screen until the next input turns it on.
 #include "x86_app.h"
 #include "user_settings.h"
+#include "win98_system_clock.h"
 #include <stdio.h>
 #include <string.h>
 namespace X86
@@ -29,7 +30,10 @@ void Application::ScreenSaverTick()
         return;
     last = now;
     auto &settings = User::SystemSettings();
-    const unsigned idle = now - User::IdleSince();
+    // Before the first input the machine has been idle since its start, the
+    // tick count of which is Windows' own start (src/win98_system_clock.h).
+    const unsigned since = User::IdleSince() ? User::IdleSince() : Win98Clock::SystemClock::Boot;
+    const unsigned idle = now - since;
     const int saver = settings.saver[0], low = settings.saver[1], off = settings.saver[2];
     if (saver > 0 && !settings.saver_running && !User::SaverRequested() && idle >= unsigned(saver) * 1000u)
     {

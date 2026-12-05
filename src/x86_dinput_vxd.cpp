@@ -11,6 +11,7 @@
 // movement (DinputWarp).
 #include "x86_app.h"
 #include "host_devices.h"
+#include "win98_system_clock.h"
 #include <stdio.h>
 #include <string.h>
 namespace X86
@@ -281,7 +282,7 @@ void Application::DinputMouse(int dx, int dy, int dz, unsigned buttons)
     for (unsigned n = 15; n < StateSize; ++n) staging[n] = 0;
     unsigned sequence = 0;
     if (dinput_vxd.sequence) { sequence = Read32(dinput_vxd.sequence) + 1; Write32(dinput_vxd.sequence, sequence); }
-    const unsigned time = (unsigned)(Now() / 1000);
+    const unsigned time = (unsigned)(Now() / 1000) + Win98Clock::SystemClock::Boot;
     for (unsigned offset = 0; offset < StateSize;)
     {
         const unsigned type = dinput_vxd.format[offset];
@@ -358,7 +359,7 @@ void Application::DinputKey(unsigned scan, bool down)
     Store(dinput_vxd.keyboard_state + scan, &value, 1);
     unsigned sequence = 0;
     if (dinput_vxd.sequence) { sequence = Read32(dinput_vxd.sequence) + 1; Write32(dinput_vxd.sequence, sequence); }
-    const unsigned time = (unsigned)(Now() / 1000);
+    const unsigned time = (unsigned)(Now() / 1000) + Win98Clock::SystemClock::Boot;
     for (unsigned n = 0; n < dinput_vxd.count; ++n)
     {
         const unsigned i = dinput_vxd.instances[n];
