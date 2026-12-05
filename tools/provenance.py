@@ -57,12 +57,12 @@ SOURCES = {
         ('build/gdi-audit/USER.EXE',)),
     'user-provenance.json': (
         ('tools/test_user_draw.py', 'tools/import_user.py', 'tools/gui_inventory.py',
-         'tools/user_draw_bridge.cpp'),
+         'tools/user_draw_bridge.cpp', 'tools/gdi_truetype_none.cpp'),
         ('build/gdi-audit/USER.EXE',)),
     'frame-control-provenance.json': (
         ('tools/test_frame_control.py', 'tools/import_frame_control.py', 'tools/import_user.py',
          'tools/gui_inventory.py', 'tools/marlett_glyphs.py', 'tools/truetype_hint.py',
-         'tools/frame_control_bridge.cpp'),
+         'tools/frame_control_bridge.cpp', 'tools/gdi_truetype_none.cpp'),
         ('build/gdi-audit/USER.EXE', 'build/nonclient-fidelity/fonts/MARLETT.TTF')),
     'dialog-provenance.json': (
         ('tools/import_dialog.py', 'tools/import_user.py', 'tools/gui_inventory.py'),

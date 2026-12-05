@@ -278,7 +278,8 @@ def build_user_draw_bridge(source, output):
     it themselves instead of loading a library an earlier run left."""
     root = Path(__file__).resolve().parents[1]
     return build_bridge(source, output, flags=["-DUSER_DRAW_NO_VECTORS",
-                        *[str(root / "src" / f"{name}.cpp") for name in USER_DRAW_SOURCES]])
+                        *[str(root / "src" / f"{name}.cpp") for name in USER_DRAW_SOURCES],
+                        str(root / "tools/gdi_truetype_none.cpp")])
 
 
 def load_bridge(output, bridge, *sources, flags=()):

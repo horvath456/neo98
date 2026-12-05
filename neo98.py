@@ -186,7 +186,7 @@ def user_assets(refresh=False):
         subprocess.run([str(python),str(ROOT/'tools/gui_inventory.py')],check=True)
         output=BUILD/'user';output.mkdir(exist_ok=True)
         subprocess.run(['clang++','-std=c++17','-O2','-DUSER_DRAW_NO_VECTORS',*shared_library_flags(),
-            str(ROOT/'tools/user_draw_bridge.cpp'),*[str(ROOT/'src'/f'{name}.cpp') for name in ('user_draw','gdi','dib_text','dibeng','win98_rect')],
+            str(ROOT/'tools/user_draw_bridge.cpp'),*[str(ROOT/'src'/f'{name}.cpp') for name in ('user_draw','gdi','dib_text','dibeng','win98_rect')],str(ROOT/'tools/gdi_truetype_none.cpp'),
             '-o',str(output/'draw.dylib')],check=True,env=tool_environment())
         subprocess.run([str(python),str(ROOT/'tools/test_user_draw.py')],check=True)
     if refresh:
@@ -240,6 +240,7 @@ def frame_control_assets():
                         str(ROOT / "tools/frame_control_bridge.cpp"),
                         *[str(ROOT / "src" / f"{name}.cpp")
                           for name in ("user_draw", "gdi", "dib_text", "dibeng", "win98_rect")],
+                        str(ROOT / "tools/gdi_truetype_none.cpp"),
                         "-o", str(output / "frame-control.dylib")], check=True, env=tool_environment())
         subprocess.run([str(analysis_python()), str(ROOT / "tools/test_frame_control.py")], check=True)
     return generated_assets("frame-control-provenance.json", regenerate,

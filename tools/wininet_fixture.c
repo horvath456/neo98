@@ -14,8 +14,6 @@ API U CloseHandle(U);
 API U URLDownloadToFileA(void *, const char *, const char *, U, void *);
 
 API U InternetGetConnectedState(U *, U);
-API U GetTickCount(void);
-API void Sleep(U);
 API U InternetOpenA(const char *, U, const char *, const char *, U);
 API U InternetOpenUrlA(U, const char *, const char *, U, U, U);
 API U InternetReadFile(U, void *, U, U *);
@@ -79,11 +77,6 @@ void mainCRTStartup(void)
     if (p[0] == 'h') given = p;
     while (*p >= '0' && *p <= '9') port = port * 10 + (U)(*p++ - '0');
 
-    /* WININET looks at RAS again when three seconds of GetTickCount have
-       passed since its last look, the first one counted from zero. Windows
-       has run longer than that before a program starts; this machine has
-       just started. */
-    while (GetTickCount() < 3200) Sleep(100);
     ok = InternetGetConnectedState(&flags, 0);
     number("connected", ok);
     number("connected_flags", flags);
