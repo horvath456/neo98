@@ -46,8 +46,14 @@ extern "C" unsigned dib_transfer(const unsigned *a, unsigned char *info,
   TransferMemory io(info, bits);
   unsigned result = 0;
   if (a[0] < 2) {
-    unsigned args[] = {0, bitmap, a[4], a[5], 0x10000, 0x1000, 0};
+    // GDI wants a DC for the colours even when the bitmap is not in it.
+    unsigned dc = Gdi::CreateCompatibleDC();
+    if (!dc)
+      abort();
+    unsigned args[] = {dc, bitmap, a[4], a[5], 0x10000, 0x1000, 0};
     result = Gdi::DibApi(a[0] ? "GetDIBits" : "SetDIBits", args, io);
+    if (!Gdi::DeleteDC(dc))
+      abort();
   } else {
     unsigned dc = Gdi::CreateCompatibleDC(),
              old = Gdi::SelectObject(dc, bitmap);

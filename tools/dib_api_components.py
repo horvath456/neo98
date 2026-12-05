@@ -49,7 +49,7 @@ def test(source=None):
     shared = ['-dynamiclib'] if sys.platform == 'darwin' else ['-shared', '-fPIC']
     sanitize = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
     raster = [source / 'gdi.cpp', ROOT / 'src/dibeng.cpp', ROOT / 'src/dib_text.cpp',
-              ROOT / 'src/win98_rect.cpp']
+              ROOT / 'src/win98_rect.cpp', ROOT / 'tools/gdi_truetype_none.cpp']
     cases = [
         ('layout', 'dib_api_bridge.cpp', 'DIB_API_STANDALONE'),
         ('public', 'dib_api_public_bridge.cpp', 'DIB_API_PUBLIC_STANDALONE'),
