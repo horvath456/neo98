@@ -126,10 +126,10 @@ struct DpmiFrame
     Bit32u x_edx, x_esi, x_edi, done;
     Bit32u dta;
     // A translated call (FrXlat): its pointers, the registers as the client
-    // gave them.
+    // gave them. 0300h-0302h keep the client's registers in x_eax-x_ebp too.
     DpmiXArg args[4];
     Bit8u nargs, pad5[3];
-    Bit32u x_ebx, x_ebp, x_eax;
+    Bit32u x_ebx, x_ebp, x_eax, x_ecx;
 };
 
 struct DpmiCallback
@@ -177,7 +177,11 @@ struct DpmiState
     Bit16u depth, pad2;
     DpmiClient clients[4];
     DpmiFrame frames[32];
-    struct { Bit32u linear, bytes; Bit32s handle; Bit8u owner, pad[3]; } blocks[64];
+    // 0501h's blocks: as many as the PIF's 64 MB in pieces of 16 KB. A
+    // heap grows in pieces of 64 KB (Watcom's runtime under DOS/4GW,
+    // PMODE/W and DOS32/A; DJGPP's sbrk keeps 256 blocks); with 64 here
+    // malloc failed after 4 MB with the memory still free.
+    struct { Bit32u linear, bytes; Bit32s handle; Bit8u owner, pad[3]; } blocks[4096];
     struct { Bit16u sel, seg, count; Bit8u owner, pad; } dos_blocks[32];
     struct { Bit16u seg, sel; } segments[32]; // 0002h: one selector per segment
     Bit8u ldt_owner[DpmiLdtEntries];        // 0 free, 1-4 a client, 0xff the host
@@ -630,6 +634,11 @@ void DpmiTranslate(Bit8u function)
     reg_esp = (reg_esp & cpu.stack.notmask) | ((reg_esp + frame) & cpu.stack.mask);
     DpmiFrame &f = DpmiPushFrame(FrTranslate);
     DpmiSavePm(f, eip, code, eflags);
+    // The client's registers come back as they were: only the structure
+    // carries the answer of real mode (DJGPP's __dpmi_int leaves its frame
+    // through EBP right after INT 31h).
+    f.x_eax = reg_eax; f.x_ebx = reg_ebx; f.x_ecx = reg_ecx; f.x_edx = reg_edx;
+    f.x_esi = reg_esi; f.x_edi = reg_edi; f.x_ebp = reg_ebp;
     f.function = function;
     f.data_sel = SegValue(es);
     f.data_off = wide ? reg_edi : reg_di;
@@ -669,8 +678,9 @@ void DpmiTranslated(DpmiFrame &f)
     mem_writew(rm + 0x22, r_es); mem_writew(rm + 0x24, r_ds); mem_writew(rm + 0x26, r_fs); mem_writew(rm + 0x28, r_gs);
     // The client's own SS:SP of the structure stays; a host stack is not his.
     if (mem_readw(rm + 0x30) || mem_readw(rm + 0x2e)) { mem_writew(rm + 0x30, r_ss); mem_writew(rm + 0x2e, r_sp); }
-    // Back after INT 31h: AX and the registers of the call are the client's.
-    reg_eax = (reg_eax & 0xffff0000) | (f.function == 0 ? 0x0300 : f.function == 1 ? 0x0301 : 0x0302);
+    // Back after INT 31h: all registers are the client's, AX the function.
+    reg_eax = f.x_eax; reg_ebx = f.x_ebx; reg_ecx = f.x_ecx; reg_edx = f.x_edx;
+    reg_esi = f.x_esi; reg_edi = f.x_edi; reg_ebp = f.x_ebp;
     reg_flags &= ~FLAG_CF;
     --dpmi.depth;
 }
@@ -1932,7 +1942,18 @@ Bitu DpmiPmEntry()
         {
         case 0x31: DpmiInt31(); return CBRET_NONE;
         case 0x21:
-            if (reg_ah == 0x4c) { DpmiReflect(0x21); return CBRET_NONE; }
+            if (reg_ah == 0x4c)
+            {
+                // DOS ends the client in real mode, and what runs after it
+                // finds no 32-bit values of the client in the high words: a
+                // DOS/4GW program started after another one found the high
+                // word of the other's EBP, ran its kernel on a stack beyond
+                // its segment and ended with a general protection fault.
+                reg_eax &= 0xffff; reg_ebx &= 0xffff; reg_ecx &= 0xffff; reg_edx &= 0xffff;
+                reg_esi &= 0xffff; reg_edi &= 0xffff; reg_ebp &= 0xffff;
+                DpmiReflect(0x21);
+                return CBRET_NONE;
+            }
             if (reg_ah == 0x00) { DpmiIllegalEnd(0x21); return CBRET_NONE; }
             DpmiInt21();
             return CBRET_NONE;
