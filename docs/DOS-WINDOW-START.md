@@ -337,8 +337,8 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   USER's code EW_EXITANDEXECAPP (44h, `Application::SessionExitToDos`); the
   host starts again with that program alone, without Windows' sound and
   logon, and when it has ended, with Windows, which starts as at any start:
-  the startup sound, run=, StartUp. A PIF set to MS-DOS mode without
-  "Warn before entering MS-DOS mode" off (PRGINIT_REALMODESILENT, flPrgInit
+  the startup sound, run=, StartUp. A PIF set to MS-DOS mode with
+  "Warn before entering MS-DOS mode" (PRGINIT_REALMODESILENT, flPrgInit
   100h, clear) asks first, as WINOLDAP does, with string 318 of
   WINOA386.MOD ("This program is set to run in MS-DOS mode and cannot run
   while other programs are running. All other programs will close if you
