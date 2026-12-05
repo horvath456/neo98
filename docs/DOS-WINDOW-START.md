@@ -337,7 +337,18 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   USER's code EW_EXITANDEXECAPP (44h, `Application::SessionExitToDos`); the
   host starts again with that program alone, without Windows' sound and
   logon, and when it has ended, with Windows, which starts as at any start:
-  the startup sound, run=, StartUp. Before, Neo98's session stayed: the
+  the startup sound, run=, StartUp. A PIF set to MS-DOS mode without
+  "Warn before entering MS-DOS mode" off (PRGINIT_REALMODESILENT, flPrgInit
+  100h, clear) asks first, as WINOLDAP does, with string 318 of
+  WINOA386.MOD ("This program is set to run in MS-DOS mode and cannot run
+  while other programs are running. All other programs will close if you
+  choose to continue." and "Do you want to continue?"), Yes and No; No
+  leaves Windows as it is and runs nothing. A program that does not close
+  keeps Windows, with string 319 ("One or more programs did not close. Quit
+  your other programs, and then try again."). The box has the program's
+  title and the exclamation mark, as WINOLDAP's question of Close (not
+  measured). "Exit To Dos.pif" of SHELL32 has the bit and does not ask
+  (`tools/test_dos_mode_warn_host.py`). Before, Neo98's session stayed: the
   programs that ran kept running, and nothing of Windows' start ran again;
   and before that, the machine ran its own shell in the folder of the
   program that chose it, `ver` named DOSBox and DOS 5.00, and `win`

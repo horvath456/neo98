@@ -157,6 +157,9 @@ struct Application::DosVmState
     DosVm::Session *session = nullptr;
     unsigned window = 0;
     char title[80] = {};          // the PIF title, or the program's name
+    // MS-DOS mode without PRGINIT_REALMODESILENT (flPrgInit 100h, "Warn
+    // before entering MS-DOS mode" of Advanced): WINOLDAP asks first.
+    bool dos_mode_warn = false;
     char shown_title[120] = {};   // what the caption says right now
     char running[9] = {};         // the program DOS runs, as the provider reports it
     // The program's own PIF sets the size of the environment: Windows runs
@@ -1014,6 +1017,19 @@ void Application::DosVmCloseQuestion(char *out, unsigned capacity)
             snprintf(out, capacity, "%s%s%s", part[0] + (part[0][0] == '+'), part[1] + (part[1][0] == '+'),
                      part[2] + (part[2][0] == '+'));
     }
+    delete[] module;
+}
+
+// A string of WINOA386.MOD by its number; without the module, `fallback`.
+void Application::DosVmWoaText(unsigned id, const char *fallback, char *out, unsigned capacity)
+{
+    snprintf(out, capacity, "%s", fallback);
+    unsigned size = 0, error = 0;
+    unsigned char *module = DosVmWoaModule(size);
+    Win98Ne::Image image;
+    char text[512];
+    if (module && image.Parse(module, size, error) && WoaString(image, module, id, text, sizeof text))
+        snprintf(out, capacity, "%s", text + (text[0] == '+'));
     delete[] module;
 }
 
@@ -2288,6 +2304,7 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     const unsigned init = Win98PifMgr::Detail::Word(prg + Win98PifMgr::PrgFlagsInit);
     l.dos_mode = (init & 0x8) != 0;
     l.hide_windows = (init & 0x4) != 0;
+    d.dos_mode_warn = l.dos_mode && !(init & 0x100);
     // MS-DOS mode: Win98 leaves Windows and boots DOS with the sections as
     // CONFIG.SYS and AUTOEXEC.BAT. The machine is DOS already; it takes the
     // AUTOEXEC.BAT lines before the program, EMM386's NOEMS from CONFIG.SYS,
@@ -3023,13 +3040,41 @@ void Application::RunDosVm()
     // that can start again the program runs in the session, full screen.
     if (d.launch.dos_mode && !dos_mode_boot && HasSessionEndHook())
     {
+        // "Warn before entering MS-DOS mode": WINOLDAP's question, string
+        // 318 of WINOA386.MOD, Yes and No; No leaves Windows as it is. The
+        // box's title and icon are those of WINOLDAP's other questions (the
+        // program's title, the exclamation mark; not measured).
+        if (d.dos_mode_warn)
+        {
+            char question[512];
+            DosVmWoaText(318, "This program is set to run in MS-DOS mode and cannot run while other programs are running. "
+                              "All other programs will close if you choose to continue. \r\n\r\nDo you want to continue?",
+                         question, sizeof question);
+            const unsigned answer = MessageBox(0, question, d.title, 0x34); // MB_YESNO | MB_ICONEXCLAMATION
+            if (log)
+            {
+                char text[400];
+                snprintf(text, sizeof text, "DOSVM MS-DOS mode: asked for %s, answer %u", dos_mode_program, answer);
+                log(text);
+            }
+            if (answer != 6) { DosVmExit(0); return; }
+        }
         if (log)
         {
             char text[400];
             snprintf(text, sizeof text, "DOSVM MS-DOS mode: Windows ends for %s", dos_mode_program);
             log(text);
         }
-        EndSession(0, SessionExitToDos);
+        // A program that did not close keeps Windows: string 319, "One or
+        // more programs did not close. Quit your other programs, and then
+        // try again."
+        if (!EndSession(0, SessionExitToDos))
+        {
+            char text[256];
+            DosVmWoaText(319, "One or more programs did not close. Quit your other programs, and then try again.", text,
+                         sizeof text);
+            MessageBox(0, text, d.title, 0x30); // MB_OK | MB_ICONEXCLAMATION
+        }
         DosVmExit(0);
         return;
     }

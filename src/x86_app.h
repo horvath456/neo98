@@ -2155,6 +2155,7 @@ private:
     void DosVmReleaseKeys();
     void DosVmHoldShiftKeys();
     void DosVmCloseQuestion(char *out, unsigned capacity);
+    void DosVmWoaText(unsigned id, const char *fallback, char *out, unsigned capacity);
     static constexpr unsigned DosIllegalBoxToken = 0x71000059;
     void DosVmIllegalBox(unsigned reason, const char *place);
     unsigned DosVmIllegalBoxMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
