@@ -518,7 +518,10 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         // tools/dos_memory_fixture.c, docs/DOS-WINDOW-MEMORY.md): XMS as
         // much as the PIF says, the DPMI host's blocks as much as its DPMI
         // size (0 is Auto: all there is). The machine has room for both, the
-        // first megabyte and the host's own tables.
+        // first megabyte and the host's own tables. Auto is the most the
+        // machine has, 64 MB, as Windows 98 offered 65535 KB of XMS for Auto
+        // and its DPMI host what the computer had: a DOS extender that wants
+        // 32 MB gets them without a PIF.
         unsigned char env_group[0x58] = {};
         Win98PifMgr::Get(*record, Win98PifMgr::GroupEnv, env_group, sizeof env_group, 0);
         const unsigned dpmi_maximum = Win98PifMgr::Detail::Word(env_group + 0x56);
@@ -526,12 +529,12 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         d.launch.dpmi_kb = dpmi_maximum != 0xffff ? dpmi_maximum : 0;
         // EMS as much as the PIF says; Auto at most 16 MB free.
         d.launch.ems_kb = ems_maximum != 0xffff ? ems_maximum : ~0u;
-        if (d.launch.xms_kb != ~0u || d.launch.dpmi_kb)
         {
-            const unsigned xms_mb = d.launch.xms_kb != ~0u ? (d.launch.xms_kb + 1023) / 1024 : 14;
+            const unsigned most = 64;
+            const unsigned xms_mb = d.launch.xms_kb != ~0u ? (d.launch.xms_kb + 1023) / 1024 : most;
             const unsigned ems_mb = d.launch.ems && d.launch.ems_kb != ~0u ? (d.launch.ems_kb + 1023) / 1024 : 0;
-            const unsigned mb = 2 + xms_mb + ems_mb + (d.launch.dpmi_kb ? (d.launch.dpmi_kb + 1023) / 1024 : 14);
-            d.launch.memory_mb = mb < 4 ? 4 : mb > 64 ? 64 : mb;
+            const unsigned mb = 2 + xms_mb + ems_mb + (d.launch.dpmi_kb ? (d.launch.dpmi_kb + 1023) / 1024 : most);
+            d.launch.memory_mb = mb < 4 ? 4 : mb > most ? most : mb;
         }
         DosVmMachineSettings(*record, prg, mem, vid);
         delete record;

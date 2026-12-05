@@ -128,7 +128,12 @@ Not served: watchpoints never fire; 0E01h keeps the coprocessor bits it is
 given without emulating anything (Windows answers them in 0E00h the same).
 
 The DPMI size of the PIF limits the host's blocks; Neo98's machine has the
-XMS size, the DPMI size (14 MB for Auto) and two megabytes more.
+XMS size, the DPMI size and two megabytes more, at most 64 MB, which is
+also what it has when either is Auto: Windows' host gives Auto all the
+computer has, so a DOS extender that asks for 32 MB gets them without a
+PIF. Before, Auto counted 14 MB, and a box with both on Auto had a machine
+of 16 MB. The Memory page lists sizes up to 16384 KB as Windows' does; a
+larger size up to 65535 KB is typed into the box.
 
 ## What the host translates beyond files
 
