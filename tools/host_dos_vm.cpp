@@ -879,6 +879,7 @@ class Machine
     // The Close of the window (INT 2Fh AX=168Fh, tools/build_dosbox_pure.py).
     unsigned close_acknowledged_seen = 0, close_cancelled_seen = 0;
     bool CloseAware() { return core.state()->close_aware; }
+    bool MouseSteps() { return core.state()->mouse_steps; }
     void RequestClose(bool on) { core.state()->close_requested = on; }
     unsigned CloseAnswer()
     {
@@ -2469,6 +2470,7 @@ void ProviderAnswerClipboardCall(void *, DosVm::Session *session, const DosVm::C
     reinterpret_cast<Machine *>(session)->AnswerClipboardCall(call);
 }
 bool ProviderCloseAware(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->CloseAware(); }
+bool ProviderMouseSteps(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->MouseSteps(); }
 void ProviderRequestClose(void *, DosVm::Session *session, bool on) { reinterpret_cast<Machine *>(session)->RequestClose(on); }
 unsigned ProviderCloseAnswer(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->CloseAnswer(); }
 bool ProviderScreenText(void *, DosVm::Session *session, unsigned &columns, unsigned &rows, unsigned short *cells, unsigned capacity)
@@ -2564,6 +2566,7 @@ void Install(Logger log, const Drive *drives, unsigned count)
     provider.TakeClipboardCall = ProviderTakeClipboardCall;
     provider.AnswerClipboardCall = ProviderAnswerClipboardCall;
     provider.CloseAware = ProviderCloseAware;
+    provider.MouseSteps = ProviderMouseSteps;
     provider.RequestClose = ProviderRequestClose;
     provider.CloseAnswer = ProviderCloseAnswer;
     provider.ScreenText = ProviderScreenText;

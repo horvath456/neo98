@@ -14,7 +14,10 @@ the Properties button of the DOS window's toolbar):
 The page writes `neo98_modem=com1` and `neo98_packet_driver=0x60` into the
 PIF's MACHINE OPTIONS section (`src/x86_pif_options.cpp`); the machine
 started from the PIF has them (`tools/host_dos_vm.cpp`). Both are off
-unless the page sets them.
+unless the page sets them. As in Windows 98, the properties are those of the
+file that is started. A program started by a batch file (Arachne by
+`ARACHNE.BAT`) runs in the machine of the batch file, so the page belongs
+to the batch file's properties.
 
 ## The modem
 
@@ -59,7 +62,7 @@ Behind the driver is no card but a router of the host
 
 | Address | Is |
 | --- | --- |
-| 10.0.2.15 | the DOS machine, given by DHCP |
+| 10.0.2.15 | the DOS machine, given by DHCP or BOOTP |
 | 10.0.2.2 | the router; a connection to it reaches the computer Neo98 runs on |
 | 10.0.2.3 | the name server (the host's own resolver, A records) |
 | 255.255.255.0 | the mask |
@@ -78,8 +81,11 @@ lets the user). Connections do not come in, and there is no IPv6.
   server.
 - **mTCP**: a file with `PACKETINT 0x60`, `SET MTCPCFG=` naming it, `DHCP`,
   then `HTGET`, `FTP`, `IRCJR`, `TELNET`.
-- **Arachne**: the packet driver with DHCP. It knows no HTTPS: pages made
-  for old computers, such as `http://frogfind.com` or
+- **Arachne**: the packet driver on the properties of `ARACHNE.BAT`, and
+  "BOOTP or DHCP" in its Packet Wizard. Arachne moves its pointer by the
+  mouse's steps, so its window holds the mouse after the first click
+  ([DOS-WINDOW-MOUSE.md](DOS-WINDOW-MOUSE.md)). It knows no HTTPS: pages
+  made for old computers, such as `http://frogfind.com` or
   `http://68k.news`, work.
 - **Terminal programs** (Telix, Telemate, Qmodem): `ATDT host:port` to a
   BBS that is reachable by telnet.
@@ -87,7 +93,7 @@ lets the user). Connections do not come in, and there is no IPv6.
 ## Tests
 
 - `tools/test_host_network_native.py`: the router frame by frame (DHCP,
-  ARP, ICMP echo, DNS, UDP, TCP with lost segments, a reset for a closed
+  BOOTP, ARP, ICMP echo, DNS, UDP, TCP with lost segments, a reset for a closed
   port) and the modem command by command (dialing, `+++`, `ATO`, `ATH`,
   `BUSY`, `NO CARRIER`), against servers of the host.
 - `tools/test_dos_network_host.py`: a DOS program on each way, started

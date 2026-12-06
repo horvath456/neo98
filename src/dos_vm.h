@@ -119,6 +119,11 @@ struct Provider
     // 1 right, bit 2 middle. The DOS mouse driver takes the place: in a
     // window Win98's VMD puts the DOS pointer where the Windows pointer is; the step drives the motion counters (mickeys).
     void (*Mouse)(void *owner, Session *, int dx, int dy, unsigned x, unsigned y, unsigned buttons) = nullptr;
+    // Whether the running program moves a pointer of its own by the motion
+    // counters (INT 33h function 0Bh) rather than taking the driver's place:
+    // its pointer does not follow the Windows pointer, so the window holds
+    // the mouse for it as for the exclusive mouse.
+    bool (*MouseSteps)(void *owner, Session *) = nullptr;
     // Mixed sound of the machine, 44100 stereo frames a second, signed 16
     // bit, into `out`; answers how many frames it wrote.
     unsigned (*Audio)(void *owner, Session *, short *out, unsigned frames) = nullptr;

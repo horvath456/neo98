@@ -2977,6 +2977,8 @@ bool Application::DosVmService(bool modal)
     {
         d.finished = true;
         d.exit_code = code;
+        // The mouse a program held by its steps is Windows' again.
+        if (d.captured && !d.exclusive) DosVmReleaseMouse();
         if (log)
         {
             char text[400];
@@ -3787,9 +3789,10 @@ void Application::DosVmCopySelection()
     DosVmTitle();
 }
 
-// The exclusive mouse of the Misc page: the pointer is hidden and held in the
-// client area, every movement goes to DOS.
-void Application::DosVmCaptureMouse()
+// The exclusive mouse of the Misc page, and the mouse of a program that
+// moves a pointer of its own by the motion counters: the Windows pointer is
+// hidden and held in the client area, every movement goes to DOS.
+void Application::DosVmCaptureMouse(const char *why)
 {
     auto &d = *dos_vm;
     if (!d.window || d.captured) return;
@@ -3806,6 +3809,34 @@ void Application::DosVmCaptureMouse()
     Api("SetCapture", &d.window);
     d.captured = true;
     d.mouse_seen = false;
+    if (log) { char text[120]; snprintf(text, sizeof text, "DOSVM mouse held (%s)", why); log(text); }
+}
+// The held pointer goes back to the middle of the picture once it has gone a
+// quarter of the way to an edge, so a movement to one side never ends at
+// the edge of the window: the steps of the hand reach DOS as they are, as
+// VMD gives them to the DOS mouse of an exclusive VM.
+void Application::DosVmRecentreMouse()
+{
+    auto &d = *dos_vm;
+    if (!d.window || !d.captured || !d.mouse_seen) return;
+    const unsigned rect = Allocate(16);
+    if (!rect) return;
+    const unsigned client[] = {d.window, rect};
+    Api("GetClientRect", client);
+    const int width = (int)Read32(rect + 8), height = (int)Read32(rect + 12) - d.Strip();
+    const int cx = width / 2, cy = d.Strip() + height / 2;
+    if (width < 8 || height < 8 ||
+        (abs(d.mouse_x - cx) < width / 4 && abs(d.mouse_y - cy) < height / 4)) { Free(rect); return; }
+    Write32(rect, (unsigned)cx);
+    Write32(rect + 4, (unsigned)cy);
+    const unsigned point[] = {d.window, rect};
+    Api("ClientToScreen", point);
+    const unsigned place[] = {Read32(rect), Read32(rect + 4)};
+    Free(rect);
+    // The move the warp brings is no step: it ends where the last one is taken from.
+    d.mouse_x = cx;
+    d.mouse_y = cy;
+    Api("SetCursorPos", place);
 }
 void Application::DosVmReleaseMouse()
 {
@@ -3817,6 +3848,7 @@ void Application::DosVmReleaseMouse()
     const unsigned show[] = {1};
     Api("ShowCursor", show);
     Api("ReleaseCapture", none);
+    if (log) log("DOSVM mouse let go");
 }
 
 // A click in the strip: the seven buttons of WINOLDAP. Mark starts the
@@ -4307,7 +4339,8 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             if(y>=d->Strip()) {const unsigned cursor[1]={0};Api("SetCursor",cursor);}
             else DefaultWindowMessage(hwnd,0x0020,hwnd,1u|(message<<16));
         }
-        if (y < d->Strip())
+        // The held mouse is the program's alone, also over the strip.
+        if (y < d->Strip() && !d->captured)
         {
             if (message == 0x0201) { GiveTail(tail); DosVmToolbarClick(x, y); }
             if (dos_vm) dos_vm->mouse_seen = false;
@@ -4344,17 +4377,39 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
             return 0;
         }
         // Exclusive mode: the first click takes the pointer into the window
-        // until the window loses the focus.
-        if (d->exclusive && !d->captured && message == 0x0201) { DosVmCaptureMouse(); return 0; }
+        // until the window loses the focus. A program that moves a pointer of
+        // its own by the motion counters (Arachne) gets the mouse the same
+        // way: its pointer starts where it likes and stops at its own edges,
+        // so it would drift away from the Windows pointer. On the full screen
+        // the mouse is the program's from its first movement, as the screen is.
+        const auto *provider = DosVm::Current();
+        const bool steps = provider && provider->MouseSteps && provider->MouseSteps(provider->owner, d->session);
+        if (d->captured && !d->exclusive && !steps) DosVmReleaseMouse();
+        if (!d->captured && message == 0x0201 && (d->exclusive || steps))
+        {
+            DosVmCaptureMouse(d->exclusive ? "exclusive mode" : "the program counts the mouse's steps");
+            return 0;
+        }
+        if (!d->captured && steps && d->fullscreen && User::GetForegroundWindow() == d->window)
+            DosVmCaptureMouse("the program counts the mouse's steps on the full screen");
+        // The steps in the pixels of the DOS mode: the window's movement
+        // divided by the scale it shows the picture at. What the division
+        // leaves stays for the next move, on each axis, so slow movement
+        // still arrives.
         int dx = 0, dy = 0;
         if (d->mouse_seen)
         {
-            if (d->scale) { dx = (x - d->mouse_x) / (int)d->scale; dy = (y - d->mouse_y) / (int)d->scale; }
-            else { dx = (x - d->mouse_x) * (int)d->raw_width / (int)ScreenWidth; dy = (y - d->mouse_y) * (int)d->raw_height / (int)ScreenHeight; }
+            auto step = [](int now, int &last, unsigned scale, unsigned raw, unsigned shown) {
+                if (!raw || (!scale && !shown)) { last = now; return 0; }
+                const int moved = now - last;
+                const int pixels = scale ? moved / (int)scale : (int)((long long)moved * (int)raw / (int)shown);
+                if (pixels) last += scale ? pixels * (int)scale : (int)((long long)pixels * (int)shown / (int)raw);
+                return pixels;
+            };
+            dx = step(x, d->mouse_x, d->scale, d->raw_width, ScreenWidth);
+            dy = step(y, d->mouse_y, d->scale, d->raw_height, ScreenHeight);
         }
-        // Keep the remainder of the division for the next step, so slow
-        // movement still arrives.
-        if (dx || dy || !d->mouse_seen) { d->mouse_x = x; d->mouse_y = y; }
+        else { d->mouse_x = x; d->mouse_y = y; }
         d->mouse_seen = true;
         const unsigned buttons = (wp & 1 ? 1u : 0u) | (wp & 2 ? 2u : 0u) | (wp & 0x10 ? 4u : 0u);
         // The place: where the Windows pointer is over the picture, as
@@ -4374,8 +4429,8 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
                 d->place_y = clamp(((long long)(y - d->Strip()) * 2 + 1) * 32768 / (int)d->height);
             }
         }
-        const auto *provider = DosVm::Current();
         if (provider) provider->Mouse(provider->owner, d->session, dx, dy, d->place_x, d->place_y, buttons);
+        if (d->captured) DosVmRecentreMouse();
         return 0;
     }
     case 0x0010: // WM_CLOSE

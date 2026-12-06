@@ -2142,7 +2142,8 @@ private:
     bool DosVmPictureSize(bool zoomed,unsigned &width,unsigned &height);
     bool DosVmTextCells(const unsigned short *cells, unsigned columns, unsigned rows, const void *raster, unsigned fw,
                         unsigned fh);
-    void DosVmCaptureMouse();
+    void DosVmCaptureMouse(const char *why);
+    void DosVmRecentreMouse();
     void DosVmReleaseMouse();
     // The PIF groups the window applies itself (Misc page) and the ones the
     // machine gets at its start; src/x86_dos_vm.cpp.

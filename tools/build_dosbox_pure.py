@@ -111,6 +111,7 @@ def patch_libretro(text):
 // NEO98: the state the host shares with the core.
 static Neo98DbpState DBP_Neo98;
 Neo98DbpState* DBP_Neo98State() { return &DBP_Neo98; }
+void DBP_Neo98MouseSteps() { DBP_Neo98.mouse_steps = true; }
 bool DBP_Neo98Active() { return DBP_Neo98.active; }
 const char* DBP_Neo98Environment() { return DBP_Neo98.environment; }
 // NEO98: what the machine's shell says, in the words of Windows 98's
@@ -431,6 +432,8 @@ static void init_dosbox_load_dosboxconf(''')
 	control->Init();''')
     text = replace_once(text, '''	extern const char* RunningProgram;
 	bool was_game_running = dbp_game_running;''', '''	extern const char* RunningProgram;
+	// NEO98: a program that starts or ends has not counted the mouse's steps.
+	if (strncmp(DBP_Neo98.running_program, RunningProgram, sizeof(DBP_Neo98.running_program) - 1)) DBP_Neo98.mouse_steps = false;
 	safe_strncpy(DBP_Neo98.running_program, RunningProgram, sizeof(DBP_Neo98.running_program)); // NEO98: for the window title
 	DBP_Neo98.close_aware = false; // NEO98: a program that starts or ends has not asked for Close
 	bool was_game_running = dbp_game_running;''')
@@ -1533,7 +1536,13 @@ def patch_mouse(text):
 			reg_cx = oldMask;''', '''			// Return old values
 			DBP_Neo98MouseOwner(oldSeg, oldOfs); // NEO98
 			reg_cx = oldMask;''')
-    text = replace_once(text, 'static struct {', 'bool DBP_Neo98MouseOwner(Bit16u &segment, Bit16u &offset); // NEO98: neo98_dpmi.inc\nstatic struct {')
+    text = replace_once(text, 'static struct {', 'bool DBP_Neo98MouseOwner(Bit16u &segment, Bit16u &offset); // NEO98: neo98_dpmi.inc\nvoid DBP_Neo98MouseSteps(); // NEO98\nstatic struct {')
+    # A program that reads the motion counters moves a pointer of its own
+    # (Arachne): the window holds the mouse for it (DBP_Neo98.mouse_steps).
+    text = replace_once(text, '''	case 0x0b:	/* Read Motion Data */
+''', '''	case 0x0b:	/* Read Motion Data */
+		DBP_Neo98MouseSteps(); // NEO98
+''')
     text = replace_once(text, 'mouse.mode = mode;',
                         'mouse.mode = mode;\n\tmouse.neo98_absolute_range = false;')
     # The alternate event handlers of 0018h and 0019h, as the driver of a DOS

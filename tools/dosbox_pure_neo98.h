@@ -191,6 +191,11 @@ struct Neo98DbpState
     // host sets `close_requested` when the window is closed.
     volatile bool close_aware = false, close_requested = false;
     volatile unsigned close_acknowledged = 0, close_cancelled = 0;
+    // Written by the core: the running program reads the mouse's motion
+    // counters (INT 33h function 0Bh) and moves a pointer of its own by
+    // them, as Arachne does, instead of taking the driver's place (function
+    // 3). Cleared when a program starts or ends.
+    volatile bool mouse_steps = false;
     // Written by the core: pasted keys wait in the BIOS buffer or the
     // keyboard controller for the program to read them. The paste lasts
     // until it has ("Paste - " in the title, as in WINOLDAP).
