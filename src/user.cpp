@@ -2072,6 +2072,30 @@ static void PaintVisibleFrame(HWND h, Window &w, unsigned region, bool keep = tr
             // A frame painted for the window (WM_NCPAINT, WM_NCACTIVATE)
             // is the one the composition keeps.
             if (keep) w.frame_signature = FrameSignature(h, w);
+            // USER paints it through the window's DC, whose release checks
+            // the saved pixels of the windows above (SpbCheckDce): what lies
+            // beneath a CS_SAVEBITS window or a popup menu has changed and
+            // is painted again when that window goes, not restored. Without
+            // this, the Start menu that dropped over an active caption put
+            // the caption back blue after the window had gone inactive.
+            // Only the frame is drawn, the four strips around the client
+            // area: a frame painted beneath a saved window leaves the saved
+            // client pixels (a board drawn through GetDC) valid.
+            if (AnySaved())
+            {
+                const Gdi::RECT whole = WindowScreenRect(w);
+                Gdi::RECT box = whole;
+                if (region > 1 && !Gdi::RegionBounds(region, &box)) box = {};
+                const Gdi::RECT strips[] = {{whole.left, whole.top, whole.right, area.top},
+                                            {whole.left, area.bottom, whole.right, whole.bottom},
+                                            {whole.left, area.top, area.left, area.bottom},
+                                            {area.right, area.top, whole.right, area.bottom}};
+                for (const auto &strip : strips)
+                {
+                    Gdi::RECT cut{};
+                    if (Win98::IntersectRect(&cut, &strip, &box)) UnderlyingChanged(h, cut);
+                }
+            }
         }
         Gdi::RestoreDC(screen, save);
     }
