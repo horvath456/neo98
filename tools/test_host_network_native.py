@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Host unit tests for the network of a DOS machine: tools/host_ethernet.h,
-the router behind its packet driver (DHCP, ARP, ICMP echo, DNS, UDP and TCP
+the router behind its packet driver (DHCP, BOOTP, ARP, ICMP echo, DNS, UDP and TCP
 against servers of this host, TCP with lost segments), and
 tools/host_modem.h, the modem on its COM port (AT commands, dialing a
 server of this host, +++, hanging up). clang++ with ASan/UBSan.

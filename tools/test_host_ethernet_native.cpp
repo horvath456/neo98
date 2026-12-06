@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tools/host_ethernet.h as a DOS program's TCP/IP stack sees it: frames in,
-// frames out, against servers of this host. DHCP, ARP, ICMP echo of the
+// frames out, against servers of this host. DHCP, BOOTP, ARP, ICMP echo of the
 // router, a name of the host's resolver, UDP and TCP through the router to
 // 127.0.0.1 (10.0.2.2 for the machine), TCP with segments the machine loses,
 // and a reset for a port nobody listens on.
@@ -145,6 +145,31 @@ int main()
             if (u[at] == 6) dns = Get32(u.data() + at + 2) == NameAddress;
         }
         Check(offer && router && dns, "DHCP: an offer of 10.0.2.15, router 10.0.2.2, name server 10.0.2.3");
+        g.ip = GuestAddress;
+    }
+    // BOOTP: a request without a DHCP message type, as WATTCP asks.
+    {
+        std::vector<u8> d(300, 0);
+        d[0] = 1; d[1] = 1; d[2] = 6;
+        Put32(d.data() + 4, 0x2468ace0);
+        memcpy(d.data() + 28, GuestMac, 6);
+        Put32(d.data() + 236, 0x63825363);
+        d[240] = 255;
+        g.ip = 0;
+        g.Udp(0xffffffff, 68, 67, d);
+        const auto u = Payload(g.Next(), 17);
+        bool reply = u.size() > 248 && Get16(u.data() + 2) == 68 && u[8] == 2 &&
+                     Get32(u.data() + 8 + 4) == 0x2468ace0 && Get32(u.data() + 8 + 16) == GuestAddress;
+        bool mask = false, router = false, dns = false, type = false;
+        for (size_t at = 8 + 240; reply && at + 1 < u.size() && u[at] != 255; at += 2 + u[at + 1])
+        {
+            if (u[at] == 1) mask = Get32(u.data() + at + 2) == 0xffffff00;
+            if (u[at] == 3) router = Get32(u.data() + at + 2) == RouterAddress;
+            if (u[at] == 6) dns = Get32(u.data() + at + 2) == NameAddress;
+            if (u[at] == 53) type = true;
+        }
+        Check(reply && mask && router && dns && !type,
+              "BOOTP: a reply of 10.0.2.15 with mask, router and name server, without a DHCP type");
         g.ip = GuestAddress;
     }
     // ARP for the router.

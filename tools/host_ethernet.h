@@ -5,7 +5,7 @@
 // Watt-32, a game's own) sends and receives Ethernet frames; this side
 // answers them with the sockets of the host, so no privileges, no tap device
 // and no capture library are needed:
-//   10.0.2.15  the DOS machine, given by DHCP (a fixed address works too)
+//   10.0.2.15  the DOS machine, given by DHCP or BOOTP (a fixed address works too)
 //   10.0.2.2   the router; a connection to it reaches the host itself
 //              (127.0.0.1), every other address goes out to the internet
 //   10.0.2.3   the name server: A records by the host's own resolver
@@ -428,19 +428,22 @@ class Router
 
     void Dhcp(const u8 *d, unsigned n)
     {
-        if (n < 240 || d[0] != 1 || Get32(d + 236) != 0x63825363) return;
+        if (n < 236 || d[0] != 1) return;
+        const bool vendor = n >= 240 && Get32(d + 236) == 0x63825363;
         unsigned type = 0;
-        for (unsigned at = 240; at < n && d[at] != 255;)
+        for (unsigned at = 240; vendor && at < n && d[at] != 255;)
         {
             if (d[at] == 0) { ++at; continue; }
             if (at + 1 >= n || at + 2 + d[at + 1] > n) break;
             if (d[at] == 53 && d[at + 1] >= 1) type = d[at + 2];
             at += 2 + d[at + 1];
         }
-        // DISCOVER gets an OFFER, REQUEST and INFORM an ACK; the address is
-        // always the same one.
+        // DISCOVER gets an OFFER, REQUEST and INFORM an ACK. A request
+        // without a message type is BOOTP, as the WATTCP of Arachne and
+        // other programs of the time asks, and its reply has none either.
+        // The address is always the same one.
         unsigned answer = type == 1 ? 2 : (type == 3 || type == 8) ? 5 : 0;
-        if (!answer) return;
+        if (type && !answer) return;
         u8 r[300] = {};
         r[0] = 2;
         r[1] = 1;
@@ -460,14 +463,17 @@ class Router
             at += length;
         };
         u8 v[4];
-        v[0] = (u8)answer;
-        option(53, 1, v);
-        Put32(v, RouterAddress);
-        option(54, 4, v);
-        if (type != 8)
+        if (answer)
         {
-            Put32(v, 86400);
-            option(51, 4, v);
+            v[0] = (u8)answer;
+            option(53, 1, v);
+            Put32(v, RouterAddress);
+            option(54, 4, v);
+            if (type != 8)
+            {
+                Put32(v, 86400);
+                option(51, 4, v);
+            }
         }
         Put32(v, Mask);
         option(1, 4, v);
