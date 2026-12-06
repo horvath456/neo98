@@ -192,6 +192,15 @@ const Bit32u DpmiFlagIopl = 0x3000;
 
 DpmiClient &DpmiCurrent() { return dpmi.clients[(dpmi.current ? dpmi.current : 1) - 1]; }
 bool DpmiWide() { return dpmi.current && DpmiCurrent().bits32; }
+// Where the real-mode vector of hooked vector `h` went before the host took
+// it: `target` while it is not the host's entry, else the vector the current
+// client found there, and when that was the host's entry too (a client below
+// it, its parent, hooked the vector first: DJGPP's start takes INT 9 for
+// Ctrl+C in every program), the vector that client found, down to the one
+// before them all. Without it a child's keyboard interrupt went from its
+// handler to real mode and straight back to its handler, round and round
+// (HOLLER.EXE starting HOLLERC.EXE, a key pressed while it ran).
+RealPt DpmiRmBefore(unsigned h, RealPt target);
 
 // ---------------------------------------------------------------- tables
 PhysPt DpmiDescriptorAt(Bit16u sel)
@@ -578,6 +587,19 @@ void DpmiSetFrameIf(bool on)
     mem_writew(at, on ? (Bit16u)(flags | FLAG_IF) : (Bit16u)(flags & ~FLAG_IF));
 }
 
+RealPt DpmiRmBefore(unsigned h, RealPt target)
+{
+    const RealPt entry = RealMake(dpmi.rm_stubs, (Bit16u)((RmHooks + h) * 4));
+    // The current client, then the ones below it, the newest first.
+    const unsigned first = dpmi.current ? dpmi.current - 1u : 0u;
+    for (unsigned n = 0; n < 4 && target == entry; ++n)
+    {
+        const DpmiClient &c = dpmi.clients[(first + 4 - n) % 4];
+        if (c.used && c.rm_hooked[h]) target = c.rm_saved[h];
+    }
+    return target;
+}
+
 // ------------------------------------------------------------ reflection
 // The interrupt `vector` of protected mode goes to the vector of real mode;
 // its frame comes off the client's stack and the host's frame remembers
@@ -602,10 +624,8 @@ void DpmiReflect(Bit8u vector, Bit8u kind = FrReflect)
     // The vector of real mode; where the host took it for the client's
     // handler, the one before (the handler passed the interrupt on).
     RealPt target = RealGetVec(vector);
-    const DpmiClient &c = DpmiCurrent();
     for (unsigned h = 0; h < DpmiHookedCount; ++h)
-        if (dpmi_hooked[h] == vector && c.rm_hooked[h] && target == RealMake(dpmi.rm_stubs, (Bit16u)((RmHooks + h) * 4)))
-            target = c.rm_saved[h];
+        if (dpmi_hooked[h] == vector) target = DpmiRmBefore(h, target);
     DpmiLoadCs(RealSeg(target));
     reg_eip = RealOff(target);
     SETFLAGBIT(IF, false);
@@ -2172,7 +2192,8 @@ Bitu DpmiRmEntry()
         if (!c.vec_sel[vector])
         {
             // Not taken any more: the vector before.
-            const RealPt before = c.rm_saved[index - RmHooks];
+            const unsigned h = index - RmHooks;
+            const RealPt before = DpmiRmBefore(h, RealMake(dpmi.rm_stubs, (Bit16u)((RmHooks + h) * 4)));
             DpmiLoadCs(RealSeg(before));
             reg_eip = RealOff(before);
             return CBRET_NONE;
