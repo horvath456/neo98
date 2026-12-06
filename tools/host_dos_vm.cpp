@@ -433,6 +433,10 @@ constexpr unsigned MaxSessions = 8;
 extern const SlotCallbacks slot_callbacks[MaxSessions];
 
 // One DOS session: a slot with its own image of the core.
+// The drives of Install when they changed since `seen` (the number of their
+// last change): copied into `out`, with that number. Defined with them below.
+bool LatestDrives(unsigned seen, unsigned &generation, Neo98DbpDrive *out, unsigned &count);
+
 class Machine
 {
   public:
@@ -456,9 +460,10 @@ class Machine
         if (const CommHost::Provider *h = CommHost::Current()) h->Close(h->owner, port, CommHost::DosHolder(slot));
     }
 
-    // The drives of every session, from Install.
+    // The drives of every session, from Install, and the number of the
+    // change of Install's list they are.
     Neo98DbpDrive drives[Neo98DbpState::DriveCapacity];
-    unsigned drive_count = 0;
+    unsigned drive_count = 0, drive_generation = 0;
 
     bool Start(const DosVm::Launch &launch, char *error, unsigned capacity)
     {
@@ -1826,6 +1831,22 @@ class Machine
                 cursor[3] = state->cursor_end;
                 cursor_height = state->cursor_height;
             }
+            // A drive that came or changed while the machine ran (Install
+            // again: a folder the Finder mounted as D:). The core mounts it
+            // before its next frame (DBP_Neo98MountDrives), as a DOS box of
+            // Windows 98 sees a drive that came after it.
+            {
+                unsigned generation = 0, count = 0;
+                if (LatestDrives(drive_generation, generation, drives, count))
+                {
+                    drive_generation = generation;
+                    drive_count = count;
+                    for (unsigned i = 0; i < count; ++i) state->drives[i] = drives[i];
+                    state->drive_count = count;
+                    state->drives_changed = true;
+                    Logf("DOSVM drives changed drives=%u", count);
+                }
+            }
             // The DOS thread stands at the frame boundary after retro_run,
             // so the request is complete when it is read here.
             if (state->windows_request != windows_seen)
@@ -2182,7 +2203,16 @@ const SlotCallbacks slot_callbacks[MaxSessions] = {Slot<0>::callbacks, Slot<1>::
                                                    Slot<4>::callbacks, Slot<5>::callbacks, Slot<6>::callbacks, Slot<7>::callbacks};
 std::mutex slots_lock;
 Neo98DbpDrive configured_drives[Neo98DbpState::DriveCapacity];
-unsigned configured_drive_count = 0;
+unsigned configured_drive_count = 0, configured_generation = 0;
+bool LatestDrives(unsigned seen, unsigned &generation, Neo98DbpDrive *out, unsigned &count)
+{
+    std::lock_guard<std::mutex> guard(slots_lock);
+    if (seen == configured_generation) return false;
+    generation = configured_generation;
+    count = configured_drive_count;
+    for (unsigned i = 0; i < count; ++i) out[i] = configured_drives[i];
+    return true;
+}
 
 // A drive the Windows side keeps (HostDosVm::Drive::volume): the calls of the
 // DOS drive in the core (tools/dosbox_pure_files.inc) land here, on the DOS
@@ -2299,6 +2329,7 @@ DosVm::Session *ProviderStart(void *, const DosVm::Launch &launch, char *error, 
                 free_machine = &m;
                 m.slot = unsigned(&m - machines);
                 m.drive_count = configured_drive_count;
+                m.drive_generation = configured_generation;
                 for (unsigned i = 0; i < m.drive_count; ++i) m.drives[i] = configured_drives[i];
                 m.in_use = true;
                 break;
@@ -2409,6 +2440,7 @@ void Install(Logger log, const Drive *drives, unsigned count)
     logger = log;
     {
         std::lock_guard<std::mutex> guard(slots_lock);
+        ++configured_generation;
         configured_drive_count = 0;
         for (unsigned i = 0; i < count && configured_drive_count < Neo98DbpState::DriveCapacity; ++i)
         {

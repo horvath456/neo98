@@ -81,6 +81,12 @@ struct Neo98DbpState
     bool active = false;
     Neo98DbpDrive drives[DriveCapacity];
     unsigned drive_count = 0;
+    // Set by the host at a frame boundary when it has written another list
+    // of drives into `drives` (a folder the Mac's Finder mounted as D: while
+    // the window was open): the core mounts what it does not have yet
+    // before the next frame, as a DOS box of Windows 98 sees a drive that
+    // came after it, and clears the flag.
+    volatile bool drives_changed = false;
     // The guest directory the program starts in, "D:\GAMES\OMF". Empty means
     // the root of C:.
     char working_directory[260] = {};

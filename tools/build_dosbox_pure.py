@@ -189,9 +189,13 @@ bool DBP_Neo98WindowsAgain(const char* name)
 // NEO98: before every frame. Paste types the queued text (neo98_paste.inc).
 // The screen feeds Mark/Copy.
 #include "neo98_paste.inc"
+static void DBP_Neo98MountDrives();
 void DBP_Neo98FrameHook()
 {
 	if (!DBP_Neo98.active) return;
+	// Drives that came while the machine ran (the host wrote the list at
+	// the frame boundary before this frame).
+	if (DBP_Neo98.drives_changed) { DBP_Neo98.drives_changed = false; DBP_Neo98MountDrives(); }
 	DBP_Neo98PasteFrame();
 	// While a 3dfx Voodoo has the monitor, the text mode of the VGA behind
 	// it is not what the screen shows.
@@ -244,19 +248,12 @@ static bool DBP_Neo98WindowsThere()
 #include "neo98_clipboard.inc"
 // NEO98: the DPMI host of a DOS box of Windows (INT 2Fh AX=1687h, neo98_dpmi.inc).
 #include "neo98_dpmi.inc"
-static void DBP_Neo98Mount()
+// The drives of DBP_Neo98.drives, each letter DOS does not have yet: at the
+// start, and again for drives that came while the machine ran. A letter it
+// has stays as it is, also when the host has another folder behind it now:
+// a program may run from the drive.
+static void DBP_Neo98MountDrives()
 {
-	// The DOS of a DOS box of Windows 98 SE: MS-DOS 7.10 (INT 21h AX=3000h
-	// answered 0A07h, 3306h BX 0A07h; tools/dos_dpmi_api_fixture.asm, R).
-	dos.version.major = 7;
-	dos.version.minor = 10;
-	DBP_Neo98DpmiInstall();
-	DOS_DelMultiplexHandler(DBP_Neo98CloseAware);
-	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
-	DOS_DelMultiplexHandler(DBP_Neo98Clipboard);
-	DOS_AddMultiplexHandler(DBP_Neo98Clipboard);
-	DOS_DelMultiplexHandler(DBP_Neo98WindowsThere);
-	DOS_AddMultiplexHandler(DBP_Neo98WindowsThere);
 	for (unsigned i = 0; i != DBP_Neo98.drive_count && i != Neo98DbpState::DriveCapacity; i++)
 	{
 		const Neo98DbpDrive& d = DBP_Neo98.drives[i];
@@ -295,6 +292,21 @@ static void DBP_Neo98Mount()
 		Drives[letter-'A'] = drive;
 		mem_writeb(Real2Phys(dos.tables.mediaid) + (letter-'A') * 9, drive->GetMediaByte());
 	}
+}
+static void DBP_Neo98Mount()
+{
+	// The DOS of a DOS box of Windows 98 SE: MS-DOS 7.10 (INT 21h AX=3000h
+	// answered 0A07h, 3306h BX 0A07h; tools/dos_dpmi_api_fixture.asm, R).
+	dos.version.major = 7;
+	dos.version.minor = 10;
+	DBP_Neo98DpmiInstall();
+	DOS_DelMultiplexHandler(DBP_Neo98CloseAware);
+	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
+	DOS_DelMultiplexHandler(DBP_Neo98Clipboard);
+	DOS_AddMultiplexHandler(DBP_Neo98Clipboard);
+	DOS_DelMultiplexHandler(DBP_Neo98WindowsThere);
+	DOS_AddMultiplexHandler(DBP_Neo98WindowsThere);
+	DBP_Neo98MountDrives();
 	if (!Drives['C'-'A'])
 	{
 		DOS_Drive* drive = new unionDrive(*new memoryDrive(), (const char*)NULL, true, false);

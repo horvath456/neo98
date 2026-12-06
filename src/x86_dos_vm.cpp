@@ -688,12 +688,17 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         snprintf(d.launch.command, sizeof d.launch.command, "%s\\COMMAND.COM", windows);
         snprintf(d.launch.directory, sizeof d.launch.directory, "%.2s\\", windows);
     }
-    // COMMAND.COM uses the DOS machine's shell. Only a bare invocation is
-    // interactive: dropping /C would leave CRT _popen waiting forever.
+    // COMMAND.COM is Windows' own, the file the PIF names (the MS-DOS
+    // Prompt's C:\WINDOWS\COMMAND.COM), as in MS-DOS mode: its prompt, its
+    // commands and its answers are Windows 98's ("Bad command or file
+    // name", "Invalid drive specification", DIR's lines), not the DOS
+    // machine's shell's ("Illegal command", "Drive D does not exist! You
+    // must mount it first"). It runs by its full path: by its name alone
+    // the shell would take its own COMMAND of drive Z:.
     else if (SameText(Leaf(dos_program), "COMMAND.COM"))
     {
-        if(parameters[0]) snprintf(d.launch.command,sizeof d.launch.command,"Z:\\COMMAND.COM %s",parameters);
-        else d.launch.command[0]=0;
+        if (parameters[0]) snprintf(d.launch.command, sizeof d.launch.command, "%s %s", dos_program, parameters);
+        else snprintf(d.launch.command, sizeof d.launch.command, "%s", dos_program);
     }
     // The DOS keyboard layout follows the layout of the session, by the
     // language of its layout handle; DOSBox's names for them.

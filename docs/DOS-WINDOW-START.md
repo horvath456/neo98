@@ -48,6 +48,23 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   do that. (dos_settings_effect_fixture's PIF with all of these was
   "SETPIF - SETPIF"; its parameters had nothing to do with it.) Neo98
   names it so (`via_shell` in `src/x86_dos_vm.cpp`) and sets CMDLINE.
+- **The command interpreter.** A PIF of COMMAND.COM (the MS-DOS Prompt's
+  C:\WINDOWS\COMMAND.COM) has the DOS machine run that file, as MS-DOS mode
+  does (below): its banner, its prompt and its answers are Windows 98's
+  ("Bad command or file name", "Invalid drive specification", `ver`:
+  "Windows 98 [Version 4.10.2222]"; `tools/test_dos_prompt_shell_host.py`).
+  Before, the machine ran its own shell for it, whose answers were DOSBox's
+  ("Illegal command", "Drive D does not exist! You must mount it first").
+  The environment still names the machine's shell in COMSPEC
+  (Z:\COMMAND.COM, `docs/DOS-WINDOW-MEMORY.md`).
+- **Drives that come later.** A drive mounted while a DOS window is open (a
+  folder the Mac's Finder mounts as D:, a folder of the host's menu) is
+  there in that window from its next frame on, as in a DOS box of Windows
+  98. A letter the window has already stays as it is, also when the host
+  puts another folder behind it (a program may run from it): only windows
+  started after that see the new folder, unless the Windows side keeps the
+  drive's files (a game machine's layers), which follow the medium. Before,
+  a window had only the drives there were when it started.
 - **The end.** When the program ends, the window closes if "Close on exit"
   is set; otherwise it stays as "Finished - " only when the program has put
   something on the screen. A program that never wrote to it closes its
