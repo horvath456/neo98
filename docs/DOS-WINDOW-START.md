@@ -58,8 +58,12 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   A batch file runs in the same COMMAND.COM (`COMMAND.COM /C`, as Windows
   98 starts one), and COMSPEC and PATH are the session's, so a program that
   runs COMMAND.COM by COMSPEC gets Windows' own too
-  (`docs/DOS-WINDOW-MEMORY.md`). What the machine's shell still runs, the
-  autoexec with the PIF's batch file, answers in Windows' words. Before, a
+  (`docs/DOS-WINDOW-MEMORY.md`). The window ends with the code of the
+  batch file's last program, as before; a batch file of ECHO on ends with
+  COMMAND.COM's prompt line, which keeps the window as "Finished - ". What
+  the machine's shell still runs, the autoexec with the PIF's batch file and
+  the batch file of a game machine (its states start it over through that
+  shell), answers in Windows' words. Before, a
   batch file ran in the machine's shell, COMSPEC named it
   (Z:\COMMAND.COM) and PATH ended with its drive Z:, so `mount` worked in
   a batch file or a program's "DOS shell".

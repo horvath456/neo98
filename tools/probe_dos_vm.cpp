@@ -519,8 +519,10 @@ static bool scenario(Session &s, const Scenario &sc, const char *out)
     }
     if (!strcmp(name, "emptybat"))
     {
-        // A batch file that prints nothing leaves no window behind, also
-        // without "Close on exit": one line of output would have kept it.
+        // A batch file that prints nothing (ECHO off) leaves no window
+        // behind, also without "Close on exit": one line of output would
+        // have kept it, the prompt line COMMAND.COM ends a batch file of
+        // ECHO on with as well.
         unsigned code = 259;
         while (s.pump() && (code = s.exit_code(process)) == 259) {}
         for (unsigned i = 0; i < 20; ++i) s.pump();

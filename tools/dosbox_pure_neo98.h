@@ -252,6 +252,18 @@ struct Neo98DbpState
     void (*serial_configure)(void *owner, unsigned port, unsigned baud, unsigned data_bits, unsigned parity,
                              unsigned stop_bits) = nullptr;
     void *serial_owner = nullptr;
+    // The packet driver of a network card (tools/dosbox_pure_packet.inc).
+    // Set by the host before retro_load_game: with a vector of 60h to 80h
+    // the machine has a driver of class 1 (Ethernet) there, with the card
+    // address `packet_mac`. send hands the host a frame the program sends;
+    // receive answers the next frame for the machine and its length, zero
+    // when none waits, and never waits. Both are called on the DOS thread,
+    // receive once a millisecond while a program has a handle.
+    unsigned packet_vector = 0;
+    unsigned char packet_mac[6] = {};
+    void (*packet_send)(void *owner, const unsigned char *frame, unsigned length) = nullptr;
+    unsigned (*packet_receive)(void *owner, unsigned char *out, unsigned capacity) = nullptr;
+    void *packet_owner = nullptr;
     // Saved states. Written by the core after every
     // retro_serialize and retro_unserialize: the error of its archive
     // (DBPArchive::EError, zero for none), the number that goes with it

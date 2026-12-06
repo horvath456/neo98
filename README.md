@@ -16,7 +16,7 @@ Neo98 brings the software of the late 90s back to your computer. You install you
 - **The real Windows 98.** Explorer, the Start menu, the dialogs and the system programs come from your own CD and run unchanged, so everything looks and behaves the way you remember it.
 - **Seamless mode.** The Windows desktop steps aside and every program gets its own window on your Mac or Linux desktop. Or keep the whole Windows desktop in one window, or in fullscreen.
 - **3D games** that use Direct3D 5 to 9, DirectDraw, OpenGL or 3dfx Glide.
-- **DOS games and programs**, through DOSBox Pure.
+- **DOS games and programs**, through DOSBox Pure, with a modem or a network card to [reach the internet](docs/DOS-NETWORK.md).
 - **Save states.** Game machines give a game its own window and its own copy of its files, and let you save the game's state at any moment and continue later.
 - **At home on your desktop.** Open `.exe` files and CD images from Finder or your file manager, copy and paste between Windows and your other apps, and use any folder as drive D:.
 - **Sound, game controllers, the microphone and the internet** for Windows programs.

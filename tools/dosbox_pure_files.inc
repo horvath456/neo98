@@ -1081,7 +1081,14 @@ bool DBP_Neo98Lfn()
 					LfnFail(DOSERR_ACCESS_DENIED);
 					return true;
 				}
+				// Closed as DOS closes its last handle: with one reference. A
+				// file of the drive below an overlay (Union_WriteHandle) lets
+				// its own file go at that count only, and stayed open, with
+				// its file of the host, from Windows' COMMAND.COM's every
+				// redirection into a new file.
+				made_file->AddRef();
 				made_file->Close();
+				made_file->RemoveRef();
 				delete made_file;
 				LfnPath made;
 				if (!LfnResolve((std::string(1, (char)('A' + p.drive)) + ":\\" + p.longp).c_str(), made, false) ||

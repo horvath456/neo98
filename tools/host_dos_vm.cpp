@@ -20,6 +20,8 @@
 #include "../src/sound.h"
 #include "dosbox_pure_neo98.h"
 #include "../src/comm_host.h"
+#include "host_ethernet.h"
+#include "host_modem.h"
 #include "../third_party/dosbox-pure/libretro-common/include/libretro.h"
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -453,8 +455,17 @@ class Machine
     {
         for (unsigned port = 0; port < CommHost::PortCapacity; ++port) ReleaseSerial(port);
     }
+    // The network of the PIF's Network page (src/x86_pif_options.cpp): a
+    // modem on a COM port that dials the internet (tools/host_modem.h) and
+    // a packet driver whose frames go to a router of the host
+    // (tools/host_ethernet.h). Both live from the start of the machine to
+    // its end and are used on the DOS thread alone.
+    int modem_port = -1;
+    std::unique_ptr<HostModem::Modem> modem;
+    std::unique_ptr<HostEthernet::Router> router;
     void ReleaseSerial(unsigned port)
     {
+        if ((int)port == modem_port) return;
         if (!(serial_held & (1u << port))) return;
         serial_held &= ~(1u << port);
         if (const CommHost::Provider *h = CommHost::Current()) h->Close(h->owner, port, CommHost::DosHolder(slot));
@@ -516,16 +527,51 @@ class Machine
             state->voodoo_frame = VoodooSink;
             state->voodoo_owner = this;
         }
+        // The network of the PIF: "neo98_modem" names the COM port of the
+        // modem, "neo98_packet_driver" the interrupt of the packet driver.
+        modem.reset();
+        router.reset();
+        modem_port = -1;
+        std::string network;
+        if (LaunchOption(options, "neo98_modem", network) && network.size() == 4 && !strncmp(network.c_str(), "com", 3) &&
+            network[3] >= '1' && network[3] <= '4')
+        {
+            modem_port = network[3] - '1';
+            modem = std::make_unique<HostModem::Modem>();
+            Logf("DOSVM modem COM%d", modem_port + 1);
+        }
+        if (LaunchOption(options, "neo98_packet_driver", network))
+        {
+            const unsigned long vector = strtoul(network.c_str(), nullptr, 16);
+            if (vector >= 0x60 && vector <= 0x80)
+            {
+                static const unsigned char mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+                router = std::make_unique<HostEthernet::Router>(mac);
+                state->packet_vector = (unsigned)vector;
+                memcpy(state->packet_mac, mac, sizeof mac);
+                state->packet_owner = this;
+                state->packet_send = [](void *o, const unsigned char *frame, unsigned length) {
+                    static_cast<Machine *>(o)->router->Send(frame, length);
+                };
+                state->packet_receive = [](void *o, unsigned char *out, unsigned capacity) {
+                    return static_cast<Machine *>(o)->router->Receive(out, capacity);
+                };
+                Logf("DOSVM packet driver INT %02lXh", vector);
+            }
+        }
         // The serial ports: a port the host has an endpoint for is a 16550
         // with that line, held by this machine from its first register write
-        // until it ends.
-        if (CommHost::Current())
+        // until it ends; the port of the modem has the modem as its line.
+        if (CommHost::Current() || modem)
         {
             state->serial_owner = this;
-            state->serial_attached = [](void *, unsigned port) { return CommHost::Attached(port); };
+            state->serial_attached = [](void *o, unsigned port) {
+                return (int)port == static_cast<Machine *>(o)->modem_port || CommHost::Attached(port);
+            };
             state->serial_claim = [](void *o, unsigned port) {
-                const CommHost::Provider *h = CommHost::Current();
                 auto *self = static_cast<Machine *>(o);
+                if ((int)port == self->modem_port) return true;
+                const CommHost::Provider *h = CommHost::Current();
                 if (!h || !h->Open(h->owner, port, CommHost::DosHolder(self->slot))) return false;
                 self->serial_held |= 1u << port;
                 return true;
@@ -534,23 +580,33 @@ class Machine
                 auto *self = static_cast<Machine *>(o);
                 self->ReleaseSerial(port);
             };
-            state->serial_read = [](void *, unsigned port, unsigned char *out, unsigned capacity) {
+            state->serial_read = [](void *o, unsigned port, unsigned char *out, unsigned capacity) {
+                auto *self = static_cast<Machine *>(o);
+                if ((int)port == self->modem_port) return self->modem->Read(out, capacity);
                 const CommHost::Provider *h = CommHost::Current();
                 return h ? h->Read(h->owner, port, out, capacity) : 0u;
             };
-            state->serial_write = [](void *, unsigned port, const unsigned char *data, unsigned count) {
-                if (const CommHost::Provider *h = CommHost::Current()) h->Write(h->owner, port, data, count);
+            state->serial_write = [](void *o, unsigned port, const unsigned char *data, unsigned count) {
+                auto *self = static_cast<Machine *>(o);
+                if ((int)port == self->modem_port) self->modem->Write(data, count);
+                else if (const CommHost::Provider *h = CommHost::Current()) h->Write(h->owner, port, data, count);
             };
-            state->serial_lines = [](void *, unsigned port) {
+            state->serial_lines = [](void *o, unsigned port) {
+                auto *self = static_cast<Machine *>(o);
+                if ((int)port == self->modem_port) return self->modem->Lines();
                 const CommHost::Provider *h = CommHost::Current();
                 return h ? h->Lines(h->owner, port) : 0u;
             };
-            state->serial_control = [](void *, unsigned port, bool dtr, bool rts, bool line_break) {
-                if (const CommHost::Provider *h = CommHost::Current()) h->Control(h->owner, port, dtr, rts, line_break);
+            state->serial_control = [](void *o, unsigned port, bool dtr, bool rts, bool line_break) {
+                auto *self = static_cast<Machine *>(o);
+                if ((int)port == self->modem_port) self->modem->Control(dtr, rts, line_break);
+                else if (const CommHost::Provider *h = CommHost::Current()) h->Control(h->owner, port, dtr, rts, line_break);
             };
-            state->serial_configure = [](void *, unsigned port, unsigned baud, unsigned data_bits, unsigned parity,
+            state->serial_configure = [](void *o, unsigned port, unsigned baud, unsigned data_bits, unsigned parity,
                                          unsigned stop_bits) {
-                if (const CommHost::Provider *h = CommHost::Current())
+                auto *self = static_cast<Machine *>(o);
+                if ((int)port == self->modem_port) self->modem->Configure(baud);
+                else if (const CommHost::Provider *h = CommHost::Current())
                     h->Configure(h->owner, port, baud, data_bits, parity, stop_bits);
             };
         }
@@ -680,6 +736,10 @@ class Machine
         core.unload_game();
         core.deinit();
         core.state()->active = false;
+        // The DOS thread has ended: the network goes with the machine.
+        modem.reset();
+        router.reset();
+        modem_port = -1;
         Logf("DOSVM stopped pictures=%u runs=%u", serial, frames_run);
     }
     bool NewFrame(unsigned seen, DosVm::Frame &out)

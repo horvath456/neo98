@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Extra DOS property pages for Sound, Graphics, and Hardware. Store
+// Extra DOS property pages for Sound, Graphics, Hardware and Network. Store
 // nondefault values as name=value lines in the PIF MACHINE OPTIONS section
 // (src/win98_pifmgr.h). The DOS process forwards them to the VM through
 // src/x86_dos_vm.cpp and tools/host_dos_vm.cpp.
@@ -26,8 +26,9 @@ struct Value
 };
 // A control of a page and the option it sets. A combo lists `values` (the
 // first is shown for an option the PIF does not name); a check box is on
-// for values[1] and off for values[0]; a slider walks the values.
-enum Kind : unsigned char { KindCombo, KindCheck, KindSlider, KindMidi };
+// for values[1] and off for values[0]; a slider walks the values; a text
+// says what the rows above it do and sets nothing.
+enum Kind : unsigned char { KindCombo, KindCheck, KindSlider, KindMidi, KindText };
 struct Option
 {
     const char *key, *label;
@@ -97,6 +98,12 @@ const Value Layouts[] = {{"", "Same as Windows"}, {"us", "United States"}, {"uk"
                          {"ru", "Russian"}, {"gk", "Greek"}, {"tr", "Turkish"}};
 const Value MouseSpeeds[] = {{"1.0", "100%"}, {"0.25", "25%"}, {"0.5", "50%"}, {"0.75", "75%"}, {"1.25", "125%"}, {"1.5", "150%"},
                              {"2.0", "200%"}, {"2.5", "250%"}, {"3.0", "300%"}, {"4.0", "400%"}, {"5.0", "500%"}};
+// The network (tools/host_dos_vm.cpp): the COM port of a modem that dials
+// the internet (tools/host_modem.h), and the interrupt of a packet driver
+// whose frames go to a router of the host (tools/host_ethernet.h).
+const Value ModemPorts[] = {{"none", "None"}, {"com1", "COM1"}, {"com2", "COM2"}, {"com3", "COM3"}, {"com4", "COM4"}};
+const Value PacketDrivers[] = {{"none", "None"}, {"0x60", "INT 60h"}, {"0x61", "INT 61h"}, {"0x62", "INT 62h"},
+                               {"0x63", "INT 63h"}, {"0x7e", "INT 7Eh"}};
 // MIDI: the fixed choices; files of C:\WINDOWS\SYSTEM follow (MidiFiles).
 const Value MidiChoices[] = {{"frontend", "General MIDI synthesizer"}, {"disabled", "None"}};
 
@@ -166,7 +173,20 @@ const Row Input[] = {
     {313, {"joystick_timed", "Timed &joystick intervals", KindCheck, VALUES(OffOn), "true"}},
 };
 const Group HardwareGroups[] = {{"Processor", VALUES(Processor)}, {"Input", VALUES(Input)}};
-const Page Pages[] = {{"Sound", VALUES(SoundGroups)}, {"Graphics", VALUES(GraphicsGroups)}, {"Hardware", VALUES(HardwareGroups)}};
+const Row Modem[] = {
+    {401, {"neo98_modem", "&Modem on:", KindCombo, VALUES(ModemPorts), "none"}},
+    {402, {"", "A Hayes modem that dials the internet: ATDT host:port or ATD\"host:port\" connects to a server, as a WiFi "
+               "modem does. ATH hangs up.", KindText, nullptr, 0, ""}},
+};
+const Row Card[] = {
+    {411, {"neo98_packet_driver", "&Packet driver:", KindCombo, VALUES(PacketDrivers), "none"}},
+    {412, {"", "An Ethernet card for programs with a TCP/IP stack of their own (mTCP, Watt-32, Arachne). Choose DHCP; "
+               "a program that wants the values: address 10.0.2.15, mask 255.255.255.0, gateway 10.0.2.2 (this "
+               "computer), DNS 10.0.2.3.", KindText, nullptr, 0, ""}},
+};
+const Group NetworkGroups[] = {{"Modem", VALUES(Modem)}, {"Network card", VALUES(Card)}};
+const Page Pages[] = {{"Sound", VALUES(SoundGroups)}, {"Graphics", VALUES(GraphicsGroups)}, {"Hardware", VALUES(HardwareGroups)},
+                      {"Network", VALUES(NetworkGroups)}};
 constexpr unsigned PageCount = sizeof Pages / sizeof Pages[0];
 
 // The layout: a group box per group, 12 units of title, then 14 units for a
@@ -175,8 +195,12 @@ constexpr unsigned PageCount = sizeof Pages / sizeof Pages[0];
 // above. Every page has to fit into the height of PIFMGR's own pages, 200
 // units (template 108); the Sound page ran 8 units past it.
 constexpr unsigned Margin = 7, LabelX = 14, LabelWidth = 56, FieldX = 72, ComboHeight = 14, CheckHeight = 12,
-                   SliderHeight = 22, SliderTrack = 14, GroupTop = 12;
-unsigned RowHeight(const Row &r) { return r.beside ? 0 : r.option.kind == KindCheck ? CheckHeight : ComboHeight; }
+                   SliderHeight = 22, SliderTrack = 14, GroupTop = 12, TextHeight = 36;
+unsigned RowHeight(const Row &r)
+{
+    if (r.beside) return 0;
+    return r.option.kind == KindCheck ? CheckHeight : r.option.kind == KindText ? TextHeight : ComboHeight;
+}
 
 // A 16-bit dialog template, the form of PIFMGR's own.
 struct Template
@@ -244,7 +268,9 @@ void Build(Template &t, const Page &page, unsigned cx, unsigned cy)
                 t.Item(x - 3, top + 8, column_width - 2, SliderTrack, row.id, Visible | TabStop | 0x1, "msctls_trackbar", "");
                 continue;
             }
-            if (o.kind == KindCheck && row.beside)
+            if (o.kind == KindText)
+                t.Item(LabelX, row_y + 1, width - 14, TextHeight - 3, row.id, Visible, 0x82, o.label);
+            else if (o.kind == KindCheck && row.beside)
                 t.Item(LabelX + (width - 14) / 2, row_y - CheckHeight + 1, (width - 14) / 2, 10, row.id,
                        Visible | TabStop | 3, 0x80, o.label);
             else if (o.kind == KindCheck)
@@ -439,6 +465,7 @@ unsigned Application::PifOptionMessage(unsigned index, unsigned hwnd, unsigned m
             {
                 const Row &row = p.groups[g].rows[r];
                 const Option &o = row.option;
+                if (o.kind == KindText) continue;
                 char value[260];
                 if (!Get(section, o.key, value, sizeof value)) snprintf(value, sizeof value, "%s", o.fallback);
                 const unsigned control = User::GetDlgItem(hwnd, row.id);
@@ -496,7 +523,7 @@ unsigned Application::PifOptionMessage(unsigned index, unsigned hwnd, unsigned m
     {
         const unsigned id = wp & 0xffff, code = wp >> 16;
         const Row *row = FindRow(p, id);
-        if (!row) return 0;
+        if (!row || row->option.kind == KindText) return 0;
         if ((row->option.kind == KindCheck && code == BnClicked) || (row->option.kind != KindCheck && code == CbnSelChange))
         {
             PifOptionEnable(hwnd, page);
@@ -525,6 +552,7 @@ unsigned Application::PifOptionMessage(unsigned index, unsigned hwnd, unsigned m
             {
                 const Row &row = p.groups[g].rows[r];
                 const Option &o = row.option;
+                if (o.kind == KindText) continue;
                 const unsigned control = User::GetDlgItem(hwnd, row.id);
                 if (!control) continue;
                 char value[260];

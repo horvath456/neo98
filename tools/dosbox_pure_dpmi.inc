@@ -2251,7 +2251,12 @@ static void DBP_Neo98DpmiInstall()
 }
 
 // Called by the patched DOS_Terminate with the PSP that ends.
-void DBP_Neo98DpmiTerminate(Bit16u psp) { DpmiTerminated(psp); }
+// A packet driver's handles of the program go with it (neo98_packet.inc).
+void DBP_Neo98DpmiTerminate(Bit16u psp)
+{
+    DpmiTerminated(psp);
+    DBP_Neo98PacketTerminated(psp);
+}
 
 // A state of the machine holds the host as it is.
 void DBP_Neo98DpmiSerialize(DBPArchive &ar)

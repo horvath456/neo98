@@ -660,9 +660,12 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     // "Press any key to continue . . ."), and the machine's shell, whose commands
     // and answers are DOSBox's ("Illegal command", "Drive L does not
     // exist! You must mount it first", MOUNT), is never seen. COMMAND.COM
-    // sets CMDLINE itself. Without the file the machine's shell runs it.
+    // sets CMDLINE itself. Without the file the machine's shell runs it, and
+    // so it does in a game machine, whose states start the batch file over
+    // through that shell (the startup keys up to the game, PAUSE included,
+    // tools/host_dos_vm.cpp); what it says there is in Windows' words too.
     d.batch = false;
-    if (DosVmEndsWith(dos_program, ".BAT"))
+    if (DosVmEndsWith(dos_program, ".BAT") && !DosVm::EndsWithProgram())
     {
         char windows[260], shell[300], full[260];
         DosVmWindowsFolder(windows);

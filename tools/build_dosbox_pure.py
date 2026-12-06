@@ -40,14 +40,16 @@ EXTRA = {'neo98_adc.inc': ROOT / 'tools/dosbox_pure_adc.inc', 'dos_voodoo_frame.
          'neo98_paste.inc': ROOT / 'tools/dosbox_pure_paste.inc',
          'neo98_files.inc': ROOT / 'tools/dosbox_pure_files.inc',
          'neo98_clipboard.inc': ROOT / 'tools/dosbox_pure_clipboard.inc',
-         'neo98_dpmi.inc': ROOT / 'tools/dosbox_pure_dpmi.inc'}
+         'neo98_dpmi.inc': ROOT / 'tools/dosbox_pure_dpmi.inc',
+         'neo98_packet.inc': ROOT / 'tools/dosbox_pure_packet.inc'}
 # An extra file only one translation unit includes: a change compiles that unit alone.
 INCLUDED_BY = {'neo98_adc.inc': 'src/hardware/sblaster.cpp', 'neo98_voodoo.inc': 'src/hardware/voodoo.cpp',
                'neo98_serial.inc': 'src/hardware/serialport/serialport.cpp',
                'neo98_paste.inc': 'dosbox_pure_libretro.cpp',
                'neo98_files.inc': 'dosbox_pure_libretro.cpp',
                'neo98_clipboard.inc': 'dosbox_pure_libretro.cpp',
-               'neo98_dpmi.inc': 'dosbox_pure_libretro.cpp'}
+               'neo98_dpmi.inc': 'dosbox_pure_libretro.cpp',
+               'neo98_packet.inc': 'dosbox_pure_libretro.cpp'}
 LIBRARY_NAME = 'libdosbox-pure.a'
 # The same objects as a dynamic library that exports the libretro entry points
 # and the shared state alone. The host loads one copy of it per DOS session,
@@ -147,11 +149,31 @@ const char* DBP_Neo98Message(const char* name)
     text = replace_once(text, 'static void init_dosbox_load_dosboxconf(', '''// NEO98: Z:NEO98END.COM. The autoexec runs it after the program. The DOS
 // return code is what INT 21h/4Ch left behind; ending the first shell stops
 // the machine, and retro_run then reports the end to the host.
+// NEO98: the code of the last program that ended other than the command
+// interpreter, a Windows program DOS handed over included: a batch file runs
+// in COMMAND.COM /C, whose own code is no answer, and the window of a batch
+// file ends with the code of its last program, as it did when the
+// machine's shell ran it.
+static Bit8u neo98_program_code;
+static bool neo98_program_ended;
+void DBP_Neo98ProgramCode(Bit16u psp, Bit8u code)
+{
+	if (psp)
+	{
+		char name[9];
+		DOS_MCB((Bit16u)(psp - 1)).GetFileName(name);
+		if (!strcasecmp(name, "COMMAND")) return;
+	}
+	neo98_program_code = code;
+	neo98_program_ended = true;
+}
+
 struct DBP_Neo98EndProgramImpl : Program
 {
 	virtual void Run() override
 	{
 		DBP_Neo98.exit_code = dos.return_code;
+		if (neo98_program_ended && strstr(DBP_Neo98.command, "COMMAND.COM /C ")) DBP_Neo98.exit_code = neo98_program_code;
 		DBP_Neo98.program_finished = true;
 		// Let the machine draw the screen the program left behind before it
 		// stops: a program that prints and ends inside one frame would leave
@@ -278,6 +300,8 @@ static bool DBP_Neo98WindowsThere()
 }
 // NEO98: WINOLDAP's clipboard (INT 2Fh AX=17xxh, neo98_clipboard.inc).
 #include "neo98_clipboard.inc"
+// NEO98: the packet driver of a network card (INT 60h, neo98_packet.inc).
+#include "neo98_packet.inc"
 // NEO98: the DPMI host of a DOS box of Windows (INT 2Fh AX=1687h, neo98_dpmi.inc).
 #include "neo98_dpmi.inc"
 // The drives of DBP_Neo98.drives, each letter DOS does not have yet: at the
@@ -332,6 +356,7 @@ static void DBP_Neo98Mount()
 	dos.version.major = 7;
 	dos.version.minor = 10;
 	DBP_Neo98DpmiInstall();
+	DBP_Neo98PacketInstall();
 	DOS_DelMultiplexHandler(DBP_Neo98CloseAware);
 	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
 	DOS_DelMultiplexHandler(DBP_Neo98Clipboard);
@@ -651,6 +676,7 @@ def patch_execute(text):
 bool DBP_Neo98Active();
 void DBP_Neo98LaunchWindows(const char* program, const char* arguments, bool wait);
 unsigned DBP_Neo98WindowsExitCode();
+void DBP_Neo98ProgramCode(Bit16u psp, Bit8u code);
 bool DBP_Neo98WindowsAgain(const char* name);
 ''')
     # MS-DOS mode: `win` brings Windows back (DBP_Neo98WindowsAgain).
@@ -699,6 +725,7 @@ bool DBP_Neo98WindowsAgain(const char* name);
 						DOS_CloseFile(fhandle);
 						DBP_Neo98LaunchWindows(full, tail[0] == ' ' ? tail + 1 : tail, console);
 						dos.return_code = console ? (Bit8u)DBP_Neo98WindowsExitCode() : 0; dos.return_mode = RETURN_EXIT;
+						DBP_Neo98ProgramCode(0, dos.return_code);
 						return true;
 					}
 				}
@@ -758,9 +785,11 @@ bool DBP_Neo98TextCursor(unsigned *column, unsigned *row, unsigned *start, unsig
 
 
 def patch_cache(text):
-    """The sidecar files of the writable C: of the Windows side,.neo98-index
-    and.neo98-volume, are not DOS files and do not
-    appear in a DOS directory."""
+    """What the Windows side does not show (tools/legacy_data.h) does not
+    appear in a DOS directory either: the sidecar files of the host volume,
+    .neo98-index and .neo98-volume and those of its earlier name, and what
+    macOS leaves on a volume (.DS_Store, AppleDouble files). Windows' own
+    DIR lists long names, so they would show as they are."""
     # Upstream erases the synthetic dot entries at the drive root without
     # deleting their records. Linux directory enumeration exposes both.
     text = replace_once(text, '{ if (isroot) filelist.erase(it); goto founddot; }',
@@ -769,8 +798,17 @@ def patch_cache(text):
                         '{ if (isroot) { delete *it; filelist.erase(it); } goto founddotdot; }')
     return replace_once(text, '''void DOS_Drive_Cache::CreateEntry(CFileInfo* dir, const char* name, bool is_directory) {
 	CFileInfo* info = new CFileInfo;''', '''bool DBP_Neo98Active();
+// NEO98: names of the host that are no files of Windows (tools/legacy_data.h).
+static bool DBP_Neo98HostOnly(const char* name)
+{
+	static const char earlier[] = { '.', 97, 114, 109, 57, 56, '-', 0 };
+	if (!strncasecmp(name, ".neo98", 6) || !strncasecmp(name, earlier, 7) || !strncmp(name, "._", 2)) return true;
+	static const char* const mac[] = { ".DS_Store", ".fseventsd", ".Spotlight-V100", ".Trashes", ".TemporaryItems", ".DocumentRevisions-V100" };
+	for (const char* m : mac) if (!strcmp(name, m)) return true;
+	return false;
+}
 void DOS_Drive_Cache::CreateEntry(CFileInfo* dir, const char* name, bool is_directory) {
-	if (DBP_Neo98Active() && !strncasecmp(name, ".neo98", 6)) return; // NEO98: the sidecar files of the host volume
+	if (DBP_Neo98Active() && DBP_Neo98HostOnly(name)) return; // NEO98: what the Windows side does not show
 	CFileInfo* info = new CFileInfo;''')
 
 
@@ -1298,8 +1336,10 @@ def patch_execute_memory(text):
 ''')
     return replace_once(text, '''void DOS_Terminate(Bit16u pspseg,bool tsr,Bit8u exitcode) {
 ''', '''void DBP_Neo98DpmiTerminate(Bit16u psp); // NEO98: neo98_dpmi.inc
+void DBP_Neo98ProgramCode(Bit16u psp, Bit8u code); // NEO98: dosbox_pure_libretro.cpp
 void DOS_Terminate(Bit16u pspseg,bool tsr,Bit8u exitcode) {
 	if (!tsr && DBP_Neo98Active()) DBP_Neo98DpmiTerminate(pspseg); // NEO98: a DPMI client ends with its program
+	if (DBP_Neo98Active()) DBP_Neo98ProgramCode(pspseg, exitcode); // NEO98: the code of a batch file's window
 ''')
 
 
