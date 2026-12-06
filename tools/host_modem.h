@@ -18,6 +18,7 @@
 #pragma once
 #include "host_ethernet.h"
 #include <cctype>
+#include <cstdlib>
 #include <string>
 
 namespace HostModem
