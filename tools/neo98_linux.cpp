@@ -30,6 +30,7 @@
 #endif
 #include <algorithm>
 #include <sys/resource.h>
+#include "host_input_dump.h"
 #include <cerrno>
 #include <filesystem>
 #include <map>
@@ -1333,6 +1334,8 @@ int main(int argc, char **argv)
                 if (auto *child = session.app->ChildApplication(i, done); child && !done)
                     DescribeProcess(*child, i + 1);
             }
+            HostDumpInput();
+            fflush(stdout);
         }
         if (std::chrono::steady_clock::now() >= next_handoff)
         {

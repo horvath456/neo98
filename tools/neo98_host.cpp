@@ -39,6 +39,7 @@
 #include "host_dock.h"
 #include "host_state.h"
 #include "host_pause_mark.h"
+#include "host_input_dump.h"
 #include "host_devices/service.h"
 #ifdef NEO98_WITH_HOST_MEDIA
 #include "host_media/service.h"
@@ -264,6 +265,7 @@ static void host_dump_all(X86::Application *a)
         if (auto *child = a->ChildApplication(slot, done); child && !done) host_dump_process(*child, "child");
     }
     printf("NEO98 HOST STALL windows=%u\n", User::LiveWindows());
+    HostDumpInput();
     fflush(stdout);
 }
 
