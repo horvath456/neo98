@@ -16,9 +16,10 @@ session's, whatever its starter set or handed CreateProcess. Neo98 read
 neither file: every program started with IO.SYS's defaults, and an MS-DOS
 window with the machine's own environment.
 
-The MS-DOS window gets the session's strings in their order and spelling;
-the machine's shell keeps its own COMSPEC and BLASTER and has its own
-programs on the path (docs/ENVIRONMENT.md).
+The MS-DOS window gets the session's strings in their order and spelling,
+COMSPEC and PATH as they are, and the machine's BLASTER after them
+(docs/ENVIRONMENT.md). Before, COMSPEC named the machine's own shell and
+PATH ended with its drive Z:.
 
     build/analysis-venv/bin/python tools/test_session_environment_host.py [--no-build]
 """
@@ -75,7 +76,7 @@ def dos_view(entries):
     out = {}
     for entry in entries:
         name, _, value = entry.partition('=')
-        if name.upper() in ('COMSPEC', 'BLASTER') or set(entry) == {'x'}:
+        if name.upper() == 'BLASTER' or set(entry) == {'x'}:
             continue
         out[name.rstrip().upper() if name.strip() else name] = value.rstrip()
     return out
@@ -83,9 +84,9 @@ def dos_view(entries):
 
 def dos_order(entries):
     """The strings in their order and spelling, without what the machine keeps
-    of its own (COMSPEC, BLASTER) and the x's of a TEMP without a folder."""
+    of its own (BLASTER) and the x's of a TEMP without a folder."""
     return [entry for entry in entries
-            if entry.partition('=')[0].upper() not in ('COMSPEC', 'BLASTER') and set(entry) != {'x'}]
+            if entry.partition('=')[0].upper() != 'BLASTER' and set(entry) != {'x'}]
 
 
 def main():
@@ -121,12 +122,10 @@ def main():
         checks[f'{name}: the environment, in order\n      ' + '\n      '.join(environment)] = environment == wanted
         dos = [line[8:] for line in got if line.startswith('dos.env=')]
         have, expected = dos_view(dos), dos_view(wanted)
-        if 'PATH' in expected:
-            expected['PATH'] += ';Z:\\'
         missing = {k: v for k, v in expected.items() if have.get(k) != v}
         checks[f'{name}: the MS-DOS window has the session\'s variables, not its starter\'s'
                + (f' (differs: {missing})' if missing else '')] = not missing and 'NEOSTART' not in have
-        order = [entry + ';Z:\\' if entry.startswith('PATH=') else entry for entry in dos_order(wanted)]
+        order = dos_order(wanted)
         checks[f'{name}: the MS-DOS window has them in the session\'s order and spelling'
                + ('' if dos_order(dos) == order else f'\n      got      {dos_order(dos)}\n      expected {order}')] = \
             dos_order(dos) == order

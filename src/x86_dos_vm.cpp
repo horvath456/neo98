@@ -166,6 +166,9 @@ struct Application::DosVmState
     // it through COMMAND.COM, so the title names it after the PIF's title
     // while it runs ("TENV - TENV") and its environment has CMDLINE.
     bool via_shell = false;
+    // A batch file runs in Windows' COMMAND.COM (/C): its prompt-less
+    // COMMAND is the shell, not a program of its own, for the title.
+    bool batch = false;
     bool finished = false, closed = false;
     unsigned exit_code = 0;
     // The picture of the machine as the window shows it: in a window the
@@ -651,9 +654,31 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     const char *invoke = SameText(program_directory, dos_directory) ? Leaf(dos_program) : dos_program;
     if (parameters[0]) snprintf(d.launch.command, sizeof d.launch.command, "%s %s", invoke, parameters);
     else snprintf(d.launch.command, sizeof d.launch.command, "%s", invoke);
+    // A batch file runs in Windows' COMMAND.COM, as Windows 98 starts one
+    // (COMMAND.COM /C): its lines are answered in Windows' words ("Bad
+    // command or file name", "Invalid drive specification", and PAUSE's
+    // "Press any key to continue . . ."), and the machine's shell, whose commands
+    // and answers are DOSBox's ("Illegal command", "Drive L does not
+    // exist! You must mount it first", MOUNT), is never seen. COMMAND.COM
+    // sets CMDLINE itself. Without the file the machine's shell runs it.
+    d.batch = false;
+    if (DosVmEndsWith(dos_program, ".BAT"))
+    {
+        char windows[260], shell[300], full[260];
+        DosVmWindowsFolder(windows);
+        snprintf(shell, sizeof shell, "%s\\COMMAND.COM", windows);
+        unsigned handle = 0, status = 0;
+        if (files.FullPath(shell, full) == 0 && !files.Open(full, 1, 3, 3, 0x80, handle, status))
+        {
+            files.Close(handle);
+            d.batch = true;
+            snprintf(d.launch.command, sizeof d.launch.command, "%s /C %s%s%s", shell, invoke, parameters[0] ? " " : "",
+                     parameters);
+        }
+    }
     // COMMAND.COM sets CMDLINE for the program it runs: its path and its
     // parameters (Windows 98: CMDLINE=C:\MEMLOW.COM D).
-    if (d.via_shell)
+    if (d.via_shell && !d.batch)
     {
         char line[400];
         snprintf(line, sizeof line, "SET CMDLINE=%s%s%s\n", dos_program, parameters[0] ? " " : "", parameters);
@@ -888,6 +913,7 @@ void Application::DosVmTitle()
     if (d.finished) snprintf(text, sizeof text, "Finished - %s", d.title);
     else if (d.closing) snprintf(text, sizeof text, "Closing - %s", d.title);
     else if (d.running[0] && strcmp(d.running, "DOSBOX") && strcmp(d.running, "NEO98END") &&
+             !(d.batch && !strcmp(d.running, "COMMAND")) &&
              (d.via_shell || !d.launch.command[0] || !SamePrefix(d.running, Leaf(d.launch.command), strlen(d.running))))
         snprintf(text, sizeof text, "%s - %s", d.title, d.running);
     else snprintf(text, sizeof text, "%s", d.title);
@@ -2226,9 +2252,10 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
     // session (docs/ENVIRONMENT.md: "winbootdir" and "windir" in small
     // letters, values as written). The machine's shell starts with it as
     // its own environment, not by SET lines: SET would write the names in
-    // capitals and put every variable it sets at the end. The shell keeps
-    // its own COMSPEC where the session has COMSPEC, and its own programs
-    // last on the path. MS-DOS mode leaves Windows, whose session is not
+    // capitals and put every variable it sets at the end. COMSPEC and PATH
+    // stay the session's: a program that runs COMMAND.COM (a "DOS shell"
+    // of its menu, system()) gets Windows' own, and the machine's shell and
+    // its drive Z: are on neither. MS-DOS mode leaves Windows, whose session is not
     // there: Windows 98 SE gave DOSSTART.BAT the variables of its MS-DOS
     // (IO.SYS, with an empty AUTOEXEC.BAT): TMP, TEMP, PROMPT, winbootdir,
     // PATH and COMSPEC, no windir (tools/dos_mode_fixture.c).
@@ -2250,9 +2277,7 @@ void Application::DosVmMachineSettings(Win98PifMgr::Record &record, const unsign
             const char *entry = block + at;
             at += (unsigned)strlen(entry) + 1;
             char line[1100];
-            if (SamePrefix(entry, "COMSPEC=", 8)) snprintf(line, sizeof line, "COMSPEC=Z:\\COMMAND.COM");
-            else if (SamePrefix(entry, "PATH=", 5)) snprintf(line, sizeof line, "%s;Z:\\", entry);
-            else snprintf(line, sizeof line, "%s", entry);
+            snprintf(line, sizeof line, "%s", entry);
             const unsigned n = (unsigned)strlen(line);
             // A string that no longer fits is left out, as are those after it.
             if (length + n + 2 > sizeof l.environment) break;

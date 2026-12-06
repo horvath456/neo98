@@ -58,10 +58,13 @@ just as large as its strings and its path; the DOS box has the session's
 strings in their order and spelling (TMP, TEMP, PROMPT, winbootdir, PATH,
 COMSPEC, windir as Setup leaves the files, also in
 `tools/test_dos_memory_host.py`). The shell of Neo98's DOS machine starts
-with the session's strings as its own environment, where the session has
-COMSPEC with its own (`Z:\COMMAND.COM`), its own programs (`Z:\`) at the end
-of the path, and BLASTER after them; a string that does not fit its block of
-1088 bytes is left out with those after it. Before, Neo98 read neither file,
+with the session's strings as its own environment, COMSPEC and PATH as the
+session has them, and BLASTER after them; a string that does not fit its
+block of 1088 bytes is left out with those after it. A program that runs
+COMMAND.COM by COMSPEC (a "DOS shell" of its menu) gets Windows' own; before,
+COMSPEC named the machine's own shell (`Z:\COMMAND.COM`), whose
+commands (MOUNT) and answers were DOSBox's, and PATH ended with its drive
+`Z:\`. Before, Neo98 read neither file,
 and an MS-DOS window had only the machine's own three variables; then the
 session's variables came as `SET` lines, which wrote the names in capitals
 (WINBOOTDIR, WINDIR), dropped trailing blanks and put COMSPEC first.

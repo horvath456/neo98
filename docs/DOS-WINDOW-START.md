@@ -55,8 +55,14 @@ windows of programs started by WinExec, ShellExecute and CreateProcess):
   "Windows 98 [Version 4.10.2222]"; `tools/test_dos_prompt_shell_host.py`).
   Before, the machine ran its own shell for it, whose answers were DOSBox's
   ("Illegal command", "Drive D does not exist! You must mount it first").
-  The environment still names the machine's shell in COMSPEC
-  (Z:\COMMAND.COM, `docs/DOS-WINDOW-MEMORY.md`).
+  A batch file runs in the same COMMAND.COM (`COMMAND.COM /C`, as Windows
+  98 starts one), and COMSPEC and PATH are the session's, so a program that
+  runs COMMAND.COM by COMSPEC gets Windows' own too
+  (`docs/DOS-WINDOW-MEMORY.md`). What the machine's shell still runs, the
+  autoexec with the PIF's batch file, answers in Windows' words. Before, a
+  batch file ran in the machine's shell, COMSPEC named it
+  (Z:\COMMAND.COM) and PATH ended with its drive Z:, so `mount` worked in
+  a batch file or a program's "DOS shell".
 - **Drives that come later.** A drive mounted while a DOS window is open (a
   folder the Mac's Finder mounts as D:, a folder of the host's menu) is
   there in that window from its next frame on, as in a DOS box of Windows

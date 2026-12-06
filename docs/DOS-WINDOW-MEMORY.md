@@ -62,9 +62,10 @@ such a window names the program after the PIF's title
 (`docs/DOS-WINDOW-START.md`).
 
 Neo98's shell starts with the session's variables in their order and
-spelling (`docs/ENVIRONMENT.md`), its own shell in COMSPEC
-(Z:\COMMAND.COM) and its drive Z: last in PATH, and the Sound Blaster of
-its machine adds BLASTER after them; a program's copy is as large as
+spelling (`docs/ENVIRONMENT.md`), COMSPEC and PATH as they are (before,
+COMSPEC named the machine's own shell, Z:\COMMAND.COM, and PATH
+ended with its drive Z:), and the Sound Blaster of its machine adds
+BLASTER after them; a program's copy is as large as
 MS-DOS makes it, and a program of such a PIF gets CMDLINE. Before, the
 environment had COMSPEC, BLASTER and PATH and the program's copy at least
 256 bytes.

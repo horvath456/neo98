@@ -111,6 +111,38 @@ static Neo98DbpState DBP_Neo98;
 Neo98DbpState* DBP_Neo98State() { return &DBP_Neo98; }
 bool DBP_Neo98Active() { return DBP_Neo98.active; }
 const char* DBP_Neo98Environment() { return DBP_Neo98.environment; }
+// NEO98: what the machine's shell says, in the words of Windows 98's
+// COMMAND.COM. The shell still runs the autoexec: the PIF's batch file and
+// the program; its own wording ("Illegal command", "Drive L does not
+// exist! You must mount it first") is DOSBox's. Null keeps the core's.
+const char* DBP_Neo98Message(const char* name)
+{
+	if (!DBP_Neo98.active) return NULL;
+	static const char* const words[][2] = {
+		{ "SHELL_EXECUTE_ILLEGAL_COMMAND", "Bad command or file name\\n" },
+		{ "SHELL_EXECUTE_DRIVE_NOT_FOUND", "Invalid drive specification\\n" },
+		{ "SHELL_ILLEGAL_PATH", "Invalid directory\\n" },
+		{ "SHELL_ILLEGAL_SWITCH", "Invalid switch - %s\\n" },
+		{ "SHELL_MISSING_PARAMETER", "Required parameter missing\\n" },
+		{ "SHELL_SYNTAXERROR", "Syntax error\\n" },
+		{ "SHELL_CMD_CHDIR_ERROR", "Invalid directory\\n" },
+		{ "SHELL_CMD_CHDIR_HINT", "" },
+		{ "SHELL_CMD_CHDIR_HINT_2", "" },
+		{ "SHELL_CMD_CHDIR_HINT_3", "" },
+		{ "SHELL_CMD_MKDIR_ERROR", "Unable to create directory\\n" },
+		{ "SHELL_CMD_RMDIR_ERROR", "Invalid path, not directory,\\nor directory not empty\\n" },
+		{ "SHELL_CMD_DEL_ERROR", "Access denied\\n" },
+		{ "SHELL_CMD_FILE_NOT_FOUND", "File not found\\n" },
+		{ "SHELL_CMD_SET_OUT_OF_SPACE", "Out of environment space\\n" },
+		{ "SHELL_CMD_GOTO_LABEL_NOT_FOUND", "Label not found\\n" },
+		{ "SHELL_CMD_GOTO_MISSING_LABEL", "Label not found\\n" },
+		{ "SHELL_CMD_ECHO_ON", "ECHO is on\\n" },
+		{ "SHELL_CMD_ECHO_OFF", "ECHO is off\\n" },
+		{ "SHELL_CMD_PAUSE", "Press any key to continue . . .\\n" },
+	};
+	for (const auto& w : words) if (!strcmp(name, w[0])) return w[1];
+	return NULL;
+}
 ''')
     text = replace_once(text, 'static void init_dosbox_load_dosboxconf(', '''// NEO98: Z:NEO98END.COM. The autoexec runs it after the program. The DOS
 // return code is what INT 21h/4Ch left behind; ending the first shell stops
@@ -1191,6 +1223,19 @@ def patch_config(text):
     return replace_once(text, "#define C_MMX 0 ", "#define C_MMX 1 ")
 
 
+def patch_messages(text):
+    """The shell's messages in Windows 98's words (DBP_Neo98Message): what the
+    machine's own shell still runs, the autoexec with the PIF's batch file,
+    answers as COMMAND.COM does."""
+    return replace_once(text, '''const char * MSG_Get(char const * msg)
+{
+''', '''const char * MSG_Get(char const * msg)
+{
+	extern const char* DBP_Neo98Message(const char* name); // NEO98
+	if (const char* neo98 = DBP_Neo98Message(msg)) return neo98;
+''')
+
+
 def patch_shell_environment(text):
     """The environment of a DOS box of Windows 98 (tools/dos_memory_fixture.c,
     docs/ENVIRONMENT.md): the session's strings the host hands over
@@ -1800,6 +1845,7 @@ PATCHES['src/ints/int10_vesa.cpp'] = chain(PATCHES['src/ints/int10_vesa.cpp'], p
 PATCHES['src/ints/bios.cpp'] = chain(PATCHES['src/ints/bios.cpp'], patch_bios_resume)
 PATCHES['src/dosbox.cpp'] = chain(PATCHES['src/dosbox.cpp'], patch_shutdown_resume)
 PATCHES['src/shell/shell.cpp'] = chain(PATCHES['src/shell/shell.cpp'], patch_shell_shutdown, patch_shell_environment)
+PATCHES['src/misc/messages.cpp'] = patch_messages
 PATCHES['src/cpu/paging.cpp'] = chain(PATCHES['src/cpu/paging.cpp'], patch_paging_shutdown)
 PATCHES['src/cpu/core_dynrec.cpp'] = patch_dynrec_shutdown
 
