@@ -344,7 +344,11 @@ void DpmiEnterPm()
     CPU_LLDT(DpmiSelLdt);
     CPU_SetCPL(3);
     if (!MEM_A20_Enabled()) MEM_A20_Enable(true);
-    reg_flags |= DpmiFlagIopl;
+    // NT of real mode stays behind: there it does nothing, in protected
+    // mode the next IRET would return to a task (HOLLER.EXE's test for a
+    // 286 set it, and its game's interrupt handler ended in "Task switch
+    // CS Type" once an interrupt came in real mode, as the mouse's does).
+    reg_flags = (reg_flags & ~FLAG_NT) | DpmiFlagIopl;
 }
 void DpmiEnterRm()
 {
@@ -2098,7 +2102,7 @@ void DpmiRmToPm(Bit8u kind, Bit16u sel, Bit32u off, Bit8u vector)
     reg_esp = esp - 0x20;
     f.locked_esp = reg_esp;
     DpmiLoad(ds, c.sel_ds); DpmiLoad(es, c.sel_ds); DpmiLoad(fs, 0); DpmiLoad(gs, 0);
-    DpmiPush((flags & ~(FLAG_IF | FLAG_TF)) | DpmiFlagIopl, wide);
+    DpmiPush((flags & ~(FLAG_IF | FLAG_TF | FLAG_NT)) | DpmiFlagIopl, wide);
     DpmiPush(DpmiSelCode, wide);
     DpmiPush(kind == FrRmCallback ? DpmiCbReturn : DpmiIrqReturn, wide);
     DpmiLoadCs(sel);
