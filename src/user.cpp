@@ -5669,6 +5669,20 @@ Gdi::HDC BeginPaint(HWND h,Paint &paint)
     // keeps this clip (RefreshWindowDCs).
     if(w->leases&&w->lease[w->leases-1].dc==dc&&!w->lease[w->leases-1].paint_clip)
         w->lease[w->leases-1].paint_clip=new RectRegion(w->update);
+    // A paint of a window LockWindowUpdate holds draws nothing (its DC's
+    // visible region is empty) and takes the update region all the same; the
+    // drawing it would have done is due when the lock goes, as Windows keeps
+    // the bounds of what was drawn into a locked window and invalidates them
+    // then. Its WM_ERASEBKGND, the drawing that covers the whole update
+    // region, is not sent into an empty clip (BeginPaintWindow), so the
+    // region is noted here. The common dialog's file list, made anew for
+    // another folder while its view is locked, kept the old folder's items
+    // on the screen where none of its new ones lay.
+    if(locked_window&&Locked(h)&&!Win98::IsRectEmpty(&paint.rect))
+    {
+        const auto client=ClientScreenRect(*w);
+        LockSum({paint.rect.left+client.left,paint.rect.top+client.top,paint.rect.right+client.left,paint.rect.bottom+client.top});
+    }
     // BeginPaint takes the caret of the window off the screen; EndPaint puts
     // it back (the Release of the paint lease).
     if(HideCaretFor(h)){if(auto *again=Find(h))if(again->leases&&again->lease[again->leases-1].dc==dc)again->lease[again->leases-1].caret_hidden=true;}
