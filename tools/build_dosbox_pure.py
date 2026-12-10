@@ -1920,6 +1920,22 @@ def patch_dos_resume(text):
                 if (apply && !ar.had_error) { data = address; free = room; read = used; c = character; n = amount; }
             });
 ''')
+    # A Close of the window at COMMAND.COM's prompt ends its line, empty
+    # (dosbox_pure_paste.inc, DBP_Neo98CloseLine).
+    text = replace_once(text, '''			for(;!DBP_IsShuttingDown();) { // DBP: Added exit check to support shutdown/restart
+				DOS_ReadFile(STDIN,&c,&n);
+''', '''			DBP_Neo98LineInput(true); // NEO98
+			for(;!DBP_IsShuttingDown();) { // DBP: Added exit check to support shutdown/restart
+				DOS_ReadFile(STDIN,&c,&n);
+				if (c == 13 && DBP_Neo98CloseLine()) read = 0; // NEO98: the line of a Close, empty
+''')
+    text = replace_once(text, '''			mem_writeb(data+1,read);
+''', '''			DBP_Neo98LineInput(false); // NEO98
+			mem_writeb(data+1,read);
+''')
+    text = replace_once(text, 'bool DBP_Neo98Dos21(); void DBP_Neo98Dos21After(); // NEO98: neo98_files.inc\n',
+                        'bool DBP_Neo98Dos21(); void DBP_Neo98Dos21After(); // NEO98: neo98_files.inc\n'
+                        'void DBP_Neo98LineInput(bool); bool DBP_Neo98CloseLine(); // NEO98: neo98_paste.inc\n')
     return replace_once(text, '\t\t\tBit16u toread=DOS_GetAmount();\n', '''\t\t\tBit16u toread=DOS_GetAmount();
             Neo98ResumeFrame neo98_frame(0x600, [&](DBPArchive& ar, bool apply) {
                 auto amount = toread; ar << amount; if (apply && !ar.had_error) toread = amount;

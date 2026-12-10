@@ -136,6 +136,25 @@ unasked. The core answers INT 2Fh AX=168Fh now
 (`DosVmWindowMessage`), and the multimedia thread is not asked for in that
 process (`src/x86_mm_timer.cpp`).
 
+Windows 98's COMMAND.COM takes Close around each line it reads: it
+enables it (DX=0001h), asks before and after the line (DX=0100h) and
+disables it once it runs the line (DX=0000h), all from its resident part;
+it does not ask while it waits for the line in INT 21h AH=0Ah. A Close at
+its prompt therefore ends that line, empty, through an Enter put into the
+BIOS buffer at the next INT 16h poll; what was typed on it is dropped and
+does not run (`tools/dosbox_pure_paste.inc`, `DBP_Neo98CloseLine`).
+COMMAND.COM then sees the Close, acknowledges it and ends, and the window
+goes at once, as in Windows 98. Before, the window stayed at "Closing -
+MS-DOS Prompt" until the next Enter (`tools/test_dos_prompt_close_host.py`).
+
+## DOSKEY
+
+The MS-DOS Prompt (COMMAND.COM that stays, not `/C`, not MS-DOS mode) has
+DOSKEY: `C:\WINDOWS\COMMAND\DOSKEY.COM >NUL` runs before COMMAND.COM, as
+AUTOEXEC.BAT would load it, so the arrows bring back the lines typed before
+and F7 lists them. Windows 98 has it only where AUTOEXEC.BAT loads it; a DOS
+window of Neo98 runs no AUTOEXEC.BAT of the session (`src/x86_dos_vm.cpp`).
+
 `tools/test_dos_system_menu_host.py` compares the menu and the commands with
 Windows. The window of `C:\WINDOWS\COMMAND.COM` started by WinExec is
 "MS-DOS Prompt" in both, from APPS.INF

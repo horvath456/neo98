@@ -80,12 +80,38 @@ void DBP_Neo98PasteFill()
 // leaves the window as it is (docs/DOS-WINDOW-PASTE.md). The same holds for
 // a paste without fast pasting, whose last key went through the keyboard
 // controller.
+// A Close of the window while a program that takes Close (INT 2Fh
+// AX=168Fh) waits for a line in INT 21h AH=0Ah: COMMAND.COM asks about it
+// only before and after its line, and closes at its prompt in Windows 98
+// at once. The line ends with an Enter put into the BIOS buffer, and
+// whatever was typed on it is dropped (DBP_Neo98CloseLine), so nothing of
+// it runs; COMMAND.COM then sees the Close, acknowledges it and ends.
+static bool dbp_neo98_close_line;
+void DBP_Neo98LineInput(bool on)
+{
+    DBP_Neo98.line_input = on;
+    if (!on) dbp_neo98_close_line = false;
+}
+bool DBP_Neo98CloseLine()
+{
+    const bool closing = dbp_neo98_close_line && DBP_Neo98.close_requested && DBP_Neo98.close_aware;
+    dbp_neo98_close_line = false;
+    return closing;
+}
+static void DBP_Neo98CloseLineFill()
+{
+    if (dbp_neo98_close_line || !DBP_Neo98.line_input || !DBP_Neo98.close_aware || !DBP_Neo98.close_requested) return;
+    if (!BIOS_Neo98BufferEmpty() || !BIOS_AddKeyToBuffer(0x1c0d)) return;
+    dbp_neo98_close_line = true;
+}
+
 void DBP_Neo98PasteAsked()
 {
     unsigned char next;
     if (DBP_Neo98.paste_unended && !DBP_Neo98PasteNext(next) && BIOS_Neo98BufferEmpty() && KEYBOARD_Neo98Empty())
         DBP_Neo98.paste_unended = false;
     DBP_Neo98PasteFill();
+    DBP_Neo98CloseLineFill();
 }
 
 static bool DBP_Neo98PasteCharacter(unsigned char character)

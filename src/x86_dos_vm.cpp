@@ -718,6 +718,31 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         snprintf(d.launch.command, sizeof d.launch.command, "%s\\COMMAND.COM", windows);
         snprintf(d.launch.directory, sizeof d.launch.directory, "%.2s\\", windows);
     }
+    // DOSKEY in the MS-DOS Prompt: the up and down arrows bring back the
+    // lines typed before, F7 lists them. Windows 98 has it only where
+    // AUTOEXEC.BAT loads it, and a DOS window of Neo98 runs no AUTOEXEC.BAT
+    // of the session; a prompt without it is the first thing missed. It is
+    // loaded quietly before COMMAND.COM, as AUTOEXEC.BAT would, for a
+    // COMMAND.COM that stays (not /C, which runs a line and ends), not in
+    // MS-DOS mode, whose AUTOEXEC.BAT and DOSSTART.BAT are the user's.
+    else if (!d.batch && SameText(Leaf(dos_program), "COMMAND.COM"))
+    {
+        bool once = false;
+        for (const char *p = parameters; *p; ++p)
+            if (*p == '/' && (p[1] == 'c' || p[1] == 'C') && (!p[2] || p[2] == ' ' || p[2] == '\t')) once = true;
+        char windows[260], doskey[300], full[260];
+        DosVmWindowsFolder(windows);
+        snprintf(doskey, sizeof doskey, "%s\\COMMAND\\DOSKEY.COM", windows);
+        unsigned handle = 0, status = 0;
+        if (!once && files.FullPath(doskey, full) == 0 && !files.Open(full, 1, 3, 3, 0x80, handle, status))
+        {
+            files.Close(handle);
+            char line[320];
+            snprintf(line, sizeof line, "%s >NUL\n", doskey);
+            const size_t used = strlen(d.launch.prelude), length = strlen(line);
+            if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, line, length + 1);
+        }
+    }
     // COMMAND.COM is Windows' own, the file the PIF names (the MS-DOS
     // Prompt's C:\WINDOWS\COMMAND.COM), as in MS-DOS mode: its prompt, its
     // commands and its answers are Windows 98's ("Bad command or file
@@ -2858,7 +2883,16 @@ bool Application::DosVmService(bool modal)
             if (provider->RequestClose) provider->RequestClose(provider->owner, d.session, false);
             DosVmTitle();
         }
-        else if (answer == 2) d.close_acknowledged = true;
+        else if (answer == 2)
+        {
+            d.close_acknowledged = true;
+            if (log)
+            {
+                char text[80];
+                snprintf(text, sizeof text, "DOSVM close acknowledged by %s", d.running[0] ? d.running : "(none)");
+                log(text);
+            }
+        }
     }
     if (d.close_acknowledged && (!d.running[0] || !strcmp(d.running, "DOSBOX")))
     {
