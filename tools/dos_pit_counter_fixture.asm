@@ -9,7 +9,9 @@
 ; plus one period when the counter went round and its interrupt still waits
 ; (requested, not yet served). The time must never go back. It did when the
 ; counter went round inside a block of the dynamic core, before the event of
-; the interrupt had run: then the counter was round and nothing requested.
+; the interrupt had run (the counter round, nothing requested), and when the
+; recompiler of Apple silicon kept the interrupt waiting after STI (still
+; requested past half the period, so taken for the next one).
 ;
 ; The exit code: 42 when the time went on for 600 periods without going
 ; back; 50h when it went back; 51h when no interrupt came.

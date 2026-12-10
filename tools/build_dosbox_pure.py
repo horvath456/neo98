@@ -1646,6 +1646,70 @@ static void counter_latch(Bitu counter) {
 PATCHES['src/hardware/timer.cpp'] = patch_timer
 
 
+def patch_dynrec_irq_basic(text):
+    """The dynamic recompiler of the hosts other than x86 (Apple silicon) let
+    an interrupt that came while interrupts were off wait after STI or a POPF
+    that turned them on again, until the block chain ran out of cycles: a
+    millisecond and more. The recompiler of x86 hosts and the interpreter take
+    it at the next instruction. A program that turns interrupts off for a
+    moment, as one reading the timer's counter does, got its timer interrupt
+    late (music by the timer stumbled) and saw its time go back by a period.
+    The block now leaves after STI and such a POPF when an interrupt waits, as
+    dyn_check_irqrequest of core_dyn_x86 does."""
+    text = replace_once(text, 'enum save_info_type {db_exception, cycle_check, string_break, trap};',
+                        'enum save_info_type {db_exception, cycle_check, string_break, trap, irq_request}; // NEO98: irq_request')
+    text = replace_once(text, '''				dyn_return(BR_Trap);
+				break;
+		}
+	}
+	used_save_info_dynrec=0;''', '''				dyn_return(BR_Trap);
+				break;
+			case irq_request: // NEO98: an interrupt waits after STI or POPF (patch_dynrec_irq_basic)
+				decode.cycles=save_info_dynrec[sct].cycles;
+				dyn_reduce_cycles();
+				gen_add_direct_word(&reg_eip,save_info_dynrec[sct].eip_change,decode.big_op);
+				dyn_return(BR_Cycles);
+				break;
+		}
+	}
+	used_save_info_dynrec=0;''')
+    return replace_once(text, '''bool DRC_CALL_CONV mem_readb_checked_drc(PhysPt address) DRC_FC;''', '''// NEO98: leave the block when an interrupt waits (patch_dynrec_irq_basic)
+static void dyn_check_irqrequest(void) {
+	gen_mov_word_to_reg(FC_OP1,(void*)&PIC_IRQCheck,true);
+	save_info_dynrec[used_save_info_dynrec].branch_pos=gen_create_branch_long_nonzero(FC_OP1,true);
+	if (!decode.cycles) decode.cycles++;
+	save_info_dynrec[used_save_info_dynrec].cycles=decode.cycles;
+	save_info_dynrec[used_save_info_dynrec].eip_change=decode.code-decode.code_start;
+	if (!cpu.code.big) save_info_dynrec[used_save_info_dynrec].eip_change&=0xffff;
+	save_info_dynrec[used_save_info_dynrec].type=irq_request;
+	used_save_info_dynrec++;
+}
+
+bool DRC_CALL_CONV mem_readb_checked_drc(PhysPt address) DRC_FC;''')
+
+
+def patch_dynrec_irq_decoder(text):
+    """STI and POPF check for a waiting interrupt (patch_dynrec_irq_basic)."""
+    text = replace_once(text, '''			gen_call_function_I((void *)&CPU_POPF,decode.big_op);
+			dyn_check_exception(FC_RETOP);
+			dyn_check_trapflag();
+''', '''			gen_call_function_I((void *)&CPU_POPF,decode.big_op);
+			dyn_check_exception(FC_RETOP);
+			dyn_check_trapflag();
+			dyn_check_irqrequest(); // NEO98
+''')
+    return replace_once(text, '''			gen_call_function_raw((void *)&CPU_STI);
+			dyn_check_exception(FC_RETOP);
+''', '''			gen_call_function_raw((void *)&CPU_STI);
+			dyn_check_exception(FC_RETOP);
+			dyn_check_irqrequest(); // NEO98
+''')
+
+
+PATCHES['src/cpu/core_dynrec/decoder_basic.h'] = patch_dynrec_irq_basic
+PATCHES['src/cpu/core_dynrec/decoder.h'] = chain(PATCHES['src/cpu/core_dynrec/decoder.h'], patch_dynrec_irq_decoder)
+
+
 def patch_serial(text):
     """A 16550 whose line is the host's (tools/dosbox_pure_serial.inc) for
     every port the host is attached to, whatever the core's own setting for

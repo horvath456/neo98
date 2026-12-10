@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Timer 0's counter goes round together with its interrupt.
+"""Timer 0's counter goes round together with its interrupt, and the interrupt
+comes when the program lets it.
 
-DOSBox works the counter out from the time and raises the interrupt by an
-event; the dynamic core takes a block's cycles at its start, so a read of
-the counter inside a block found the period over while the event still
-waited for the end of the block. A program that keeps the time by the
-interrupts plus the counter (DJGPP's uclock, HOLLER's fast timer) saw it go
-back by a whole period, and HOLLER's wait for the retrace, timed that way,
-ended at once: after nine such waits in a row it took the VGA for one
-without the bit and ran eight times too fast.
+A program that keeps the time by the interrupts plus the counter (DJGPP's
+uclock, HOLLER's fast timer) saw it go back by a whole period, two ways:
+- DOSBox works the counter out from the time and raises the interrupt by an
+  event. A read of the counter inside a block of the dynamic core found the
+  period over while the event still waited for the end of the block: the
+  counter round, nothing requested (x86 hosts).
+- The dynamic recompiler of the other hosts (Apple silicon) did not take an
+  interrupt that waited when STI or POPF turned interrupts on again, until
+  the block chain ran out of cycles: the interrupt still requested when the
+  counter was past half its period, where the program takes the request for
+  one of the period to come.
+HOLLER's wait for the retrace, timed that way, ended at once; after nine such
+waits in a row it took the VGA for one without the bit and ran eight times too
+fast, and its music by the timer stumbled.
 
 tools/dos_pit_counter_fixture.asm runs in the core alone (the probe of
 tools/test_dosbox_pure_core.py) on the dynamic core, timer 0 at 291 Hz, and
@@ -36,7 +43,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from test_dosbox_pure_core import build_probe  # noqa: E402
 
 MEANINGS = {42: 'the time went on for 600 periods without going back',
-            0x50: 'the time went back: the counter was round, its interrupt not requested',
+            0x50: 'the time went back by a period: the counter went round apart from its interrupt',
             0x51: 'no interrupt of timer 0 came'}
 
 
