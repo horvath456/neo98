@@ -1604,6 +1604,48 @@ def patch_mouse(text):
 PATCHES['src/ints/mouse.cpp'] = patch_mouse
 
 
+def patch_timer(text):
+    """Timer 0's counter goes round together with its interrupt. The counter
+    is worked out from the time, the interrupt is an event; the dynamic core
+    takes a block's cycles at its start, so a read of the counter inside a
+    block can find the period over while the event still waits for the end of
+    the block. A program that keeps the time by its interrupts plus the
+    counter (DJGPP's uclock, games with a fast timer) then sees it go back by
+    a whole period, and a wait for the retrace that is timed that way ends at
+    once. A latch that finds the period over raises the interrupt there and
+    puts the next one where the period ends."""
+    text = replace_once(text, '''static void counter_latch(Bitu counter) {
+	/* Fill the read_latch of the selected counter with current count */
+	PIT_Block * p=&pit[counter];
+	p->go_read_latch=false;
+''', '''// NEO98: timer 0's period over at a latch, its event not yet run (patch_timer).
+static void neo98_pit0_due(void) {
+	if ((pit[0].mode != 2 && pit[0].mode != 3) || pit[0].new_mode) return;
+	if (PIC_FullIndex() - pit[0].start < pit[0].delay) return;
+	PIC_RemoveEvents(PIT0_Event);
+	do {
+		PIC_ActivateIRQ(0);
+		pit[0].start += pit[0].delay;
+		if (GCC_UNLIKELY(pit[0].update_count)) {
+			pit[0].delay=(1000.0f/((float)PIT_TICK_RATE/(float)pit[0].cntr));
+			pit[0].update_count=false;
+		}
+	} while (PIC_FullIndex() - pit[0].start >= pit[0].delay);
+	PIC_AddEvent(PIT0_Event, (float)(pit[0].start + pit[0].delay - PIC_FullIndex()));
+}
+
+static void counter_latch(Bitu counter) {
+	/* Fill the read_latch of the selected counter with current count */
+	PIT_Block * p=&pit[counter];
+	p->go_read_latch=false;
+	if (counter == 0) neo98_pit0_due(); // NEO98
+''')
+    return text
+
+
+PATCHES['src/hardware/timer.cpp'] = patch_timer
+
+
 def patch_serial(text):
     """A 16550 whose line is the host's (tools/dosbox_pure_serial.inc) for
     every port the host is attached to, whatever the core's own setting for
