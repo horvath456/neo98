@@ -24,6 +24,7 @@
 #include "win98_ne_image.h"
 #include "dos_vm_truetype.h"
 #include "sound.h"
+#include "dos_vm_sound.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -276,8 +277,9 @@ struct Application::DosVmState
     bool from_grab = false;
     bool mouse_selection = false;
     unsigned text_columns = 0, text_rows = 0;
-    unsigned sound = 0; // the mixer source of the machine's sound
-    unsigned long long sound_submitted = 0; // bytes given to it so far
+    unsigned sound = 0; // the mixer source of the machine's sound: a generator
+    DosVm::SoundPacer sound_pacer; // what it plays (src/dos_vm_sound.h)
+    unsigned sound_underruns = 0, sound_cuts = 0; // the pacer's, last logged
     // The file the property sheet of the window opens: the PIF or the program.
     char props_path[260] = {};
     // The program has a PIF file of its own: WINOLDAP keeps the window's
@@ -2944,31 +2946,33 @@ bool Application::DosVmService(bool modal)
     }
     if (d.sound)
     {
+        // The machine's sound goes to the pacer the mixer plays it from, at
+        // the pace of the sound card (src/dos_vm_sound.h).
         short samples[2048 * 2];
         unsigned got;
         while ((got = provider->Audio(provider->owner, d.session, samples, 2048)) != 0)
         {
-            // This is live DOS audio, not an application's waveOut queue.
-            // A slow output clock or a burst after a guest scheduling stall
-            // must not leave old sound playing behind the current picture.
-            // Bound both handoffs (the provider has the same 50 ms limit).
-            const auto played = Sound::Shared().Played(d.sound);
-            const auto queued = d.sound_submitted > played ? d.sound_submitted - played : 0;
-            if (queued + got * 4 > DosVm::AudioQueueFrames * 4)
-            {
-                if (log && getenv("NEO98_TRACE_AUDIO"))
-                {
-                    char text[120];
-                    snprintf(text, sizeof text, "DOSVM audio catch-up queued=%llu incoming=%u", queued / 4, got);
-                    log(text);
-                }
-            }
-            if (Sound::Shared().SubmitLive(d.sound, (const unsigned char *)samples, got * 4,
-                                          1, DosVm::AudioQueueFrames)) break;
-            d.sound_submitted += got * 4;
+            Sound::Lock();
+            d.sound_pacer.Push(samples, got);
+            Sound::Unlock();
         }
-        unsigned tag;
-        while ((tag = Sound::Shared().Complete(d.sound)) != 0) {}
+        if (log && getenv("NEO98_TRACE_AUDIO"))
+        {
+            Sound::Lock();
+            const unsigned underruns = d.sound_pacer.Underruns(), cuts = d.sound_pacer.Cuts();
+            const unsigned queued = d.sound_pacer.Queued(), target = d.sound_pacer.Target();
+            const double speed = d.sound_pacer.Speed();
+            Sound::Unlock();
+            if (underruns != d.sound_underruns || cuts != d.sound_cuts)
+            {
+                char text[160];
+                snprintf(text, sizeof text, "DOSVM audio %s queued=%u target=%u speed=%.4f underruns=%u cuts=%u",
+                         cuts != d.sound_cuts ? "catch-up" : "underrun", queued, target, speed, underruns, cuts);
+                log(text);
+                d.sound_underruns = underruns;
+                d.sound_cuts = cuts;
+            }
+        }
     }
     unsigned code = 0;
     bool crashed = false;
@@ -3054,8 +3058,9 @@ unsigned Application::DosVmSoundQueued()
     for (auto *process : session_processes)
         if (process && process->dos_vm && process->dos_vm->sound)
         {
-            const unsigned long long played = Sound::Shared().Played(process->dos_vm->sound);
-            if (process->dos_vm->sound_submitted > played) frames += (process->dos_vm->sound_submitted - played) / 4;
+            Sound::Lock();
+            frames += process->dos_vm->sound_pacer.Queued();
+            Sound::Unlock();
         }
     return (unsigned)frames;
 }
@@ -3137,11 +3142,9 @@ void Application::RunDosVm()
         DosVmExit(0xc0000142u);
         return;
     }
-    Sound::Format format;
-    format.rate = DosVm::AudioRate;
-    format.channels = 2;
-    format.bits = 16;
-    d.sound = Sound::Shared().Open(format);
+    d.sound = Sound::Shared().OpenGenerator(
+        [](void *owner, short *out, unsigned frames) { static_cast<DosVm::SoundPacer *>(owner)->Render(out, frames); },
+        &d.sound_pacer);
     RunDosVmLoop();
 }
 bool Application::SavedDosUiThread(unsigned index) const

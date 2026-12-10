@@ -1627,6 +1627,7 @@ class Machine
     unsigned width = 0, height = 0, serial = 0;
     std::vector<short> ring = std::vector<short>(RingFrames * 2);
     unsigned ring_head = 0, ring_count = 0;
+    unsigned long long audio_made = 0; // frames of sound since the last pace line
     std::vector<KeyEvent> keys;
     // Runner-thread bootstrap history. Input after a program starts is
     // retained only in case it starts another program later. The bound
@@ -1770,6 +1771,9 @@ class Machine
     void Loop()
     {
         auto next = std::chrono::steady_clock::now();
+        const bool trace_pace = getenv("NEO98_TRACE_AUDIO") != nullptr;
+        struct { unsigned frames = 0; double run_ms = 0, longest_ms = 0, skipped_ms = 0;
+                 std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now(); } pace;
         struct Looping
         {
             std::atomic<bool> &flag;
@@ -1860,7 +1864,9 @@ class Machine
                 if (keyboard) keyboard(event.down, event.key, 0, 0);
             }
             FeedPaste();
+            const auto run_start = std::chrono::steady_clock::now();
             core.run();
+            const double run_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - run_start).count();
             auto *state = core.state();
             ++input_clock;
             if (!state_loading && strcmp(boot_program, state->running_program))
@@ -1959,7 +1965,37 @@ class Machine
             const auto now = std::chrono::steady_clock::now();
             // Behind by more than a frame: do not try to catch up, the
             // machine has its own idea of time.
-            if (next < now - std::chrono::milliseconds(50)) next = now;
+            double skipped_ms = 0;
+            if (next < now - std::chrono::milliseconds(50))
+            {
+                skipped_ms = std::chrono::duration<double, std::milli>(now - next).count();
+                next = now;
+            }
+            // NEO98_TRACE_AUDIO: each second, how the machine kept up with
+            // real time (the frames run, the longest, the time given up) and
+            // the sound it made in that second.
+            if (trace_pace)
+            {
+                ++pace.frames;
+                pace.run_ms += run_ms;
+                if (run_ms > pace.longest_ms) pace.longest_ms = run_ms;
+                pace.skipped_ms += skipped_ms;
+                if (now - pace.since >= std::chrono::seconds(1))
+                {
+                    unsigned long long made;
+                    {
+                        std::lock_guard<std::mutex> guard(lock);
+                        made = audio_made;
+                        audio_made = 0;
+                    }
+                    const double span = std::chrono::duration<double>(now - pace.since).count();
+                    Logf("DOSVM pace frames=%u fps=%.1f run=%.1f ms longest=%.1f ms skipped=%.0f ms sound=%.1f%% of real time",
+                         pace.frames, fps, pace.run_ms / pace.frames, pace.longest_ms, pace.skipped_ms,
+                         made * 100.0 / (span * DosVm::AudioRate));
+                    pace = {};
+                    pace.since = now;
+                }
+            }
             std::this_thread::sleep_until(next);
         }
     }
@@ -2168,6 +2204,7 @@ class Machine
             }
         }
         std::lock_guard<std::mutex> guard(self->lock);
+        self->audio_made += frames;
         for (size_t i = 0; i < frames; ++i)
         {
             // Keep the newest sound when the Windows thread cannot drain.

@@ -207,9 +207,11 @@ const Provider *Current();
 // The rate of the mixer and of the MIDI synthesizer (src/sound.h), so
 // neither the machine nor its MIDI needs a resampler.
 constexpr unsigned AudioRate = 44100;
-// DOS produces live audio beside its pictures. Each handoff keeps at most
-// 50 ms; after a stalled consumer, old sound must not trail the live picture.
-constexpr unsigned AudioQueueFrames = AudioRate / 20;
+// DOS produces live audio beside its pictures. The provider keeps at most
+// 250 ms for the window to take; after a stalled consumer, old sound must
+// not trail the live picture. The window plays it at the sound card's pace
+// with a short target of its own (src/dos_vm_sound.h).
+constexpr unsigned AudioQueueFrames = AudioRate / 4;
 // What the loaders hand over here: a.COM, a.BAT, a.PIF, or an MZ file
 // whose header names no PE or NE image. src/x86_dos_vm.cpp.
 bool IsProgram(const char *name, const void *bytes, unsigned length);
