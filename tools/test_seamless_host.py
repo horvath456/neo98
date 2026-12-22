@@ -5,7 +5,7 @@
 The host runs under SDL's dummy video driver; NEO98_HOST_SCREEN stands in for
 the usable area of the Mac screen (1100x700), and the steps of
 NEO98_HOST_INPUT stand in for the Mac pointer (pointer=, press=, release=)
-and write the alpha of the overlay's picture (mask=). Three starts, each on a
+and write the alpha of the overlay's picture (mask=). Four starts, each on a
 fresh C: from setup's state with a registry file of its own:
 
 1. tools/host_seamless_fixture.c, two popup windows, one with an elliptic
@@ -23,7 +23,9 @@ fresh C: from setup's state with a registry file of its own:
    a window chosen on the Mac (choose=) comes to the front in the guest.
 2. The same C: again: Seamless, then Restart. The restarted host comes up
    seamless without being asked.
-3. Explorer after setup's first logon, with its matching registry and
+3. Notepad: the Mac takes the activation (activation=0), a press on the
+   text field gives it back, and what is typed then arrives.
+4. Explorer after setup's first logon, with its matching registry and
    --seamless: the taskbar is opaque, the desktop
    with its icons is not, the Start menu opens by a press on the Start
    button and is opaque, a press beside it while it is open is the guest's
@@ -106,7 +108,7 @@ def image(path):
 
 def main():
     out = neo98.output_directory('seamless-host')
-    for name in ('drive-c', 'drive-e', 'reports'):
+    for name in ('drive-c', 'drive-d', 'drive-e', 'reports'):
         shutil.rmtree(out / name, ignore_errors=True)
     for path in list(out.glob('*.ppm')) + list(out.glob('*.pgm')) + list(out.glob('registry*')):
         path.unlink()
@@ -404,7 +406,32 @@ def main():
     check('broadcast run ended', code == 0)
     shutil.rmtree(out / 'drive-b', ignore_errors=True)
 
-    # 3. Explorer: the shell's desktop is transparent, the taskbar is not.
+    # 3. A press brings the guest back on the window that had the focus. The
+    # text field of Notepad takes the activation only with its SetFocus, so
+    # Windows must not take it for the focus window while the Mac is in front.
+    d = out / 'drive-d'
+    press = ['0:press=300,300', '0:release=300,300', '0:idle=500']
+    code, log = run('C:\\WINDOWS\\NOTEPAD.EXE', d, out / 'registry-d',
+                    ['0:wait=Notepad', '0:idle=500', *press,
+                     '0:activation=0', '0:idle=500', f'0:shot={out / "n1.ppm"}',
+                     *press, f'0:shot={out / "n2.ppm"}',
+                     '0:type=NEO98', '0:idle=500', f'0:shot={out / "n3.ppm"}', '0:menu=quit'],
+                    'host-4.log', extra=['--seamless'], timeout=300)
+    pictures = [out / f'n{i}.ppm' for i in (1, 2, 3)]
+    check('Notepad: pictures written', all(path.exists() for path in pictures))
+    if checks['Notepad: pictures written']:
+        def count(path, colour):
+            width, height, at = image(path)
+            return sum(at(x, y) == colour for y in range(height) for x in range(width))
+        # The left end of the active caption's gradient.
+        captions = [count(path, '000080') for path in pictures]
+        check('Notepad: its caption is grey while the Mac is in front', captions[0] == 0)
+        check('Notepad: a press on its text field activates the window again', captions[1] > 100)
+        check('Notepad: and what is typed then arrives', count(pictures[2], '000000') > count(pictures[1], '000000') + 50)
+    check('Notepad run ended', code == 0)
+    shutil.rmtree(d, ignore_errors=True)
+
+    # 4. Explorer: the shell's desktop is transparent, the taskbar is not.
     if '--no-explorer' not in sys.argv:
         e = out / 'drive-e'
         # Keep the files and journal of the completed first logon together,

@@ -714,10 +714,15 @@ void Application::LeaveForeground(bool any_queue, bool keep_focus)
     User::SetForegroundQueue(0);
     User::ActivationGlobals().previous_queue = queue;
     User::WriteActivationQueue({});
+    // As after a switch to another program (DeactivateQueue): the queue has no
+    // focus window while it is not the foreground, and the one it had waits
+    // for the way back. Left in the record, a press on that same window found
+    // the focus where SetFocus wanted it, which then activated nothing: the
+    // window stayed inactive and got no keys.
     Win98Activation::Queue left = {};
     left.previous = old;
-    left.focus = keep_focus ? focus : 0;
     User::WriteThreadActivation(queue, left);
+    User::KeepQueueFocus(queue, keep_focus ? focus : 0);
     if (focus && User::IsWindow(focus))
         Send(focus, 8, 0, 0);
 }
@@ -733,18 +738,11 @@ unsigned Application::SetForegroundApi(unsigned hwnd)
     {
         // The desktop belongs to the system, not to the caller's input
         // queue. Deactivate that queue before publishing the desktop.
-        const unsigned previous_queue = User::ForegroundQueue();
-        LeaveForeground(true);
+        // Explicit desktop activation clears the old queue's focus and keeps
+        // none for the way back (the native foreground_state probe observes
+        // NULL after this API call).
+        LeaveForeground(true, false);
         if (state == Failed || state == Exited || User::ForegroundQueue()) return 0;
-        // Explicit desktop activation clears the old queue's focus. The
-        // host-focus-loss path keeps it for restoration, but the native
-        // foreground_state probe observes NULL after this API call.
-        if (previous_queue)
-        {
-            auto previous = User::ThreadActivation(previous_queue);
-            previous.focus = 0;
-            User::WriteThreadActivation(previous_queue, previous);
-        }
         auto queue = User::ActivationQueue();
         queue.active = hwnd; queue.focus = 0;
         User::WriteActivationQueue(queue);
