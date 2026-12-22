@@ -2,6 +2,7 @@
 // The host's side of the Dock icons of the guest's programs; see
 // tools/host_dock.h.
 #include "host_dock.h"
+#include "host_dock_seal.h"
 #import <AppKit/AppKit.h>
 
 #include <cerrno>
@@ -80,10 +81,8 @@ std::string BundleIdentifier(const std::string &name)
 // Only the bytes, and no quarantine. A Neo98.app downloaded with a browser
 // carries com.apple.quarantine on every file, and a copy of the helper would
 // take it along (macOS may also set it on a file the host writes).
-// Gatekeeper then checks the new bundle on the helper's first start, finds
-// an Info.plist the helper's signature does not seal, and macOS reports the
-// program as damaged although the helper runs. The helper is the one of the
-// Neo98.app the user already opened.
+// Gatekeeper then holds up the first start of a bundle it does not know. The
+// helper is the one of the Neo98.app the user already opened.
 bool CopyData(const std::string &from, NSString *to)
 {
     if (copyfile(from.c_str(), to.UTF8String, nullptr, COPYFILE_DATA | COPYFILE_EXCL) != 0) return false;
@@ -92,7 +91,8 @@ bool CopyData(const std::string &from, NSString *to)
 }
 
 // <directory>/<Name>.app with the helper, the icon and an Info.plist of its
-// own. Written anew for every start of a program: the icon may have changed.
+// own, sealed by a signature. Written anew for every start of a program: the
+// icon may have changed.
 bool WriteBundle(const std::string &bundle, const HostDock::Program &program, const std::string &helper,
                  const std::string &fallback_icon, std::string &executable)
 {
@@ -104,13 +104,6 @@ bool WriteBundle(const std::string &bundle, const HostDock::Program &program, co
         return false;
     NSString *program_path = [macos stringByAppendingPathComponent:@"neo98-dock-helper"];
     executable = program_path.UTF8String;
-    // A helper of the same program may be running from this file: put the
-    // new one beside it and rename.
-    NSString *fresh = [program_path stringByAppendingString:@".neu"];
-    [files removeItemAtPath:fresh error:nil];
-    if (!CopyData(helper, fresh)) return false;
-    if (rename(fresh.UTF8String, program_path.UTF8String) != 0) return false;
-    chmod(program_path.UTF8String, 0755);
     NSString *icon = [resources stringByAppendingPathComponent:@"icon.icns"];
     bool has_icon = HostDock::WriteIcon(icon.UTF8String, program.width, program.height, program.argb);
     if (!has_icon && !fallback_icon.empty())
@@ -132,7 +125,26 @@ bool WriteBundle(const std::string &bundle, const HostDock::Program &program, co
         @"NEO98Program" : Text(program.name),
     } mutableCopy];
     if (has_icon) info[@"CFBundleIconFile"] = @"icon";
-    return [info writeToFile:[root stringByAppendingPathComponent:@"Contents/Info.plist"] atomically:YES];
+    NSString *info_path = [root stringByAppendingPathComponent:@"Contents/Info.plist"],
+             *seal = [root stringByAppendingPathComponent:@"Contents/_CodeSignature"];
+    if (![info writeToFile:info_path atomically:YES] ||
+        ![files createDirectoryAtPath:seal withIntermediateDirectories:YES attributes:nil error:nil])
+        return false;
+    NSData *icon_data = has_icon ? [NSData dataWithContentsOfFile:icon] : nil;
+    if (!icon_data) [files removeItemAtPath:icon error:nil];
+    NSData *list = HostDockSeal::Resources(icon_data ? @{@"Resources/icon.icns" : icon_data} : @{});
+    NSData *program_data = HostDockSeal::Sign([NSData dataWithContentsOfFile:Text(helper)],
+                                              BundleIdentifier(program.name),
+                                              [NSData dataWithContentsOfFile:info_path], list);
+    if (![list writeToFile:[seal stringByAppendingPathComponent:@"CodeResources"] atomically:YES]) return false;
+    // A helper of the same program may be running from this file: put the
+    // new one beside it and rename.
+    NSString *fresh = [program_path stringByAppendingString:@".neu"];
+    [files removeItemAtPath:fresh error:nil];
+    if (program_data ? ![program_data writeToFile:fresh atomically:NO] : !CopyData(helper, fresh)) return false;
+    removexattr(fresh.UTF8String, "com.apple.quarantine", 0);
+    chmod(fresh.UTF8String, 0755);
+    return rename(fresh.UTF8String, program_path.UTF8String) == 0;
 }
 
 void End(Helper &helper)

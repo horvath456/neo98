@@ -148,6 +148,8 @@ def main():
         checks['the helper in the bundle is not under quarantine'] = subprocess.run(
             ['xattr', '-p', 'com.apple.quarantine', str(bundle / 'Contents/MacOS/neo98-dock-helper')],
             capture_output=True).returncode != 0
+        checks['the signature seals the bundle'] = subprocess.run(
+            ['codesign', '--verify', '--deep', '--strict', str(bundle)], capture_output=True).returncode == 0
         checks['the icon of the window is 32x32'] = (calc.group(3), calc.group(4)) == ('32', '32')
         checks['icon.icns holds it enlarged (512 wide)'] = (icon.exists() and icon.read_bytes()[:4] == b'icns'
                                                             and 'pixelWidth: 512' in sips.stdout)
