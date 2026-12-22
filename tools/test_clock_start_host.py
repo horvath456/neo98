@@ -5,18 +5,20 @@
 On Windows, GetTickCount, timeGetTime, the time of a message and
 QueryPerformanceCounter count from the start of Windows, and programs compare
 them with each other. The port counted all of them from the boot of the host
-(its monotonic clock), so a program showed hundreds of hours of uptime.
+(its monotonic clock), so a program showed hundreds of hours of uptime. The
+first program runs ten seconds after that start, the time Windows 98 took to
+come up (Boot in src/win98_system_clock.h).
 
 tools/clock_start_fixture.c reads the clocks of the 32-bit side,
 tools/clock_start_win16_fixture.asm those of the 16-bit side (USER.13
 GetTickCount, USER.15 GetCurrentTime, MMSYSTEM.607 timeGetTime), each in a
 session of its own of neo98-host:
 
-  32  GetTickCount is below the time the session took; timeGetTime,
+  32  GetTickCount less those ten seconds is below the time the session took; timeGetTime,
       QueryPerformanceCounter over its frequency and the time of a message
       agree with it; it advances by the 500 ms of a Sleep
-  16  the three clocks of the 16-bit side are below the time the session
-      took and agree with each other
+  16  the three clocks of the 16-bit side less those ten seconds are below the
+      time the session took and agree with each other
 
     build/analysis-venv/bin/python tools/test_clock_start_host.py [--no-build]
 """
@@ -43,6 +45,9 @@ import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win16_fixture  # noqa: E402
 import win98_c  # noqa: E402
+
+
+BOOT = 10000  # ms, Win98Clock::SystemClock::Boot
 
 
 def session(binary, out, drive, program, result, size):
@@ -91,8 +96,8 @@ def main():
     if flat:
         tick, multimedia, counter, message, message_time, later, frequency = flat
         checks.update({
-            f'32: GetTickCount {tick} ms counts from the start, within the {took32} ms of the session':
-                0 < tick < took32,
+            f'32: GetTickCount {tick} ms counts from ten seconds before the start, within the {took32} ms of the session':
+                BOOT < tick < BOOT + took32,
             f'32: timeGetTime {multimedia} agrees with it': near(multimedia, tick),
             f'32: QueryPerformanceCounter over its frequency ({frequency} Hz) agrees with it: {counter}':
                 frequency > 0 and near(counter, tick),
@@ -103,8 +108,8 @@ def main():
     if words:
         tick, current, multimedia = words
         checks.update({
-            f'16: GetTickCount {tick} ms counts from the start, within the {took16} ms of the session':
-                0 < tick < took16,
+            f'16: GetTickCount {tick} ms counts from ten seconds before the start, within the {took16} ms of the session':
+                BOOT < tick < BOOT + took16,
             f'16: GetCurrentTime {current} and timeGetTime {multimedia} agree with it':
                 near(current, tick) and near(multimedia, tick),
         })

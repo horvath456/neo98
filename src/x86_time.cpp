@@ -2,6 +2,7 @@
 #include "x86_app.h"
 #include "win98_time.h"
 #include "win98_performance_counter.h"
+#include "win98_system_clock.h"
 #include "win98_timezone.h"
 #include <string.h>
 namespace X86
@@ -174,9 +175,11 @@ unsigned Application::TimeApi(ApiName name, const unsigned *a)
             void Error(unsigned value) { app.last_error=value; }
             void Write32(unsigned p,unsigned value) { app.Write32(p,value); }
             unsigned VwinQuery(unsigned p) {
-                // Now is CLOCK_MONOTONIC in microseconds on the native host,
-                // and the host monotonic clock.
-                return Win98Performance::Pack(*this,p,Win98Performance::FromMicroseconds(Application::Now()));
+                // Now is the host's monotonic clock since the start of the
+                // machine. VTD keeps this counter and the one of GetTickCount
+                // from the same moment, the start of the timer device.
+                return Win98Performance::Pack(*this,p,Win98Performance::FromMicroseconds(
+                    Application::Now()+Win98Clock::SystemClock::Boot*1000ull));
             }
         } e{*this};
         return Win98Performance::Query(e,a[0],API_IS(name,"QueryPerformanceFrequency"));
