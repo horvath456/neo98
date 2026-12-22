@@ -154,12 +154,41 @@ template<unsigned Capacity> bool copy(Win98LocalizedBytes<Capacity> &target, con
     if (data.empty() || data.size() > Capacity) return false;
     target = {}; std::memcpy(target.bytes, data.data(), data.size()); target.size = unsigned(data.size()); return true;
 }
+// A CP_*.NLS file: sixteen offsets in words, then the tables they name. Its
+// length says nothing about it. An installer may replace the file with its own
+// edition, as Office XP does with CP_1252.NLS (9938 bytes for Windows 98 SE's
+// 9866: more best-fit entries, the same characters), and Windows goes on with
+// it. So the tables Neo98 reads have to be there, whole, whatever follows them.
+inline bool codePage(const Bytes &data) {
+    Reader r{data};
+    if (data.size() < 512 || r.get(0, 4)) return false;
+    unsigned at[16];
+    for (unsigned i = 1; i < 16; ++i) {
+        const unsigned words = r.get(i * 4, 4);
+        if (words >= data.size() / 2) return false;
+        at[i] = words * 2;
+    }
+    // The description, the characters, the way back, upper and lower case and
+    // the character types; only the table of glyphs (3) is one not every page has.
+    const struct { unsigned table, bytes; bool optional; } parts[] = {
+        {1, 22, false}, {2, 512, false}, {3, 512, true}, {5, 512, false}, {6, 256, false}, {7, 256, false}, {15, 512, false}};
+    for (const auto &part : parts)
+        if (at[part.table] ? at[part.table] + part.bytes > data.size() : !part.optional) return false;
+    if (r.get(at[1], 2) != 1) return false; // One byte for a character.
+    for (unsigned high = 0; high < 256; ++high) {
+        const unsigned middle = at[5] + r.get(at[5] + high * 2, 2) * 2;
+        r.slice(middle, 32);
+        for (unsigned i = 0; i < 16 && r.ok; ++i) r.slice(at[5] + r.get(middle + i * 2, 2) * 2, 32);
+        if (!r.ok) return false;
+    }
+    return true;
+}
 inline void word(Bytes &out, unsigned v) { out.push_back(v); out.push_back(v >> 8); }
 inline void dword(Bytes &out, unsigned v) { word(out, v); word(out, v >> 16); }
 // CP1252 is read from the installed NLS file, including punctuation above ASCII.
 inline unsigned wide(unsigned c) {
     unsigned at = (OriginalCodePage1252[8] | unsigned(OriginalCodePage1252[9]) << 8 | unsigned(OriginalCodePage1252[10]) << 16 | unsigned(OriginalCodePage1252[11]) << 24) * 2 + c * 2;
-    return at + 1 < sizeof OriginalCodePage1252 ? OriginalCodePage1252[at] | unsigned(OriginalCodePage1252[at + 1]) << 8 : 0;
+    return at + 1 < OriginalCodePage1252.size ? OriginalCodePage1252[at] | unsigned(OriginalCodePage1252[at + 1]) << 8 : 0;
 }
 inline bool menuItems(Reader &r, unsigned &at, Bytes &out, unsigned depth) {
     if (depth > 16) return false;
@@ -236,11 +265,13 @@ template<class Read> bool Load(Read read, std::string &error) {
     auto invalid = [&](const char *name) { error = std::string("Unsupported or damaged Windows 98 SE data in ") + name + ". Run the setup assistant."; return false; };
     Bytes data;
 #define NEO98_NLS(name, target) if (!file(name, data)) return false; if (!copy(target, data)) return invalid(name)
-    NEO98_NLS("CP_1252.NLS", OriginalCodePage1252);
-    NEO98_NLS("CP_437.NLS", OriginalCodePage437);
-    NEO98_NLS("CP_850.NLS", OriginalCodePage850);
-    NEO98_NLS("CP_866.NLS", OriginalCodePage866);
+#define NEO98_CODE_PAGE(name, target) if (!file(name, data)) return false; if (!codePage(data) || !copy(target, data)) return invalid(name)
+    NEO98_CODE_PAGE("CP_1252.NLS", OriginalCodePage1252);
+    NEO98_CODE_PAGE("CP_437.NLS", OriginalCodePage437);
+    NEO98_CODE_PAGE("CP_850.NLS", OriginalCodePage850);
+    NEO98_CODE_PAGE("CP_866.NLS", OriginalCodePage866);
     NEO98_NLS("UNICODE.NLS", OriginalUnicodeComposition);
+#undef NEO98_CODE_PAGE
 #undef NEO98_NLS
     if (!file("KERNEL32.DLL", data)) return false;
     Reader kernel{data}; unsigned language = 0;

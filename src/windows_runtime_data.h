@@ -19,10 +19,13 @@ inline unsigned char Data[262144] = {};
 }
 
 
-inline unsigned char OriginalCodePage1252[9866] = {};
-inline unsigned char OriginalCodePage437[8648] = {};
-inline unsigned char OriginalCodePage850[8648] = {};
-inline unsigned char OriginalCodePage866[7496] = {};
+// The CP_*.NLS files as they are installed. Windows 98 SE's are 7496 to 9866
+// bytes; an installer may put another edition of one in its place, with other
+// best-fit entries and another length (Office XP: CP_1252.NLS of 1997, 9938).
+inline Win98LocalizedBytes<16384> OriginalCodePage1252;
+inline Win98LocalizedBytes<16384> OriginalCodePage437;
+inline Win98LocalizedBytes<16384> OriginalCodePage850;
+inline Win98LocalizedBytes<16384> OriginalCodePage866;
 
 
 inline unsigned char OriginalUnicodeComposition[34676] = {};
@@ -379,10 +382,10 @@ inline Win98LocalizedBytes<256> CaptionFormat;
 template<class Visit> void VisitWindowsRuntimeData(Visit visit)
 {
     visit("Win98MessageTable::Data", Win98MessageTable::Data, Win98MessageTable::Bytes);
-    visit("OriginalCodePage1252", &OriginalCodePage1252, sizeof OriginalCodePage1252);
-    visit("OriginalCodePage437", &OriginalCodePage437, sizeof OriginalCodePage437);
-    visit("OriginalCodePage850", &OriginalCodePage850, sizeof OriginalCodePage850);
-    visit("OriginalCodePage866", &OriginalCodePage866, sizeof OriginalCodePage866);
+    visit("OriginalCodePage1252", OriginalCodePage1252.bytes, OriginalCodePage1252.size);
+    visit("OriginalCodePage437", OriginalCodePage437.bytes, OriginalCodePage437.size);
+    visit("OriginalCodePage850", OriginalCodePage850.bytes, OriginalCodePage850.size);
+    visit("OriginalCodePage866", OriginalCodePage866.bytes, OriginalCodePage866.size);
     visit("OriginalUnicodeComposition", &OriginalUnicodeComposition, sizeof OriginalUnicodeComposition);
     visit("OriginalAtomUpper", &OriginalAtomUpper, sizeof OriginalAtomUpper);
     visit("OriginalComputerAnsiHigh", &OriginalComputerAnsiHigh, sizeof OriginalComputerAnsiHigh);

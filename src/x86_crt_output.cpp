@@ -2,6 +2,7 @@
 #include "x86_app.h"
 #include "win98_crt_output.h"
 #include "win98_nls.h"
+#include "win98_localized_bytes.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
 #else
@@ -24,7 +25,7 @@ unsigned Application::CrtOutputApi(ApiName name,const unsigned*a){
   void Write16(unsigned p,unsigned v){unsigned short w=v;if(Good())app.Store(p,&w,2);}
   void Write32(unsigned p,unsigned v){if(Good())app.Write32(p,v);}
   const Win98Nls::Table*Table(){
-   static const Win98Nls::Table tables[]={{OriginalCodePage1252,sizeof OriginalCodePage1252},{OriginalCodePage437,sizeof OriginalCodePage437},{OriginalCodePage850,sizeof OriginalCodePage850}};
+   static const Win98Nls::Table tables[]={{OriginalCodePage1252,ResourceCapacity(OriginalCodePage1252)},{OriginalCodePage437,ResourceCapacity(OriginalCodePage437)},{OriginalCodePage850,ResourceCapacity(OriginalCodePage850)}};
    unsigned i=page==1252?0:page==437?1:page==850?2:3;
    if(i==3||!tables[i].Valid()){Unsupported("MSVCRT output locale conversion provider not ported");return nullptr;}return &tables[i];
   }

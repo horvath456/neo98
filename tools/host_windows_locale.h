@@ -16,7 +16,7 @@ inline unsigned narrowWith(const unsigned char *table, size_t size, unsigned c) 
     unsigned first = half(base + (c >> 8) * 2), second = half(base + (first + ((c >> 4) & 15)) * 2);
     return half(base + (second + (c & 15)) * 2) & 255;
 }
-inline unsigned narrow(unsigned c) { return narrowWith(OriginalCodePage1252, sizeof OriginalCodePage1252, c); }
+inline unsigned narrow(unsigned c) { return narrowWith(OriginalCodePage1252, OriginalCodePage1252.size, c); }
 // The code page the texts of a locale record are read in: KERNEL32 hands the
 // texts of a locale out in the locale's own ANSI code page. Null is 1252.
 inline const Bytes *localePage = nullptr;
@@ -248,7 +248,7 @@ template <class Page> inline bool loadLocale(const Bytes &data, const Bytes &crt
             unsigned step = r.get(at + 6, 2); if (!step) return false; at += step * 2;
         }
     }
-    Bytes cpBytes(OriginalCodePage1252, OriginalCodePage1252 + sizeof OriginalCodePage1252); Reader cp{cpBytes};
+    Bytes cpBytes(OriginalCodePage1252.bytes, OriginalCodePage1252.bytes + OriginalCodePage1252.size); Reader cp{cpBytes};
     unsigned classification = cp.get(60, 4) * 2;
     for (unsigned i = 0; i < 256; ++i) OriginalSystemCType[i + 1] = cp.get(classification + i * 2, 2);
     for (unsigned i = 0; i < 256; ++i) OriginalSystemWideType[i + 1] = OriginalSystemCType[narrow(i) + 1];

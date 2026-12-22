@@ -38,10 +38,10 @@ int main(int argc, char **argv) {
     std::string error;
     if (!HostWindowsData::Load(read, error)) { std::cerr << error << '\n'; return 1; }
     if ((Win98MessageTable::Bytes != sizeof Expected::Win98MessageTable::Data || memcmp(Win98MessageTable::Data, Expected::Win98MessageTable::Data, sizeof Expected::Win98MessageTable::Data))) { std::cerr << "Mismatch: Data\n"; return 1; }
-    if (memcmp(OriginalCodePage1252, Expected::OriginalCodePage1252, sizeof OriginalCodePage1252)) { std::cerr << "Mismatch: OriginalCodePage1252\n"; return 1; }
-    if (memcmp(OriginalCodePage437, Expected::OriginalCodePage437, sizeof OriginalCodePage437)) { std::cerr << "Mismatch: OriginalCodePage437\n"; return 1; }
-    if (memcmp(OriginalCodePage850, Expected::OriginalCodePage850, sizeof OriginalCodePage850)) { std::cerr << "Mismatch: OriginalCodePage850\n"; return 1; }
-    if (memcmp(OriginalCodePage866, Expected::OriginalCodePage866, sizeof OriginalCodePage866)) { std::cerr << "Mismatch: OriginalCodePage866\n"; return 1; }
+    if (OriginalCodePage1252.size != sizeof Expected::OriginalCodePage1252 || memcmp(OriginalCodePage1252.bytes, Expected::OriginalCodePage1252, sizeof Expected::OriginalCodePage1252)) { std::cerr << "Mismatch: OriginalCodePage1252\n"; return 1; }
+    if (OriginalCodePage437.size != sizeof Expected::OriginalCodePage437 || memcmp(OriginalCodePage437.bytes, Expected::OriginalCodePage437, sizeof Expected::OriginalCodePage437)) { std::cerr << "Mismatch: OriginalCodePage437\n"; return 1; }
+    if (OriginalCodePage850.size != sizeof Expected::OriginalCodePage850 || memcmp(OriginalCodePage850.bytes, Expected::OriginalCodePage850, sizeof Expected::OriginalCodePage850)) { std::cerr << "Mismatch: OriginalCodePage850\n"; return 1; }
+    if (OriginalCodePage866.size != sizeof Expected::OriginalCodePage866 || memcmp(OriginalCodePage866.bytes, Expected::OriginalCodePage866, sizeof Expected::OriginalCodePage866)) { std::cerr << "Mismatch: OriginalCodePage866\n"; return 1; }
     if (memcmp(OriginalUnicodeComposition, Expected::OriginalUnicodeComposition, sizeof OriginalUnicodeComposition)) { std::cerr << "Mismatch: OriginalUnicodeComposition\n"; return 1; }
     if (memcmp(OriginalAtomUpper, Expected::OriginalAtomUpper, sizeof OriginalAtomUpper)) { std::cerr << "Mismatch: OriginalAtomUpper\n"; return 1; }
     if (memcmp(OriginalComputerAnsiHigh, Expected::OriginalComputerAnsiHigh, sizeof OriginalComputerAnsiHigh)) { std::cerr << "Mismatch: OriginalComputerAnsiHigh\n"; return 1; }
@@ -219,7 +219,7 @@ int main(int argc, char **argv) {
     Win98FormatMessage::Entry message;
     assert(Win98FormatMessage::Lookup(Win98MessageTable::Data, Win98MessageTable::Bytes, 2, message));
     assert(message.bytes > 4);
-    Win98Nls::Table ansi{OriginalCodePage1252, sizeof OriginalCodePage1252};
+    Win98Nls::Table ansi{OriginalCodePage1252, OriginalCodePage1252.size};
     assert(ansi.Valid() && ansi.Wide(0x80) == 0x20ac && ansi.Narrow(0x20ac) == 0x80);
     DialogResource::Template serialDialog;
     assert(serialDialog.Parse(OriginalSerialUiAssets::Template119.bytes, OriginalSerialUiAssets::Template119.size));

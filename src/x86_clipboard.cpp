@@ -4,6 +4,7 @@
 #include "host_clipboard.h"
 #include "win98_nls.h"
 #include "win98_keyboard_xlat.h"
+#include "win98_localized_bytes.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
 #else
@@ -43,7 +44,7 @@ bool MemoryFormat(unsigned format) {
 // sides, so the entry keeps the handle itself and the USER32 thunk passes it
 // through unchanged; here the word names the object by the rule of Gdi::Names.
 bool GdiFormat(unsigned format) { return format==2 || format==9 || format==0x82; }
-const Win98Nls::Table AnsiPage{OriginalCodePage1252,sizeof OriginalCodePage1252};
+const Win98Nls::Table AnsiPage{OriginalCodePage1252,ResourceCapacity(OriginalCodePage1252)};
 constexpr Word TextFormat=1,UnicodeFormat=13,DropFormat=15,DibFormat=8;
 // DROPEFFECT_COPY | DROPEFFECT_LINK, what Explorer's "Copy" names.
 constexpr unsigned CopyEffect=5;
@@ -138,8 +139,8 @@ struct Application::ClipboardContext final : Win98Clipboard::Environment {
     // (src/win98_keyboard_xlat.h); without them, through the code pages.
     void TranslateText(const unsigned char*src,unsigned char*dst,bool to_oem)override {
         if(const auto*tables=app.KeyboardDriverTables()){Win98KeyboardXlat::Translate(*tables,src,dst,to_oem);return;}
-        const Win98Nls::Table ansi{OriginalCodePage1252,sizeof OriginalCodePage1252};
-        const Win98Nls::Table oem=app.system_locale.oem==850 ? Win98Nls::Table{OriginalCodePage850,sizeof OriginalCodePage850} : Win98Nls::Table{OriginalCodePage437,sizeof OriginalCodePage437};
+        const Win98Nls::Table ansi{OriginalCodePage1252,ResourceCapacity(OriginalCodePage1252)};
+        const Win98Nls::Table oem=app.system_locale.oem==850 ? Win98Nls::Table{OriginalCodePage850,ResourceCapacity(OriginalCodePage850)} : Win98Nls::Table{OriginalCodePage437,ResourceCapacity(OriginalCodePage437)};
         const auto&from=to_oem?ansi:oem;const auto&to=to_oem?oem:ansi;
         do { *dst++=static_cast<unsigned char>(to.Narrow(from.Wide(*src))); } while(*src++);
     }
@@ -385,7 +386,7 @@ void Application::PublishClipboard() {
         // counterpart; passing OEM through that ANSI copy loses box characters.
         if(!format) for(unsigned i=0;i<s.count;++i)
             if(s.entries[i].format==TextFormat || s.entries[i].format==7) {format=s.entries[i].format;break;}
-        const Win98Nls::Table oem=system_locale.oem==850 ? Win98Nls::Table{OriginalCodePage850,sizeof OriginalCodePage850} : Win98Nls::Table{OriginalCodePage437,sizeof OriginalCodePage437};
+        const Win98Nls::Table oem=system_locale.oem==850 ? Win98Nls::Table{OriginalCodePage850,ResourceCapacity(OriginalCodePage850)} : Win98Nls::Table{OriginalCodePage437,ResourceCapacity(OriginalCodePage437)};
         if(format) if(auto*d=e.Data(Win98Clipboard::Get(e,s,format,0))) {
             const unsigned limit=format==UnicodeFormat?d->size/2:d->size;
             text=static_cast<uint16_t*>(malloc((size_t(limit)+1)*2));

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "win98_localized_bytes.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
 #else
@@ -98,10 +99,10 @@ struct Application::NlsEnvironment final : Win98Nls::Environment
     void Unsupported(const char *text) override { app.Fail(text); }
     const Win98Nls::Table *CodePage(unsigned page) override
     {
-        static const Win98Nls::Table tables[] = {{OriginalCodePage1252, sizeof OriginalCodePage1252},
-                                                 {OriginalCodePage437, sizeof OriginalCodePage437},
-                                                 {OriginalCodePage850, sizeof OriginalCodePage850},
-                                                 {OriginalCodePage866, sizeof OriginalCodePage866}};
+        static const Win98Nls::Table tables[] = {{OriginalCodePage1252, ResourceCapacity(OriginalCodePage1252)},
+                                                 {OriginalCodePage437, ResourceCapacity(OriginalCodePage437)},
+                                                 {OriginalCodePage850, ResourceCapacity(OriginalCodePage850)},
+                                                 {OriginalCodePage866, ResourceCapacity(OriginalCodePage866)}};
         unsigned index = page == 1252 ? 0 : page == 437 ? 1 : page == 850 ? 2 : page == 866 ? 3 : 4;
         if (index == 4)
             return app.DriveCodePage(page);

@@ -5,6 +5,7 @@
 #include "win98_search_path.h"
 #include "win98_short_alias.h"
 #include "win98_nls.h"
+#include "win98_localized_bytes.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
 #else
@@ -157,9 +158,9 @@ struct Application::KernelPathEnvironment
         // table lookups. This is not an implementation of CharToOem/OemToChar itself.
         if (!app.InitializeNls()) return;
         static const Win98Nls::Table tables[] = {
-            {OriginalCodePage1252, sizeof OriginalCodePage1252},
-            {OriginalCodePage437, sizeof OriginalCodePage437},
-            {OriginalCodePage850, sizeof OriginalCodePage850}};
+            {OriginalCodePage1252, ResourceCapacity(OriginalCodePage1252)},
+            {OriginalCodePage437, ResourceCapacity(OriginalCodePage437)},
+            {OriginalCodePage850, ResourceCapacity(OriginalCodePage850)}};
         auto table = [&](U page) -> const Win98Nls::Table * {
             U i = page == 1252 ? 0 : page == 437 ? 1 : page == 850 ? 2 : 3;
             return i < 3 && tables[i].Valid() ? &tables[i] : nullptr;
