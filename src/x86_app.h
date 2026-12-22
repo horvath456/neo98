@@ -1117,8 +1117,9 @@ private:
                          unsigned item, unsigned format, unsigned flags);
     struct PropertyEnvironment;
     PropertyEnvironment *properties = nullptr;
+    static PropertyEnvironment *desktop_properties;
     unsigned PropertyApi(ApiName, const unsigned *);
-    Application *PropertyOwner(unsigned hwnd);
+    PropertyEnvironment **PropertiesOf(unsigned hwnd);
     void DestroyProperties(unsigned hwnd);
     void FreeProperties();
     unsigned ShellCopyApi(ApiName, const unsigned *);

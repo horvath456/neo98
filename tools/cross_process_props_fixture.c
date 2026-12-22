@@ -4,7 +4,9 @@
    remove the properties of any window (GetProp USER, SetProp :
    neither looks at the calling task). Without an argument the program is the
    owner of a window and starts itself again with "child"; each side works on
-   the other's window and writes what it saw.
+   the other's window and writes what it saw. The desktop belongs to neither:
+   what one program leaves there the other finds, also after the first has
+   ended.
    tools/test_cross_process_props_native.py. */
 typedef unsigned U;
 #define API __declspec(dllimport) __stdcall
@@ -35,6 +37,7 @@ API int SetPropA(U, const char *, U);
 API U GetPropA(U, const char *);
 API U RemovePropA(U, const char *);
 API int EnumPropsA(U, void *);
+API U GetDesktopWindow(void);
 __declspec(dllimport) int __cdecl wsprintfA(char *, const char *, ...);
 
 struct Class { U style, proc; int class_extra, window_extra; U instance, icon, cursor, brush; const char *menu, *name; };
@@ -116,6 +119,7 @@ void mainCRTStartup(void)
     {
         const U atom = GlobalAddAtomA("AtomProp");
         Note("owner_set", SetPropA(mine, "OwnerProp", 0x1111) && SetPropA(mine, (const char *)atom, 0x2222));
+        Note("owner_set_desktop", SetPropA(GetDesktopWindow(), "DeskOwner", 0x5555) != 0);
         Note("child_started", WinExec("D:\\PROPS.EXE child", 1) > 31);
         while (GetMessageA(message, 0, 0, 0) > 0)
             DispatchMessageA(message);
@@ -123,11 +127,17 @@ void mainCRTStartup(void)
         Note("child_window_gone", other && !IsWindow(other));
         /* The row a foreign process set was a string: its atom went with the window. */
         Note("atom_released", GlobalFindAtomA("FromParent") == 0);
+        Note("desktop_row_stays", GetPropA(GetDesktopWindow(), "DeskChild") == 0x6666);
+        Note("desktop_row_removed", RemovePropA(GetDesktopWindow(), "DeskChild") == 0x6666 &&
+                                        !GetPropA(GetDesktopWindow(), "DeskChild") && !GlobalFindAtomA("DeskChild"));
         Note("own_rows_left", GetPropA(mine, (const char *)atom) == 0x2223);
         Write("D:\\OWNER.TXT");
         DestroyWindow(mine);
         ExitProcess(0);
     }
+    /* The first property call of this program, before it has any of its own. */
+    Note("get_desktop", GetPropA(GetDesktopWindow(), "DeskOwner") == 0x5555);
+    Note("set_desktop", SetPropA(GetDesktopWindow(), "DeskChild", 0x6666) != 0);
     owner = FindWindowA("Neo98PropOwner", 0);
     Note("found_owner", owner != 0);
     SetPropA(mine, "ChildOwn", 0x4444);

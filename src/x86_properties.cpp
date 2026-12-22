@@ -15,16 +15,21 @@ struct Application::PropertyEnvironment
         unsigned char *data = nullptr;
         U bytes = 0, capacity = 0, window = 0;
     } buffers[Slots];
-    Application &app;
     // The process whose call is running. USER keeps the list at the window
     // (WND+44h, in USER's own heap) and takes the name from the caller: a
     // string is looked up in the caller's address space, and the caller gets
-    // the error. For a window of this process it is `app` itself.
+    // the error.
     Application *caller = nullptr;
+    struct Calling
+    {
+        PropertyEnvironment &e;
+        Application *previous;
+        Calling(PropertyEnvironment &environment, Application *now) : e(environment), previous(environment.caller) { e.caller = now; }
+        ~Calling() { e.caller = previous; }
+    };
     Win98Properties::State state{};
     U active_window = 0;
     bool setting = false;
-    explicit PropertyEnvironment(Application &owner) : app(owner), caller(&owner) {}
     ~PropertyEnvironment()
     {
         for (auto &buffer : buffers)
@@ -204,19 +209,31 @@ struct Application::PropertyEnvironment
     void SystemCleanup(U, U) { Invalid("Private USER property cleanup is not ported"); }
 };
 
-// The process that holds the property list of a window: the one the window
+// Where the property list of a window is held: by the process the window
 // belongs to. USER itself keeps the list in its own heap, reachable from every
 // process (GetProp and SetProp Windows 98 load USER's data segment and read
 // WND+44h; neither looks at the calling task). Here each process keeps the
 // lists of its own windows, and a call for a foreign window works on the
-// owner's list.
-Application *Application::PropertyOwner(unsigned hwnd)
+// owner's list. The desktop belongs to no process: every program finds what
+// another one left there (the identity manager of Outlook Express does that),
+// also after that program has ended. Null when the window's process is ending.
+Application::PropertyEnvironment *Application::desktop_properties = nullptr;
+Application::PropertyEnvironment **Application::PropertiesOf(unsigned hwnd)
 {
     const unsigned process = User::WindowProcess(hwnd);
-    if (!process || process == process_id)
-        return this;
+    if (!process)
+    {
+        // A saved state of Neo98 0.2.30 or earlier has the desktop's rows with
+        // the program that set them. They do not come along.
+        const unsigned list = User::PropertyList(hwnd);
+        if (list && !(desktop_properties && desktop_properties->Find(list)))
+            User::SetPropertyList(hwnd, 0);
+        return &desktop_properties;
+    }
+    if (process == process_id)
+        return &properties;
     auto *owner = static_cast<Application *>(User::ProcessContextOf(process));
-    return owner && owner->state != Failed && owner->state != Exited ? owner : nullptr;
+    return owner && owner->state != Failed && owner->state != Exited ? &owner->properties : nullptr;
 }
 
 unsigned Application::PropertyApi(ApiName name, const unsigned *a)
@@ -232,13 +249,13 @@ unsigned Application::PropertyApi(ApiName name, const unsigned *a)
         last_error = 1400; // Native HWND validation boundary.
         return 0;
     }
-    auto *owner = PropertyOwner(a[0]);
-    if (!owner)
+    auto **const held = PropertiesOf(a[0]);
+    if (!held)
     {
         last_error = 1400; // The window's process is ending.
         return 0;
     }
-    if (!owner->properties)
+    if (!*held)
     {
         if (!set)
         {
@@ -246,16 +263,15 @@ unsigned Application::PropertyApi(ApiName name, const unsigned *a)
                 Fail("USER property list exists without its native environment");
             return 0;
         }
-        owner->properties = new PropertyEnvironment(*owner);
-        if (!owner->properties)
+        *held = new PropertyEnvironment();
+        if (!*held)
         {
             last_error = 8;
             return 0;
         }
     }
-    auto &e = *owner->properties;
-    auto *const previous = e.caller;
-    e.caller = this;
+    auto &e = **held;
+    const PropertyEnvironment::Calling calling(e, this);
     unsigned result = 0;
     if (e.ValidList(a[0]))
     {
@@ -268,7 +284,6 @@ unsigned Application::PropertyApi(ApiName name, const unsigned *a)
         e.setting = false;
         e.active_window = 0;
     }
-    e.caller = previous;
     return state == Failed ? 0 : result;
 }
 
@@ -288,17 +303,11 @@ unsigned Application::EnumProperties(unsigned hwnd, unsigned callback, unsigned 
     if (!User::IsWindow(hwnd)) { last_error = 1400; return 0; }
     if (!callback) { last_error = 87; return 0; }
     // The rows are the owner's; names and the callback are the caller's.
-    auto *owner = PropertyOwner(hwnd);
-    if (!owner) { last_error = 1400; return 0; }
-    if (!owner->properties) return 0xffffffffu;
-    auto &e = *owner->properties;
-    struct Caller
-    {
-        PropertyEnvironment &e; Application *previous;
-        Caller(PropertyEnvironment &environment, Application *now) : e(environment), previous(environment.caller) { e.caller = now; }
-        ~Caller() { e.caller = previous; }
-    };
-    const unsigned owner_process = User::WindowProcess(hwnd);
+    auto **const held = PropertiesOf(hwnd);
+    if (!held) { last_error = 1400; return 0; }
+    if (!*held) return 0xffffffffu;
+    auto &e = **held;
+    using Caller = PropertyEnvironment::Calling;
     const unsigned list = User::PropertyList(hwnd);
     if (!list || !e.Find(list)) return 0xffffffffu;
     unsigned result = 0xffffffffu;
@@ -360,8 +369,7 @@ unsigned Application::EnumProperties(unsigned hwnd, unsigned callback, unsigned 
             answer = extended ? Call(callback, with_parameter, 4) : Call(callback, plain, 3);
         // The callback may have ended the window or, for a foreign window,
         // its process; then the rows are gone with their environment.
-        if (owner == this ? properties != &e
-                          : User::ProcessContextOf(owner_process) != owner || owner->properties != &e)
+        if (auto **const now = User::IsWindow(hwnd) ? PropertiesOf(hwnd) : nullptr; now != held || *now != &e)
         {
             Free(name);
             return answer ? 1 : 0;
@@ -382,9 +390,12 @@ unsigned Application::EnumProperties(unsigned hwnd, unsigned callback, unsigned 
 
 void Application::DestroyProperties(unsigned hwnd)
 {
-    if (!properties)
+    const bool desktop = !User::WindowProcess(hwnd);
+    auto *&held = desktop ? desktop_properties : properties;
+    if (!held)
         return;
-    auto &e = *properties;
+    auto &e = *held;
+    const PropertyEnvironment::Calling calling(e, this);
     if (!e.ValidList(hwnd))
         return;
     e.active_window = hwnd;
@@ -395,12 +406,21 @@ void Application::DestroyProperties(unsigned hwnd)
 
 void Application::FreeProperties()
 {
-    // The shared desktop retains its owner-routed cleanup callback.
+    // The last program of the session takes the desktop's rows with it, while
+    // the desktop and the table of global atoms are still there.
+    if (desktop_properties && user_initialized && User::ProcessContextCount() == 1)
+    {
+        DestroyProperties(User::GetDesktopWindow());
+        delete desktop_properties;
+        desktop_properties = nullptr;
+    }
     if (!properties)
         return;
     auto &e = *properties;
     for (auto &buffer : e.buffers)
-        if (buffer.data)
+        // Desktop rows in here are from a saved state of Neo98 0.2.30 or
+        // earlier (PropertiesOf); nobody reads them any more.
+        if (buffer.data && buffer.window != User::GetDesktopWindow())
         {
             const unsigned hwnd = buffer.window, list = e.Token(buffer);
             if (User::PropertyList(hwnd) == list)
