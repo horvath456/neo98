@@ -718,6 +718,14 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         snprintf(d.launch.command, sizeof d.launch.command, "%s\\COMMAND.COM", windows);
         snprintf(d.launch.directory, sizeof d.launch.directory, "%.2s\\", windows);
     }
+    // COMMAND.COM is Windows' own, the file the PIF names (the MS-DOS
+    // Prompt's C:\WINDOWS\COMMAND.COM), as in MS-DOS mode: its prompt, its
+    // commands and its answers are Windows 98's ("Bad command or file
+    // name", "Invalid drive specification", DIR's lines), not the DOS
+    // machine's shell's ("Illegal command", "Drive D does not exist! You
+    // must mount it first"). It runs by its full path: by its name alone
+    // the shell would take its own COMMAND of drive Z:.
+    //
     // DOSKEY in the MS-DOS Prompt: the up and down arrows bring back the
     // lines typed before, F7 lists them. Windows 98 has it only where
     // AUTOEXEC.BAT loads it, and a DOS window of Neo98 runs no AUTOEXEC.BAT
@@ -725,8 +733,10 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     // loaded quietly before COMMAND.COM, as AUTOEXEC.BAT would, for a
     // COMMAND.COM that stays (not /C, which runs a line and ends), not in
     // MS-DOS mode, whose AUTOEXEC.BAT and DOSSTART.BAT are the user's.
-    else if (!d.batch && SameText(Leaf(dos_program), "COMMAND.COM"))
+    else if (SameText(Leaf(dos_program), "COMMAND.COM"))
     {
+        if (parameters[0]) snprintf(d.launch.command, sizeof d.launch.command, "%s %s", dos_program, parameters);
+        else snprintf(d.launch.command, sizeof d.launch.command, "%s", dos_program);
         bool once = false;
         for (const char *p = parameters; *p; ++p)
             if (*p == '/' && (p[1] == 'c' || p[1] == 'C') && (!p[2] || p[2] == ' ' || p[2] == '\t')) once = true;
@@ -742,18 +752,6 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
             const size_t used = strlen(d.launch.prelude), length = strlen(line);
             if (used + length < sizeof d.launch.prelude) memcpy(d.launch.prelude + used, line, length + 1);
         }
-    }
-    // COMMAND.COM is Windows' own, the file the PIF names (the MS-DOS
-    // Prompt's C:\WINDOWS\COMMAND.COM), as in MS-DOS mode: its prompt, its
-    // commands and its answers are Windows 98's ("Bad command or file
-    // name", "Invalid drive specification", DIR's lines), not the DOS
-    // machine's shell's ("Illegal command", "Drive D does not exist! You
-    // must mount it first"). It runs by its full path: by its name alone
-    // the shell would take its own COMMAND of drive Z:.
-    else if (SameText(Leaf(dos_program), "COMMAND.COM"))
-    {
-        if (parameters[0]) snprintf(d.launch.command, sizeof d.launch.command, "%s %s", dos_program, parameters);
-        else snprintf(d.launch.command, sizeof d.launch.command, "%s", dos_program);
     }
     // The DOS keyboard layout follows the layout of the session, by the
     // language of its layout handle; DOSBox's names for them.
