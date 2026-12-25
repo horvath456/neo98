@@ -2,6 +2,10 @@
   "musl-math": {
     "version": "musl 1.2.5",
     "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+    "mirrors": [
+      "https://distfiles.alpinelinux.org/distfiles/v3.20/musl-1.2.5.tar.gz",
+      "https://sources.buildroot.net/musl/musl-1.2.5.tar.gz"
+    ],
     "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
     "license": "MIT (COPYRIGHT; the math sources carry the permissive notices of FreeBSD msun/Sun Microsystems and of the ARM Optimized Routines)",
     "use": "<math.h> and the algorithms of the static C runtime of ARM64 applications (sdk/crt): the stream layer and the printf and scanf families, number conversion, strings, wide and multibyte characters, character classes, dates as text, sorting, the allocator (mallocng) and its locks; linked into programs built with the SDK, never into the host",
