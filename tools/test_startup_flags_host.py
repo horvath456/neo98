@@ -38,7 +38,8 @@ from native_app import ROOT, build_host  # noqa: E402
 import plain_fixture  # noqa: E402
 
 # Windows 98 SE under QEMU, line for line, without the windows' places and the
-# largest console window.
+# largest console window. The start with a size (cb) of 0 is not measured: the
+# original KERNEL32 (CreateProcessA, BFF77741h) never reads the field.
 EXPECTED = """
 start.gui.count=ok
 gui.count.startup=8 xcount=100 ycount=50 fill=0 show=0
@@ -55,6 +56,9 @@ gui.bit1000.end
 start.gui.bit80000000=ok
 gui.bit80000000.startup=80000000 xcount=0 ycount=0 fill=0 show=0
 gui.bit80000000.end
+start.gui.size0=ok
+gui.size0.startup=8 xcount=100 ycount=50 fill=0 show=0
+gui.size0.end
 start.con.none=ok
 con.none.startup=0 xcount=0 ycount=0 fill=0 show=0
 con.none.buffer=80x24 cursor=0,0 attr=7 window=0,0,79,23 max=80x24

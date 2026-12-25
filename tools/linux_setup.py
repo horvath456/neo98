@@ -17,6 +17,28 @@ import win98_source
 REQUIRED = ('WINDOWS/EXPLORER.EXE', 'WINDOWS/SYSTEM.DAT', 'WINDOWS/USER.DAT', 'WINDOWS/FONTS/VGAFIX.FON')
 
 
+def spelled(root, name):
+    """The file of a Windows path in a folder where case counts, or None."""
+    path = Path(root)
+    for part in name.split('/'):
+        if not (path / part).exists():
+            part = next((p.name for p in (path.iterdir() if path.is_dir() else ())
+                         if p.name.upper() == part.upper()), None)
+            if part is None: return None
+        path /= part
+    return path
+
+
+def capitals(root):
+    """Give the files Neo98 opens by name their spelling: a copy off a PC may say Windows/Explorer.exe."""
+    for name in REQUIRED:
+        parts = name.split('/')
+        for depth in range(1, len(parts) + 1):
+            wanted = Path(root, *parts[:depth])
+            found = spelled(root, '/'.join(parts[:depth]))
+            if found and found != wanted: found.rename(wanted)
+
+
 def validate(root):
     root = Path(root)
     missing = [name for name in REQUIRED if not (root / name).is_file()]
@@ -33,7 +55,8 @@ def import_machine(source, target):
     with tempfile.TemporaryDirectory(prefix='.neo98-import-', dir=target.parent) as temporary:
         staging = Path(temporary) / 'C'
         if source.is_dir():
-            validate(source)
+            missing = [name for name in REQUIRED if not spelled(source, name)]
+            if missing: raise RuntimeError('Windows 98 files missing: ' + ', '.join(missing))
             if target.is_relative_to(source):
                 raise RuntimeError('The destination must not be inside the source folder.')
             print('setup: copy Windows 98 folder', flush=True)
@@ -50,12 +73,14 @@ def import_machine(source, target):
                     if path.is_absolute() or '..' in path.parts or '\\' in item.filename or stat.S_ISLNK(mode):
                         raise RuntimeError('The ZIP contains an unsafe path.')
                 archive.extractall(extracted)
-            candidates = [p.parent for p in extracted.rglob('WINDOWS') if p.is_dir() and (p / 'EXPLORER.EXE').is_file()]
+            candidates = [p.parent for p in extracted.rglob('*')
+                          if p.name.upper() == 'WINDOWS' and p.is_dir() and spelled(p, 'EXPLORER.EXE')]
             if len(candidates) != 1:
                 raise RuntimeError('The ZIP must contain exactly one Windows 98 drive C:.')
-            validate(candidates[0]); shutil.move(str(candidates[0]), staging)
+            shutil.move(str(candidates[0]), staging)
             journal = win98_c.journal(candidates[0])
             if journal.is_file(): shutil.copy2(journal, Path(temporary) / 'C.registry')
+        capitals(staging)
         validate(staging)
         # An imported original gets the same host settings as an ISO install.
         # An existing NEO98 machine retains its journal and configuration.
@@ -67,6 +92,11 @@ def import_machine(source, target):
             win98_folder.cleanup(staging, staging, journal)
             win98_time_zone.apply(staging, journal)
             win98_glide_driver.apply(staging, journal)
+            # The host opens a drive by the sidecar of its root; a folder copied
+            # off a PC has none. The host fills it, and those of the folders
+            # below, with the 8.3 names it gives when it first lists them.
+            index = staging / win98_c.SIDECAR
+            if not index.exists(): index.write_text(win98_folder.SIDECAR_HEADER, encoding='latin-1')
             print('setup: write checksums', flush=True)
             count = win98_c.write_checksums(staging)
             (staging / win98_c.MARKER).write_text(json.dumps({'imported': True, 'checksums': count,

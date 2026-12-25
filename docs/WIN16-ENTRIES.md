@@ -147,6 +147,30 @@ The drives here are folders of the host without a block driver: only
 086Fh succeeds (with no partition), every other function answers FALSE, and
 absolute sectors 0207h.
 
+## Below the drives: INT 13h, INT 25h and the memory of DOS
+
+A virus scanner looks at the boot sectors and at the memory of DOS. The
+Personal Edition of AntiVir 6 does both at every start and did not get through.
+
+- **Memory.** AVEWIN32.DLL, a Win32 module, copies the first 640 KB with
+  `PUSH CS`, `POP DS`, `REP MOVSB` from address 0 on. In Windows 98 the first
+  megabyte is there in every process; a null pointer faults because of the
+  flat data selector, not of the page. Neo98 maps nothing at 0 and makes such
+  a copy itself (`Application::CopyLowMemory`), out of the first megabyte the
+  16-bit side sees. Any other instruction that reads there through `CS` still
+  faults.
+- **Exception handlers.** KERNEL32 loads DS and ES with the flat selector of
+  the stack before it calls the handlers of a thread, whatever the code had
+  there. Neo98 left AntiVir's `CS` in them, and the first handler that wrote a
+  variable faulted again.
+- **Disks.** SYS_RW16.DLL asks INT 13h through DPMI 0300h. The drives of Neo98
+  are folders without sectors: function 08h counts no disk, the others fail
+  with 01h, and INT 25h and 26h with 0207h as SHELL.264 above. AntiVir says
+  once that it cannot read the boot sector of C: and goes on.
+
+Tests: `tools/test_win16_ordinals_host.py`,
+`tools/test_kernel_exceptions_guest.py`.
+
 ## SHELL.400 SHFormatDrive
 
 File Manager's Disk > Format Disk, and SHELL32's `SHFormatDrive` thunks to
@@ -495,3 +519,29 @@ Windows 98 SE under QEMU (Windows 95 OSR2 answers the same).
 KRNL386 rounds every global block up to 32 bytes: `GlobalSize` answers 32
 for a block of 1 to 32 bytes, 64 for 33, 1024 for 1000 and 70016 for 70000,
 moveable or fixed (`src/win98_ne_task.h`). Neo98 rounded to 16.
+
+## KERNEL.170 AllocCStoDSAlias and KERNEL.177 PrestoChangoSelector over system code
+
+Windows keeps the code of KERNEL, USER and GDI in ordinary segments, and a
+program that makes a data descriptor over one can write into it.
+KB891711.EXE, a Windows update of 2005 that starts with every login, does:
+it puts a far jump over the first five bytes of USER's `LoadImage`, checks
+the cursor or icon in its own Q891711.DLL and puts the old bytes back for the
+call of the original. Neo98 keeps the entries of the system modules in pages
+that were only readable and executable, and the program ended with a page
+fault at every start.
+
+A data descriptor over these pages now makes them writable for the process
+(`Application::Win16Descriptor`), and an entry whose first byte was changed
+runs the bytes it holds instead of Neo98's function (`Application::Gate`).
+The change stays in the process that made it; in Windows all programs share
+the code of USER.
+
+`PrestoChangoSelector(source, destination)` copies the eight bytes of the
+source's descriptor and turns its code/data bit over (KRNL386 segment 1,
+4D64h). Neo98 copied base and limit and left the destination the kind it was,
+so a copy of a code selector stayed code and could not be written through.
+
+`tools/test_win16_ordinals_host.py` patches `GetTimerResolution` through
+KERNEL.170 and `lstrlen` through KERNEL.177, calls both, puts the bytes back
+and calls them again.

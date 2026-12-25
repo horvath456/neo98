@@ -125,6 +125,19 @@ bool Application::Win16Descriptor(unsigned selector)
     const unsigned index = selector >> 3;
     if (index * 8 + 8 > LdtBytes)
         return false;
+    // The code of the system modules is as writable through a data descriptor
+    // as any other. KB891711.EXE, the update of 2005 that checks cursors, puts
+    // a jump over the first five bytes of USER's LoadImage through
+    // AllocCStoDSAlias and ended there with a page fault. A gate runs the
+    // bytes it was given until the old ones are back (Gate).
+    const unsigned base = selectors.Find(selector << 16)->base;
+    if (win16.state && !(bytes[5] & 8))
+    {
+        if (base >= GateBase && base - GateBase < GateRegionBytes)
+            win16.state->gates_writable = Protect(base & ~0xffffu, 0x10000, 7) || win16.state->gates_writable;
+        else if (base >= StringCodeBase && base - StringCodeBase < 4096)
+            Protect(StringCodeBase, 4096, 7);
+    }
     return Store(LdtBase + index * 8, bytes, sizeof bytes);
 }
 // A descriptor for a block of the process address space. `limit` is the last
@@ -1412,7 +1425,9 @@ unsigned Application::Win16FindLibrary(const char *module_name, char (&full)[260
     char program[260] = {};
     if (machine.module_count)
     {
-        CopyText(program, machine.modules[0].path, sizeof program);
+        // The program of a process that only hosts 16-bit modules is the 32-bit
+        // one; the first 16-bit module there is the first DLL it loaded.
+        CopyText(program, machine.hosted ? modules[0].path : machine.modules[0].path, sizeof program);
         unsigned cut = 0;
         for (unsigned i = 0; program[i]; ++i)
             if (program[i] == '\\' || program[i] == '/')
@@ -5304,11 +5319,14 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         auto *to = selectors.Find(destination << 16);
         result = 0;
         if (!from || !to) return true;
-        // The destination takes base and limit; a descriptor of the other
-        // kind over the same bytes is what AllocDStoCSAlias builds, so the
-        // destination is given up for such an alias when the kinds differ.
+        // KRNL386 copies the eight bytes and turns the bit of the type over,
+        // whatever the destination was before.
+        const bool code = !from->code;
         to->base = from->base;
         to->limit = from->limit;
+        to->big = from->big;
+        to->readonly = from->readonly;
+        to->code = code;
         if (Win16Descriptor(destination)) result = destination;
         return true;
     }
@@ -7139,6 +7157,32 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
                     snprintf(text, sizeof text, "WIN16 real mode INT 2Fh AX=%04xh: no resident program answers", ax);
                     app.log(text);
                 }
+                return answer(0);
+            }
+            // INT 13h, the disks of the BIOS, and INT 25h and 26h, the
+            // sectors of a DOS drive. The drives here are folders of the
+            // host: the BIOS knows no disk, and no drive has sectors. The
+            // callers ask for the boot sectors (SYS_RW16.DLL of AntiVir) and
+            // go on without them. 08h answers its count of disks, none,
+            // without the carry: AntiVir leaves the count unset on an error
+            // and then asked for seven disks one after the other.
+            if ((vector == 0x13 || vector == 0x25 || vector == 0x26) && structure)
+            {
+                const unsigned function = ax >> 8;
+                unsigned answered = 0x0207, carry = 1; // the error of a drive that is not there
+                if (vector == 0x13)
+                {
+                    answered = 0x0100; // no such function or drive
+                    if (function == 0x08) // the geometry, the number of drives in DL
+                    {
+                        answered = 0, carry = 0;
+                        app.Win16Word(structure + 0x14, 0);
+                        app.Win16Word(structure + 0x18, 0);
+                    }
+                    else if (function == 0x15) answered = 0, carry = 0; // the type: none
+                }
+                app.Win16Word(structure + 0x1c, answered);
+                app.Win16Word(structure + 0x20, 0x3002u | carry);
                 return answer(0);
             }
             char text[160];

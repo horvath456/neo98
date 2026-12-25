@@ -246,7 +246,7 @@ struct Machine
                 return false;
             }
         }
-        for (unsigned k = 1; k <= t.depth && k < 33; ++k)
+        for (unsigned k = 1; k <= t.depth && k <= Application::Thread::MaxCallbackDepth; ++k)
         {
             const auto &mark = t.call_marks[k];
             const unsigned below = k > 1 ? t.call_marks[k - 1].frames : 0;
@@ -298,7 +298,7 @@ struct Machine
                 snprintf(why, bytes, "%s thread %u still has a 16-bit context in the second engine", a.program_name, index);
                 return false;
             }
-            for (unsigned level = 1; level <= t.depth && level < 33; ++level)
+            for (unsigned level = 1; level <= t.depth && level <= Application::Thread::MaxCallbackDepth; ++level)
                 if (!flat(t.call_marks[level].context))
                 {
                     snprintf(why, bytes, "%s thread %u callback level %u still has a context in the second engine",
@@ -739,7 +739,7 @@ struct Machine
             for (unsigned at = 0; at < record.depth; ++at)
             {
                 unsigned level = 0;
-                for (unsigned i = 1; i <= a.threads[thread].depth && i < 33; ++i)
+                for (unsigned i = 1; i <= a.threads[thread].depth && i <= Application::Thread::MaxCallbackDepth; ++i)
                     if (a.threads[thread].call_marks[i].context == record.flat[at] &&
                         (a.threads[thread].call_marks[i].win16 & 2)) level = i;
                 if (!record.flat[at] || !level || !Put64(sink, level)) return false;
@@ -766,7 +766,7 @@ struct Machine
             for (unsigned at = 0; at < depth; ++at)
             {
                 unsigned long long level = 0;
-                if (!Get64(source, level) || !level || level > a.threads[thread].depth || level >= 33) return false;
+                if (!Get64(source, level) || !level || level > a.threads[thread].depth || level > Application::Thread::MaxCallbackDepth) return false;
                 const auto &mark = a.threads[thread].call_marks[level];
                 if (!mark.context || !(mark.win16 & 2) || level <= previous || !mark.frames ||
                     mark.frames > a.threads[thread].host_frame_count ||
@@ -866,7 +866,7 @@ struct Machine
                 // first states, of more with their number.
                 // A thread that has ended stands in no callback, whatever
                 // depth it kept (Application::Run).
-                const bool open = t.fiber && !t.fiber->Finished() && t.context && t.depth >= 1 && t.depth < 33;
+                const bool open = t.fiber && !t.fiber->Finished() && t.context && t.depth >= 1 && t.depth <= Application::Thread::MaxCallbackDepth;
                 const bool nested = open && t.depth == 1 && t.call_marks[1].context, deep = open && t.depth > 1;
                 const unsigned long long bits = (t.fiber ? HasFiber : 0) | (t.fiber && (t.fiber->Started() || t.state_resumed) ? Started : 0) |
                                                 (t.fiber && t.fiber->Finished() ? Finished : 0) | (t.context ? HasContext : 0) |
@@ -1006,7 +1006,7 @@ struct Machine
             if (bits & Deep)
             {
                 unsigned long long levels = 0;
-                if (!Get64(source, levels) || levels < 2 || levels > 32)
+                if (!Get64(source, levels) || levels < 2 || levels > Application::Thread::MaxCallbackDepth)
                     return false;
                 for (unsigned k = 1; k <= levels; ++k)
                     if (!LoadContext(*a.cpu, t.call_marks[k].context, source))
@@ -1144,7 +1144,7 @@ struct Machine
                         if ((bits&HasContext) && !context(*cpu,part)) return fail("a thread context is invalid");
                         if ((bits&Nested) && !context(*cpu,part)) return fail("a callback context is invalid");
                         if (bits&Deep) {
-                            unsigned long long depth=0;if (!Get64(part,depth)||depth<2||depth>32) return fail("a callback depth is invalid");
+                            unsigned long long depth=0;if (!Get64(part,depth)||depth<2||depth>Application::Thread::MaxCallbackDepth) return fail("a callback depth is invalid");
                             callback_depth = (unsigned)depth;
                             for(unsigned k=0;k<depth;++k) if(!context(*cpu,part)) return fail("a callback context is invalid");
                         }

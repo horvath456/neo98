@@ -68,12 +68,8 @@ unsigned Application::Win16CallPascal(unsigned far_pointer, const unsigned *push
     Win16TaskStack task_stack(*this);
     if (!far_pointer || !win16.state || state == Failed || state == Exited)
         return 0;
-    if (++depth > 32)
-    {
-        Fail("Win16 callback nesting exceeded");
-        --depth;
+    if (!EnterCallback("Win16 callback nesting exceeded"))
         return 0;
-    }
     CpuContext *context = nullptr;
     if (!Check(cpu->NewContext(context)))
     {

@@ -151,12 +151,8 @@ unsigned Application::Win16Invoke(unsigned far_pointer, unsigned hwnd, unsigned 
     Win16TaskStack task_stack(*this);
     if (!far_pointer || !win16.state || state == Failed || state == Exited)
         return 0;
-    if (++depth > 32)
-    {
-        Fail("Win16 window callback nesting exceeded");
-        --depth;
+    if (!EnterCallback("Win16 window callback nesting exceeded"))
         return 0;
-    }
     CpuContext *context = nullptr;
     if (!Check(cpu->NewContext(context)))
     {
@@ -265,12 +261,8 @@ unsigned Application::Win16FontCallback(unsigned far_pointer, const unsigned cha
         Fail("Win16 font callback exceeds its stack");
         return 0;
     }
-    if (++depth > 32)
-    {
-        Fail("Win16 font callback nesting exceeded");
-        --depth;
+    if (!EnterCallback("Win16 font callback nesting exceeded"))
         return 0;
-    }
     CpuContext *context = nullptr;
     if (!Check(cpu->NewContext(context)))
     {
@@ -387,12 +379,8 @@ unsigned Application::Win16HookCallback(unsigned procedure, unsigned code, unsig
                                   : cbt_move ? Win16U::RectBytes
                                   : cbt_activate ? 4u
                                   : cbt_create ? CbtCreateBytes + Win16U::CreateBytes + 2 * CbtStringBytes : 0u;
-    if (++depth > 32)
-    {
-        Fail("Win16 hook callback nesting exceeded");
-        --depth;
+    if (!EnterCallback("Win16 hook callback nesting exceeded"))
         return 0;
-    }
     const unsigned stack = Register(Reg::Ss);
     const unsigned base = Win16Linear(stack, 0);
     unsigned sp = (Register(Reg::Esp) & 0xffff) & ~1u;
@@ -568,7 +556,7 @@ int Application::Win16WordBreakCallback(unsigned procedure,const char*text,unsig
 {
     const unsigned far_pointer=Win16MarkPointer(procedure);
     if(!far_pointer||!text||length>0xff00||!win16.state||state==Failed||state==Exited)return int(current);
-    if(++depth>32){Fail("Win16 word-break callback nesting exceeded");--depth;return int(current);}
+    if(!EnterCallback("Win16 word-break callback nesting exceeded"))return int(current);
     CpuContext *context=nullptr;
     if(!Check(cpu->NewContext(context))){--depth;return int(current);}
     Check(cpu->Save(context));
@@ -744,6 +732,12 @@ unsigned Application::Win16Deliver(unsigned procedure, unsigned hwnd, unsigned m
     else switch (kind)
     {
     case Win16U::KindPlain:
+        break;
+    case Win16U::KindDde:
+        // The queue holds the packing of the receiver (CarryDde), and the
+        // one message of the kind that is sent, the WM_DDE_ACK of a
+        // WM_DDE_INITIATE, has two atoms on both sides.
+        lparam16 = CarriedDdeParameter(message, lparam, true);
         break;
     case Win16U::KindSwap:
     {
@@ -1959,6 +1953,12 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
         if (ordinal == 111)
         {
             result = Win16Send(hwnd, message, wparam, lparam);
+            return true;
+        }
+        // A posted DDE message takes the packing of the window it goes to.
+        if (Win16U::KindOf(message, false) == Win16U::KindDde)
+        {
+            result = User::PostMessage(hwnd, message, wparam, CarryDde(hwnd, message, lparam, true));
             return true;
         }
         // A control message with an array or a rectangle stays in the Win16
@@ -4156,6 +4156,11 @@ bool Application::Win16ToThirtyTwo(unsigned hwnd, unsigned &message, unsigned &w
             return false;
         }
         return true;
+    case Win16U::KindDde:
+        // Posted messages have their own way (CarryDde). What is left has the
+        // same parameters on both sides: the WM_DDE_ACK that answers a
+        // WM_DDE_INITIATE, and a message of the queue handed to its window.
+        return true;
     case Win16U::KindText:
         // A far pointer to text names the same bytes on both sides.
         if (lparam)
@@ -4400,6 +4405,8 @@ void Application::Win16WriteMessage(unsigned at, const User::Message &message)
     unsigned number = message.message, wparam = message.wparam, lparam = message.lparam;
     if (number == 0x233)
         wparam = Win16CarriedDrop(wparam);
+    if (Win16U::IsDde(number))
+        lparam = CarriedDdeParameter(number, lparam, true);
     if (number == 0x113 && lparam)
         lparam = Win16ProcedurePointer(lparam);
     // The MSG of 16-bit code has no place for the delta of WM_MOUSEWHEEL;

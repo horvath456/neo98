@@ -615,6 +615,68 @@ unsigned Application::BeginPaintWindow(unsigned hwnd, User::Paint &paint)
         User::KeepErase(hwnd);
     return dc;
 }
+// DefWindowProc of WM_PRINT (USER.EXE of Windows 98 SE, segment 3, 4504h). The
+// frame goes to the origin of the DC. The client area follows: the window
+// origin moves to it if there was a frame, the clip shrinks to it, and the
+// window gets WM_ERASEBKGND (PRF_ERASEBKGND) and WM_PRINTCLIENT. The visible
+// children get WM_PRINT of their own, always with frame and background, from
+// the top of the order down; then, with PRF_OWNED, the visible windows this one owns.
+unsigned Application::DefaultPrint(unsigned hwnd, unsigned dc, unsigned flags)
+{
+    enum { CheckVisible = 1, NonClient = 2, ClientArea = 4, Erase = 8, Children = 16, Owned = 32 };
+    if ((flags & CheckVisible) && !User::IsVisible(hwnd)) return 0;
+    if (flags & NonClient) User::PrintFrame(hwnd, dc);
+    Gdi::RECT window{};
+    if (!(flags & ClientArea) || !User::GetWindowRect(hwnd, &window)) return 1;
+    const auto alive = [&] { return state != Failed && state != Exited && User::IsWindow(hwnd); };
+    const auto move = [&](int x, int y) {
+        const unsigned offset[] = {dc, unsigned(x), unsigned(y), 0};
+        GdiApi("OffsetWindowOrgEx", offset);
+    };
+    if (const int saved = Gdi::SaveDC(dc))
+    {
+        Gdi::POINT origin{0, 0};
+        User::ScreenToClient(hwnd, &origin);
+        Gdi::RECT client{};
+        User::GetClientRect(hwnd, &client);
+        if (flags & NonClient) move(window.left + origin.x, window.top + origin.y);
+        Gdi::IntersectClipRect(dc, 0, 0, client.right, client.bottom);
+        if (flags & Erase) Send(hwnd, 0x14, dc, 0);
+        if (alive()) Send(hwnd, 0x318, dc, flags);
+        Gdi::RestoreDC(dc, saved);
+    }
+    const auto print = [&](unsigned other, unsigned how, bool clip) {
+        Gdi::RECT rect{};
+        if (!(User::Style(other) & 0x10000000u) || !User::GetWindowRect(other, &rect)) return;
+        const int saved = Gdi::SaveDC(dc);
+        if (!saved) return;
+        move(window.left - rect.left, window.top - rect.top);
+        // A class with CS_PARENTDC is not clipped to its window.
+        if (clip && !(User::ClassAccess(other, -26, 0, 2) & 0x80))
+            Gdi::IntersectClipRect(dc, 0, 0, rect.right - rect.left, rect.bottom - rect.top);
+        Send(other, 0x317, dc, how);
+        Gdi::RestoreDC(dc, saved);
+    };
+    // USER goes through a list made before the first message, too.
+    unsigned list[256], count = 0;
+    const auto collect = [&](unsigned first) {
+        count = 0;
+        for (unsigned h = first; h && count < 256; h = User::GetWindow(h, 2)) list[count++] = h;
+    };
+    if ((flags & Children) && alive())
+    {
+        collect(User::GetWindow(hwnd, 5));
+        for (unsigned i = 0; i < count && alive(); ++i)
+            if (User::IsWindow(list[i])) print(list[i], (flags | NonClient | Erase) & ~unsigned(CheckVisible), true);
+    }
+    if ((flags & Owned) && alive())
+    {
+        collect(User::GetWindow(User::GetDesktopWindow(), 5));
+        for (unsigned i = 0; i < count && alive(); ++i)
+            if (User::IsWindow(list[i]) && User::GetWindow(list[i], 4) == hwnd) print(list[i], flags, false);
+    }
+    return 1;
+}
 unsigned Application::DefaultPaint(unsigned hwnd)
 {
     User::Paint paint;

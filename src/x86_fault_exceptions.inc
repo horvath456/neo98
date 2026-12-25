@@ -57,6 +57,15 @@ bool Application::DispatchGuestException(unsigned code, unsigned trap, unsigned 
     Write32(record + 16, parameters);
     if (parameters > 0) Write32(record + 20, first);
     if (parameters > 1) Write32(record + 24, second);
+    // KERNEL32 loads DS and ES with the flat stack selector before it calls
+    // the handlers; the context keeps what the faulting code had. AVEWIN32.DLL
+    // of AntiVir reads low memory through DS = CS, and the first store of its
+    // C++ handler went through that selector, which allows no writing.
+    if (Register(Reg::Ss) == 0x10)
+    {
+        Register(Reg::Ds, 0x10);
+        Register(Reg::Es, 0x10);
+    }
     const unsigned before_abandoned = ExceptionState().abandoned_callbacks;
     const auto result = Win98Exceptions::Dispatch(e, context, record, trap);
     if (result != Win98Exceptions::Continue || !e.Alive())
@@ -137,6 +146,31 @@ bool Application::GateAccessViolation(unsigned address, bool write)
     resumed.redirect_eax = Register(Reg::Eax);
     return true;
 }
+// The first megabyte is there in every process of Windows 98, for the virtual
+// machines. A null pointer faults because the flat data selector starts above
+// it; the flat code selector covers it, and a virus scanner reads the memory
+// of DOS through that: PUSH CS, POP DS, REP MOVSB (AVEWIN32.DLL of AntiVir,
+// 20480 bytes a time from address 0 on). Neo98 maps nothing at 0, so the
+// copy is made here.
+bool Application::CopyLowMemory()
+{
+    constexpr unsigned End = 0x110000;
+    const unsigned from = Register(Reg::Esi), to = Register(Reg::Edi), count = Register(Reg::Ecx);
+    unsigned char opcode[2] = {};
+    if (Win16Process() || from >= End || !count || (Register(Reg::Ds) & 0xffff) != (Register(Reg::Cs) & 0xffff) ||
+        (Register(Reg::Eflags) & 0x400) || memory_fault.address < from || memory_fault.address - from >= 4 ||
+        !virtual_memory.Access(Register(Reg::Eip), 2, false) || !Read(Register(Reg::Eip), opcode, 2) ||
+        opcode[0] != 0xf3 || (opcode[1] != 0xa4 && opcode[1] != 0xa5) || !EnsureSystemVmMemory())
+        return false;
+    const unsigned size = opcode[1] == 0xa5 ? 4 : 1, room = (End - from) / size, units = count < room ? count : room;
+    if (!units || !virtual_memory.Access(to, units * size, true) ||
+        !Store(to, system_vm_memory + from, units * size))
+        return false;
+    Register(Reg::Esi, from + units * size);
+    Register(Reg::Edi, to + units * size);
+    Register(Reg::Ecx, count - units);
+    return true;
+}
 // Called by Application::Step with the result of uc_emu_start. Answers true
 // when the stop was a guest exception that has been delivered, so the thread
 // keeps running; false leaves the stop to Check.
@@ -196,6 +230,8 @@ bool Application::GuestFault(unsigned code)
     unsigned access = 0;
     if (!code || !memory_fault.valid || !MemoryError(code) || !AccessViolation(memory_fault.type, access))
         return false;
+    if (!access && CopyLowMemory())
+        return true;
     const unsigned faulting = Register(Reg::Eip);
     // A handler that continues at the same instruction without repairing the
     // access faults again. Win98 loops there too; this port stops after a few

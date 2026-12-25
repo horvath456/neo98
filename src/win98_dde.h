@@ -67,10 +67,15 @@ enum : U
     kXtypConnect = 0x1062,
     kXtypConnectConfirm = 0x8072,
     kXtypExecute = 0x4050,
+    kXtypRequest = 0x20b0,
+    kXtypPoke = 0x4090,
+    kXtypXactComplete = 0x8080,
     kXtypDisconnect = 0x80c2,
     kXtypRegister = 0x80a2,
     kXtypUnregister = 0x80d2,
 };
+// afCmd of DdeCreateDataHandle: the application frees the handle itself.
+constexpr U kHdataAppowned = 1;
 // WM_DDE_* as USER defines them; the original transport posts these.
 enum : U
 {

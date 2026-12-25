@@ -59,6 +59,30 @@ struct Reader {
         ok = false; return 0;
     }
     Bytes peData(unsigned address, unsigned size) { return slice(rva(address, size), size); }
+    unsigned peBase() { return get(get(60, 4) + 52, 4); }
+    // The address (RVA) of an exported name, or 0.
+    unsigned peExport(const char *name) {
+        const unsigned directory = get(get(60, 4) + 24 + 96, 4), length = unsigned(std::strlen(name)) + 1;
+        if (!directory) return 0;
+        const unsigned at = rva(directory, 40), count = get(at + 24, 4);
+        const unsigned functions = get(at + 28, 4), names = get(at + 32, 4), ordinals = get(at + 36, 4);
+        for (unsigned i = 0; i < count && i < 65536 && ok; ++i) {
+            const unsigned text = rva(get(rva(names + i * 4, 4), 4), 1);
+            if (text + size_t(length) <= b.size() && !std::memcmp(b.data() + text, name, length))
+                return get(rva(functions + get(rva(ordinals + i * 2, 2), 2) * 4, 4), 4);
+        }
+        return 0;
+    }
+    // The address an instruction of the file names: the first place where the
+    // code is `pattern` (-1 stands for any byte), and there the dword at
+    // `operand`, as an RVA. An update of Windows moves code and tables by a
+    // few bytes or pages, but the code that reads a table stays the same.
+    // 0 when the file has no such code.
+    unsigned peOperand(const std::vector<int> &pattern, unsigned operand) {
+        const auto at = std::search(b.begin(), b.end(), pattern.begin(), pattern.end(),
+                                    [](unsigned char byte, int want) { return want < 0 || byte == want; });
+        return at == b.end() ? 0 : get(size_t(at - b.begin()) + operand, 4) - peBase();
+    }
     // The numeric identifiers of the resources of one type (named ones, as
     // KERNEL32's SORT_ entries, are left out).
     std::vector<unsigned> peResourceIds(unsigned type) {
@@ -282,9 +306,15 @@ template<class Read> bool Load(Read read, std::string &error) {
     Win98MessageTable::Bytes = unsigned(messages.size()); Win98MessageTable::Language = language;
     if (!loadKernelNames(kernel) || OriginalLanguageNames.empty() || OriginalCountryNames.empty())
         return invalid("KERNEL32.DLL names");
+    // The OEM bytes of a computer name: movzx eax,al / mov al,[eax+table] for
+    // a control character, and the same table for a byte from 80h up. The
+    // table of the ANSI bytes from 80h up stands before it.
+    unsigned oem = kernel.peOperand({0x0f, 0xb6, 0xc0, 0x8a, 0x80, -1, -1, -1, -1, 0xeb, 0x0d, 0x3c, 0x80,
+                                     0x72, 0x09, 0x0f, 0xb6, 0xc0, 0x8a, 0x80}, 5);
+    if (!oem) oem = 0x5a500;
     if (
-        !copy(OriginalComputerAnsiHigh, kernel.peData(0x5a480, 128)) ||
-        !copy(OriginalComputerOemBytes, kernel.peData(0x5a500, 160)) || !kernel.ok) return invalid("KERNEL32.DLL");
+        !copy(OriginalComputerAnsiHigh, kernel.peData(oem - 128, 128)) ||
+        !copy(OriginalComputerOemBytes, kernel.peData(oem, 160)) || !kernel.ok) return invalid("KERNEL32.DLL");
     if (!file("KRNL386.EXE", data)) return false;
     Reader krnl{data};
     if (!copy(OriginalAtomUpper, krnl.segment(4, 0x20e2, 128)) || !krnl.ok) return invalid("KRNL386.EXE");
@@ -295,8 +325,14 @@ template<class Read> bool Load(Read read, std::string &error) {
         !copy(Win98GdiPalette::HalftoneColors, gdi.segment(2, 0x118a, 1024)) || !gdi.ok) return invalid("GDI.EXE");
     if (!file("GDI32.DLL", data)) return false;
     Reader gdi32{data};
-    if (!copy(OriginalGdiObjectTypes, gdi32.peData(0x4d95, 13)) ||
-        !copy(OriginalGdiCurrentOffsets, gdi32.peData(0x4790, 8)) ||
+    // GetObjectType: movzx eax,[eax+table] / cmp byte [ebp-1],0 / je.
+    // GetCurrentObject: cmp edx,7 / ja / dec edx / mov dl,[edx+table+1].
+    unsigned types = gdi32.peOperand({0x0f, 0xb6, 0x80, -1, -1, -1, -1, 0x80, 0x7d, 0xff, 0x00, 0x74, 0x0b}, 3);
+    unsigned offsets = gdi32.peOperand({0x81, 0xfa, 7, 0, 0, 0, 0x77, 0x0f, 0x4a, 0x8a, 0x92}, 11);
+    if (!types) types = 0x4d95;
+    if (!offsets) offsets = 0x4791;
+    if (!copy(OriginalGdiObjectTypes, gdi32.peData(types, 13)) ||
+        !copy(OriginalGdiCurrentOffsets, gdi32.peData(offsets - 1, 8)) ||
         !copy(OriginalGdiCharsetInfo, gdi32.peData(0x1f300, 168)) || !gdi32.ok) return invalid("GDI32.DLL");
     if (!file("USER.EXE", data)) return false;
     std::vector<Resource> user;

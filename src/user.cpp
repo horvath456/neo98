@@ -98,6 +98,8 @@ struct Window {
     // The window has heard WM_NCCREATE: its owner-drawn menu items may be
     // measured (MenuOwnerEnvironment::OwnerReady).
     bool owner_measure = false;
+    // Out of its parent's list until WM_NCCREATE returned (BeginNcCreate).
+    bool link_pending = false;
     bool track_mouse_hover=false,hover_pending=false;
     unsigned hover_time=0,hover_started=0,hover_serial=0;
     int hover_x=0,hover_y=0;
@@ -111,7 +113,7 @@ struct Window {
     unsigned check = 0, owner = 0, extended = 0, popup = 0, activation_flags = 0;
     Gdi::RECT normal = {}; bool normal_saved = false, restore_maximized = false;
     Gdi::POINT minimum_position{-1, -1}, maximum_position{-1, -1};
-    bool maximum_position_saved = false;
+    bool maximum_position_saved = false, placed_minimum = false; // WPF_SETMINPOSITION
     unsigned cbt_destroy_flags = 0;
     unsigned generation = 1, procedure = 0, style = 0, parameter = 0, menu = 0, parent = 0;
     int x = 0, y = 0, width = 0, height = 0;
@@ -549,6 +551,7 @@ void LinkAfter(HWND h, Window &w, HWND after)
     GeometryChanged();
     auto *parent = Find(Container(w));
     if (!parent) return;
+    w.link_pending = false;
     auto *previous = Find(after);
     w.previous = after;
     w.next = previous ? previous->next : parent->first;
@@ -592,6 +595,13 @@ HWND FrontPosition(const Window &w)
         h = candidate->next;
     }
     return previous;
+}
+// The place of a new window: a child goes behind its siblings, a window of
+// the top level to the front of its band.
+void LinkCreated(HWND h, Window &w)
+{
+    const auto *container = Find(Container(w));
+    LinkAfter(h, w, (w.style & 0x40000000) && container ? container->last : FrontPosition(w));
 }
 ShellEvent shell_hooks = nullptr;
 void NotifyShell(unsigned code, HWND hwnd, unsigned parameter = 0)
@@ -3020,8 +3030,7 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
         if(w.visible){w.update.Add(Client(w));w.erase_pending=true;}
         const HWND h = Handle(i); w.popup = h;
         w.extended |= OwnerTopmost(w);
-        auto *container = Find(Container(w));
-        LinkAfter(h, w, (style & 0x40000000) && container ? container->last : FrontPosition(w));
+        LinkCreated(h, w);
         if(record){unsigned body=Win98Classes::Body(class_store,record);class_store.Write16(body,class_store.Read16(body)+1);}
         if(ControlContent(w))w.needs_paint=true;
         create_window_error = 0; dirty = true; return h;
@@ -3031,7 +3040,30 @@ HWND CreateWindow(const char *name, const char *title, unsigned style, int x, in
 bool CreationPending(HWND h) { const auto *w = Find(h); return w && !w->ready; }
 // WM_NCCREATE goes to the window: from now on USER may ask it for the sizes
 // of its owner-drawn menu items, as in the WM_NCCALCSIZE of its creation.
-void AllowOwnerMeasure(HWND h) { if (auto *w = Find(h)) w->owner_measure = true; }
+// USER sends the message first and puts the window into the list of its
+// parent only when WM_NCCREATE has let it live. GetTopWindow of the parent
+// does not find it before: a CSplitterWnd of MFC takes the edge off its
+// frame there, and the frame, laying out its children at the WM_SIZE that
+// follows, would size the splitter before it has any columns.
+void BeginNcCreate(HWND h)
+{
+    auto *w = Find(h);
+    if (!w) return;
+    w->owner_measure = true;
+    if (!Find(Container(*w))) return;
+    Unlink(h, *w);
+    w->link_pending = true;
+}
+// WM_NCCREATE is over. False: the parent went away meanwhile.
+bool EndNcCreate(HWND h)
+{
+    auto *w = Find(h);
+    if (!w) return false;
+    if (!w->link_pending) return true;
+    if (!Find(Container(*w))) return false;
+    LinkCreated(h, *w);
+    return true;
+}
 void SwapCreationBounds(HWND h, Gdi::RECT &rect)
 {
     auto *w = Find(h); if (!w || w->ready) return;
@@ -3848,10 +3880,6 @@ bool SetShowState(HWND h, int command, Gdi::RECT &target)
     return true;
 }
 bool RestoresMaximized(HWND h) { auto *w = Find(h); return w && w->restore_maximized; }
-void PlacementPoints(HWND h, Gdi::POINT &minimum, Gdi::POINT &maximum)
-{
-    if (auto *w = Find(h)) { minimum = w->minimum_position; maximum = w->maximum_position; }
-}
 bool NormalWindowRect(HWND h, Gdi::RECT *r)
 {
     auto *w = Find(h);
@@ -3877,6 +3905,122 @@ bool SetNormalWindowRect(HWND h, const Gdi::RECT &r)
         return true;
     }
     return MoveWindow(h, r.left, r.top, int(width), int(height));
+}
+Gdi::POINT WorkspaceOrigin()
+{
+    return {settings.work[0] - settings.monitor[0], settings.work[1] - settings.monitor[1]};
+}
+// A top-level window that is no tool window has its placement in workspace
+// coordinates.
+static bool WorkspacePlaced(const Window &w)
+{
+    return (!w.parent || w.parent == Desktop) && !(w.extended & 0x80u);
+}
+bool GetPlacement(HWND h, Placement &p)
+{
+    auto *w = Find(h);
+    if (!w || !NormalWindowRect(h, &p.normal)) return false;
+    p.minimum = w->minimum_position;
+    p.maximum = w->maximum_position;
+    if (WorkspacePlaced(*w))
+    {
+        const auto o = WorkspaceOrigin();
+        p.normal = {p.normal.left - o.x, p.normal.top - o.y, p.normal.right - o.x, p.normal.bottom - o.y};
+        if (p.minimum.x != -1 || p.minimum.y != -1) p.minimum = {p.minimum.x - o.x, p.minimum.y - o.y};
+    }
+    p.flags = (w->style & 0xc0000000u) == 0x40000000u && w->placed_minimum ? 1u : 0u;
+    if ((w->style & 0x01000000u) || ((w->style & 0x20000000u) && w->restore_maximized)) p.flags |= 2;
+    return true;
+}
+// USER moves a placement that lies wholly beyond one side of the work area
+// back to that side, forgets an icon position there and puts a maximized
+// position there into the corner. A program that saved its place on a larger
+// screen comes up where it can be seen.
+static void PlaceOnScreen(Placement &p)
+{
+    const int left = settings.work[0], top = settings.work[1], right = settings.work[2], bottom = settings.work[3];
+    const auto beyond = [](int from, int to, int low, int high) { return (from < low && to < low) || (from > high && to > high); };
+    auto &r = p.normal;
+    if (beyond(r.top, r.bottom, top, bottom) || beyond(r.left, r.right, left, right))
+    {
+        // Beyond the near side USER leaves the far edge at the size itself,
+        // so a work area that starts below 0 cuts the window by as much.
+        if (r.top < top) r = {r.left, top, r.right, r.bottom - r.top};
+        else if (r.bottom > bottom)
+        {
+            const int size = r.bottom - r.top, at = bottom - size < top ? top : bottom - size;
+            r = {r.left, at, r.right, at + size};
+        }
+        if (r.left < left) r = {left, r.top, r.right - r.left, r.bottom};
+        else if (r.right > right)
+        {
+            const int size = r.right - r.left, at = right - size < left ? left : right - size;
+            r = {at, r.top, at + size, r.bottom};
+        }
+    }
+    const int icon_x = settings.Word(0x33c), icon_y = settings.Word(0x33e); // SM_CXMINSPACING, SM_CYMINSPACING
+    if (p.minimum.x != -1 && (beyond(p.minimum.y, p.minimum.y + icon_y, top, bottom) ||
+                              beyond(p.minimum.x, p.minimum.x + icon_x, left, right)))
+        p.minimum = {-1, -1};
+    if (p.maximum.x != -1 && (p.maximum.x + left >= right || p.maximum.y + top >= bottom)) p.maximum = {0, 0};
+}
+bool SetPlacement(HWND h, const Placement &wanted, int move[5])
+{
+    for (unsigned i = 0; i < 5; ++i) move[i] = 0;
+    auto *w = Find(h);
+    if (!w || h == Desktop) return false;
+    const bool top_level = !w->parent || w->parent == Desktop;
+    Placement p = wanted;
+    // A coordinate of -1 is no position.
+    const bool minimum = p.minimum.x != -1 && p.minimum.y != -1, maximum = p.maximum.x != -1 && p.maximum.y != -1;
+    if (WorkspacePlaced(*w))
+    {
+        const auto o = WorkspaceOrigin();
+        p.normal = {p.normal.left + o.x, p.normal.top + o.y, p.normal.right + o.x, p.normal.bottom + o.y};
+        if (minimum) p.minimum = {p.minimum.x + o.x, p.minimum.y + o.y};
+        PlaceOnScreen(p);
+    }
+    w->minimum_position = minimum ? p.minimum : Gdi::POINT{-1, -1};
+    w->maximum_position = maximum ? p.maximum : Gdi::POINT{-1, -1};
+    w->maximum_position_saved = maximum;
+    w->placed_minimum = p.flags & 1;
+    w->restore_maximized = false;
+    if (w->style & 0x21000000u)
+    {
+        w->normal = p.normal;
+        w->normal_saved = true;
+    }
+    const auto position = [&](int x, int y, int width, int height, int flags)
+    { move[0] = x; move[1] = y; move[2] = width; move[3] = height; move[4] = flags; };
+    if (w->style & 0x20000000u)
+    {
+        // An icon moves only when it is asked to (SWP_NOSIZE|SWP_NOZORDER|
+        // SWP_NOACTIVATE).
+        if (w->placed_minimum && w->minimum_position.x != -1)
+            position(w->minimum_position.x, w->minimum_position.y, 0, 0, 0x15);
+    }
+    else if (w->style & 0x01000000u)
+    {
+        // A window over the whole work area has no maximized position.
+        if (w->nonclient_flags & 0x200u)
+        {
+            w->maximum_position = {-1, -1};
+            w->maximum_position_saved = false;
+        }
+        else if (maximum)
+            position(w->maximum_position.x + (top_level ? settings.work[0] : 0),
+                     w->maximum_position.y + (top_level ? settings.work[1] : 0), 0, 0, 0x15);
+    }
+    else
+        position(p.normal.left, p.normal.top, p.normal.right - p.normal.left, p.normal.bottom - p.normal.top, 0x14);
+    return true;
+}
+void FinishPlacement(HWND h, unsigned flags)
+{
+    auto *w = Find(h);
+    if (!w || !(w->style & 0x20000000u)) return;
+    if (flags & 1) w->placed_minimum = true;
+    w->restore_maximized = flags & 2;
 }
 void FinishWindowPositions() { SettleGeometry(); }
 void RequestPointerMove() { pointer_move_requested = true; }
@@ -5997,6 +6141,9 @@ unsigned DefaultMessage(HWND h, unsigned msg, unsigned wp, unsigned lp)
         return 1;
     }
     if (msg == 0x85) { DefaultFramePaint(h, wp); return 0; }
+    // WM_PRINTCLIENT: the controls of USER draw themselves; the DefWindowProc
+    // of another window does nothing.
+    if (msg == 0x318) { PrintControl(h, wp); return 0; }
     if (msg == 0x81 || msg == 0x11 || msg == 0x13) return 1; // WM_NCCREATE, WM_QUERYENDSESSION, WM_QUERYOPEN
     if (msg == 0x2e || msg == 0x2f) return ~0u; // USER: default listbox key/character handling.
     if (msg == 0x112)
@@ -8103,6 +8250,60 @@ bool PaintButton(HWND h, Gdi::HDC dc)
     if(!w||!w->button||!dc||!IsVisible(h))return false;
     PaintControlContent(h,*w,dc);
     if(auto *again=Find(h)){again->drawn=true;again->needs_paint=false;}
+    return true;
+}
+
+namespace {
+// The painters of USER draw into the DC of the screen, at the place of the
+// window there; this DC stands for it, with that place at its origin.
+struct DrawInto
+{
+    struct NoMemory final : Gdi::BitmapIO
+    {
+        bool Read(unsigned, void *, unsigned) override { return false; }
+        bool Write(unsigned, const void *, unsigned) override { return false; }
+        bool Probe(unsigned, bool) override { return false; }
+        void Error(unsigned) override {}
+        void Fault(const char *) override {}
+    };
+    Gdi::HDC previous;
+    int saved;
+    DrawInto(Gdi::HDC dc, Gdi::POINT place) : previous(screen), saved(Gdi::SaveDC(dc))
+    {
+        screen = dc;
+        const unsigned offset[] = {dc, unsigned(place.x), unsigned(place.y), 0};
+        NoMemory io;
+        if (saved) Gdi::MapApi("OffsetWindowOrgEx", offset, io);
+    }
+    ~DrawInto() { if (saved) Gdi::RestoreDC(screen, saved); screen = previous; }
+};
+}
+bool PrintFrame(HWND h, Gdi::HDC dc)
+{
+    auto *w = Find(h);
+    if (!w || !dc || (w->style & 0x20000000u)) return false;
+    const auto p = Origin(*w);
+    DrawInto target(dc, p);
+    if (!target.saved) return false;
+    const auto area = At(w->client, p);
+    Gdi::ExcludeClipRect(dc, area.left, area.top, area.right, area.bottom);
+    PaintFrame(h, *w, p);
+    return true;
+}
+bool PrintControl(HWND h, Gdi::HDC dc)
+{
+    auto *w = Find(h);
+    if (!w || !dc) return false;
+    if (ControlContent(*w)) PaintControlContent(h, *w, dc);
+    else if (w->edit || w->common == 10)
+    {
+        const auto p = Origin(*w);
+        const auto area = At(w->client, p);
+        DrawInto target(dc, {area.left, area.top});
+        if (!target.saved) return false;
+        PaintNativeClient(h, *w, p, Client(*w), area);
+    }
+    else return false;
     return true;
 }
 

@@ -1566,6 +1566,8 @@ unsigned Application::DefaultWindowMessage(unsigned hwnd, unsigned message, unsi
         return DefaultPaint(hwnd);
     if (message == 0x14)
         return EraseBackground(hwnd, wp);
+    if (message == 0x317)
+        return DefaultPrint(hwnd, wp, lp);
     if (message == 6 && (wp & 65535) && !(wp >> 16))
         SetFocus(hwnd);
     // USER DefWindowProc WM_SETCURSOR: the parent answers first, then the hit

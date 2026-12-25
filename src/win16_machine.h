@@ -89,6 +89,9 @@ struct Application::Win16Machine
     // One 64-KiB code descriptor per window of the gate region, made when a
     // gate in that window is first needed.
     unsigned gate_selector[16] = {};
+    // A program has a data descriptor over the gates and may have written
+    // code of its own over one (Application::Win16Descriptor, Gate).
+    bool gates_writable = false;
     unsigned gates[512] = {};
     unsigned gate_count = 0;
     unsigned task = 0, prefix = 0, stack_selector = 0, instance_handle = 0;

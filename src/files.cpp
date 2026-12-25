@@ -1411,6 +1411,15 @@ const char *Session::Directory(char letter, char (&out)[260]) const
 Store::OpenFile *Session::Handle(U h) const
 {
     for(const auto &alias:aliases)if(alias.visible==h&&alias.actual){h=alias.actual;break;}
+    // A handle of Windows 98 is a small number, and a program may keep it in 16
+    // bits, signed or not: Acrobat Reader 5 seeks with the low word of what
+    // CreateFile answered. The low word names the slot and half its generation,
+    // which is never 0 (a DOS handle) nor ff (HFILE_ERROR); see Close.
+    if ((h >= 0x100 && h < 0xff00) || (h >= 0xffff8000 && h < 0xffffff00))
+    {
+        auto &file = store.handles[h & 255];
+        return file.owner == this && !((file.generation ^ (h >> 8)) & 255) ? &file : nullptr;
+    }
     if ((h & 0xff000000) != 0x40000000)
         return nullptr;
     auto &file = store.handles[h & 255];
@@ -1630,7 +1639,7 @@ U Session::Close(U handle)
     auto *h = Handle(handle);
     if (!h)
         return 6;
-    for(auto &lock:store.locks)if(lock.owner==this&&lock.handle==handle)lock={};
+    for(auto &lock:store.locks)if(lock.owner==this&&Handle(lock.handle)==h)lock={};
     if (h->node != Invalid && store.Live(h->node))
     {
         char held[260];
@@ -1643,7 +1652,8 @@ U Session::Close(U handle)
     if(!--h->cursor->references){remove=h->cursor->delete_on_close;delete h->cursor;}
     h->cursor=nullptr;
     h->owner = nullptr;
-    h->generation = h->generation % 65535 + 1;
+    do h->generation = h->generation % 65535 + 1;
+    while (((h->generation + 1) & 255) < 2);
     // The last handle of a FILE_FLAG_DELETE_ON_CLOSE file is gone: the file
     // goes with it, as KERNEL32 deletes the path its object kept. ADVPACK
     // probes every destination folder with such a file (TMP4352$.TMP).
@@ -1666,7 +1676,7 @@ U Session::Lock(U handle,unsigned long long first,unsigned long long size,bool u
     auto *h=Handle(handle);if(!h)return 6;if(h->node==Invalid)return 21;
     if(first>0xffffffffull||size>0xffffffffull)return 87;
     if(!size)return 0;
-    if(unlock){for(auto &lock:store.locks)if(lock.owner==this&&lock.handle==handle&&lock.first==first&&lock.size==size){lock={};return 0;}return 158;}
+    if(unlock){for(auto &lock:store.locks)if(lock.owner==this&&Handle(lock.handle)==h&&lock.first==first&&lock.size==size){lock={};return 0;}return 158;}
     Store::RangeLock *free=nullptr;
     for(auto &lock:store.locks){if(!lock.owner){if(!free)free=&lock;continue;}
         if(lock.node==h->node&&first<lock.first+lock.size&&lock.first<first+size)return 33;}
@@ -1687,7 +1697,7 @@ U Session::Read(U handle, void *out, U size, U &done)
     if (!(h->access & 1))
         return 5;
     auto &n = store.nodes[h->node];
-    for(const auto &lock:store.locks)if(lock.owner&&lock.node==h->node&&(lock.owner!=this||lock.handle!=handle)&&size&&h->cursor->position<lock.first+lock.size&&lock.first<(unsigned long long)h->cursor->position+size)return 33;
+    for(const auto &lock:store.locks)if(lock.owner&&lock.node==h->node&&(lock.owner!=this||Handle(lock.handle)!=h)&&size&&h->cursor->position<lock.first+lock.size&&lock.first<(unsigned long long)h->cursor->position+size)return 33;
     if (h->cursor->position >= n.size)
         return 0;
     // A file of the writable volume is read straight out of it; nothing of it
@@ -1754,7 +1764,7 @@ U Session::Write(U handle, const void *data, U size, U &done)
         return 5;
     if (!size)
         return 0;
-    for(const auto &lock:store.locks)if(lock.owner&&lock.node==h->node&&(lock.owner!=this||lock.handle!=handle)&&h->cursor->position<lock.first+lock.size&&lock.first<(unsigned long long)h->cursor->position+size)return 33;
+    for(const auto &lock:store.locks)if(lock.owner&&lock.node==h->node&&(lock.owner!=this||Handle(lock.handle)!=h)&&h->cursor->position<lock.first+lock.size&&lock.first<(unsigned long long)h->cursor->position+size)return 33;
     if (size > ~h->cursor->position)
         return 112;
     auto &n = store.nodes[h->node];

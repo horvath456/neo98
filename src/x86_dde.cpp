@@ -24,6 +24,8 @@ constexpr U kStatusConnected = 0x0001, kStatusClient = 0x0010;
 constexpr U kStateConnected = 2;
 // QID_SYNC (-1), the only transaction id a synchronous port can answer for.
 constexpr U kQueueSync = 0xffffffffu;
+// Conversation::server of a server that is no instance of this process.
+constexpr U kRemote = 0xfffffffeu;
 char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; }
 } // namespace
 struct Application::DdeState final
@@ -47,7 +49,12 @@ struct Application::DdeState final
         bool client_side = true;
         U user_handle = 0;          // DdeSetUserHandle, CONVINFO +4
         U list = 0;                 // the DdeConnectList this one belongs to
+        // A client conversation with a server of another process or without
+        // DDEML (server is kRemote): the transaction whose answer is awaited.
+        bool replied = false;
+        U awaited = 0, format = 0, item = 0, status = 0, data = 0, block = 0, asynchronous = 0;
     } conversations[kConversations];
+    U connecting = 0, connected = 0; // DdeConnect: the client window and the server that answered it
     struct ConvList
     {
         bool used = false;
@@ -71,7 +78,8 @@ Application::DdeState &Application::Dde()
         // The original registers its window classes from DDEML's own DllMain.
         // Both carry the class name of the original, so the window tree shows
         // the same two entries; the procedure stays native.
-        User::RegisterClass(kInstanceClass, 0, 0, 0);
+        // A client window hears its server's answers in the same procedure.
+        User::RegisterClass(kInstanceClass, DdeFrameProcedure, 0, 0);
         // DMGFrame answers the raw DDE protocol of a client that is no DDEML
         // instance of this process, the way DDEML's frame procedure does
         // (SHELL32's ShellExecute with ddeexec).
@@ -103,7 +111,9 @@ void *Application::DdeInstance(unsigned id)
         return nullptr;
     return &record;
 }
-unsigned Application::DdeCallback(unsigned instance_index, unsigned type, unsigned format, unsigned conv,
+// Not inlined, so that every compiler has its one callback once
+// (src/state_rules/frames.calls).
+__attribute__((noinline)) unsigned Application::DdeCallback(unsigned instance_index, unsigned type, unsigned format, unsigned conv,
                                   unsigned hsz1, unsigned hsz2, unsigned data, unsigned d1, unsigned d2)
 {
     auto &record = Dde().instances[instance_index];
@@ -279,9 +289,17 @@ unsigned Application::DdeApi(ApiName name, const unsigned *a)
         auto *record = (DdeState::Instance *)DdeInstance(a[0]);
         if (!record)
             return 0;
-        for (auto &c : state.conversations)
-            if (c.used && (&state.instances[c.client] == record || &state.instances[c.server] == record))
-                c.used = false;
+        const U gone = U(record - state.instances);
+        for (U i = 0; i < kConversations; ++i)
+        {
+            auto &c = state.conversations[i];
+            if (!c.used || (c.client != gone && c.server != gone))
+                continue;
+            const U handle = kConvBase + i + 1;
+            if (c.server == kRemote || c.client == 0xffffffffu)
+                DdeApi(ApiName("DdeDisconnect"), &handle);
+            c.used = false;
+        }
         if (record->instance_window)
             User::DestroyWindow(record->instance_window);
         if (record->server_window)
@@ -448,12 +466,9 @@ unsigned Application::DdeApi(ApiName name, const unsigned *a)
             if (&state.instances[i] == record)
                 client_index = i;
         const U server_index = DdeMatchServer(client_index, a[1], 0);
-        DdeBroadcastInitiate(record->instance_window, a[1], a[2]);
         if (server_index >= kInstances)
-        {
-            record->error = kNoConvEstablished;
-            return 0;
-        }
+            return DdeConnectRemote(client_index, a[1], a[2]);
+        DdeBroadcastInitiate(record->instance_window, a[1], a[2]);
         return DdeOpen(client_index, server_index, a[1], a[2]);
     }
     API_CASE("DdeDisconnect")
@@ -462,7 +477,19 @@ unsigned Application::DdeApi(ApiName name, const unsigned *a)
         if (a[0] < kConvBase + 1 || slot >= kConversations || !state.conversations[slot].used)
             return 0;
         auto &conversation = state.conversations[slot];
+        if (conversation.client == 0xffffffffu)
+        {
+            // The server's half of a conversation with a client elsewhere.
+            User::PostMessage(conversation.client_window, kWmDdeTerminate, conversation.server_window, 0);
+            conversation.used = false;
+            return 1;
+        }
         User::PostMessage(conversation.server_window, kWmDdeTerminate, conversation.client_window, 0);
+        if (conversation.server == kRemote)
+        {
+            DdeEndRemote(slot);
+            return 1;
+        }
         if (!(state.instances[conversation.server].flags & kCbfSkipDisconnects))
             DdeCallback(conversation.server, kXtypDisconnect, 0, a[0], 0, 0, 0, 0, 0);
         conversation.used = false;
@@ -625,7 +652,7 @@ unsigned Application::DdeApi(ApiName name, const unsigned *a)
         // Both halves of a DDEML conversation live in one native record, so
         // the partner handle is the handle itself. A partner without DDEML
         // has no conversation handle.
-        info[2] = server_half ? 0 : a[0];
+        info[2] = server_half || conversation->server == kRemote ? 0 : a[0];
         info[3] = conversation->service;
         info[4] = conversation->service;
         info[5] = conversation->topic;
@@ -711,6 +738,13 @@ unsigned Application::DdeApi(ApiName name, const unsigned *a)
         if (a[2] < kConvBase + 1 || slot >= kConversations || !state.conversations[slot].used)
             return 0;
         auto &conversation = state.conversations[slot];
+        if (conversation.client == 0xffffffffu)
+        {
+            state.instances[conversation.server].error = kDllUsage; // only a client starts a transaction
+            return 0;
+        }
+        if (conversation.server == kRemote)
+            return DdeRemoteTransaction(slot, a);
         auto &client = state.instances[conversation.client];
         auto &server = state.instances[conversation.server];
         client.error = kNoError;
@@ -865,21 +899,18 @@ unsigned Application::DdeApi(ApiName name, const unsigned *a)
                     instance.error = kNoConvEstablished;
             return 0;
         }
-        auto &client = state.instances[conversation->client];
-        client.error = kNoError;
         if (!conversation->client_side)
         {
-            client.error = kInvalidParameter;
+            state.instances[conversation->server].error = kInvalidParameter;
             return 0;
         }
+        auto &client = state.instances[conversation->client];
+        client.error = kNoError;
         const U client_index = conversation->client, list = conversation->list;
         const U server_index = DdeMatchServer(client_index, conversation->service, 0);
-        if (server_index >= kInstances)
-        {
-            client.error = kNoConvEstablished;
-            return 0;
-        }
-        const U fresh = DdeOpen(client_index, server_index, conversation->service, conversation->topic);
+        const U fresh = server_index >= kInstances
+                            ? DdeConnectRemote(client_index, conversation->service, conversation->topic)
+                            : DdeOpen(client_index, server_index, conversation->service, conversation->topic);
         if (!fresh)
             return 0;
         if (auto *renewed = (DdeState::Conversation *)DdeConversation(fresh))
@@ -981,6 +1012,246 @@ unsigned Application::DdeMakeData(unsigned owner, unsigned source, unsigned size
     }
     return kDataBase + slot + 1;
 }
+// The data handle of a DDEDATA or DDEPOKE block that came with a message, and
+// its flags. A block with fRelease is the receiver's to free.
+unsigned Application::DdeTakeBlock(unsigned owner, unsigned block, unsigned item, unsigned &flags)
+{
+    U handle = 0, head = 0;
+    const U size = block ? Api("GlobalSize", &block) : 0, at = size >= 4 ? Api("GlobalLock", &block) : 0;
+    if (at && Read(at, &head, 4))
+        handle = DdeMakeData(owner, at + 4, size - 4, 0, item, head >> 16, 0);
+    if (at) Api("GlobalUnlock", &block);
+    flags = head & 0xffff;
+    if (at && (flags & 0x2000)) Api("GlobalFree", &block);
+    return handle;
+}
+// DdeConnect to a server of another process or without DDEML: the broadcast
+// of WM_DDE_INITIATE from a window of the conversation's own. A server sends
+// its WM_DDE_ACK back before its procedure returns.
+unsigned Application::DdeConnectRemote(unsigned client_index, unsigned service, unsigned topic)
+{
+    auto &state = Dde();
+    U slot = 0;
+    while (slot < kConversations && state.conversations[slot].used) ++slot;
+    const U window = slot == kConversations || state.connecting
+                         ? 0u
+                         : User::CreateWindow(kInstanceClass, "", 0, 0, 0, 0, 0, 0, 0, 0, ThreadId());
+    if (!window)
+    {
+        state.instances[client_index].error = kMemoryError;
+        return 0;
+    }
+    state.connecting = window;
+    state.connected = 0;
+    U windows[256] = {}, count = 0;
+    if (User::WindowSnapshot(User::GetDesktopWindow(), windows, 256, count))
+        for (U i = 0; i < count && i < 256 && !state.connected; ++i)
+        {
+            if (windows[i] == window) continue;
+            // SMTO_ABORTIFHUNG: a program that hears nothing holds up no other.
+            const unsigned send[] = {windows[i], kWmDdeInitiate, window, service | (topic << 16), 2, 1000, 0};
+            Api("SendMessageTimeoutA", send);
+            if (this->state == Failed || this->state == Exited) return 0;
+        }
+    state.connecting = 0;
+    if (log)
+    {
+        char text[120];
+        snprintf(text, sizeof text, "DDEML connect service=%x topic=%x windows=%u server=%08x", service, topic, count,
+                 state.connected);
+        log(text);
+    }
+    if (!state.connected || state.conversations[slot].used)
+    {
+        User::DestroyWindow(window);
+        state.instances[client_index].error = kNoConvEstablished;
+        return 0;
+    }
+    auto &c = state.conversations[slot];
+    c = DdeState::Conversation();
+    c.used = true;
+    c.client = client_index;
+    c.server = kRemote;
+    c.service = service;
+    c.topic = topic;
+    c.client_window = window;
+    c.server_window = state.connected;
+    return kConvBase + slot + 1;
+}
+void Application::DdeEndRemote(unsigned slot)
+{
+    auto &c = Dde().conversations[slot];
+    const U window = c.client_window, block = c.block;
+    c = DdeState::Conversation();
+    if (block) Api("GlobalFree", &block);
+    User::DestroyWindow(window);
+}
+// What the server of a remote conversation posts to its client window.
+unsigned Application::DdeClientMessage(unsigned slot, unsigned message, unsigned wp, unsigned lp)
+{
+    auto &state = Dde();
+    auto &c = state.conversations[slot];
+    if (message != kWmDdeAck && message != kWmDdeData && message != kWmDdeTerminate)
+        return DefaultWindowMessage(c.client_window, message, wp, lp);
+    if (wp != c.server_window) return 0;
+    if (message == kWmDdeTerminate)
+    {
+        const U client = c.client, topic = c.topic;
+        User::PostMessage(c.server_window, kWmDdeTerminate, c.client_window, 0);
+        DdeEndRemote(slot);
+        if (!(state.instances[client].flags & kCbfSkipDisconnects))
+            DdeCallback(client, kXtypDisconnect, 0, kConvBase + slot + 1, topic, 0, 0, 0, 0);
+        return 0;
+    }
+    unsigned pair[2] = {};
+    const U room = Allocate(8);
+    const unsigned unpack[] = {message, lp, room, room + 4};
+    if (room && Api("UnpackDDElParam", unpack)) Read(room, pair, sizeof pair);
+    if (room) Free(room);
+    const unsigned release[] = {message, lp};
+    Api("FreeDDElParam", release);
+    U data = 0, status = pair[0];
+    if (message == kWmDdeData)
+    {
+        U flags = 0;
+        data = DdeTakeBlock(c.client, pair[0], pair[1], flags);
+        status = data ? 0x8000 : 0;
+        if (flags & 0x8000) // fAckReq
+        {
+            const unsigned pack[] = {kWmDdeAck, status, pair[1]};
+            const unsigned post[] = {c.server_window, kWmDdeAck, c.client_window, Api("PackDDElParam", pack)};
+            Api("PostMessageA", post);
+        }
+    }
+    if (!c.awaited)
+    {
+        if (data) DdeApi(ApiName("DdeFreeDataHandle"), &data);
+        return 0;
+    }
+    if (c.block) Api("GlobalFree", &c.block);
+    c.block = 0;
+    c.data = data;
+    c.status = status;
+    c.replied = true;
+    if (c.asynchronous)
+    {
+        // XTYP_XACT_COMPLETE: the data or a true value, the number and the status.
+        const U number = c.asynchronous, format = c.format, item = c.item, client = c.client, topic = c.topic;
+        const U answer = data ? data : status & 0x8000 ? 1u : 0u;
+        c.awaited = c.asynchronous = 0;
+        DdeCallback(client, kXtypXactComplete, format, kConvBase + slot + 1, topic, item, answer, number, status);
+        if (data && state.data[data - kDataBase - 1].used) DdeApi(ApiName("DdeFreeDataHandle"), &data);
+    }
+    return 0;
+}
+// DdeClientTransaction with a remote server: XTYP_EXECUTE, XTYP_POKE and
+// XTYP_REQUEST as their messages. A synchronous one waits for the answer
+// where it stands; meanwhile other threads and processes run and the messages
+// sent to this thread are answered.
+unsigned Application::DdeRemoteTransaction(unsigned slot, const unsigned *a)
+{
+    auto &state = Dde();
+    auto &c = state.conversations[slot];
+    const U client = c.client, type = a[5], format = a[4], item = a[3], timeout = a[6];
+    state.instances[client].error = kNoError;
+    if (type != kXtypExecute && type != kXtypPoke && type != kXtypRequest)
+    {
+        state.instances[client].error = kNotProcessed;
+        return 0;
+    }
+    if (c.awaited)
+    {
+        state.instances[client].error = kReentrancy;
+        return 0;
+    }
+    U message = kWmDdeRequest, parameter = (format & 0xffff) | (item << 16);
+    if (type != kXtypRequest)
+    {
+        // The bytes, or with a size of -1 a data handle.
+        U source = a[0], size = a[1];
+        if (size == 0xffffffffu)
+        {
+            const U number = a[0] - kDataBase - 1;
+            if (a[0] <= kDataBase || number >= kDataHandles || !state.data[number].used)
+            {
+                state.instances[client].error = kInvalidParameter;
+                return 0;
+            }
+            source = state.data[number].address;
+            size = state.data[number].size;
+        }
+        const U head = type == kXtypPoke ? 4 : 0;
+        const unsigned allocate[] = {0x2042, size + head + (size + head ? 0u : 1u)};
+        const U block = Api("GlobalAlloc", allocate), at = block ? Api("GlobalLock", &block) : 0;
+        if (!at)
+        {
+            state.instances[client].error = kMemoryError;
+            return 0;
+        }
+        if (head) Write32(at, 0x2000u | (format << 16)); // fRelease: the server frees it
+        unsigned char bytes[1024];
+        for (U done = 0; done < size;)
+        {
+            const U step = size - done < sizeof bytes ? size - done : U(sizeof bytes);
+            if (!Read(source + done, bytes, step) || !Store(at + head + done, bytes, step)) break;
+            done += step;
+        }
+        Api("GlobalUnlock", &block);
+        message = type == kXtypPoke ? kWmDdePoke : kWmDdeExecute;
+        const unsigned pack[] = {message, block, type == kXtypPoke ? item : block};
+        parameter = Api("PackDDElParam", pack);
+        if (type == kXtypExecute) c.block = block; // the client's again with the answer
+    }
+    c.awaited = message;
+    c.replied = false;
+    c.format = format;
+    c.item = item;
+    c.status = c.data = 0;
+    c.asynchronous = timeout == 0xffffffffu ? ++state.cookie_counter : 0;
+    const U number = c.asynchronous;
+    const unsigned post[] = {c.server_window, message, c.client_window, parameter};
+    if (!Api("PostMessageA", post))
+    {
+        c.awaited = c.asynchronous = 0;
+        state.instances[client].error = kPostmsgFailed;
+        return 0;
+    }
+    if (number)
+    {
+        if (a[7]) Store(a[7], &number, 4);
+        return 1;
+    }
+    const U start = Api("GetTickCount", nullptr), window = c.client_window;
+    while (this->state != Failed && this->state != Exited && c.used && c.client_window == window && !c.replied)
+    {
+        ProcessSentMessages();
+        User::Message m{};
+        if (User::PeekMessage(&m, window, kWmDdeInitiate, kWmDdeExecute, true))
+        {
+            DdeFrameMessage(m.hwnd, m.message, m.wparam, m.lparam);
+            continue;
+        }
+        if (Api("GetTickCount", nullptr) - start >= timeout) break;
+        Suspend(Idle);
+    }
+    if (this->state == Failed || this->state == Exited) return 0;
+    if (!c.used || c.client_window != window)
+    {
+        state.instances[client].error = kServerDied;
+        return 0;
+    }
+    c.awaited = 0;
+    if (!c.replied)
+    {
+        state.instances[client].error = type == kXtypExecute ? kExecacktimeout : type == kXtypPoke ? kPokeacktimeout : kDataacktimeout;
+        return 0;
+    }
+    if (a[7]) Store(a[7], &c.status, 4);
+    if (c.data) return c.data;
+    if (c.status & 0x8000) return 1;
+    state.instances[client].error = c.status & 0x4000 ? kBusy : kNotProcessed;
+    return 0;
+}
 // The frame procedure of a server instance for a client in another process
 // or without DDEML: SHELL32 broadcasts WM_DDE_INITIATE with SendMessageTimeout
 //  and waits for WM_DDE_ACK sent back to its window, then posts
@@ -991,6 +1262,19 @@ unsigned Application::DdeMakeData(unsigned owner, unsigned source, unsigned size
 unsigned Application::DdeFrameMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
 {
     auto &state = Dde();
+    lp = CarriedDdeParameter(message, lp, false);
+    if (state.connecting == hwnd && message == kWmDdeAck)
+    {
+        // The first server that answers WM_DDE_INITIATE gets the
+        // conversation; the others hear that there is none.
+        if (!state.connected) state.connected = wp;
+        else if (state.connected != wp) User::PostMessage(wp, kWmDdeTerminate, hwnd, 0);
+        return 0;
+    }
+    for (U i = 0; i < kConversations; ++i)
+        if (state.conversations[i].used && state.conversations[i].server == kRemote &&
+            state.conversations[i].client_window == hwnd)
+            return DdeClientMessage(i, message, wp, lp);
     U index = kInstances;
     for (U i = 0; i < kInstances; ++i)
         if (state.instances[i].used && state.instances[i].server_window == hwnd) index = i;
@@ -1061,7 +1345,9 @@ unsigned Application::DdeFrameMessage(unsigned hwnd, unsigned message, unsigned 
             if (log) log("DDEML frame execute without conversation");
             return 0;   // the native DdeClientTransaction path
         }
-        auto *client = static_cast<Application *>(User::ProcessContextOf(User::WindowProcess(wp)));
+        // The block came with the message (CarryDde), or it is the client's.
+        auto *client = CarriedDdeHandle(lp) ? this
+                                            : static_cast<Application *>(User::ProcessContextOf(User::WindowProcess(wp)));
         U status = 0;
         if (slot != kConversations && client && !(server.flags & kCbfFailExecutes))
         {
@@ -1100,7 +1386,64 @@ unsigned Application::DdeFrameMessage(unsigned hwnd, unsigned message, unsigned 
         }
         const unsigned pack[] = {kWmDdeAck, status, lp};
         const U packed = Api("PackDDElParam", pack);
-        User::PostMessage(wp, kWmDdeAck, hwnd, packed);
+        User::PostMessage(wp, kWmDdeAck, hwnd, CarryDde(wp, kWmDdeAck, packed, false));
+        return 0;
+    }
+    if (message == kWmDdePoke)
+    {
+        const U slot = find(wp);
+        unsigned pair[2] = {};
+        const U room = Allocate(8);
+        const unsigned unpack[] = {kWmDdePoke, lp, room, room + 4};
+        if (room && Api("UnpackDDElParam", unpack)) Read(room, pair, sizeof pair);
+        if (room) Free(room);
+        const unsigned release[] = {kWmDdePoke, lp};
+        Api("FreeDDElParam", release);
+        U status = 0;
+        U head = 0;
+        const U data = slot == kConversations || (server.flags & kCbfFailPokes) ? 0u : DdeTakeBlock(index, pair[0], pair[1], head);
+        if (data)
+        {
+            status = DdeCallback(index, kXtypPoke, state.data[data - kDataBase - 1].format, kConvBase + slot + 1,
+                                 state.conversations[slot].topic, pair[1], data, 0, 0) & 0xc0ff;
+            DdeApi(ApiName("DdeFreeDataHandle"), &data);
+        }
+        const unsigned pack[] = {kWmDdeAck, status, pair[1]};
+        User::PostMessage(wp, kWmDdeAck, hwnd, CarryDde(wp, kWmDdeAck, Api("PackDDElParam", pack), false));
+        return 0;
+    }
+    if (message == kWmDdeRequest)
+    {
+        // An installer asks Program Manager for its groups this way. The
+        // answer is WM_DDE_DATA with a DDEDATA the client frees (fResponse,
+        // fRelease), or a refusal with the item.
+        const U slot = find(wp), format = lp & 0xffff, item = lp >> 16;
+        if (slot == kConversations) return 0;
+        auto &c = state.conversations[slot];
+        const U answer = server.flags & kCbfFailRequests
+                             ? 0u
+                             : DdeCallback(index, kXtypRequest, format, kConvBase + slot + 1, c.topic, item, 0, 0, 0);
+        const U number = answer - kDataBase - 1;
+        U block = 0;
+        if (answer > kDataBase && number < kDataHandles && state.data[number].used)
+        {
+            const unsigned allocate[] = {0x2042, state.data[number].size + 4};
+            block = Api("GlobalAlloc", allocate);
+            const U at = block ? Api("GlobalLock", &block) : 0;
+            if (at)
+            {
+                const unsigned head = 0x3000u | (format << 16);
+                Store(at, &head, 4);
+                const unsigned copy[] = {answer, at + 4, state.data[number].size, 0};
+                DdeApi(ApiName("DdeGetData"), copy);
+                Api("GlobalUnlock", &block);
+            }
+            // DDEML frees the handle of the answer unless the server owns it.
+            if (!(state.data[number].flags & kHdataAppowned)) DdeApi(ApiName("DdeFreeDataHandle"), &answer);
+        }
+        const U reply = block ? kWmDdeData : kWmDdeAck;
+        const unsigned pack[] = {reply, block, item};
+        User::PostMessage(wp, reply, hwnd, CarryDde(wp, reply, Api("PackDDElParam", pack), false));
         return 0;
     }
     if (message == kWmDdeTerminate)

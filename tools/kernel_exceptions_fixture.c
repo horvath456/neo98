@@ -45,6 +45,38 @@ static U __attribute__((noinline)) read_null(void){
                   :"=r"(value)::"eax","memory");
  return value;
 }
+/* Code may fault with another selector in DS, here that of the code. The
+   handler runs with the flat selector of the stack in DS and ES, the context
+   tells what stood there, and it is back afterwards. */
+extern char segment_resume;
+static U segment_calls;
+static int segments(struct Record*r,struct Registration*f,U*c,U*d){
+ U ds,es,ss;__asm__ volatile("movl %%ds,%0\n\tmovl %%es,%1\n\tmovl %%ss,%2":"=r"(ds),"=r"(es),"=r"(ss));
+ (void)f;(void)d;
+ check((ds&65535)==(ss&65535)&&(es&65535)==(ss&65535),22760);
+ check(r->code==0xc0000005,22761);
+ /* against CS and SS of the context: an engine may run the code with
+    selectors of its own */
+ check((c[38]&65535)==(c[47]&65535),22765);
+ check((c[37]&65535)==(c[50]&65535),22766);
+ ++segment_calls;c[44]=0x9abc;c[46]=(U)&segment_resume;return 0;
+}
+static U __attribute__((noinline)) read_through_cs(U*selector){
+ U value=1,ds=0;
+ __asm__ volatile("pushl %%ds\n\tpushl %%cs\n\tpopl %%ds\n\tmovl $0x7fff0000,%%eax\n\tmovl (%%eax),%%eax\n\t.globl _segment_resume\n_segment_resume:\n\t"
+                  "movl %%ds,%%ecx\n\tpopl %%ds\n\tmovl %%eax,%0\n\tmovl %%ecx,%1"
+                  :"=S"(value),"=D"(ds)::"eax","ecx","memory");
+ *selector=ds;return value;
+}
+/* The memory of DOS is there for the code selector, from address 0 on: the
+   scanner of AntiVir (AVEWIN32.DLL) copies it 5000h bytes a time. The word at
+   0413h is the base memory in KB. Through DS address 0 faults as ever. */
+static unsigned char dos_memory[0x5000];
+static U __attribute__((noinline)) copy_dos_memory(void){
+ U left=0x5000,from=0,to=(U)dos_memory;
+ __asm__ volatile("pushl %%ds\n\tpushl %%cs\n\tpopl %%ds\n\trep movsb\n\tpopl %%ds":"+c"(left),"+S"(from),"+D"(to)::"memory");
+ return left==0&&from==0x5000&&to==(U)dos_memory+0x5000&&dos_memory[0x413]+dos_memory[0x414]*256==640;
+}
 /* Win98 unwinds the frames below the handler's own and then continues on the
    stack of that frame. The dispatcher frame of the kernel is left behind; a
    port that runs a callback as a loop of its own has to leave it behind too,
@@ -86,6 +118,10 @@ void run_kernel_exceptions_test(void){
  unlink(&g);check(head()==(U)&f,22754);
  check(read_null()==0x5678&&fault_calls==2,22755);
  unlink(&f);check(head()==previous,22745);
+ struct Registration s;link(&s,segments);U through=0,ss;__asm__ volatile("movl %%ss,%0":"=r"(ss));
+ check(read_through_cs(&through)==0x9abc&&segment_calls==1&&(through&65535)!=(ss&65535),22762);
+ unlink(&s);check(head()==previous,22763);
+ check(copy_dos_memory(),22764);
 }
 #ifdef KERNEL_EXCEPTIONS_STANDALONE
 void mainCRTStartup(void){run_kernel_exceptions_test();ExitProcess(0);}

@@ -60,6 +60,16 @@ as before the layer's own folder was compared too:
 `tools/test_host_recreated_file.py` measures 2000 calls of
 `GetFileAttributes` on a missing file at about 100 ms on a Linux PC.
 
+## File handles in 16 bits
+
+A file handle of Windows 98 is a small number, so a program that keeps it in
+16 bits loses nothing. Acrobat Reader 5 does: it opens a file with
+`CreateFile` and calls `_llseek` with the low word of the handle, and its
+WebPDF plug-in "could not be initialized" while Neo98 knew only the whole
+number (40000201h). The low word of a handle, sign-extended or not, now names
+the same file (`Session::Handle`, `src/files.cpp`). Below 100h stand the DOS
+handles of `_lopen` and `_lcreat` (5 to 255).
+
 ## Tests
 
 `tools/test_host_recreated_file.py` writes files on the host while a
@@ -69,6 +79,7 @@ C:\WINDOWS) and a deleted file in a folder Windows made, each found by
 `GetFileAttributes`, `FindFirstFile` by name and by a pattern, and read
 through `CreateFile`; once with drive C: as the Windows folder and once
 with a layer above it.
+`tools/test_legacy_files_host.py` seeks, reads and closes with such handles.
 `tools/test_host_volume_outside.py` makes and renames files in a folder
 beside the provider and then has Windows write a file there: the files made
 beside it are found afterwards.

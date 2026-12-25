@@ -97,7 +97,7 @@ front of such a window at `HCBT_CREATEWND` comes first: P's predecessor is
 of `AfxWndProc`. A message `AfxWndProc` does not handle goes to P, P hands it
 to `AfxWndProc`, and the two call each other without end. That is the rule
 of the library, and the thunks of Windows give it the same ring; Neo98
-stops it at 32 nested 16-bit callbacks ("Win16 window callback nesting
+stops it at 128 nested callbacks ("Win16 window callback nesting
 exceeded") where Windows would run out of stack. A hook that wants such a
 window takes it after the library has (at `HCBT_ACTIVATE`, or at a message
 after `WM_NCCREATE`): P's predecessor is then `AfxWndProc`, and MFC keeps
@@ -124,3 +124,58 @@ open program-group file". A slot now names the far pointer it was given
 last. `tools/test_win16_mdi_create_host.py` makes twelve children, each
 from a record of its own (`tools/mdi_create_win16_fixture.asm`), and checks
 the `lParam` each one reads at `WM_CREATE`.
+
+## DDE messages between the two sides and between processes
+
+An installer of Windows 3.1 asks Program Manager for its group with the bare
+messages: `WM_DDE_INITIATE` to all windows, `WM_DDE_EXECUTE` with a global
+block that holds `[CreateGroup("...")]`, and `WM_DDE_TERMINATE`. DDEML.DLL of
+the 16-bit side runs as the original code and does the same.
+
+The sides pack `lParam` differently:
+
+| message | 16-bit | 32-bit |
+|---|---|---|
+| `WM_DDE_ACK` that is posted | status, item or command block | packed pair |
+| `WM_DDE_DATA`, `WM_DDE_POKE`, `WM_DDE_ADVISE` | block, item | packed pair |
+| `WM_DDE_EXECUTE` | command block in the high word | the block |
+| `WM_DDE_ACK` that is sent for `WM_DDE_INITIATE` | two atoms | two atoms |
+| `WM_DDE_REQUEST`, `WM_DDE_UNADVISE` | format, item | format, item |
+
+Under Windows 98 both sides see the global blocks behind the handles. In Neo98
+every process has its own, so `Application::CarryDde`
+(`src/x86_dde_params.cpp`) takes the bytes along when a message is posted to
+another process or to the other side, and the receiver gets a block of its own
+when it takes the message (`CarriedDdeParameter`). The queue holds the packing
+of the receiver. The acknowledgement of a `WM_DDE_EXECUTE` names the sender's
+block again, which the sender frees; the copy goes. A block with `fRelease`
+belongs to the receiver, so the sender's is freed when it is posted.
+
+This also carries the commands of a document type's "ddeexec" from Explorer to
+a 32-bit program that has no DDEML, such as one of MFC.
+
+A client of the 32-bit DDEML reaches the same servers. `DdeConnect` asks the
+DDEML servers of its own process first and then sends `WM_DDE_INITIATE` to the
+other windows (`DdeConnectRemote`, `src/x86_dde.cpp`). Execute, poke and request
+go out as messages, and `DdeClientTransaction` waits for the answer the time it
+was given, or answers at once and calls back with `XTYP_XACT_COMPLETE` when it
+was `TIMEOUT_ASYNC`. Advise links and a `DdeConnectList` over other processes
+are not there (KNOWN-GAPS.md).
+
+Test: `tools/test_win16_dde_host.py` (a 16-bit client with a DDEML server, a
+32-bit window and a 16-bit window; a 32-bit client in another process).
+
+## A 32-bit program with a flat thunk pair of its own
+
+The thunk compiler makes two DLLs, one of each side, that find each other
+through `ThunkConnect32` and `ThunkConnect16`. The guard of AntiVir 6 has such
+a pair (SYS_RW32.DLL and SYS_RW16.DLL) to read sectors through the 16-bit side.
+Neo98 connected only the pairs of system DLLs in a 32-bit program and answered
+the others with a failure, and the program went on with a pointer it never got.
+
+`Application::FlatThunkApi` (`src/x86_flat_thunk.cpp`) now loads the 16-bit half
+into the hosted 16-bit machine of the process. It is looked for where LoadLibrary
+looks: the folder of the program, the current folder, SYSTEM and WINDOWS. The
+libraries it needs itself come from the same places.
+
+Test: `tools/test_thunk_pair_host.py`.

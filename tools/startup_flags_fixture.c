@@ -93,6 +93,7 @@ static void relay(const char *file, const char *prefix)
     }
 }
 
+static DWORD size = sizeof(STARTUPINFOA);
 static void start(const char *kind, const char *name, DWORD flags, DWORD x, DWORD y, DWORD fill)
 {
     char command[MAX_PATH + 32], piece[200], prefix[64];
@@ -109,7 +110,7 @@ static void start(const char *kind, const char *name, DWORD flags, DWORD x, DWOR
         lstrcatA(command, " -child");
     }
     memset(&info, 0, sizeof info);
-    info.cb = sizeof info;
+    info.cb = size;
     info.dwFlags = flags;
     info.dwXCountChars = x;
     info.dwYCountChars = y;
@@ -144,6 +145,9 @@ void WINAPI mainCRTStartup(void)
     start("gui", "fullscreen", STARTF_RUNFULLSCREEN, 0, 0, 0);
     start("gui", "bit1000", 0x1000, 0, 0, 0);
     start("gui", "bit80000000", 0x80000000, 0, 0, 0);
+    size = 0;
+    start("gui", "size0", STARTF_USECOUNTCHARS, 100, 50, 0);
+    size = sizeof(STARTUPINFOA);
     start("con", "none", 0, 0, 0, 0);
     start("con", "count100x50", STARTF_USECOUNTCHARS, 100, 50, 0);
     start("con", "count80x50", STARTF_USECOUNTCHARS, 80, 50, 0);

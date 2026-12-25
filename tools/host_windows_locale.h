@@ -253,16 +253,38 @@ template <class Page> inline bool loadLocale(const Bytes &data, const Bytes &crt
     for (unsigned i = 0; i < 256; ++i) OriginalSystemCType[i + 1] = cp.get(classification + i * 2, 2);
     for (unsigned i = 0; i < 256; ++i) OriginalSystemWideType[i + 1] = OriginalSystemCType[narrow(i) + 1];
     if (!copy(OriginalUpper, cp.slice(cp.get(24, 4) * 2, 256)) || !copy(OriginalLower, cp.slice(cp.get(28, 4) * 2, 256))) return false;
-    unsigned pe = c.get(60, 4);
-    if (c.get(pe + 8, 4) != 917937501u) return false;
-    if (!copy(OriginalCType, c.peData(225708, 514))) return false;
-    for (unsigned i = 0; i < 43 && c.ok; ++i) {
-        Bytes pointer = c.peData(233848 + i * 4, 4); Reader p{pointer};
-        unsigned address = p.get(0, 4) - 0x78000000;
-        Bytes value = c.peData(address, 128);
-        auto end = std::find(value.begin(), value.end(), 0);
-        if (end == value.end()) return false;
-        OriginalCTime[i] = keep(std::string(value.begin(), end));
+    // MSVCRT exports _pctype, which points at the entry of character 0; the
+    // one of EOF stands before it. The names of the C locale (__lc_time_c) are
+    // 43 pointers, from "Sun" to the time format. Later versions of the DLL
+    // (Internet Explorer, Office, Visual Basic) keep both at other places.
+    const unsigned image = c.peBase(), classes = c.peExport("_pctype");
+    if (!classes) return false;
+    Bytes pointer = c.peData(classes, 4); Reader first{pointer};
+    if (!copy(OriginalCType, c.peData(first.get(0, 4) - image - 2, 514))) return false;
+    const auto text = [&](size_t at, std::string &out) {
+        Reader probe{crt};
+        const unsigned address = probe.get(at, 4) - image, from = probe.rva(address, 1);
+        if (!probe.ok) return false;
+        const auto begin = crt.begin() + from, end = std::find(begin, crt.begin() + std::min(crt.size(), from + size_t(128)), 0);
+        if (end == crt.begin() + std::min(crt.size(), from + size_t(128))) return false;
+        out.assign(begin, end);
+        return true;
+    };
+    static const char *const week[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sunday"};
+    size_t table = 0;
+    std::string name;
+    for (size_t at = 4; at + 43 * 4 <= crt.size() && !table; at += 4) {
+        // The pointers lie in the image; a cheap look before the names.
+        const unsigned value = unsigned(crt[at + 3]) << 24 | unsigned(crt[at + 2]) << 16;
+        if (value < (image & 0xffff0000u) || value - (image & 0xffff0000u) > 0x100000u) continue;
+        unsigned same = 0;
+        while (same < 8 && text(at + same * 4, name) && name == week[same]) ++same;
+        if (same == 8) table = at;
+    }
+    if (!table) return false;
+    for (unsigned i = 0; i < 43; ++i) {
+        if (!text(table + i * 4, name)) return false;
+        OriginalCTime[i] = keep(name);
     }
     return r.ok && c.ok && cp.ok;
 }
