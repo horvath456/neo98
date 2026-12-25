@@ -40,3 +40,13 @@ second one stayed private. And the shared sections of a program were private in
 every instance.
 
 `tools/test_moved_shared_section_host.py` checks all of this.
+
+## The number of modules
+
+Windows 98 keeps the modules of a process in a list without a limit. Neo98 has a
+table (`Application::ModuleCapacity`, 512 places; the log says `MODULE TABLE
+full` when it runs out). It had 128. Ulead Photo Explorer 7 loads a DLL for every
+file format, then the video codecs and the compression drivers of the system,
+and with the hooks of a running desktop that was more: the format of the picture
+no longer loaded, and the viewer stayed empty and asked again without end.
+`tools/test_module_table_host.py` loads 300.

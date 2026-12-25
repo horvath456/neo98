@@ -339,6 +339,14 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
     }
     if (index == ModuleCapacity)
     {
+        // The caller sees a DLL that does not load and nothing else, so the
+        // log says that the table of this port ran out.
+        if (log)
+        {
+            char text[420];
+            snprintf(text, sizeof text, "MODULE TABLE full (%u) loading %s", ModuleCapacity, name);
+            log(text);
+        }
         last_error = 8;
         return Missing;
     }

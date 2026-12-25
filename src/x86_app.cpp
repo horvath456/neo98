@@ -2324,7 +2324,7 @@ Application::~Application()
     FreePrintHost();
     FreeShellThreads();
     FreeThreadCrt();
-    for (unsigned i = 1; i < ModuleCapacity; ++i) DeleteModule(i);
+    for (unsigned i = module_watermark; i-- > 1;) DeleteModule(i);
     FreeCommon();
     FreeProperties();
     FreeKernelPaths();

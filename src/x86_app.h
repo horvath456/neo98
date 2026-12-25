@@ -96,8 +96,10 @@ class Application final : private Pe32::AddressSpace
     // no upper bound. NEO98 keeps a table, so the bound is ours; it has to be
     // high enough for the largest graph a Win98 program really opens. The shell
     // with the web view of the Control Panel holds 32 modules before OLE32
-    // loads the class of the folder, which is where the old table of 32 ran out.
-    static constexpr unsigned ModuleCapacity = 128;
+    // loads the class of the folder, which is where the old table of 32 ran out,
+    // and a picture viewer that keeps its file formats, codecs and compression
+    // drivers loaded holds more than 128.
+    static constexpr unsigned ModuleCapacity = 512;
     static constexpr unsigned SessionHookCapacity = 32;
     // The dependency edges of one module, one bit per table slot.
     struct ModuleSet
@@ -813,7 +815,7 @@ private:
         unsigned header_bytes = 0;
     } modules[ModuleCapacity];
     // Slots at and above this mark are free. Every scan of the table stops
-    // here, so a table with room for 128 costs what its occupancy costs.
+    // here, so a table with room for 512 costs what its occupancy costs.
     unsigned module_watermark = 1;
     // Static TLS (PE data directory 9). One record per module whose directory
     // the loader honoured; LoadLibrary never adds one.
