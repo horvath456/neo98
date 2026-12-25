@@ -1306,6 +1306,13 @@ unsigned Application::InstanceVersion(unsigned instance)
     const unsigned version = Read32(header + 0x48);
     return ((version & 0xff) << 8) | ((version >> 16) & 0xff);
 }
+unsigned Application::UserInstance()
+{
+    if (win16.state && Win16Process())
+        return Win16SystemModule("USER");
+    const unsigned user = FindModule("USER32.DLL");
+    return user < ModuleCapacity ? modules[user].handle : 0;
+}
 // USER, the key branch of DefWindowProc. Two bits of
 // the thread's queue remember ALT going down alone (8) and F10 going down
 // (10h); the release of that key sends WM_SYSCOMMAND SC_KEYMENU to the

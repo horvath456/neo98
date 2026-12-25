@@ -357,7 +357,7 @@ struct Application::CriticalEnvironment final : Win98Critical::Environment
         // object for the whole session, because those pages are the same pages
         // in every process. COMCTL32 and SHELL32 keep them in shared data; a second process only ever
         // enters them.
-        if (value && app.state != Failed && app.state != Exited && Application::FindSessionBlock(h))
+        if (value && app.state != Failed && app.state != Exited && app.InSessionBlock(h))
             app.PromoteCritical(value);
     }
     Win98Critical::Mutex *FindMutex(unsigned id) override

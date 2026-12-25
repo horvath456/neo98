@@ -177,3 +177,4 @@ var HostMedia::current host # native media service installed by this host; a fre
 field X86::Application::host_desktop_mask bytes host_desktop_bytes # cached original desktop icon coverage
 
 field X86::Application::GdiObjects::entries count capacity       # growable process cleanup index, including reusable slots
+field X86::Application::modules count module_watermark          # the loader table of a process; every slot at and above the mark is free

@@ -44,14 +44,12 @@ bool ApplyDCRegion(const Window &w,Gdi::HDC dc) {
     const auto origin=Origin(w);
     if(!parts.Read(entry->region,-origin.x-(entry->frame?0:ClientLeft(w)),
                                 -origin.y-(entry->frame?0:ClientTop(w))))return false;
-    if(entry->intersect)return Gdi::IntersectClipRegion(dc,parts.rectangles,parts.count)!=0;
-    for(unsigned i=0;i<parts.count;++i){const auto&r=parts.rectangles[i];
-        if(!Gdi::ExcludeClipRect(dc,r.left,r.top,r.right,r.bottom))return false;}
-    return true;
+    return (entry->intersect?Gdi::IntersectVisibleRegion(dc,parts.rectangles,parts.count)
+                            :Gdi::ExcludeVisibleRegion(dc,parts.rectangles,parts.count))!=0;
 }
 void ApplyPaintClips(const Window &w,Gdi::HDC dc){
     for(unsigned i=0;i<w.leases;++i)if(w.lease[i].dc==dc&&w.lease[i].paint_clip)
-        Gdi::IntersectClipRegion(dc,w.lease[i].paint_clip->rectangles,w.lease[i].paint_clip->count);
+        Gdi::IntersectVisibleRegion(dc,w.lease[i].paint_clip->rectangles,w.lease[i].paint_clip->count);
 }
 Gdi::HDC ScreenDC()
 {
@@ -155,7 +153,7 @@ bool VisibleClip(HWND h, Window &w, Gdi::HDC dc, bool frame = false, bool throug
     const bool locked = Locked(h) && !through_lock;
     for (unsigned k = 0; k < visible->n; ++k) USER_TRACE("VISIBLE hwnd=%u %d,%d,%d,%d\n", h, visible->r[k].left, visible->r[k].top, visible->r[k].right, visible->r[k].bottom);
     visible->Offset(-ox, -oy);
-    const bool okay = Gdi::IntersectClipRegion(dc, visible->r, visible->n) != 0;
+    const bool okay = Gdi::IntersectVisibleRegion(dc, visible->r, visible->n) != 0;
     delete visible;
     if (!okay || !RegionClip(dc, w, -ox, -oy)) return false;
     if (locked) EmptyClip(dc);
@@ -169,7 +167,7 @@ void RefreshDC(HWND h, Window &w, Gdi::HDC dc, const RectRegion *paint_clip, boo
     Gdi::ResetSystemClip(dc);
     if (!VisibleClip(h, w, dc,frame,through_lock,flags_clip)) return;
     ApplyDCRegion(w,dc);
-    if (paint_clip) Gdi::IntersectClipRegion(dc, paint_clip->rectangles, paint_clip->count);
+    if (paint_clip) Gdi::IntersectVisibleRegion(dc, paint_clip->rectangles, paint_clip->count);
 }
 void RefreshWindowDCs()
 {

@@ -84,10 +84,12 @@ public:
     U32 ResourceDirectory() const { return resources ? base + resources : 0; }
     U32 ResourceDirectorySize() const { return resource_size; }
     U32 Base() const { return base; }
+    // The time stamp of the linker; tells two files of one name apart.
+    U32 TimeStamp() const { return time_stamp; }
     // The sections a shared session block has to cover. Win98 keeps a section
     // with IMAGE_SCN_MEM_SHARED (10000000h) once for the whole session, at
     // image base plus RVA in every process.
-    struct SharedSection { U32 rva = 0, size = 0; char name[9] = {}; };
+    struct SharedSection { U32 rva = 0, size = 0; char name[9] = {}; bool writable = false; };
     unsigned SharedSections(SharedSection *out, unsigned capacity) const;
     U32 SizeOfImage() const { return image_size; }
     U32 SizeOfHeaders() const { return header_size; }
@@ -98,6 +100,7 @@ private:
     Size length = 0;
     U32 preferred = 0, preferred_high = 0, base = 0, image_size = 0, header_size = 0, entry = 0;
     unsigned machine = 0;
+    U32 time_stamp = 0;
     bool wide = false;
     U32 exports = 0, export_size = 0, subsystem_version = 0, subsystem = 0, stack_reserve = 0, stack_commit = 0;
     U32 imports = 0, import_size = 0, resources = 0, resource_size = 0;

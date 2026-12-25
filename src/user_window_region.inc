@@ -24,7 +24,7 @@ bool RegionClip(Gdi::HDC dc, Window &w, int dx, int dy)
     if (!SyncWindowRegion(w)) return false;
     Gdi::RegionRectanglesCopy region;
     if(!region.Read(w.region,dx,dy))return false;
-    return Gdi::IntersectClipRegion(dc,region.rectangles,region.count)!=0;
+    return Gdi::IntersectVisibleRegion(dc,region.rectangles,region.count)!=0;
 }
 bool RegionHit(const Window &w, int screen_x, int screen_y)
 {

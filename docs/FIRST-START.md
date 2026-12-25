@@ -194,6 +194,9 @@ free `~/Neo98` or `~/Windows 98` when that location is the old drive itself or
 has a drive C: already. The same happens when such a folder is chosen as the
 machine folder in the settings (`tools/test_setup_assistant_host.py`).
 
+Such a copy may also spell its umlauts as a letter and a combining mark
+([HOST-DRIVES.md](HOST-DRIVES.md), "Names on the disk").
+
 What a Mac copies off a FAT disk keeps two DOS attributes as flags of macOS:
 read-only as "locked" and hidden as "hidden". Nobody can write, rename or
 delete a locked file, so Windows could not have emptied its own Recycle Bin.

@@ -32,6 +32,7 @@ bool Image::Parse(const void *file, Size size)
     // its data directories 16 bytes further down; sections, exports and
     // resources are the same format in both.
     machine = U16(bytes + nt + 4);
+    time_stamp = U32At(bytes + nt + 8);
     if (machine != 0x14c && machine != 0xaa64) return false;
     wide = machine == 0xaa64;
     const unsigned n = U16(bytes + nt + 6), optional_size = U16(bytes + nt + 20);
@@ -213,6 +214,7 @@ unsigned Image::SharedSections(SharedSection *out, unsigned capacity) const
         out[found].rva = s.rva;
         out[found].size = extent;
         for (unsigned c = 0; c < 9; ++c) out[found].name[c] = c < 8 ? s.name[c] : 0;
+        out[found].writable = (s.flags & 0x80000000) != 0;
         ++found;
     }
     return found;

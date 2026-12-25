@@ -96,8 +96,10 @@ class Application final : private Pe32::AddressSpace
     // no upper bound. NEO98 keeps a table, so the bound is ours; it has to be
     // high enough for the largest graph a Win98 program really opens. The shell
     // with the web view of the Control Panel holds 32 modules before OLE32
-    // loads the class of the folder, which is where the old table of 32 ran out.
-    static constexpr unsigned ModuleCapacity = 128;
+    // loads the class of the folder, which is where the old table of 32 ran out,
+    // and a picture viewer that keeps its file formats, codecs and compression
+    // drivers loaded holds more than 128.
+    static constexpr unsigned ModuleCapacity = 512;
     static constexpr unsigned SessionHookCapacity = 32;
     // The dependency edges of one module, one bit per table slot.
     struct ModuleSet
@@ -548,6 +550,8 @@ private:
     void HeapFree(unsigned &total, unsigned &largest) const;
     bool InitializeCpuDescription();
     unsigned InstanceVersion(unsigned instance);
+    // The instance of USER itself, as this process names it.
+    unsigned UserInstance();
     void DescribeProcessor(const unsigned *vendor);
     unsigned cpu_signature = 0;
     unsigned ProcessMemoryApi(ApiName, const unsigned *);
@@ -604,10 +608,13 @@ private:
     void LeaveSession();
     void PublishSessionBlock(SessionBlock &);
     static SessionBlock *FindSessionBlock(unsigned address);
-    static SessionBlock *FindSessionSection(unsigned address);
+    static SessionBlock *FindSessionSection(unsigned address, unsigned size, const char *name, unsigned stamp);
+    unsigned SessionSectionPlace(const SessionBlock &) const;
+    bool InSessionBlock(unsigned address) const;
     static SessionBlock *FindSessionName(unsigned kind, const char *name);
     struct SessionBackend;
-    SessionBlock *CreateSessionBlock(unsigned kind, unsigned address, unsigned bytes, const char *name);
+    static unsigned SessionImageWindow(unsigned base, unsigned bytes);
+    SessionBlock *CreateSessionBlock(unsigned kind, unsigned address, unsigned bytes, const char *name, unsigned window = 0);
     // A linear range of the session window and the oldest heap HeapDestroy
     // gave back, handed out again when the window or the records run out
 
@@ -618,7 +625,7 @@ private:
     unsigned char *SystemArena(const char *name, unsigned address, unsigned bytes);
     unsigned CommitSessionPages(SessionBlock &, unsigned page, unsigned count, unsigned protection = 0x60000);
     unsigned DecommitSessionPages(SessionBlock &, unsigned page, unsigned count);
-    bool AttachSessionBlock(SessionBlock &, bool loaded_section = false);
+    bool AttachSessionBlock(SessionBlock &, unsigned loaded_section = 0);
     void ReleaseSessionBlock(SessionBlock &);
     // This process lets the block of a view go; everywhere: every process
     // that holds it lets it go, and it leaves the session.
@@ -808,7 +815,7 @@ private:
         unsigned header_bytes = 0;
     } modules[ModuleCapacity];
     // Slots at and above this mark are free. Every scan of the table stops
-    // here, so a table with room for 128 costs what its occupancy costs.
+    // here, so a table with room for 512 costs what its occupancy costs.
     unsigned module_watermark = 1;
     // Static TLS (PE data directory 9). One record per module whose directory
     // the loader honoured; LoadLibrary never adds one.

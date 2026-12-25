@@ -72,9 +72,13 @@ inline bool Same(const std::string &a, const std::string &b)
 // A guest file name is a string of single bytes in the ANSI code page; a macOS
 // directory wants UTF-8 and refuses a name that is not. Every byte above 127
 // therefore travels as the two-byte UTF-8 form of the code point with the same
-// number, which is reversible for all 256 byte values. A host name this runtime
-// did not write and that needs more than that keeps a filler byte instead;
-// there is no single-byte spelling for it.
+// number, which is reversible for all 256 byte values.
+// A name this runtime did not write may be spelled otherwise. macOS keeps an
+// umlaut as the letter and a combining mark in what its own programs and many
+// archives write, and a copy of a FAT disk has the quotes, dashes and the
+// euro sign of the code page (1252) as their real code points. Both become
+// the byte Windows knows; what has none becomes a filler byte. Drive::Folder
+// remembers the spelling on the disk (`spelled`), so the entry opens.
 inline std::string ToHost(const std::string &guest)
 {
     std::string out;
@@ -90,6 +94,37 @@ inline std::string ToHost(const std::string &guest)
     }
     return out;
 }
+// The byte of a code point above 7Fh in code page 1252, or 0.
+inline U AnsiByte(U code)
+{
+    static const unsigned short high[32] = {
+        0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
+        0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178};
+    if (code < 0x100)
+        return code;
+    for (U i = 0; i < 32; ++i)
+        if (high[i] == code)
+            return 0x80 + i;
+    return 0;
+}
+// The byte of a letter with a combining mark, or 0.
+inline U ComposedByte(char letter, U mark)
+{
+    static const struct { U mark; const char *letters; const char *bytes; } marks[] = {
+        {0x300, "AEIOUaeiou", "\xc0\xc8\xcc\xd2\xd9\xe0\xe8\xec\xf2\xf9"},
+        {0x301, "AEIOUYaeiouy", "\xc1\xc9\xcd\xd3\xda\xdd\xe1\xe9\xed\xf3\xfa\xfd"},
+        {0x302, "AEIOUaeiou", "\xc2\xca\xce\xd4\xdb\xe2\xea\xee\xf4\xfb"},
+        {0x303, "ANOano", "\xc3\xd1\xd5\xe3\xf1\xf5"},
+        {0x308, "AEIOUYaeiouy", "\xc4\xcb\xcf\xd6\xdc\x9f\xe4\xeb\xef\xf6\xfc\xff"},
+        {0x30a, "Aa", "\xc5\xe5"},
+        {0x30c, "SZsz", "\x8a\x8e\x9a\x9e"},
+        {0x327, "Cc", "\xc7\xe7"}};
+    for (const auto &known : marks)
+        if (known.mark == mark)
+            if (const char *at = letter ? strchr(known.letters, letter) : nullptr)
+                return (unsigned char)known.bytes[at - known.letters];
+    return 0;
+}
 inline std::string ToGuest(const std::string &host)
 {
     std::string out;
@@ -101,15 +136,27 @@ inline std::string ToGuest(const std::string &host)
             out += char(c);
             continue;
         }
-        if ((c & 0xe0) == 0xc0 && i + 1 < host.size() && ((unsigned char)host[i + 1] & 0xc0) == 0x80)
+        // The code point of one UTF-8 sequence; 0 for bytes that are none.
+        const U more = (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : 0;
+        U code = c & (0x3f >> more), taken = 0;
+        while (taken < more && i + 1 < host.size() && ((unsigned char)host[i + 1] & 0xc0) == 0x80)
         {
-            out += char(((c & 0x1f) << 6) | ((unsigned char)host[i + 1] & 0x3f));
-            ++i;
+            code = code << 6 | ((unsigned char)host[++i] & 0x3f);
+            ++taken;
+        }
+        if (!more || taken < more)
+        {
+            while (i + 1 < host.size() && ((unsigned char)host[i + 1] & 0xc0) == 0x80)
+                ++i;
+            code = 0;
+        }
+        if (const U whole = out.empty() ? 0 : ComposedByte(out.back(), code))
+        {
+            out.back() = char(whole);
             continue;
         }
-        out += '_';
-        while (i + 1 < host.size() && ((unsigned char)host[i + 1] & 0xc0) == 0x80)
-            ++i;
+        const U byte = AnsiByte(code);
+        out += byte ? char(byte) : '_';
     }
     return out;
 }
@@ -230,6 +277,14 @@ class Drive final : public Volume::Backend
             return false;
         return Describe(*place.record, place.host, out) || place.record->tombstone;
     }
+    // The host file behind a guest path; empty when there is none.
+    std::string HostFile(const char *absolute)
+    {
+        Place place;
+        if (!Locate(absolute, place, true) || (place.record ? place.record->tombstone : !place.relative.empty()))
+            return std::string();
+        return place.host;
+    }
     bool Child(const char *directory, U index, Volume::Entry &out) override
     {
         Place place;
@@ -239,7 +294,7 @@ class Drive final : public Volume::Backend
         if (!folder || index >= folder->records.size())
             return false;
         const auto &record = folder->records[index];
-        Describe(record, place.host + "/" + ToHost(record.name), out);
+        Describe(record, place.host + "/" + OnDisk(*folder, record.name), out);
         return true;
     }
     U Read(const char *absolute, U offset, void *buffer, U size, U &done) override
@@ -330,6 +385,7 @@ class Drive final : public Volume::Backend
             return 3;
         // The alias the layer pinned for an entry of this name below.
         const std::string pinned = TakePin(*folder, place.name);
+        folder->spelled.erase(Upper(place.name));
         folder->records.push_back(Record{});
         Record *record = &folder->records.back();
         record->name = place.name;
@@ -383,6 +439,7 @@ class Drive final : public Volume::Backend
             // A removed directory takes its sidecar with it.
             folders.erase(Upper(place.relative));
         }
+        folder->spelled.erase(Upper(place.name));
         Record *record = place.record;
         if (!record && tombstone)
         {
@@ -463,6 +520,8 @@ class Drive final : public Volume::Backend
                 target_folder->records.erase(it);
                 break;
             }
+        source_folder->spelled.erase(Upper(source_name));
+        target_folder->spelled.erase(Upper(to.name));
         const std::string pinned = TakePin(*target_folder, to.name);
         target_folder->records.push_back(moved);
         Alias(*target_folder, target_folder->records.back(), pinned.c_str());
@@ -596,6 +655,9 @@ class Drive final : public Volume::Backend
     {
         std::string host, relative;
         std::vector<Record> records;
+        // The name on the disk of the entries whose guest name ToHost does
+        // not spell the same way, by the guest name in capitals.
+        std::unordered_map<std::string, std::string> spelled;
         bool dirty = false;
         // The host directory as it was when it was read.
         struct timespec changed = {};
@@ -833,15 +895,30 @@ class Drive final : public Volume::Backend
             return nullptr;
         return Enter(place.relative, place.host);
     }
-    // The host path of a guest path below the root, long names.
-    std::string HostPath(const std::string &relative) const
+    // The name on the disk of an entry of `folder`.
+    static std::string OnDisk(const Folder &folder, const std::string &name)
     {
-        std::string host = root, part;
+        if (!folder.spelled.empty())
+        {
+            const auto known = folder.spelled.find(Upper(name));
+            if (known != folder.spelled.end())
+                return known->second;
+        }
+        return ToHost(name);
+    }
+    // The host path of a guest path below the root, long names.
+    std::string HostPath(const std::string &relative)
+    {
+        std::string host = root, inside, part;
         for (size_t at = 0; at <= relative.size(); ++at)
             if (at == relative.size() || relative[at] == '\\')
             {
                 if (!part.empty())
-                    host += "/" + ToHost(part);
+                {
+                    const Folder *folder = Enter(inside, host);
+                    host += "/" + (folder ? OnDisk(*folder, part) : ToHost(part));
+                    inside += (inside.empty() ? "" : "\\") + part;
+                }
                 part.clear();
             }
             else
@@ -990,7 +1067,8 @@ class Drive final : public Volume::Backend
         // Everything the sidecar does not know about, in the order the host
         // reports it. A sidecar record whose file disappeared is dropped
         // unless it is a tombstone.
-        std::vector<std::string> present;
+        // Guest name and name on the disk.
+        std::vector<std::pair<std::string, std::string>> present;
         if (DIR *directory = opendir(host.c_str()))
         {
             while (auto *entry = readdir(directory))
@@ -998,7 +1076,7 @@ class Drive final : public Volume::Backend
                 const std::string name = entry->d_name;
                 if (name == "." || name == ".." || LegacyData::IsMetadata(name))
                     continue;
-                present.push_back(ToGuest(name));
+                present.emplace_back(ToGuest(name), name);
             }
             closedir(directory);
             std::sort(present.begin(), present.end());
@@ -1006,8 +1084,8 @@ class Drive final : public Volume::Backend
         for (auto it = folder.records.begin(); it != folder.records.end();)
         {
             bool alive = it->tombstone || it->pin;
-            for (const auto &name : present)
-                alive = alive || Same(name, it->name);
+            for (const auto &entry : present)
+                alive = alive || Same(entry.first, it->name);
             if (alive)
                 ++it;
             else
@@ -1016,7 +1094,10 @@ class Drive final : public Volume::Backend
                 folder.dirty = true;
             }
         }
-        for (const auto &name : present)
+        // Two names of the disk may be one for the guest (an umlaut in both
+        // spellings): the one this runtime writes itself is the entry.
+        std::unordered_set<std::string> exact;
+        for (const auto &[name, disk] : present)
         {
             bool known = false;
             for (auto &record : folder.records)
@@ -1024,6 +1105,14 @@ class Drive final : public Volume::Backend
                 if (record.pin || !Same(record.name, name))
                     continue;
                 known = true;
+                const std::string key_name = Upper(name);
+                if (disk == ToHost(record.name))
+                {
+                    exact.insert(key_name);
+                    folder.spelled.erase(key_name);
+                }
+                else if (!exact.count(key_name))
+                    folder.spelled.emplace(key_name, disk);
                 // A file put in by hand under the name of an entry the guest
                 // removed: the file is the entry now, made anew where the
                 // one of the drive below was removed. The tombstone only
@@ -1034,7 +1123,7 @@ class Drive final : public Volume::Backend
                     record.replaced = true;
                     record.alias.clear();
                     struct stat child;
-                    if (!stat((host + "/" + ToHost(name)).c_str(), &child))
+                    if (!stat((host + "/" + disk).c_str(), &child))
                     {
                         record.attributes = Attributes(child);
                         U date = 0, time = 0;
@@ -1048,8 +1137,12 @@ class Drive final : public Volume::Backend
                 continue;
             Record record;
             record.name = name;
+            if (disk == ToHost(name))
+                exact.insert(Upper(name));
+            else
+                folder.spelled.emplace(Upper(name), disk);
             struct stat child;
-            if (!stat((host + "/" + ToHost(name)).c_str(), &child))
+            if (!stat((host + "/" + disk).c_str(), &child))
             {
                 record.attributes = Attributes(child);
                 U date = 0, time = 0;
@@ -1292,7 +1385,7 @@ class Drive final : public Volume::Backend
                     break;
                 }
             relative += (relative.empty() ? "" : "\\") + place.name;
-            host += "/" + ToHost(place.name);
+            host += "/" + (place.record && !place.record->tombstone ? OnDisk(*folder, place.name) : ToHost(place.name));
             place.relative = relative;
             place.host = host;
             const bool more = *p != 0;

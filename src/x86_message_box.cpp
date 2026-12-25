@@ -145,15 +145,21 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
   across(outer.right-outer.left-2*frame_x,0)+2*frame_x,down(outer.bottom-outer.top-2*frame_y-caption_height,0)+2*frame_y+caption_height);
  // USER's template names the classes by ordinal, and the dialog manager
  // hands a CBT hook their atoms (measured in Windows 95 and 98).
+ // USER hands the dialog manager its own instance (USER.EXE segment 2, 0F3Fh),
+ // whoever asks for the box: box and controls are windows of a module for 4.0,
+ // grey throughout, also in a program for Windows 3.1. With the program's
+ // version the controls asked for the brush of a 3.x dialog and stood white
+ // on the grey box.
+ const unsigned instance=UserInstance();
  unsigned klass=User::FindClassAtom("#32770"),caption_string=String(title);
  unsigned style=((p.style&0x3000)==0x1000?0x80c80347:0x80c801c5)|((p.style&0x10000)?0x200:0);
- unsigned args[]={0x101,klass,caption_string,style,unsigned(r.left),unsigned(r.top),unsigned(r.right-r.left),unsigned(r.bottom-r.top),p.owner,0,p.instance,0};
+ unsigned args[]={0x101,klass,caption_string,style,unsigned(r.left),unsigned(r.top),unsigned(r.right-r.left),unsigned(r.bottom-r.top),p.owner,0,instance,0};
  unsigned previous_focus=User::GetFocus();frame.previous_focus=previous_focus;frame.hwnd=CreateWindow(args);Free(caption_string);if(!frame.hwnd)return 0;
  *dialog=Dialog{};dialog->hwnd=frame.hwnd;dialog->owner=p.owner;dialog->font=frame.font;dialog->previous_focus=previous_focus;dialog->xunit=in.dialog_base_x;dialog->yunit=in.dialog_base_y;
  unsigned first=0;bool controls=true;
  for(unsigned i=0;i<buttons.count;++i){
   unsigned id=buttons.ids[i];const auto&b=frame.layout.buttons[i];unsigned type=User::FindClassAtom("Button"),label=String(BoxLabels[buttons.labels[i]-1]);
-  unsigned a[]={0,type,label,0x50010000u|(i==0?0x20000u:0u)|(i==buttons.selected?1u:0u),unsigned(across(b.left,0)),unsigned(down(b.top,0)),unsigned(across(b.right-b.left,0)),unsigned(down(b.bottom-b.top,0)),frame.hwnd,id,p.instance,0};
+  unsigned a[]={0,type,label,0x50010000u|(i==0?0x20000u:0u)|(i==buttons.selected?1u:0u),unsigned(across(b.left,0)),unsigned(down(b.top,0)),unsigned(across(b.right-b.left,0)),unsigned(down(b.bottom-b.top,0)),frame.hwnd,id,instance,0};
   unsigned button=CreateWindow(a);Free(label);if(!button){controls=false;break;}Send(button,0x30,frame.font,0);if(i==buttons.selected){first=button;dialog->default_id=id;}
  }
  // After the buttons the template has a STATIC with SS_ICON for the icon,
@@ -169,7 +175,7 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
  if(controls&&state!=Failed&&state!=Exited){
   unsigned type=User::FindClassAtom("Static");
   auto child=[&](unsigned name,unsigned style,int x,int y,int cx,int cy,unsigned id){
-   unsigned a[]={0,type,name,style,unsigned(x),unsigned(y),unsigned(cx),unsigned(cy),frame.hwnd,id,p.instance,0};
+   unsigned a[]={0,type,name,style,unsigned(x),unsigned(y),unsigned(cx),unsigned(cy),frame.hwnd,id,instance,0};
    const unsigned hwnd=CreateWindow(a);if(hwnd)Send(hwnd,0x30,frame.font,0);return hwnd;};
   if(icon_id&&type){
    const char name[]={char(0xff),char(icon_id&255),char(icon_id>>8),0};unsigned text=String(name);

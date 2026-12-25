@@ -809,6 +809,10 @@ int main(int argc, char **argv)
                     return false;
                 host += "/" + HostVolume::ToHost(part);
             }
+            // A folder knows how its files are spelled on the disk.
+            if (auto *drive = dynamic_cast<HostVolume::Drive *>(Volume::Mounted(letter)))
+                if (const std::string known = drive->HostFile(guest.c_str()); !known.empty())
+                    host = known;
             char real[PATH_MAX], base[PATH_MAX];
             if (!realpath(host.c_str(), real) || !realpath(root->second.c_str(), base))
                 return false;

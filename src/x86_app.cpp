@@ -2324,7 +2324,7 @@ Application::~Application()
     FreePrintHost();
     FreeShellThreads();
     FreeThreadCrt();
-    for (unsigned i = 1; i < ModuleCapacity; ++i) DeleteModule(i);
+    for (unsigned i = module_watermark; i-- > 1;) DeleteModule(i);
     FreeCommon();
     FreeProperties();
     FreeKernelPaths();
@@ -3925,6 +3925,8 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
         Fail("PE import binding failed");
         return false;
     }
+    // A program may share a section with its own other instances.
+    ShareImageSections(0);
     // Static TLS indices belong to the EXE and to the modules the import graph
     // pulled in. The primary thread needs its blocks before the first DLL entry
     // point and before the EXE entry runs.

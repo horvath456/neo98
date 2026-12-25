@@ -505,6 +505,12 @@ static bool HostPathOf(const std::string &guest, std::string &host)
     // Below the write layer of a game machine a file may lie in the drive of
     // the normal machine : the layer first, then that.
     const auto walk = [&](Volume::Backend *backend, const std::string &root) {
+        struct stat info = {};
+        // A folder knows how its files are spelled on the disk.
+        if (auto *drive = dynamic_cast<HostVolume::Drive *>(backend)) {
+            host = drive->HostFile(guest.c_str());
+            return !host.empty() && lstat(host.c_str(), &info) == 0;
+        }
         host = root;
         std::string prefix = guest.substr(0, 2);
         for (size_t at = 3; at < guest.size();) {
@@ -518,7 +524,6 @@ static bool HostPathOf(const std::string &guest, std::string &host)
             const bool found = backend && backend->Find(prefix.c_str(), entry) && entry.name[0];
             host += "/" + HostVolume::ToHost(found ? std::string(entry.name) : part);
         }
-        struct stat info = {};
         return lstat(host.c_str(), &info) == 0;
     };
     // The provider of a layer knows on which side the file lies.

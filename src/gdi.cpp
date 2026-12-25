@@ -1918,18 +1918,31 @@ COLORREF SetTextColor(HDC handle, COLORREF color)
     auto previous = c->current.text_mode.foreground; c->current.text_mode.foreground = Pixel(color); return Pixel(previous);
 }
 
-int IntersectClipRegion(HDC handle,const RECT*rectangles,unsigned count){
+namespace {
+// The system clip list cut to rectangles (mode 1), or without them (mode 4).
+int CombineSystemClip(HDC handle,const RECT*rectangles,unsigned count,bool logical,unsigned mode){
     auto*c=DC(handle);if(!c||(count&&!rectangles)||count>65535)return 0;
     RegionSerial serial;if(!region_store.Initialize())return 0;
     unsigned input=region_store.Create({0,0,0,0});if(!input)return 0;
-    for(unsigned i=0;i<count;++i){const auto&r=rectangles[i];RECT d;
-        if(r.right<r.left||r.bottom<r.top||(long long)r.right-r.left>32767||(long long)r.bottom-r.top>32767||!Rectangle(c->current,r.left,r.top,r.right-r.left,r.bottom-r.top,d)||
+    const auto device=c->current.mapping.device_origin;const auto surface=c->current.surface_origin;
+    const int ox=device.x-surface.x,oy=device.y-surface.y;
+    for(unsigned i=0;i<count;++i){const auto&r=rectangles[i];RECT d={r.left+ox,r.top+oy,r.right+ox,r.bottom+oy};
+        if(r.right<r.left||r.bottom<r.top||(long long)r.right-r.left>32767||(long long)r.bottom-r.top>32767||
+           (logical&&!Rectangle(c->current,r.left,r.top,r.right-r.left,r.bottom-r.top,d))||
            !Win98Region::Append(region_store,region_store.state,input,{unsigned(d.left),unsigned(d.top),unsigned(d.right),unsigned(d.bottom)})){region_store.Destroy(input);return 0;}
     }
     unsigned previous=CopyClip(c->current,false);if(!previous){region_store.Destroy(input);return 0;}
-    unsigned result=Win98Region::Combine(region_store,region_store.state,previous,previous,input,1);region_store.Destroy(input);
+    unsigned result=Win98Region::Combine(region_store,region_store.state,previous,previous,input,mode);region_store.Destroy(input);
     if(!result){region_store.Destroy(previous);return 0;}return ReplaceClip(c->current,previous,false)?EffectiveClipType(c->current):0;
 }
+}
+int IntersectClipRegion(HDC handle,const RECT*rectangles,unsigned count){return CombineSystemClip(handle,rectangles,count,true,1);}
+// USER sets the visible region of a DC in device units, whatever origin,
+// extents or map mode the program has selected into it. Shanghai II draws its
+// title with the viewport at 10,14: when the visible region was made anew
+// during that paint, its holes for the windows above moved by as much.
+int IntersectVisibleRegion(HDC handle,const RECT*rectangles,unsigned count){return CombineSystemClip(handle,rectangles,count,false,1);}
+int ExcludeVisibleRegion(HDC handle,const RECT*rectangles,unsigned count){return CombineSystemClip(handle,rectangles,count,false,4);}
 
 // The visible region of a DC for the 16-bit entries USER.EXE calls in
 // Windows (GDI.73, 98, 102, 105, 129 to 131): the system region of the

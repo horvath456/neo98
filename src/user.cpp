@@ -5075,7 +5075,7 @@ Gdi::HDC GetUpdateDC(HWND h)
 {
     auto *w=Find(h);if(!w)return 0;
     auto dc=Acquire(h,*w,false);if(!dc)return 0;
-    if(!Gdi::IntersectClipRegion(dc,w->update.rectangles,w->update.count))
+    if(!Gdi::IntersectVisibleRegion(dc,w->update.rectangles,w->update.count))
     {Release(*w,dc,false);return 0;}
     if(w->leases)w->lease[w->leases-1].paint_clip=new RectRegion(w->update);
     if (Locked(h)) EmptyClip(dc);
@@ -5788,7 +5788,7 @@ Gdi::HDC BeginPaint(HWND h,Paint &paint)
     w->previous_paint_mark=w->paint_mark;w->paint_mark=++paint_clock;
     const auto consume=[&]{w->update.Clear();w->erase_pending=false;w->frame_update_pending=false;w->frame_update.Clear();w->internal_paint=false;};
     const auto dc=Acquire(h,*w,true);if(!dc){consume();return 0;}
-    if(!Gdi::IntersectClipRegion(dc,w->update.rectangles,w->update.count))
+    if(!Gdi::IntersectVisibleRegion(dc,w->update.rectangles,w->update.count))
     {Release(*w,dc,true);consume();return 0;}
     // A control of the port's own (a label, a button) owes its frame to the
     // paint of its thread (PaintWindow), and the composition leaves the

@@ -69,6 +69,16 @@ measured for the text. The icon's control answers `GetWindowText` with those
 three bytes, the text's with the whole text. A box without an icon has no
 icon control, one with a null text no text control.
 
+Whoever asks for the box, USER hands the dialog manager its own instance
+(USER.EXE segment 2, 0F3Fh), a module for Windows 4.0. The box and its
+controls are therefore those of a 4.0 program, grey throughout, also when the
+caller is a program for Windows 3.1, whose own dialogs are white. Neo98
+passed the program's instance on: the box itself was grey, but the icon and
+the text of a 3.1 program stood in white fields on it. Now the box has USER's
+instance (`Application::UserInstance`); only the icon of `MB_USERICON` still
+comes from the caller. `tools/test_old_program_box_host.py` counts the white
+pixels in the boxes of a 16-bit and a 32-bit program for Windows 3.1.
+
 The template holds dialog units. USER turns the pixels of its layout into
 them with MulDiv (and gives the left-aligned text one unit more each way),
 the dialog manager turns them back, so every place and size is rounded on

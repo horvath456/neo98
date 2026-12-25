@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -149,12 +150,15 @@ def path(guest: str, folder: Path | None = None) -> Path | None:
         except OSError:
             return None
         upper = part.upper()
-        name = next((n for n in names if n.upper() == upper and not metadata_name(n)), None)
+        # macOS may spell an umlaut as the letter and a combining mark.
+        names.sort(key=lambda n: unicodedata.normalize("NFC", n) != n)
+        name = next((n for n in names if unicodedata.normalize("NFC", n).upper() == upper and not metadata_name(n)), None)
         if name is None:
             long = _aliases(current).get(upper)
             # Sidecar names are guest bytes; the host spells them as the code
             # points of the same numbers (tools/host_volume.h ToHost).
-            name = next((n for n in names if long is not None and n.upper() == long.upper()), None)
+            name = next((n for n in names if long is not None and
+                         unicodedata.normalize("NFC", n).upper() == long.upper()), None)
         if name is None:
             return None
         current = current / name

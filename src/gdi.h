@@ -309,7 +309,10 @@ bool SetDeviceOrigin(HDC, int x, int y, bool local_surface = false);
 bool GetDeviceOrigin(HDC, POINT *);
 int IntersectClipRect(HDC, int left, int top, int right, int bottom);
 int ExcludeClipRect(HDC, int left, int top, int right, int bottom);
-int IntersectClipRegion(HDC, const RECT *, unsigned count); // Native disjoint client rectangles.
+int IntersectClipRegion(HDC, const RECT *, unsigned count); // Native disjoint client rectangles, logical units.
+// The visible region of a window's DC: device units from the DC's origin.
+int IntersectVisibleRegion(HDC, const RECT *, unsigned count);
+int ExcludeVisibleRegion(HDC, const RECT *, unsigned count);
 // Native region providers for USER window regions. Original band storage.
 HGDIOBJ CreateRegionRect(int left, int top, int right, int bottom);
 int CombineRegions(HGDIOBJ destination, HGDIOBJ first, HGDIOBJ second, unsigned mode);

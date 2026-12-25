@@ -412,3 +412,22 @@ Neo98 answered 0 and drew nothing (`Application::DefaultPrint` in
 `src/user.cpp`). The playlist of Windows Media Player 9 prints itself into a
 picture it shares with the rest of the window, and showed the task bar that was
 still in it. Test: `tools/test_print_window_host.py`.
+
+## The visible region and the program's origin
+
+USER gives a DC its visible region in device units: the window's part of the
+screen without the windows above it, cut to the update region in a paint. The
+viewport, the window origin and the map mode of the program have no part in it.
+When the windows above change while a program holds a DC, USER makes the region
+anew, and what the program has selected into the DC stays.
+
+Neo98 sent these rectangles through the map mode of the DC
+(`Gdi::IntersectClipRegion`). A new DC has none, so this showed only when the
+region was made anew: Shanghai II centres its title with the viewport at 10,14,
+and with a box standing above the window, the title now and then went over the
+top and the left edge of the box and left a strip of the background on the other
+sides. A window with `CS_OWNDC` keeps its map mode, and every later `BeginPaint`
+got its update region in the wrong place. The region is now set in device units
+(`Gdi::IntersectVisibleRegion`), and a region given to `GetDCEx` with
+`DCX_EXCLUDERGN` belongs to it instead of to the clip region of the program.
+Test: `tools/test_held_dc_origin_host.py`.
