@@ -29,7 +29,9 @@ namespace
 // host pages are larger than the guest's 4 KiB pages (FEXCore on Apple
 // silicon, 16 KiB) can share whole host pages with every
 // process: each host page holds exactly the bytes of the guest addresses it
-// stands for.
+// stands for. An image below the shared arena may find another image's bytes
+// at its offset, because processes have different images at one address there;
+// all its sections then move by one distance (Application::SessionImageWindow).
 unsigned char *session_window = nullptr;
 unsigned char *WindowStorage(unsigned address, unsigned size)
 {
@@ -49,6 +51,8 @@ unsigned char *WindowStorage(unsigned address, unsigned size)
     memset(session_window + address, 0, size);
     return session_window + address;
 }
+// The offset of a block's bytes in that window.
+unsigned WindowOffset(const unsigned char *host) { return unsigned(host - session_window); }
 #endif
 using Win98SessionArena::Granularity;
 using Win98SessionArena::InSharedArena;
@@ -239,6 +243,12 @@ struct Application::SessionBlock
     // a section of the shared arena in a process without that image is a
     // range of its own and needs its own entry.
     bool standalone[Win98SessionArena::HolderCapacity]{};
+    // Where that holder sees a section, zero for the address of the block: an
+    // image below the shared arena may lie elsewhere in each process.
+    unsigned places[Win98SessionArena::HolderCapacity]{};
+    // The image a section comes from: the linker's time stamp, zero when it is
+    // not known, the section's RVA and the size of the whole image.
+    unsigned stamp = 0, image_rva = 0, image_size = 0;
 };
 Application::SessionBlock Application::session_blocks[Win98SessionArena::BlockCapacity];
 Win98SessionArena::Plan Application::session_plan;
@@ -290,6 +300,25 @@ Application::SessionBlock *Application::FindSessionBlock(unsigned address)
             return &block;
     return nullptr;
 }
+// Where this process sees a section block, zero when it does not hold it.
+unsigned Application::SessionSectionPlace(const SessionBlock &block) const
+{
+    for (unsigned i = 0; i < Win98SessionArena::HolderCapacity; ++i)
+        if (block.holders[i] == this) return block.places[i] ? block.places[i] : block.base;
+    return 0;
+}
+// Whether the storage at an address of this process belongs to the session.
+bool Application::InSessionBlock(unsigned address) const
+{
+    if (FindSessionBlock(address)) return true;
+    for (const auto &block : session_blocks)
+    {
+        if (block.kind != KindSection) continue;
+        const unsigned place = SessionSectionPlace(block);
+        if (place && address >= place && address - place < block.size) return true;
+    }
+    return false;
+}
 unsigned char *Application::SessionHostBytes(unsigned address, unsigned bytes)
 {
     auto *block = FindSessionBlock(address);
@@ -297,15 +326,24 @@ unsigned char *Application::SessionHostBytes(unsigned address, unsigned bytes)
         return nullptr;
     return block->host + (address - block->base);
 }
-// A section of the session is found by its address and nothing else. The
-// module names the loaders hand in differ in case between processes, and the
-// same DLL arrived as both `VERSION.DLL` and `VERSION.dll`; two records for
-// one address then mapped over each other and left holes behind.
-Application::SessionBlock *Application::FindSessionSection(unsigned address)
+// A section of the shared arena is found by its address and nothing else: it
+// is there in every process. The module names the loaders hand in differ in
+// case between processes, and the same DLL arrived as both `VERSION.DLL` and
+// `VERSION.dll`; two records for one address then mapped over each other and
+// left holes behind. Below that arena every process has addresses of its own,
+// so the image decides: two DLLs may use one address in two processes, and one
+// DLL may lie at two.
+Application::SessionBlock *Application::FindSessionSection(unsigned address, unsigned size, const char *name,
+                                                           unsigned stamp)
 {
     for (auto &block : session_blocks)
-        if (block.kind == KindSection && block.base == address)
+    {
+        if (block.kind != KindSection) continue;
+        if (InSharedArena(address) ? block.base == address
+                                   : !InSharedArena(block.base) && block.size == size && SameFold(block.name, name) &&
+                                         (!block.stamp || !stamp || block.stamp == stamp))
             return &block;
+    }
     return nullptr;
 }
 Application::SessionBlock *Application::FindSessionName(unsigned kind, const char *name)
@@ -321,8 +359,45 @@ bool Application::HoldsSessionBlock(const SessionBlock &block) const
         if (holder == this) return true;
     return false;
 }
+// Where the shared sections of an image find room in the window of the host:
+// at the image's own address, or at the next range no other block uses. All
+// sections of an image keep one distance to their guest addresses, so that two
+// of them in one host page do not contradict each other. ~0 without room.
+unsigned Application::SessionImageWindow(unsigned base, unsigned bytes)
+{
+#if defined(__APPLE__) || defined(__linux__)
+    const unsigned size = (bytes + (Granularity - 1)) & ~(Granularity - 1);
+    if (!size || size > Win98SessionArena::SharedArena) return ~0u;
+    // The end of the block in the way, zero when there is none.
+    const auto taken = [&](unsigned first) {
+        for (const auto &block : session_blocks)
+        {
+            if (!block.kind || !block.host) continue;
+            const unsigned long long begin = (WindowOffset(block.host) - block.image_rva) & ~(Granularity - 1);
+            const unsigned extent = block.image_rva + block.size > block.image_size ? block.image_rva + block.size
+                                                                                    : block.image_size;
+            const unsigned long long end = (begin + extent + (Granularity - 1)) & ~(unsigned long long)(Granularity - 1);
+            if (first < end && begin < (unsigned long long)first + size) return end;
+        }
+        return 0ull;
+    };
+    if (base < Win98SessionArena::SharedArena - size && !taken(base)) return base;
+    for (unsigned long long first = Granularity; first + size <= Win98SessionArena::SharedArena;)
+    {
+        const unsigned long long end = taken((unsigned)first);
+        if (!end) return (unsigned)first;
+        first = end;
+    }
+    return ~0u;
+#else
+    (void)bytes;
+    return base;
+#endif
+}
+// `window` is the place of the bytes in the window of the host, the address of
+// the block for everything but the section of an image that had to move there.
 Application::SessionBlock *Application::CreateSessionBlock(unsigned kind, unsigned address, unsigned bytes,
-                                                           const char *name)
+                                                           const char *name, unsigned window)
 {
     const unsigned size = RoundPages(bytes);
     const unsigned limit = kind == KindVirtual ? 0x3fc00000 : Win98SessionArena::BlockLimit;
@@ -341,9 +416,10 @@ Application::SessionBlock *Application::CreateSessionBlock(unsigned kind, unsign
         // with larger pages than the guest's 4 KiB (FEXCore on Apple silicon) shares whole host pages, and each of them then
         // maps the right bytes to the right guest addresses.
 #if defined(__APPLE__) || defined(__linux__)
-        unsigned char *storage = nullptr, *host = WindowStorage(address, size);
+        unsigned char *storage = nullptr, *host = WindowStorage(window ? window : address, size);
         if (!host) return nullptr;
 #else
+        (void)window;
         const unsigned padded = size + 3 * Granularity;
         auto *storage = new unsigned char[padded];
         if (!storage) return nullptr;
@@ -411,7 +487,9 @@ struct Application::SessionBackend final : VirtualMemory::Backend
 // changes there and the whole section is present at once. A heap or a view
 // block is a reservation of its own, and it gets exactly the pages the session
 // has committed so far.
-bool Application::AttachSessionBlock(SessionBlock &block, bool loaded_section)
+// `loaded_section` is the address of the section ShareImageSections has just
+// loaded, zero for a block that is only made visible here.
+bool Application::AttachSessionBlock(SessionBlock &block, unsigned loaded_section)
 {
     if (HoldsSessionBlock(block)) return true;
     // Passive publication must not replace an unrelated image, even when
@@ -419,6 +497,7 @@ bool Application::AttachSessionBlock(SessionBlock &block, bool loaded_section)
     // replace the private backing of the section it just loaded.
     if (block.kind == KindSection && !loaded_section &&
         virtual_memory.Overlaps(block.base, block.size)) return false;
+    const unsigned place = loaded_section ? loaded_section : block.base;
     unsigned slot = Win98SessionArena::HolderCapacity;
     for (unsigned i = 0; i < Win98SessionArena::HolderCapacity; ++i)
         if (!block.holders[i]) { slot = i; break; }
@@ -430,35 +509,35 @@ bool Application::AttachSessionBlock(SessionBlock &block, bool loaded_section)
     // The guest sees a shared section the way it sees every readable page,
     // Unicorn only what really holds code.
     const unsigned permissions = GuestProtection(Prot::Read | Prot::Write);
-    const unsigned host_permissions = HostProtection(block.base, block.size, Prot::Read | Prot::Write);
+    const unsigned host_permissions = HostProtection(place, block.size, Prot::Read | Prot::Write);
     if (block.kind == KindSection)
     {
         // Inside an image this process loaded only the backing changes; the
         // page metadata of the image already covers the range. In a process
         // without that image the section is a range of its own.
-        const bool inside_image = virtual_memory.Overlaps(block.base, block.size);
+        const bool inside_image = virtual_memory.Overlaps(place, block.size);
         if (inside_image)
-            cpu->Unmap(block.base, block.size);
-        else if (!virtual_memory.Track(block.base, block.size,
-                                       VirtualMemory::Space::Protection(permissions)))
+            cpu->Unmap(place, block.size);
+        else if (!virtual_memory.Track(place, block.size, VirtualMemory::Space::Protection(permissions)))
             return false;
-        if (cpu->MapHost(block.base, block.size, host_permissions, block.host) != CpuError::Ok)
+        if (cpu->MapHost(place, block.size, host_permissions, block.host) != CpuError::Ok)
         {
             if (inside_image)
             {
-                cpu->Map(block.base, block.size, host_permissions);
-                KeepExecutable(block.base, block.size, host_permissions);
+                cpu->Map(place, block.size, host_permissions);
+                KeepExecutable(place, block.size, host_permissions);
             }
             else
-                virtual_memory.Forget(block.base, block.size);
+                virtual_memory.Forget(place, block.size);
             return false;
         }
         // A section inside an image that holds code keeps the execute right
         // the loader gave its pages; the new backing came without it, and
         // GrantExecute does not grant a page twice.
-        KeepExecutable(block.base, block.size, host_permissions);
+        KeepExecutable(place, block.size, host_permissions);
         block.holders[slot] = this;
         block.standalone[slot] = !inside_image;
+        block.places[slot] = place == block.base ? 0 : place;
         ++block.references;
         return true;
     }
@@ -573,15 +652,17 @@ void Application::ReleaseSessionBlock(SessionBlock &block)
         if (block.holders[i] == this) { slot = i; break; }
     if (slot == Win98SessionArena::HolderCapacity) return;
     const bool standalone = block.standalone[slot];
+    const unsigned place = block.places[slot] ? block.places[slot] : block.base;
     block.holders[slot] = nullptr;
     block.standalone[slot] = false;
+    block.places[slot] = 0;
     if (block.references) --block.references;
     if (cpu)
     {
         if (block.kind == KindSection || block.kind == KindSystem)
         {
-            cpu->Unmap(block.base, block.size);
-            if (standalone) virtual_memory.Forget(block.base, block.size);
+            cpu->Unmap(place, block.size);
+            if (standalone) virtual_memory.Forget(place, block.size);
         }
         else if (block.retired)
         {
@@ -633,9 +714,9 @@ void Application::DropSessionBlocksIn(unsigned base, unsigned size)
 {
     for (auto &block : session_blocks)
     {
-        if (block.kind != KindSection || block.base < base || block.base - base >= size) continue;
-        if (!HoldsSessionBlock(block)) continue;
-        const unsigned at = block.base, bytes = block.size;
+        if (block.kind != KindSection) continue;
+        const unsigned at = SessionSectionPlace(block), bytes = block.size;
+        if (!at || at < base || at - base >= size) continue;
         const unsigned permissions = HostProtection(at, bytes, Prot::Read | Prot::Write);
         bool standalone = false;
         for (unsigned i = 0; i < Win98SessionArena::HolderCapacity; ++i)
@@ -686,8 +767,12 @@ void Application::FreeSessionBlocks()
     for (auto &block : session_blocks)
     {
         if (!block.kind || !HoldsSessionBlock(block)) continue;
-        for (auto *&holder : block.holders)
-            if (holder == this) holder = nullptr;
+        for (unsigned i = 0; i < Win98SessionArena::HolderCapacity; ++i)
+            if (block.holders[i] == this)
+            {
+                block.holders[i] = nullptr;
+                block.places[i] = 0;
+            }
         if (block.references) --block.references;
         if (block.references) continue;
         if (block.kind == KindHeap) ForgetSessionNls(block.base);
@@ -719,62 +804,96 @@ bool Application::InitializeProcessDatabase()
 // Every section with IMAGE_SCN_MEM_SHARED of a freshly loaded image. The first
 // process puts the bytes it just loaded into the session, every later process
 // takes what is already there, exactly as the page tables of Win98 do.
+// KERNEL32 first looks for a process that has the same DLL and tries to give
+// the image the address it has there. When that address is taken it loads the
+// image again elsewhere, but for the sections that are shared and writable it
+// still attaches the pages of that other process, at the address they have in
+// the new copy. The bytes stay as the first process left them, so the
+// relocations of the second copy do not touch them. A shared section nobody
+// may write is loaded and relocated for the new copy like any other.
 void Application::ShareImageSections(unsigned module)
 {
     if (module >= ModuleCapacity) return;
     auto &m = modules[module];
-    if (m.kind != 3 || !m.pe) return;
+    if ((m.kind != 1 && m.kind != 3) || !m.pe) return;
     Pe32::Image::SharedSection sections[16];
     const unsigned count = m.pe->SharedSections(sections, 16);
     if (!count) return;
     const unsigned base = m.pe->Base();
+    unsigned stamp = m.pe->TimeStamp();
+    // KERNEL32 compares the whole path. Two DLLs of one name differ in their
+    // stamp; two self-extracting programs called SETUP.EXE need not, so the
+    // path of a program counts too.
+    if (m.kind == 1)
+        for (const char *c = m.path; *c; ++c)
+            stamp = (stamp ^ (unsigned char)(*c >= 'a' && *c <= 'z' ? *c - 32 : *c)) * 16777619u;
     const bool preferred = base == m.pe->PreferredBase();
+    const auto block_name = [&](unsigned i, char (&name)[NameBytes]) {
+        Copy(name, Leaf(m.path), NameBytes);
+        Append(name, "!", NameBytes);
+        Append(name, sections[i].name, NameBytes);
+    };
+    // Where the image lies in the window of the host: with the sections of it
+    // the session already has.
+    unsigned window = InSharedArena(base) ? base : ~0u;
+#if defined(__APPLE__) || defined(__linux__)
+    for (unsigned i = 0; i < count && window == ~0u; ++i)
+    {
+        char name[NameBytes];
+        block_name(i, name);
+        const auto *block = FindSessionSection(base + sections[i].rva, RoundPages(sections[i].size), name, stamp);
+        if (block) window = WindowOffset(block->host) - sections[i].rva;
+    }
+#endif
+    if (window == ~0u) window = SessionImageWindow(base, m.pe->SizeOfImage());
     for (unsigned i = 0; i < count; ++i)
     {
         const unsigned address = base + sections[i].rva, size = RoundPages(sections[i].size);
         char name[NameBytes];
-        Copy(name, Leaf(m.path), NameBytes);
-        Append(name, "!", NameBytes);
-        Append(name, sections[i].name, NameBytes);
-        if (!preferred)
+        block_name(i, name);
+        const auto stays_private = [&](const char *reason, unsigned value) {
+            if (!log) return;
+            char detail[240];
+            Copy(detail, "SESSION section ", sizeof detail);
+            Append(detail, name, sizeof detail);
+            Append(detail, " stays private: ", sizeof detail);
+            Append(detail, reason, sizeof detail);
+            Hex(detail, value, sizeof detail);
+            log(detail);
+        };
+        if (!preferred && !sections[i].writable) continue;
+        if (!preferred && InSharedArena(m.pe->PreferredBase()))
         {
-            // Win98 never moves a system module that carries shared sections.
-            // NEO98 may, and then the section cannot be shared, because the
-            // guest addresses differ between the processes. Say so.
-            if (log)
-            {
-                char detail[240];
-                Copy(detail, "SESSION section ", sizeof detail);
-                Append(detail, name, sizeof detail);
-                Append(detail, " stays private: base ", sizeof detail);
-                Hex(detail, base, sizeof detail);
-                Append(detail, " is not the preferred base ", sizeof detail);
-                Hex(detail, m.pe->PreferredBase(), sizeof detail);
-                log(detail);
-            }
+            // Win98 never moves a module of the shared arena: it is at its
+            // address in every process. NEO98 may, and this process then sees
+            // the section of the session at that address already.
+            stays_private("the image left the shared arena at ", m.pe->PreferredBase());
             continue;
         }
-        auto *block = FindSessionSection(address);
+        auto *block = FindSessionSection(address, size, name, stamp);
         if (block && (block->size != size || !SameFold(block->name, name)))
         {
-            if (log)
-            {
-                char detail[240];
-                Copy(detail, "SESSION section ", sizeof detail);
-                Append(detail, name, sizeof detail);
-                Append(detail, " stays private: ", sizeof detail);
-                Append(detail, block->name, sizeof detail);
-                Append(detail, " already holds ", sizeof detail);
-                Hex(detail, address, sizeof detail);
-                log(detail);
-            }
+            stays_private("another section already holds ", address);
+            continue;
+        }
+        // A second copy of the DLL in one process has pages of its own, and
+        // so has a copy whose pages do not divide a granule as those of the
+        // first one do (CreateSessionBlock).
+        if (block && ((HoldsSessionBlock(*block) && SessionSectionPlace(*block) != address) ||
+                      ((address - block->base) & (Granularity - 1))))
+        {
+            stays_private("the session has it at ", block->base);
             continue;
         }
         const bool fresh = !block;
         if (!block)
         {
-            block = CreateSessionBlock(KindSection, address, size, name);
+            if (window == ~0u) continue;
+            block = CreateSessionBlock(KindSection, address, size, name, window + sections[i].rva);
             if (!block) continue;
+            block->stamp = stamp;
+            block->image_rva = sections[i].rva;
+            block->image_size = m.pe->SizeOfImage();
             // The bytes this process just loaded and bound become the bytes of
             // the session.
             if (cpu->Read(address, block->host, size) != CpuError::Ok)
@@ -785,7 +904,7 @@ void Application::ShareImageSections(unsigned module)
                 continue;
             }
         }
-        if (AttachSessionBlock(*block, true))
+        if (AttachSessionBlock(*block, address))
         {
             // A section of the shared arena belongs to every process of the
             // session, whether or not that process loaded the module. Win98

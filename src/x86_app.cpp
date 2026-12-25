@@ -3925,6 +3925,8 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
         Fail("PE import binding failed");
         return false;
     }
+    // A program may share a section with its own other instances.
+    ShareImageSections(0);
     // Static TLS indices belong to the EXE and to the modules the import graph
     // pulled in. The primary thread needs its blocks before the first DLL entry
     // point and before the EXE entry runs.

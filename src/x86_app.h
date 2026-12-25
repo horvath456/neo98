@@ -606,10 +606,13 @@ private:
     void LeaveSession();
     void PublishSessionBlock(SessionBlock &);
     static SessionBlock *FindSessionBlock(unsigned address);
-    static SessionBlock *FindSessionSection(unsigned address);
+    static SessionBlock *FindSessionSection(unsigned address, unsigned size, const char *name, unsigned stamp);
+    unsigned SessionSectionPlace(const SessionBlock &) const;
+    bool InSessionBlock(unsigned address) const;
     static SessionBlock *FindSessionName(unsigned kind, const char *name);
     struct SessionBackend;
-    SessionBlock *CreateSessionBlock(unsigned kind, unsigned address, unsigned bytes, const char *name);
+    static unsigned SessionImageWindow(unsigned base, unsigned bytes);
+    SessionBlock *CreateSessionBlock(unsigned kind, unsigned address, unsigned bytes, const char *name, unsigned window = 0);
     // A linear range of the session window and the oldest heap HeapDestroy
     // gave back, handed out again when the window or the records run out
 
@@ -620,7 +623,7 @@ private:
     unsigned char *SystemArena(const char *name, unsigned address, unsigned bytes);
     unsigned CommitSessionPages(SessionBlock &, unsigned page, unsigned count, unsigned protection = 0x60000);
     unsigned DecommitSessionPages(SessionBlock &, unsigned page, unsigned count);
-    bool AttachSessionBlock(SessionBlock &, bool loaded_section = false);
+    bool AttachSessionBlock(SessionBlock &, unsigned loaded_section = 0);
     void ReleaseSessionBlock(SessionBlock &);
     // This process lets the block of a view go; everywhere: every process
     // that holds it lets it go, and it leaves the session.
