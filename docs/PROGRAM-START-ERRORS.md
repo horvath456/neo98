@@ -201,6 +201,13 @@ Windows 98 SE with `tools/startup_flags_fixture.c` and
 and gave the console 25 rows (`src/x86_process_children.inc`,
 `src/x86_console.inc`). Test: `tools/test_startup_flags_host.py`.
 
+The size in `cb` is not checked either: `CreateProcessA` of KERNEL32
+(BFF77741h) touches the first and the last of the 68 bytes and compares
+nothing. Windows' own PSTOREC.DLL starts PSTORES.EXE, the Protected Storage
+that keeps the passwords of Outlook Express and NetMeeting, with a
+`STARTUPINFO` of zeros. Neo98 answered error 87, PSTOREC waited 2.5 seconds
+for the service at every access, and NetMeeting did not get to its window.
+
 ## The command line of the new process
 
 Without `lpCommandLine`, `CreateProcess` of Windows 98 gives the new

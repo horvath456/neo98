@@ -391,7 +391,10 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     else strcpy(s->line,s->application);
     if(log){char text[400];snprintf(text,sizeof text,"CreateProcess application=\"%.150s\" command=\"%.150s\"",s->application,s->command);log(text);}
     if(!e.Span(a[10],s->startup,68)){last_error=998;return 0;}
-    if(s->startup[0]!=68){last_error=87;return 0;}
+    // KERNEL32 touches the 68 bytes and never looks at cb. PSTOREC.DLL starts
+    // PSTORES.EXE, the Protected Storage of Outlook Express and NetMeeting,
+    // with a STARTUPINFO of zeros.
+    s->startup[0]=68;
     // STARTF_USEHOTKEY (0x200) carries the hot key in hStdInput,
     // STARTF_HASSHELLDATA (0x400) the shell's monitor data in hStdOutput and
     // STARTF_TITLEISLINKNAME (0x800) marks the title; the original CreateProcess
