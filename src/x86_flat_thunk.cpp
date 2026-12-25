@@ -10,6 +10,7 @@
 // both public entries and the armed template gates decode it back to
 // (connection, index) and come through FlatThunkDispatch below. See
 //
+#include "dll_routes.h"
 #include "win98_flat_thunk.h"
 #include "win98_segment_map.h"
 #include "win98_ne_task.h"
@@ -404,8 +405,16 @@ unsigned Application::FlatThunkApi(ApiName, const unsigned *a)
         // Network applet's NETDI loads DEVMGR32 with LoadLibraryEx32W when
         // its changes are applied, and DEVMGR32 connects SYSDM.CPL, which no
         // one loaded before.
-        if (!provider && win16.state &&
-            (Win16Find(ThunkLeaf(ReadString(a[2]))) || FlatThunkFile16(ThunkLeaf(ReadString(a[2])))))
+        // A program's own pair needs no 16-bit module before it: SYS_RW32.DLL
+        // of AntiVir is loaded by a 32-bit engine and connects SYS_RW16.DLL
+        // beside it. Without the connection its DllMain answers FALSE.
+        char leaf[260], bare[260], full[260];
+        snprintf(leaf, sizeof leaf, "%s", ThunkLeaf(ReadString(a[2])));
+        snprintf(bare, sizeof bare, "%s", leaf);
+        if (char *dot = strrchr(bare, '.')) *dot = 0;
+        if (!provider && ((win16.state && Win16Find(leaf)) ||
+                          ((win16.state || (Win16HostedEngine() && !DllRoutes::Win16System(bare))) &&
+                           FlatThunkFile16(leaf, false, full))))
             original16 = true;
         else if (!Win98FlatThunk::Compatible(signature, Read32(block + 4),
                                              provider ? provider->signature : 0,
@@ -432,7 +441,7 @@ unsigned Application::FlatThunkApi(ApiName, const unsigned *a)
     }
     if (decision == Win98FlatThunk::Connect && ((provider && provider->hosted) || original16))
     {
-        hosted_block = Win16HostedThunkData(ReadString(a[2]), ReadString(a[1]), hosted_module);
+        hosted_block = Win16HostedThunkData(ReadString(a[2]), ReadString(a[1]), provider != nullptr, hosted_module);
         if (state == Failed)
             return 0;
         if (!hosted_block || Read32(hosted_block) != signature || Read32(hosted_block + 4) != Read32(block + 4))

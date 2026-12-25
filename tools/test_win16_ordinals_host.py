@@ -34,7 +34,7 @@ from native_app import ROOT, build_host  # noqa: E402
 import win16_fixture  # noqa: E402
 import win98_c  # noqa: E402
 
-WORDS = 59
+WORDS, RESULTS = 68, 144  # the words written, the bytes kept for them
 
 
 def main():
@@ -60,12 +60,13 @@ def main():
     written = win98_c.path('C:\\ORD16OUT.TXT', drive)
     data = written.read_bytes() if written else b''
     shutil.rmtree(drive, ignore_errors=True)
-    if len(data) < 128 + 4 + 16 + 32:
+    if len(data) < RESULTS + 4 + 16 + 32:
         print('FAIL the program wrote its results', len(data), 'bytes\n    log:', out / 'log.txt')
         return 1
     w = struct.unpack_from(f'<{WORDS}H', data)
     s = [v - 65536 if v & 0x8000 else v for v in w]
-    text, menu, environment = data[128:132], data[132:148], data[148:180].split(b'\0')[0]
+    text, menu = data[RESULTS:RESULTS + 4], data[RESULTS + 4:RESULTS + 20]
+    environment = data[RESULTS + 20:RESULTS + 52].split(b'\0')[0]
     checks = {
         'KERNEL.79 [AnsiUpper] answers the string and upper-cases it': s[0] == 0 and text == b'ABC\0',
         'USER.14 GetTimerResolution is 1000 in DX:AX': (w[1], w[2]) == (1000, 0),
@@ -92,7 +93,13 @@ def main():
         # Character Map names the keystroke of a character with it; a
         # capital letter is the letter's key with Shift (1 in the high byte).
         'KEYBOARD.129 VkKeyScan answers the key and the shift state': (w[56], w[57]) == (0x41, 0x141),
-        'every gate took its word count off the stack': w[58] == 0,
+        # KB891711.EXE checks cursors that way: it patches USER's LoadImage.
+        'KERNEL.170 AllocCStoDSAlias: a jump over code of USER is taken, and the old bytes bring USER back':
+            (w[58], w[59]) == (0x4711, 1000),
+        'KERNEL.177 PrestoChangoSelector turns a copy of a code selector into data: the same on lstrlen': (w[60], w[61]) == (0x4712, 0),
+        # SYS_RW16.DLL of AntiVir looks for boot sectors so.
+        'INT 13h of real mode through DPMI: no disk, and a read of one fails': w[62:67] == (0, 0, 0, 0x100, 1),
+        'every gate took its word count off the stack': w[67] == 0,
     }
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)

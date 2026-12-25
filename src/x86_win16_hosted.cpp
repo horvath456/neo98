@@ -270,12 +270,8 @@ unsigned Application::Win16HostedCall(unsigned far_pointer, const unsigned *push
         Fail("Win16 hosted call ran out of 16-bit stack");
         return 0;
     }
-    if (++depth > 32)
-    {
-        Fail("Win16 hosted call nesting exceeded");
-        --depth;
+    if (!EnterCallback("Win16 hosted call nesting exceeded"))
         return 0;
-    }
     CpuContext *context = nullptr;
     if (!Check(cpu->NewContext(context)))
     {

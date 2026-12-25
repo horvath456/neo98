@@ -1357,8 +1357,9 @@ bool Application::DosVmCreateWindow()
     unsigned x = 0x80000000u, y = 0x80000000u;
     if (d.placed)
     {
-        x = (unsigned)d.place[0];
-        y = (unsigned)d.place[1];
+        const auto origin = User::WorkspaceOrigin(); // as GetWindowPlacement counts
+        x = (unsigned)(d.place[0] + origin.x);
+        y = (unsigned)(d.place[1] + origin.y);
         frame = {0, 0, d.place[2] - d.place[0], d.place[3] - d.place[1]};
         d.asked_width = frame.right;
         d.asked_height = frame.bottom;

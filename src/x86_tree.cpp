@@ -207,6 +207,7 @@ unsigned Application::CommonControlKind(unsigned hwnd, unsigned procedure) {
 }
 unsigned Application::CommonMessage(unsigned hwnd, unsigned message,
                                     unsigned wp, unsigned lp, unsigned procedure) {
+    if (message == 0x317) return DefaultPrint(hwnd, wp, lp);
     const unsigned kind = CommonControlKind(hwnd, procedure);
     // A class inheriting only a common-control procedure receives ordinary
     // WM_PAINT and draws here. Native classes recognized by USER use its

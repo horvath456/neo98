@@ -324,7 +324,7 @@ Now:
   place, its items and their states, active or not, the colours, the menu
   font (`OwnerBarSignature`).
 - A window is not asked for the size of an owner-drawn item before it heard
-  `WM_NCCREATE` (`AllowOwnerMeasure`); the item stays unmeasured and the
+  `WM_NCCREATE` (`BeginNcCreate`); the item stays unmeasured and the
   `WM_NCCALCSIZE` of its creation measures it.
 - The states of the items are no longer part of the frame signature: a
   greyed item shows with the next paint of the bar, which a program asks
@@ -385,3 +385,30 @@ Neo98 passes the part within the window ([KNOWN-GAPS.md](KNOWN-GAPS.md)).
 Test: `tools/test_frame_region_host.py` (38 checks; the idle part is in
 [USER-TIMERS.md](USER-TIMERS.md)).
 
+## WM_PRINT and WM_PRINTCLIENT
+
+A program that wants the picture of a window in a DC of its own sends it
+`WM_PRINT`. `DefWindowProc` of Windows 98 SE (USER.EXE, segment 3, 4504h) goes
+through these steps:
+
+1. `PRF_CHECKVISIBLE` (1) and a window that is not visible: the answer is 0.
+2. `PRF_NONCLIENT` (2): the frame is drawn at the origin of the DC, without a
+   `WM_NCPAINT`.
+3. Without `PRF_CLIENT` (4) that is all. With it, the window origin moves to the
+   client area (only when the frame was drawn), the clip shrinks to it, and the
+   window gets `WM_ERASEBKGND` for `PRF_ERASEBKGND` (8) and always
+   `WM_PRINTCLIENT` with the flags.
+4. `PRF_CHILDREN` (16): every visible child, from the top of the order down,
+   gets a `WM_PRINT` with `PRF_NONCLIENT` and `PRF_ERASEBKGND` set and
+   `PRF_CHECKVISIBLE` taken out. The clip is the child's window, unless its class
+   has `CS_PARENTDC`.
+5. `PRF_OWNED` (32): the visible windows this one owns get it with the flags as
+   they came.
+
+The answer is 1. The controls of USER draw themselves for `WM_PRINTCLIENT`.
+
+Neo98 answered 0 and drew nothing (`Application::DefaultPrint` in
+`src/x86_user.cpp`, `User::PrintFrame` and `User::PrintControl` in
+`src/user.cpp`). The playlist of Windows Media Player 9 prints itself into a
+picture it shares with the rest of the window, and showed the task bar that was
+still in it. Test: `tools/test_print_window_host.py`.

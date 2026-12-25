@@ -257,6 +257,8 @@ void SetGuestPaint(void *,GuestPaint);   // WM_PAINT through a program's procedu
 void SetGuestFrame(void *,GuestPaint);   // the owed WM_NCPAINT of a subclassed EDIT
 bool PaintLabel(HWND,Gdi::HDC);           // the STATIC class procedure's WM_PAINT
 bool PaintButton(HWND,Gdi::HDC);          // synchronous BUTTON drawing, with its color callback
+bool PrintFrame(HWND,Gdi::HDC);           // the frame at the origin of a DC (WM_PRINT)
+bool PrintControl(HWND,Gdi::HDC);         // the client area of a control of USER at the origin of a DC (WM_PRINTCLIENT)
 bool Rendering();
 bool ButtonTracking(HWND,bool tracking);
 using CaretDraw=unsigned(*)(void*,HWND,Gdi::HDC);
@@ -402,9 +404,24 @@ void NotifyTaskbarFlash(HWND, bool on);
 bool NormalWindowRect(HWND, Gdi::RECT *);
 bool SetShowState(HWND, int command, Gdi::RECT &target);
 HWND MinimizeInsertAfter(HWND);
-void PlacementPoints(HWND, Gdi::POINT &minimum, Gdi::POINT &maximum);
 bool RestoresMaximized(HWND);
 bool SetNormalWindowRect(HWND, const Gdi::RECT &);
+// WINDOWPLACEMENT as GetWindowPlacement and SetWindowPlacement exchange it:
+// a top-level window's icon position and normal rectangle count from the
+// corner of the work area.
+struct Placement
+{
+    unsigned flags = 0; // WPF_SETMINPOSITION 1, WPF_RESTORETOMAXIMIZED 2
+    Gdi::POINT minimum{-1, -1}, maximum{-1, -1};
+    Gdi::RECT normal = {};
+};
+Gdi::POINT WorkspaceOrigin();
+bool GetPlacement(HWND, Placement &);
+// Keeps the placement; move is the SetWindowPos {x, y, width, height, flags}
+// the window needs now, flags 0 for none.
+bool SetPlacement(HWND, const Placement &, int move[5]);
+// After the show command: whether the icon restores to a maximized window.
+void FinishPlacement(HWND, unsigned flags);
 bool EnableWindow(HWND, bool);
 HWND GetDlgItem(HWND, unsigned id);
 using PointHit=unsigned(*)(void*,HWND,unsigned,unsigned,unsigned);
@@ -656,7 +673,8 @@ HMENU GetMenu(HWND);
 bool SetMenu(HWND, HMENU, bool layout = true);
 bool DrawMenuBar(HWND, bool layout=true);
 void PaintMenuBarItem(HWND, HMENU, unsigned item, bool by_position);
-void AllowOwnerMeasure(HWND);
+void BeginNcCreate(HWND);
+bool EndNcCreate(HWND);
 int DrawMenuBarTemp(HWND owner, Gdi::HDC dc, Gdi::RECT rect, HMENU menu, Gdi::HFONT font); // USER
 HMENU SystemMenuRoot(HWND);
 bool SetSystemMenuRoot(HWND, HMENU);

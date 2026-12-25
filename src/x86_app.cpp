@@ -2,6 +2,7 @@
 // Native Windows ABI adapter. New infrastructure, with native USER behavior.
 #include "x86_app.h"
 #include "win98_nonclient.h"
+#include "win16_machine.h"
 #include "linux_shared_memory.h"
 #include "pc_vga.h"
 #include "arm64_cpu.h"
@@ -3508,6 +3509,14 @@ void Application::Gate(Cpu &cpu, unsigned address, void *context)
             return;
         }
     }
+    // 16-bit code that a program wrote over a gate runs in place of the
+    // function, as it does over the code of USER in Windows.
+    if (a.win16.state && a.win16.state->gates_writable && (a.Register(Reg::Cs) & 4))
+    {
+        unsigned char first = 0xf4;
+        if (cpu.Read(address, &first, 1) == CpuError::Ok && first != 0xf4)
+            return;
+    }
     // A gate of the positive list answers here and lets the engine run the
     // return instruction the gate carries. Every other call, and every call
     // this one hands back, stops the run for Dispatch.
@@ -5407,12 +5416,8 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
     if(procedure==0x71000106&&count==4)return TabMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
     if(procedure==0x71000100&&count==4)return ToolbarMessage(arguments[0],arguments[1],arguments[2],arguments[3]);
     if (UnsupportedCommonProcedure(procedure)) return 0;
-    if (++depth > 32)
-    {
-        Fail("Window callback nesting exceeded");
-        --depth;
+    if (!EnterCallback("Window callback nesting exceeded"))
         return 0;
-    }
     // The 16-bit code of a task is on the CPU and the procedure is flat: a
     // hook or window procedure out of a Win32 DLL in the process of a 16-bit
     // program (a hook DLL of the session). It runs on the Win32 stack
@@ -5592,6 +5597,27 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
     --depth;
     return result;
 }
+bool Application::EnterCallback(const char *text)
+{
+    // A level takes about 12 KiB of the host stack for a sent message and up
+    // to 45 KiB inside a long API call. The memory of a fiber has no guard
+    // page, so what is left is counted: the API calls of the callback need
+    // their share too.
+    constexpr __SIZE_TYPE__ HostReserve = 256 * 1024;
+    bool room = depth < Thread::MaxCallbackDepth;
+    if (const auto *fiber = threads[current_thread].fiber; room && fiber && fiber->Active())
+    {
+        const auto here = reinterpret_cast<__SIZE_TYPE__>(__builtin_frame_address(0)),
+                   base = reinterpret_cast<__SIZE_TYPE__>(fiber->StackBase());
+        if (here - base < fiber->StackBytes())
+            room = here - base > HostReserve;
+    }
+    if (room)
+        ++depth;
+    else
+        Fail(text);
+    return room;
+}
 // Whether a return through the Callback gate with this stack pointer is the
 // return of an outer open Call of the running thread: the mark sits below the
 // stack pointer by the return address and at most the argument bytes the
@@ -5600,7 +5626,7 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
 bool Application::OuterCallMark(unsigned esp) const
 {
     const auto &marks = threads[current_thread].call_marks;
-    if (depth >= 33)
+    if (depth > Thread::MaxCallbackDepth)
         return false;
     const auto &own = marks[depth];
     if (own.sp && esp - own.sp - 4 <= own.bytes)
@@ -6371,12 +6397,12 @@ unsigned Application::ContinueCreateWindow(bool resumed)
         switch (frame.d & 255u)
         {
         case 0:
-            User::AllowOwnerMeasure(hwnd);
+            User::BeginNcCreate(hwnd);
             answer = call(1, hwnd, 0x81, 0, frame.b);
             break;
         case 1:
         {
-            if (!answer || !User::IsWindow(hwnd)) return failed();
+            if (!answer || !User::EndNcCreate(hwnd)) return failed();
             Gdi::RECT window{};
             User::GetWindowRect(hwnd, &window);
             frame.c = Allocate(16);
@@ -6703,8 +6729,8 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
         threads[current_thread].host_frames[threads[current_thread].host_frame_count - 1].data[1] = a[9];
         return ContinueCreateWindow(false);
     }
-    User::AllowOwnerMeasure(hwnd);
-    if (!CallWindow(hwnd, 0x81, 0, create) || !User::IsWindow(hwnd))
+    User::BeginNcCreate(hwnd);
+    if (!CallWindow(hwnd, 0x81, 0, create) || !User::EndNcCreate(hwnd))
     {
         if (User::IsWindow(hwnd)) { CallWindow(hwnd, 0x82); User::DestroyWindow(hwnd); }
         Free(create);
@@ -8122,25 +8148,23 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         return PositionApi(name, a);
     API(GetWindowPlacement)
     {
-        Gdi::RECT r = {};
-        if (!User::NormalWindowRect(a[0], &r)) return 0;
+        User::Placement p;
+        if (!User::GetPlacement(a[0], p)) return 0;
         // Win98 returns FALSE for inaccessible buffers and wrong lengths,
         // preserving LastError. Probe without raising a guest memory fault.
         if (!virtual_memory.Access(a[1], 44, false) ||
             !virtual_memory.Access(a[1], 44, true) || Read32(a[1]) != 44) return 0;
-        Gdi::POINT minimum{-1, -1}, maximum{-1, -1};
-        User::PlacementPoints(a[0], minimum, maximum);
         unsigned placement[] = {44,
-                                0,
+                                p.flags,
                                 User::Style(a[0]) & 0x20000000 ? 2u : User::Style(a[0]) & 0x01000000 ? 3u : 1u,
-                                unsigned(minimum.x),
-                                unsigned(minimum.y),
-                                unsigned(maximum.x),
-                                unsigned(maximum.y),
-                                (unsigned)r.left,
-                                (unsigned)r.top,
-                                (unsigned)r.right,
-                                (unsigned)r.bottom};
+                                unsigned(p.minimum.x),
+                                unsigned(p.minimum.y),
+                                unsigned(p.maximum.x),
+                                unsigned(p.maximum.y),
+                                (unsigned)p.normal.left,
+                                (unsigned)p.normal.top,
+                                (unsigned)p.normal.right,
+                                (unsigned)p.normal.bottom};
         Store(a[1], placement, sizeof placement);
         return 1;
     }
@@ -8153,17 +8177,30 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             last_error = 87;
             return 0;
         }
-        if (p[1] || p[2] > 9)
-        {
-            last_error = 120;
-            return 0;
-        }
+        // The flags say how the window was left (WPF_RESTORETOMAXIMIZED for a
+        // maximized one); programs hand back what GetWindowPlacement or their
+        // registry gave them. USER checks neither them nor the show command,
+        // which ShowWindow ignores when it knows none.
         // USER32 copies each DWORD of WINDOWPLACEMENT
         // to a WORD before USER.371 consumes it. Paint can restore a saved
         // rectangle beginning at 80000000h; on Win98 that coordinate is zero.
-        Gdi::RECT normal={short(p[7]),short(p[8]),short(p[9]),short(p[10])};
-        if(!User::SetNormalWindowRect(a[0],normal)){last_error=87;return 0;}
-        ShowWindow(a[0],p[2]);return User::IsWindow(a[0]);
+        User::Placement placement;
+        placement.flags = p[1] & 0xffff;
+        placement.minimum = {short(p[3]), short(p[4])};
+        placement.maximum = {short(p[5]), short(p[6])};
+        placement.normal = {short(p[7]), short(p[8]), short(p[9]), short(p[10])};
+        int move[5];
+        if (!User::SetPlacement(a[0], placement, move)) { last_error = 1400; return 0; }
+        if (move[4])
+        {
+            unsigned position[1][7] = {{a[0], 0, unsigned(move[0]), unsigned(move[1]), unsigned(move[2]),
+                                        unsigned(move[3]), unsigned(move[4])}};
+            PositionWindows(1, position);
+            if (state == Failed || state == Exited) return 0;
+        }
+        if (User::IsWindow(a[0])) ShowWindow(a[0], p[2] & 0xffff);
+        if (User::IsWindow(a[0])) User::FinishPlacement(a[0], placement.flags);
+        return 1;
     }
     API(MapWindowPoints) return CoordinatesApi(name,a);
     API(MessageBeep)
@@ -9245,7 +9282,8 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (!Win98PostThreadMessage::MessageAllowed(a[1])) return 0;
         return Win98Broadcast::IsBroadcast(a[0])
                    ? BroadcastMessage(Win98Broadcast::Post, a[1], a[2], a[3])
-                   : User::PostMessage(a[0], a[1], a[1] == 0x233 ? CarryDrop(a[0], a[2]) : a[2], a[3]);
+                   : User::PostMessage(a[0], a[1], a[1] == 0x233 ? CarryDrop(a[0], a[2]) : a[2],
+                                       a[1] >= 0x3e2 && a[1] <= 0x3e8 ? CarryDde(a[0], a[1], a[3], false) : a[3]);
     }
     API(wsprintfA) return Printf(a[0], a[1], Register(Reg::Esp) + 12);
     API(wvsprintfA) return Printf(a[0], a[1], a[2]);
@@ -9394,6 +9432,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             // (Win16CarriedDrop).
             if (message.message == 0x233 && !Win16IsMark(User::Procedure(message.hwnd)))
                 message.wparam = Win32CarriedDrop(message.wparam);
+            // The block of a DDE message of another process, likewise.
+            if (message.message >= 0x3e2 && message.message <= 0x3e8 && !Win16IsMark(User::Procedure(message.hwnd)))
+                message.lparam = CarriedDdeParameter(message.message, message.lparam, false);
             Store(a[0], &message, sizeof message);
             MessageHook(3, 0, get || (a[4] & 1), a[0]);
             if (state == Failed || !Read(a[0], &message, sizeof message))

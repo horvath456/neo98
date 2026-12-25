@@ -146,3 +146,61 @@ button lost its frame (`src/x86_dialog.cpp`, `DialogRemoveDefault`;
 Tests: `tools/test_cbt_create_host.py` compares every line of the fixture
 with Windows; `tools/test_message_box_children_host.py` checks that the hook
 sees a message box's classes as atoms.
+
+## When the window joins the list of its parent
+
+USER sends `WM_NCCREATE` first and links the window into the list of its
+parent (the desktop's for a window of the top level) only when the answer
+lets it live (USER.EXE of Windows 98 SE, segment 11: 154Fh sends, 15B3h
+links; `WM_NCCALCSIZE` and `WM_CREATE` follow). In its `WM_NCCREATE` a window
+has its parent, but `GetTopWindow`, `EnumChildWindows` and
+`EnumThreadWindows` do not find it.
+
+MFC's splitter window counts on it: it takes `WS_EX_CLIENTEDGE` off its
+frame there, the frame gets a `WM_SIZE` and lays out the children it finds.
+Neo98 linked the window before the message; the frame sized the splitter
+before it had any columns, and Nero BackItUp ended with a page fault at every
+start. `User::BeginNcCreate` takes the window out of the list now and
+`User::EndNcCreate` puts it in. Test: `tools/test_nc_create_link_host.py`.
+
+## How deep window procedures stand in each other
+
+Windows 98 has no number for it: a thread ends with a stack overflow when its
+stack is full. Neo98 runs every callback on the host stack of the thread's
+fiber as well and ended a program at 32 levels with "Window callback nesting
+exceeded". The browser window of Ulead Photo Explorer 7 has a dialog and a
+toolbar in the innermost of three nested splitters; `WM_WINDOWPOSCHANGED`,
+`WM_SIZE`, `EndDeferWindowPos` and the hooks of MFC stand in each other 37 deep
+while it is laid out, so every start ended there.
+
+The limit is 128 now (`Application::EnterCallback`), and a fiber has 4 MiB of
+host stack for it. A sent message takes about 12 KiB of it per level, a long
+API call up to 45 KiB; a callback is also refused when less than 256 KiB are
+left, since the memory of a fiber has no guard page. Test:
+`tools/test_callback_depth_host.py`.
+
+## The place a program keeps
+
+A program asks `GetWindowPlacement` when it ends, writes the 44 bytes into the
+registry and hands them to `SetWindowPlacement` at its next start. `flags` is 2
+(`WPF_RESTORETOMAXIMIZED`) for a window that is maximized, or an icon that
+restores to a maximized window. Neo98 took no flags: the call failed with error
+120. Outlook Express has no other first show, so its window never came up once
+it had been left maximized.
+
+Both follow USER.EXE of Windows 98 SE now (`User::GetPlacement`,
+`User::SetPlacement`, `User::FinishPlacement`):
+
+- `SetWindowPlacement` checks neither the flags nor the show command and
+  answers 1. An icon position or a maximized position with a -1 in it is none.
+- The place of a top-level window without `WS_EX_TOOLWINDOW` counts from the
+  corner of the work area. One that lies wholly beyond a side of the work area,
+  from a larger screen for example, moves back to that side at its size; an
+  icon position there is forgotten, a maximized one becomes 0,0.
+- A window in its normal state moves with `SWP_NOZORDER|SWP_NOACTIVATE`, an
+  icon only with `WPF_SETMINPOSITION`. Then comes the show command, and for an
+  icon the flag 2 decides whether it restores to maximized.
+- `GetWindowPlacement` answers 2 for the two cases above and 1 for a child
+  window placed with `WPF_SETMINPOSITION`.
+
+Test: `tools/test_window_placement_host.py`.

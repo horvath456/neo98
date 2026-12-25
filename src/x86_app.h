@@ -761,6 +761,7 @@ private:
     // FS:[0] chain first; only an exception nobody handles ends the run.
     // src/x86_fault_exceptions.inc.
     bool GuestFault(unsigned code);
+    bool CopyLowMemory();
     bool Arm64GuestFault(unsigned code);
     bool DispatchGuestException(unsigned code, unsigned trap, unsigned parameters, unsigned first,
                                 unsigned second, const char *described);
@@ -1023,6 +1024,9 @@ private:
     bool Service();
     void Suspend(State);
     unsigned Api(ApiName, const unsigned *);
+    // One more callback on this thread, or the end of the program with this
+    // text when it stands in too many already.
+    bool EnterCallback(const char *text);
     bool OuterCallMark(unsigned esp) const;
     unsigned Printf(unsigned output, unsigned format, unsigned arguments);
     unsigned FormatMessage(const unsigned *);
@@ -1468,6 +1472,11 @@ private:
     // The DMGFrame class of DDEML, src/x86_dde.cpp.
     static constexpr unsigned DdeFrameProcedure = 0x71000050;
     unsigned DdeFrameMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
+    unsigned DdeTakeBlock(unsigned owner, unsigned block, unsigned item, unsigned &flags);
+    unsigned DdeConnectRemote(unsigned client, unsigned service, unsigned topic);
+    void DdeEndRemote(unsigned slot);
+    unsigned DdeClientMessage(unsigned slot, unsigned message, unsigned wp, unsigned lp);
+    unsigned DdeRemoteTransaction(unsigned slot, const unsigned *a);
     static constexpr unsigned MdiClientCapacity = 8;
     struct MdiClient {
         unsigned hwnd = 0, menu = 0, first_id = 0, active = 0, maximized = 0, listed = 0;
@@ -2019,6 +2028,7 @@ private:
     // USER.39 call it and only convert their arguments.
     unsigned BeginPaintWindow(unsigned hwnd, User::Paint &paint);
     unsigned EraseBackground(unsigned hwnd, unsigned dc);
+    __attribute__((noinline)) unsigned DefaultPrint(unsigned hwnd, unsigned dc, unsigned flags);
     unsigned OwnGdi(unsigned handle, unsigned kind);
     bool OwnsGdiObject(unsigned handle) const;
     unsigned GdiOwnerToken(unsigned handle);
@@ -2365,6 +2375,12 @@ private:
     unsigned CarryDrop(unsigned hwnd, unsigned drop, bool sent = false);
     unsigned ShellFormatDrive(unsigned hwnd, unsigned drive);
     unsigned Win16CarriedDrop(unsigned token);
+    // The DDE messages between processes and packings (src/x86_dde_params.cpp).
+    unsigned CarryDde(unsigned hwnd, unsigned message, unsigned lparam, bool from16);
+    unsigned CarriedDdeParameter(unsigned message, unsigned lparam, bool to16);
+    bool CarriedDdeHandle(unsigned handle) const;
+    bool DdeBlockBytes(unsigned handle, unsigned char *&bytes, unsigned &size);
+    void DdeBlockFree(unsigned handle);
     unsigned Win32CarriedDrop(unsigned token);
     bool Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &, unsigned &result,
                            unsigned &words);
@@ -2775,8 +2791,8 @@ private:
     void RunWin16MmThread();
     // Flat thunks into and out of hosted 16-bit modules, and the KERNEL
     // entries of their 16-bit side. src/x86_thunk_hosted.cpp.
-    unsigned Win16HostedThunkData(const char *dll16, const char *name, unsigned &module);
-    bool FlatThunkFile16(const char *leaf);
+    unsigned Win16HostedThunkData(const char *dll16, const char *name, bool system, unsigned &module);
+    bool FlatThunkFile16(const char *leaf, bool system, char (&full)[260]);
     bool FlatThunkHostedCall(unsigned token, unsigned arguments, unsigned bytes, unsigned &result, unsigned &words);
     bool Win16ThunkConnect16(const Win16Frame &frame, unsigned &result);
     bool Win16SlThunk(const Win16Frame &frame, unsigned &result, unsigned &words);
@@ -4037,13 +4053,19 @@ private:
         // callback was made; win16 and saved_sp: a callback of the 16-bit
         // side (Win16Invoke) and the stack pointer Win16Deliver puts
         // back.
+        // MaxCallbackDepth: Windows stops a chain of callbacks only when the
+        // stack of the thread is used up. Three splitters in each other with
+        // a dialog and a toolbar in the innermost pane pass 32 levels while
+        // they are laid out (Ulead Photo Explorer 7). The host stack of a
+        // fiber (Fiber::DefaultStack) has 32 KiB for each.
+        static constexpr unsigned MaxCallbackDepth = 128;
         struct CallMark
         {
             unsigned sp = 0, bytes = 0, gate = 0;
             CpuContext *context = nullptr;
             unsigned tail = 0, frames = 0, win16 = 0, saved_sp = 0;
             unsigned long long host_frame = 0; // trace anchor across an engine's translated guest frame; host only
-        } call_marks[33];
+        } call_marks[MaxCallbackDepth + 1];
         // The hand-over of a tail position down the frames of the host,
         // from a gate or a record to the callback it makes
         // (Application::GiveTail).

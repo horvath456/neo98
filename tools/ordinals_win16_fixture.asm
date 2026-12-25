@@ -19,6 +19,9 @@
 ; USER.259 to 261 the deferred positioning the HDWP as a word
 ; SHELL.37 DoEnvironmentSubst SHELL32 on the flat stack
 ; KEYBOARD.129 VkKeyScan the key and the shift state of a character
+; KERNEL.170 AllocCStoDSAlias, KERNEL.177 PrestoChangoSelector code of USER
+; and KERNEL patched through the data descriptor they make
+; INT 31h AX=0300h, INT 13h of real mode no disks for the BIOS
 ;
 ; Every call is checked for its word count as well: the stack pointer after
 ; the last one has to be the one before the first. The New Executable is made
@@ -324,6 +327,54 @@ code_start:
         API 5, 129
         KEEP
 
+        ; KERNEL.170 AllocCStoDSAlias on the code of a system module: a far
+        ; jump over the first five bytes of USER.14 leads its calls to the
+        ; program, and the old bytes put back lead them to USER again. The
+        ; string functions have a segment of their own, so KERNEL.90 as well,
+        ; there with KERNEL.177 PrestoChangoSelector on a copy of the code
+        ; selector.
+        mov [out_at], di
+        mov si, .timer
+        mov di, patched_timer
+        call patch
+        call .timer_call
+        KEEP
+        call unpatch
+        call .timer_call
+        KEEP
+        mov [out_at], di
+        mov si, .length
+        mov di, patched_length
+        call patch
+        call .length_call
+        KEEP
+        call unpatch
+        call .length_call
+        KEEP
+        jmp .patched
+.timer_call:
+        push di
+.timer: API 2, 14                       ; GetTimerResolution
+        pop di
+        ret
+.length_call:
+        push di
+        push ds
+        push word empty
+.length: API 1, 90                      ; lstrlen
+        pop di
+        ret
+.patched:
+
+        ; INT 13h of real mode through DPMI 0300h: the disks of the BIOS. There
+        ; are none: 08h counts 0 in DL, a read of a sector fails.
+        mov dx, 0x0800
+        call .disk
+        mov ax, [realmode + 0x14]
+        KEEP
+        mov dx, 0x0201
+        call .disk
+
         ; The stack pointer against the one before the first call.
         mov ax, [sp0]
         sub ax, sp
@@ -345,6 +396,80 @@ code_start:
         mov ax, 4c00h
         API 1, 102                      ; DOS3Call
         jmp $
+
+; INT 13h with AX = DX for the first disk: AX of the answer and its carry
+.disk:
+        mov [realmode + 0x1c], dx
+        mov word [realmode + 0x14], 0x0080
+        mov word [realmode + 0x18], 1
+        push di
+        push ds
+        pop es
+        mov di, realmode
+        mov ax, 0x0300
+        mov bx, 0x0013
+        xor cx, cx
+        int 0x31
+        pop di
+        mov ax, [realmode + 0x1c]
+        KEEP
+        mov ax, [realmode + 0x20]
+        and ax, 1
+        KEEP
+        ret
+
+; Writes a far jump to CS:DI over the function whose far call stands at CS:SI,
+; as KB891711.EXE does with USER's LoadImage; unpatch puts the bytes back.
+patch:
+        push di
+        mov ax, [cs:si + 1]
+        mov [entry], ax
+        push word [cs:si + 3]
+        cmp di, patched_length
+        je .copy
+        API 1, 170                      ; AllocCStoDSAlias
+        jmp .made
+.copy:  API 1, 175                      ; AllocSelector
+        push word [cs:si + 3]
+        push ax
+        API 1, 177                      ; PrestoChangoSelector
+.made:  mov [alias], ax
+        mov es, ax
+        mov bx, [entry]
+        mov ax, [es:bx]
+        mov [saved], ax
+        mov ax, [es:bx + 2]
+        mov [saved + 2], ax
+        mov al, [es:bx + 4]
+        mov [saved + 4], al
+        pop di
+        mov byte [es:bx], 0eah
+        mov [es:bx + 1], di
+        mov [es:bx + 3], cs
+        push ds
+        pop es
+        mov di, [out_at]
+        ret
+unpatch:
+        push di
+        push ds
+        mov es, [alias]
+        mov di, [entry]
+        mov si, saved
+        mov cx, 5
+        cld
+        rep movsb
+        pop es
+        push word [alias]
+        API 1, 176                      ; FreeSelector
+        pop di
+        ret
+patched_timer:
+        mov ax, 4711h
+        retf
+patched_length:
+        mov ax, 4712h
+        retf 4
 
 ; BOOL FAR PASCAL EnumProc(HWND hwnd, LPARAM parameter): [bp+0Ah] the window,
 ; [bp+8] and [bp+6] the parameter. DS is the task's, as USER hands it.
@@ -378,6 +503,11 @@ defer   dw 0
 seen    dw 0
 seen_low dw 0
 seen_high dw 0
+entry   dw 0
+alias   dw 0
+out_at  dw 0
+saved   times 6 db 0
+realmode times 50 db 0                 ; the real mode call structure of DPMI
 tall    dw 0, 0, 10, 100
 ra      dw 0, 0, 100, 100
 rb      dw 0, 0, 100, 40
@@ -403,7 +533,7 @@ cstatic db 'STATIC', 0
 empty   db 0
 mtext   db 'Item', 0
 fout    db 'C:\ORD16OUT.TXT', 0
-res     times 64 dw 0
+res     times 72 dw 0
 text    db 'abc', 0
 mbuffer times 16 db '.'
 envtext db '%WINDIR%\X', 0

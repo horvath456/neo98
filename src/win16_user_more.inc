@@ -959,7 +959,8 @@ bool Application::Win16UserMore(unsigned ordinal, const Win16Frame &frame, unsig
     case 461: // SetInternalWindowPos(hwnd, showCmd, lprcWin, lpptIconic):
               // the position USER keeps for a minimized or maximized window;
               // a window in its normal state stays where it is (measured),
-              // and AX comes back 0.
+              // and AX comes back 0. Any other one then takes the show
+              // command.
     {
         result = 0;
         const unsigned style_index[] = {arg(0), (unsigned)-16};
@@ -974,12 +975,14 @@ bool Application::Win16UserMore(unsigned ordinal, const Win16Frame &frame, unsig
         if (Api("GetWindowPlacement", a))
         {
             rect_in(pointer(2), block + 28);
-            if (pointer(4))
+            Write32(block + 8, arg(1));
+            if (pointer(4) && Win16Word(pointer(4)) != 0xffff)
             {
+                Write32(block + 4, Read32(block + 4) | 1); // WPF_SETMINPOSITION
                 Write32(block + 12, (unsigned)(int)(short)Win16Word(pointer(4)));
                 Write32(block + 16, (unsigned)(int)(short)Win16Word(pointer(4) + 2));
             }
-            Api("SetWindowPlacement", a);
+            result = Api("SetWindowPlacement", a);
         }
         Free(block);
         return true;

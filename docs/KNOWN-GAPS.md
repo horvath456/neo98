@@ -87,6 +87,8 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | `AttachThreadInput` does not join the input state of two threads: after attaching to a thread of another process, `GetFocus` answers 0 instead of that thread's focus window | `src/x86_user32_imports.cpp` (`AttachThreadInput`), `src/x86_app.cpp` (`GetFocus`) | the attached thread's focus (Display Properties' box Colors, `tools/sheet_mnemonic_fixture.c`) | programs that read or set another program's focus (macro and accessibility tools) | 3 |
 | `EnumThreadWindows` with a thread of another process enumerates nothing and answers 0 | `src/x86_windows.cpp` | (not measured; documented to enumerate that thread's windows) | none found | 3 |
 | The sheet a 16-bit program gets from COMMCTRL, and the MS-DOS program pages, do not send `PSN_QUERYINITIALFOCUS` when a page becomes the current one | `src/x86_property_sheet.cpp` (`FocusPage`) | COMCTL32 sends it (PROPERTY-SHEET-KEYS.md); the 16-bit COMMCTRL does not | none found | 3 |
+| DDEML: `XTYP_ADVSTART` is refused, so there are no advise links | `src/x86_dde.cpp` (`DdeClientTransaction`) | the server sends the item at every change | none found | 3 |
+| `DdeConnectList` finds the servers of the process alone; `DdeConnect` finds those of other processes and servers without DDEML too | `src/x86_dde.cpp` | both ask every window | none found | 3 |
 
 ## Behaviour the pages name
 

@@ -20,17 +20,26 @@ namespace
 constexpr unsigned SignatureLs = 0x3130534c, SignatureSl = 0x31304c53; // "LS01", "SL01"
 }
 
-// Whether the 16-bit side of a flat thunk is a file where
-// Win16HostedThunkData looks for it, so ThunkConnect32 can load it.
-bool Application::FlatThunkFile16(const char *leaf)
+// The file of the 16-bit side of a flat thunk, where LoadLibrary of KRNL386
+// looks for it. A module of the system lies in the Windows directories; a
+// program brings its own pair of DLLs beside its executable (SYS_RW32.DLL and
+// SYS_RW16.DLL of AntiVir), and then its directory and the current one come
+// first, as in Win16FindLibrary.
+bool Application::FlatThunkFile16(const char *leaf, bool system, char (&full)[260])
 {
-    const char *roots[] = {"C:\\WINDOWS\\SYSTEM", "C:\\WINDOWS"};
+    char program[260];
+    snprintf(program, sizeof program, "%s", modules[0].path);
+    char *cut = strrchr(program, '\\');
+    if (cut) *cut = 0;
+    const char *roots[] = {system || !cut ? nullptr : program, system ? nullptr : ".", "C:\\WINDOWS\\SYSTEM", "C:\\WINDOWS"};
     for (const char *root : roots)
     {
-        char path[260];
+        if (!root)
+            continue;
+        char path[600];
         snprintf(path, sizeof path, "%s\\%s", root, leaf);
         unsigned handle = 0, status = 0;
-        if (!files.Open(path, 1, 1, 3, 0, handle, status))
+        if (!files.FullPath(path, full) && !files.Open(full, 1, 1, 3, 0, handle, status))
         {
             files.Close(handle);
             return true;
@@ -41,7 +50,7 @@ bool Application::FlatThunkFile16(const char *leaf)
 
 // The 16-bit thunk data block `name` of the hosted module `dll16`, loading
 // the module (and running its initialization) when the process has not yet.
-unsigned Application::Win16HostedThunkData(const char *dll16_text, const char *name_text, unsigned &module)
+unsigned Application::Win16HostedThunkData(const char *dll16_text, const char *name_text, bool system, unsigned &module)
 {
     module = 0;
     // Both names may sit in the rotating slots of ReadString; loading the
@@ -55,15 +64,11 @@ unsigned Application::Win16HostedThunkData(const char *dll16_text, const char *n
         if (*p == '\\' || *p == '/' || *p == ':')
             leaf = p + 1;
     unsigned error = 0;
-    const char *roots[] = {"C:\\WINDOWS\\SYSTEM", "C:\\WINDOWS"};
-    for (const char *root : roots)
-    {
-        char path[260];
-        snprintf(path, sizeof path, "%s\\%s", root, leaf);
-        module = Win16HostedLibrary(path, error);
-        if (module || (error != 2 && error != 3))
-            break;
-    }
+    // A module the process has already loaded is found by its name alone.
+    char path[260];
+    if (!FlatThunkFile16(leaf, system, path))
+        snprintf(path, sizeof path, "C:\\WINDOWS\\SYSTEM\\%.230s", leaf);
+    module = Win16HostedLibrary(path, error);
     if (!module)
     {
         if (log)

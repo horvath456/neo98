@@ -11,7 +11,22 @@ class Fiber
     ~Fiber();
     Fiber(const Fiber &) = delete;
     Fiber &operator=(const Fiber &) = delete;
-    bool Start(Entry, void *, unsigned stack_bytes = 1024 * 1024);
+    // Window procedures stand in each other on this stack
+    // (Application::EnterCallback). The system gives the pages as they are
+    // touched. The frames of AddressSanitizer are several times larger.
+#if defined(__SANITIZE_ADDRESS__)
+#define NEO98_FIBER_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NEO98_FIBER_ASAN 1
+#endif
+#endif
+#ifdef NEO98_FIBER_ASAN
+    static constexpr unsigned DefaultStack = 16 * 1024 * 1024;
+#else
+    static constexpr unsigned DefaultStack = 4 * 1024 * 1024;
+#endif
+    bool Start(Entry, void *, unsigned stack_bytes = DefaultStack);
     void Resume();
     void Yield();
     bool Finished() const
