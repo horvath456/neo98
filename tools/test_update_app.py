@@ -79,7 +79,8 @@ class Packages:
     def __init__(self, work):
         self.work, self.made = work, {}
         self.host = work / 'test-update-host'
-        compile_c('clang++', *FLAGS, ROOT / 'tools/test_update_host.cpp', '-I' + str(ROOT / 'src'), ROOT / 'src/volume.cpp', '-lz', '-o', self.host)
+        # Of the runtime only the volumes, which need nothing of Windows.
+        compile_c('clang++', *FLAGS, 'tools/test_update_host.cpp', '-Isrc', 'src/volume.cpp', '-lz', '-o', self.host)
 
     def python(self, path):
         path.parent.mkdir(parents=True)
