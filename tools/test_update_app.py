@@ -142,7 +142,9 @@ class Packages:
 
     @staticmethod
     def image(app, package):
-        """A disk image with this app; hdiutil is busy at times on a runner."""
+        """A disk image with this app; hdiutil is busy at times on a runner.
+        As in a release the app has the Finder's flag for a hidden ".app"."""
+        subprocess.run(['xattr', '-wx', 'com.apple.FinderInfo', '00' * 8 + '0010' + '00' * 22, str(app)], check=True)
         for attempt in range(5):
             made = subprocess.run(['hdiutil', 'create', '-quiet', '-ov', '-volname', 'Neo98', '-srcfolder', str(app.parent),
                                    '-format', 'UDZO', str(package.with_suffix('.new.dmg'))], capture_output=True, text=True)
@@ -277,7 +279,8 @@ class Helper(Case):
     def test_prepare_and_install(self):
         self.server.publish(PACKAGES.make('0.2.10')[0], '0.2.10')
         status = self.run_helper()
-        self.assertEqual((status['state'], status['version'], status['states.dos']), ('ready', '0.2.10', 'dos-3-core'))
+        self.assertEqual((status['state'], status.get('reason'), status['version'], status['states.dos']),
+                         ('ready', None, '0.2.10', 'dos-3-core'))
         self.assertEqual(status['page'], update_app.REPOSITORY + '/releases/tag/v0.2.10')
         self.assertEqual(self.version(), 'Neo98 0.2.9')
         # Prepared once, not again with every look.

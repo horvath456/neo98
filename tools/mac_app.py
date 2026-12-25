@@ -431,9 +431,11 @@ def seal(app):
     whatever the user allowed."""
     identity = signing_identity()
     signing_options = [] if identity == '-' else ['--options', 'runtime', '--timestamp']
-    subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, '--entitlements',
-                    str(ROOT / 'tools/arm64_hypervisor.entitlements'), str(app)], check=True, capture_output=True)
-    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True, capture_output=True)
+    for command in (['--force', '--sign', identity, *signing_options, '--entitlements',
+                     str(ROOT / 'tools/arm64_hypervisor.entitlements')], ['--verify', '--deep', '--strict']):
+        result = subprocess.run(['codesign', *command, str(app)], capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(f'codesign {command[0]}: {result.stderr.strip()}')
 
 
 def build_app(build=True, target=APP):

@@ -317,6 +317,11 @@ def unpack_image(image, folder):
                 break
             time.sleep(1)
     mount.rmdir()
+    # The disk image hides the ".app" in its window with a flag of the Finder
+    # on the bundle (tools/dmg_layout.py), which a strict check of the
+    # signature refuses. The signature does not cover it, and an app on the
+    # disk shows without ".app" anyway.
+    tool('/usr/bin/xattr', '-d', 'com.apple.FinderInfo', new)
     return new
 
 
