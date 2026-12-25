@@ -144,15 +144,20 @@ class Packages:
     @staticmethod
     def image(app, package):
         """A disk image with this app; hdiutil is busy at times on a runner.
-        As in a release the app has the Finder's flag for a hidden ".app"."""
-        subprocess.run(['xattr', '-wx', 'com.apple.FinderInfo', '00' * 8 + '0010' + '00' * 22, str(app)], check=True)
-        for attempt in range(5):
-            made = subprocess.run(['hdiutil', 'create', '-quiet', '-ov', '-volname', 'Neo98', '-srcfolder', str(app.parent),
-                                   '-format', 'UDZO', str(package.with_suffix('.new.dmg'))], capture_output=True, text=True)
-            if not made.returncode:
-                package.with_suffix('.new.dmg').replace(package)
-                return
-            time.sleep(2)
+        As in a release the app in it has the Finder's flag for a hidden
+        ".app". The app itself does not keep it: nothing signs it then."""
+        flag = 'com.apple.FinderInfo'
+        subprocess.run(['xattr', '-wx', flag, '00' * 8 + '0010' + '00' * 22, str(app)], check=True)
+        try:
+            for attempt in range(5):
+                made = subprocess.run(['hdiutil', 'create', '-quiet', '-ov', '-volname', 'Neo98', '-srcfolder', str(app.parent),
+                                       '-format', 'UDZO', str(package.with_suffix('.new.dmg'))], capture_output=True, text=True)
+                if not made.returncode:
+                    package.with_suffix('.new.dmg').replace(package)
+                    return
+                time.sleep(2)
+        finally:
+            subprocess.run(['xattr', '-d', flag, str(app)], check=True)
         raise RuntimeError('hdiutil create: ' + made.stderr)
 
 
