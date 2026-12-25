@@ -158,7 +158,7 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, folder):
-        self.folder, self.asked, self.status, self.cut = folder, [], None, False
+        self.folder, self.asked, self.status, self.cut, self.slow = folder, [], None, False, 0
         super().__init__(('127.0.0.1', 0), functools.partial(Handler, directory=str(folder)))
         self.address = f'http://127.0.0.1:{self.server_port}'
         threading.Thread(target=self.serve_forever, args=(0.02,), daemon=True).start()
@@ -179,6 +179,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         self.server.asked.append(self.path)
+        time.sleep(self.server.slow)
         if self.server.status:
             self.send_error(self.server.status)
         elif self.server.cut and self.path.endswith(PACKAGE):
@@ -450,6 +451,19 @@ class Helper(Case):
             self.run_helper(code=3)
         self.assertEqual(self.server.asked, [])
 
+    def test_install_waits_for_a_look(self):
+        self.server.publish(PACKAGES.make('0.2.10')[0], '0.2.10')
+        self.run_helper()
+        lock = (self.work / 'lock').open('w')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        self.addCleanup(setattr, update_app, 'PATIENCE', update_app.PATIENCE)
+        update_app.PATIENCE = 0.2
+        self.run_helper('install', code=3)
+        update_app.PATIENCE = 60
+        threading.Timer(0.3, lock.close).start()
+        self.run_helper('install')
+        self.assertEqual(self.version(), 'Neo98 0.2.10')
+
     @unittest.skipIf(MACOS, 'the unpacked folder of the Linux archive')
     def test_archive_folder(self):
         self.server.publish(PACKAGES.make('0.2.10')[0], '0.2.10')
@@ -544,15 +558,15 @@ class Host(Case):
         self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
         return result.stdout
 
-    def look(self, **more):
-        """A session in which the helper looks for an update, until it is done."""
+    def look(self, until='state=', **more):
+        """A session in which the helper looks for an update, up to a line of
+        its output: the one of the helper, which has written the status then."""
         process = subprocess.Popen(self.command(), env=self.environment(TEST_LOOP='60', **more), stdout=subprocess.PIPE, text=True)
         lines = []
         for line in process.stdout:
             lines.append(line)
-            if line.startswith(('state=', 'NOTICE', 'PAGE')):
+            if line.startswith(until):
                 break
-        time.sleep(0.6)
         process.terminate()
         lines += process.stdout.readlines()
         process.wait()
@@ -578,7 +592,7 @@ class Host(Case):
 
     def test_silent_update(self):
         self.publish()
-        said = self.look()
+        said = self.look('MENU Install')
         self.assertIn('MENU Check for updates … automatic=1', said)
         self.assertIn('MENU Install Neo98 0.2.10 … automatic=1', said)
         self.assertNotIn('NEO98 HOST ask', said)
@@ -638,7 +652,7 @@ class Host(Case):
 
     def test_from_the_menu(self):
         self.publish()
-        said = self.look(TEST_DO='update', NEO98_UPDATE_ANSWER='2')
+        said = self.look('NEO98 HOST ask', TEST_DO='update', NEO98_UPDATE_ANSWER='2')
         self.assertIn('MENU Checking for updates … (busy) automatic=1', said)
         self.assertIn('ask Neo98 0.2.10 is ready: Windows closes and starts again in the new version. Save your work first. '
                       '[Restart and install] [Install at the next start] [Cancel]', said)
@@ -647,10 +661,20 @@ class Host(Case):
         self.assertIn('RESTART\n', said)
         self.assertEqual(said.splitlines()[-2:], ['NEO98 HOST updated from=0.2.9 to=0.2.10', 'RUN 0.2.10 [--exe] [x]'])
 
+    def test_restart_during_a_look(self):
+        """The answer comes while the helper has the folder: the restart waits for it."""
+        self.publish()
+        self.look()
+        update_app.write_status(self.work, update_app.read_status(self.work) | {'checked': 1})
+        self.server.slow = 1.5
+        said = self.start(TEST_LOOP='60', TEST_DO='update-ready', NEO98_UPDATE_ANSWER='0', NEO98_HOST_SESSION='1').splitlines()
+        self.assertLess(said.index('state=ready version=0.2.10'), said.index('RESTART'))
+        self.assertEqual(said[-1], 'RUN 0.2.10')
+
     def test_menu_without_an_update(self):
-        self.assertIn('NOTICE Neo98 is up to date: Version 0.2.9 is the newest one.', self.look(TEST_DO='update'))
+        self.assertIn('NOTICE Neo98 is up to date: Version 0.2.9 is the newest one.', self.look('NOTICE', TEST_DO='update'))
         self.server.status = 500
-        self.assertIn('NOTICE No update was installed: GitHub answered with error 500.', self.look(TEST_DO='update'))
+        self.assertIn('NOTICE No update was installed: GitHub answered with error 500.', self.look('NOTICE', TEST_DO='update'))
 
     def test_saved_states(self):
         for game, name, kind, engine in (('One', 'a', 'dos', 'dos-3-core'), ('One', 'b', 'dos', 'dos-2-core'),

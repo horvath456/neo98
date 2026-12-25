@@ -545,7 +545,7 @@ class Watch
     void Looked(int code)
     {
         Load();
-        if (!manual)
+        if (!manual || restart)
             return;
         // The person chose the item while a look of the host's own ran, which
         // does not ask GitHub more than once a day.
@@ -597,7 +597,7 @@ class Watch
             child = 0;
             Looked(ended > 0 && WIFEXITED(result) ? WEXITSTATUS(result) : -1);
         }
-        else if (now >= next_check)
+        else if (now >= next_check && !restart)
         {
             next_check = now + std::chrono::hours(6);
             if (choices.automatic)
@@ -645,7 +645,8 @@ class Watch
         if (on)
             next_check = Clock::now();
     }
-    // The host ends the machine and starts over (NEO98_UPDATE_NOW is set).
-    bool Restart() const { return restart; }
+    // The host ends the machine and starts over (NEO98_UPDATE_NOW is set). Not
+    // while the helper still looks: it has the folder the install needs.
+    bool Restart() const { return restart && !child; }
 };
 } // namespace HostUpdate

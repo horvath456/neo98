@@ -64,6 +64,8 @@ FORMAT = 1
 IDENTIFIER = 'at.andreas-horvath.neo98'
 PACKAGES = {'macos-arm64': 'Neo98.dmg', 'linux-x64': 'Neo98-x86_64.AppImage'}
 INTERVAL = 20 * 3600
+# How long an install waits for a look that a Neo98 left behind when it ended.
+PATIENCE = 5
 LARGEST = 1 << 30
 MACOS = sys.platform == 'darwin'
 # What stays known when a prepared package is dropped.
@@ -524,11 +526,16 @@ def main(argv=None):
         parser.error(f'{arguments.release} describes no release')
     arguments.work.mkdir(parents=True, exist_ok=True)
     with (arguments.work / 'lock').open('w') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            print('Another Neo98 is updating.')
-            return 3
+        until = time.monotonic() + (PATIENCE if arguments.command == 'install' else 0)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= until:
+                    print('Another Neo98 is updating.')
+                    return 3
+                time.sleep(0.05)
         code = 0
         if arguments.command == 'install':
             status, code = install(arguments, release)
