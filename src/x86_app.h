@@ -548,6 +548,8 @@ private:
     void HeapFree(unsigned &total, unsigned &largest) const;
     bool InitializeCpuDescription();
     unsigned InstanceVersion(unsigned instance);
+    // The instance of USER itself, as this process names it.
+    unsigned UserInstance();
     void DescribeProcessor(const unsigned *vendor);
     unsigned cpu_signature = 0;
     unsigned ProcessMemoryApi(ApiName, const unsigned *);
