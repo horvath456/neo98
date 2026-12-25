@@ -9,6 +9,7 @@
 // queue in its main loop, the same place that reads the keyboard and SIGUSR2.
 //
 #pragma once
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,6 +53,8 @@ enum class Action
     StateList,    // Machine > States … (Cmd+Shift+Z): the window with all states
     GameCreate, GameList, GameLaunch,
     Microphone, // Machine > Microphone in Windows; value 1 gives Windows the host's microphone
+    Update,          // Neo98 > Check for updates ... (tools/host_update.h): what the title of the item says
+    UpdateAutomatic, // Neo98 > Install updates automatically; value 1 turns it on
 };
 struct Request
 {
@@ -91,6 +94,11 @@ struct State
     bool wifi = false;       // Windows sees the Mac's wireless adapter (tools/host_devices)
     bool microphone = true;  // Windows sees the host's microphone as its recording device (src/sound.h)
     std::string address;     // the card's address as the guest sees it, empty without one
+    // The title of the item for updates (tools/host_update.h); empty in a
+    // build that does not update itself, whose menu has neither item. Busy
+    // while the person waits for an answer.
+    std::string update;
+    bool update_automatic = true, update_busy = false;
 };
 
 // Builds the menu bar and makes it the main menu of the application. Under
@@ -119,6 +127,12 @@ bool Next(Request &request);
 // Queues a request the host makes itself (a disc image opened in the Finder).
 void Post(const Request &request);
 void Notice(const char *title, const char *message);
+// A question with up to three buttons, the first one the default. `answer`
+// gets the number of the button: before Ask returns on the Mac, later out of
+// Pump on Linux, and never where nobody can see the question.
+void Ask(const char *title, const char *message, const std::vector<std::string> &buttons, const std::function<void(int)> &answer);
+// A page in the browser of the host.
+void OpenPage(const char *address);
 // 0: close, 1: settings, 2: retry.
 int DosFailure(const char *path, const char *message);
 

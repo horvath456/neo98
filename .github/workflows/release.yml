@@ -3,11 +3,19 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version of a test build that updates itself, such as 0.0.1 (nothing is published)
+        default: ''
 permissions:
   contents: write
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: true
+env:
+  # What the packages call themselves and compare with latest.json
+  # (docs/UPDATES.md). Empty: a build that does not update itself.
+  NEO98_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
 jobs:
   macos:
     runs-on: macos-15
@@ -62,6 +70,10 @@ jobs:
           echo "NEO98_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
       - name: Build disk image and corresponding sources
         run: python3 tools/make_release_assets.py
+      - name: Update the app from one version to the next
+        # Needs a Developer ID signature: no other app replaces itself.
+        if: env.NEO98_SIGN_IDENTITY != '' && env.NEO98_RELEASE_VERSION != ''
+        run: python3 tools/test_update_package.py build/release-assets/Neo98.dmg
       - name: Notarize and staple optional signed release
         if: env.MACOS_CERT_P12 != '' && env.MACOS_CERT_PASSWORD != '' && env.NOTARY_KEY_P8 != '' && env.NOTARY_KEY_ID != '' && env.NOTARY_ISSUER_ID != ''
         shell: bash
@@ -74,7 +86,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: neo98-release-macos
-          path: build/release-assets/Neo98.dmg
+          path: |
+            build/release-assets/Neo98.dmg
+            build/release-assets/update-*.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
@@ -136,12 +150,16 @@ jobs:
           echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/build/toolchain/usr/lib" >> "$GITHUB_ENV"
       - name: Build the Linux package
         run: python3 tools/make_release_assets.py --no-sources
+      - name: Update the AppImage from one version to the next
+        if: env.NEO98_RELEASE_VERSION != ''
+        run: python3 tools/test_update_package.py build/release-assets/Neo98-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: neo98-release-linux
           path: |
             build/release-assets/Neo98-linux-x64.tar.gz
             build/release-assets/Neo98-x86_64.AppImage
+            build/release-assets/update-*.json
           if-no-files-found: error
           retention-days: 7
 
@@ -149,6 +167,9 @@ jobs:
     needs: [macos, linux]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: checkout
       - uses: actions/download-artifact@v4
         with:
           pattern: neo98-release-*
@@ -158,6 +179,11 @@ jobs:
         with:
           name: neo98-third-party-sources
           path: sources
+      - name: Description of the release for installed copies
+        # Published with the packages: an installed Neo98 finds the new
+        # version the moment the draft becomes the latest release.
+        if: env.NEO98_RELEASE_VERSION != ''
+        run: python3 checkout/tools/make_update_feed.py --version "$NEO98_RELEASE_VERSION" --assets assets
       - name: Checksums of all assets
         working-directory: assets
         run: |

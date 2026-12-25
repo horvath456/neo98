@@ -33,6 +33,7 @@
 #include "host_savestate.h"
 #include "host_machine_state.h"
 #include "host_state_window.h"
+#include "host_update.h"
 #include "host_game_menu.h"
 #include "host_exe_icon.h"
 #include "host_seamless.h"
@@ -1699,9 +1700,13 @@ int main(int real_argc, char **real_argv)
         }
         app_mode = true;
         host_first_option = 1;
+        if (const int code = HostUpdate::Command(real_argc, real_argv, HostMachineState::Engines()); code >= 0) return code;
         HostSettings::Load(settings);
         if (const int code = GameMachineCommand(real_argc, real_argv); code >= 0) return code;
         if (const int code = GameMachineStateCommand(real_argc, real_argv); code >= 0) return code;
+        // A prepared update goes in before anything of this version runs and
+        // before the launch is read: the new version gets its events.
+        HostUpdate::AtStart(real_argc, real_argv, HostMachineState::Engines(), settings.machine);
         // --game-machine NAME|FOLDER: this host is the game machine. From
         // here on its settings are the settings.ini in its folder, and its
         // log and crash reports have a folder of their own.
@@ -4238,8 +4243,22 @@ int main(int real_argc, char **real_argv)
             running = false;
         }
     };
+    // New versions of Neo98 (tools/host_update.h).
+    static HostUpdate::Watch updates;
+    auto serve_updates = [&]() {
+        updates.Turn();
+        const auto shown = std::make_tuple(menu_state.update, menu_state.update_automatic, menu_state.update_busy);
+        updates.Fill(menu_state);
+        if (shown != std::make_tuple(menu_state.update, menu_state.update_automatic, menu_state.update_busy)) HostMenu::Update(menu_state);
+        if (updates.Restart() && running) {
+            reboot_reason = "update";
+            reboot = true;
+            running = false;
+        }
+    };
     auto serve_menu = [&]() {
         HostMenu::Pump();
+        serve_updates();
         HostMenu::FullScreenBars((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0);
         MenuScript();
         serve_game_machines();
@@ -4315,6 +4334,8 @@ int main(int real_argc, char **real_argv)
             case HostMenu::Action::Reboot: reboot = true; running = false; break;
             case HostMenu::Action::Report: request_report("host-request"); break;
             case HostMenu::Action::Quit: running = false; break;
+            case HostMenu::Action::Update: updates.Chosen(); break;
+            case HostMenu::Action::UpdateAutomatic: updates.SetAutomatic(request.value != 0); break;
             case HostMenu::Action::Open: open_path(request.path); break;
             case HostMenu::Action::DosSettings: open_path(request.path, true); break;
             case HostMenu::Action::Preferences: {
@@ -4935,6 +4956,9 @@ int main(int real_argc, char **real_argv)
     // A machine out of a saved state stands paused until someone lets it go
     // on (tools/host_state.h).
     if (HostState::loaded) machine_pause(true, "state loaded");
+    if (app_mode)
+        updates.Begin(HostMachineState::Engines(), game_machine_folder.empty() ? settings.machine : settings.game_source,
+                      !game_machine_folder.empty());
     pacing.Start();
     // A turn of this loop that takes long is a stand of the whole machine:
     // every Windows thread and the sound streams wait. The beats tell the
@@ -6873,15 +6897,17 @@ int main(int real_argc, char **real_argv)
         // diagnosing one. Re-exec always gives the same clean start as the
         // first launch.
         char path[1024] = {};
-        // A state that is loaded is no reason for a report.
-        if (report_on_reboot && !state_reboot) write_report(*a, reboot_reason, path, sizeof path);
+        // Neither a state that is loaded nor an update is a reason for a report.
+        const bool update_reboot = !strcmp(reboot_reason, "update");
+        if (report_on_reboot && !state_reboot && !update_reboot) write_report(*a, reboot_reason, path, sizeof path);
         // A restart through ExitWindowsEx is Windows 98's own end of the
         // session, where VMM swaps a replaced hive; a restart after
-        // a hang is the reset button and does not.
-        if (!strcmp(reboot_reason, "exitwindows")) X86::Application::SystemExitHives();
+        // a hang is the reset button and does not. For an update Neo98 ends
+        // as a quit does.
+        if (update_reboot || !strcmp(reboot_reason, "exitwindows")) X86::Application::SystemExitHives();
         Files::System().Flush();
         Registry::Flush();
-        if (report_on_reboot && !state_reboot) printf("NEO98 HOST reboot report=%s\n", path);
+        if (report_on_reboot && !state_reboot && !update_reboot) printf("NEO98 HOST reboot report=%s\n", path);
         else printf("NEO98 HOST restart reason=%s\n", reboot_reason);
         fflush(stdout);
         X86::Application::SetCrashHook(nullptr, nullptr);

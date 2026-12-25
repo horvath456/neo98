@@ -34,6 +34,7 @@ inline bool full_screen = false;
 inline bool menu_updated = false;
 inline bool redraw = false;
 inline bool persistent_settings = true;
+inline std::string version; // of a release (tools/host_update.h), for the About box
 inline std::map<std::string, GtkWidget *> checks;
 inline HostMenu::State current;
 }
@@ -92,6 +93,33 @@ inline void Notice(const char *title, const char *message)
                      }),
                      nullptr);
     gtk_widget_show(dialog);
+}
+// A question with up to three buttons; `answer` gets the number of the one
+// that was pressed, and closing the window is the second.
+inline void Ask(const char *title, const char *message, const std::vector<std::string> &buttons, const std::function<void(int)> &answer)
+{
+    if (!Init()) return;
+    GtkWidget *dialog = gtk_message_dialog_new(shell ? GTK_WINDOW(shell) : nullptr, GTK_DIALOG_DESTROY_WITH_PARENT,
+                                               GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", title);
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s", message);
+    gtk_window_set_title(GTK_WINDOW(dialog), "Neo98");
+    for (size_t i = buttons.size(); i-- > 0;)
+        gtk_dialog_add_button(GTK_DIALOG(dialog), buttons[i].c_str(), int(i));
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), 0);
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](GtkDialog *dialog, gint response, gpointer data) {
+        // The callback may ask again; its own window goes first.
+        const auto answer = *static_cast<std::function<void(int)> *>(data);
+        gtk_widget_destroy(GTK_WIDGET(dialog));
+        answer(response >= 0 ? response : 1);
+    }), new std::function<void(int)>(answer), +[](gpointer data, GClosure *) { delete static_cast<std::function<void(int)> *>(data); }, GConnectFlags(0));
+    gtk_widget_show(dialog);
+}
+inline void OpenPage(const char *address)
+{
+    printf("NEO98 HOST page %s\n", address);
+    fflush(stdout);
+    if (Init())
+        gtk_show_uri_on_window(shell ? GTK_WINDOW(shell) : nullptr, address, GDK_CURRENT_TIME, nullptr);
 }
 inline void Choose(const std::string &action)
 {
@@ -242,8 +270,9 @@ inline void Activate(const std::string &action)
         ComDialog(unsigned(action[3] - '0'));
     else if (action == "about")
         Notice("About Neo98",
-               "Windows 98 programs on your Linux desktop.\n\nCtrl+Shift+M opens the "
-               "machine menu.\nCtrl+Shift+S toggles seamless mode.\nF11 toggles fullscreen.");
+               ((version.empty() ? std::string("Neo98") : "Neo98 " + version) +
+                "\nWindows 98 programs on your Linux desktop.\n\nCtrl+Shift+M opens the "
+                "machine menu.\nCtrl+Shift+S toggles seamless mode.\nF11 toggles fullscreen.").c_str());
     else
         HostMenu::Perform(action.c_str(), nullptr);
 }
@@ -260,7 +289,8 @@ inline GtkWidget *Item(GtkWidget *menu, const char *label, const std::string &ac
     g_object_set_data_full(G_OBJECT(item), "neo98-action", g_strdup(action.c_str()), g_free);
     if (check)
         checks[action] = item;
-    if (action == "state-save" || action == "state-load" || action == "states" || action == "dos-settings") checks[action] = item;
+    if (action == "state-save" || action == "state-load" || action == "states" || action == "dos-settings" ||
+        action == "update") checks[action] = item;
     return item;
 }
 inline void Separator(GtkWidget *menu)
@@ -370,6 +400,9 @@ inline GtkWidget *MenuBar()
     Item(window_menu, "_Minimize", "minimize");
     Item(window_menu, "_Start menu", "start-menu");
     menu = Submenu(bar, "_Help");
+    // Hidden in a build that does not update itself (Update).
+    for (GtkWidget *item : {Item(menu, "", "update"), Item(menu, "_Install updates automatically", "update-automatic", true)})
+        gtk_widget_set_no_show_all(item, TRUE);
     Item(menu, "_About Neo98", "about");
     return bar;
 }
@@ -392,7 +425,7 @@ inline void Update(const HostMenu::State &state)
         return std::tie(s.dos_program, s.states, s.states_last, s.states_blocked, s.paused,
                         s.pause_unfocused, s.online, s.net_listen, s.seamless, s.seamless_taskbar,
                         s.seamless_windows, s.seamless_icons, s.seamless_dock, s.wheel_focus,
-                        s.fullscreen, s.scale, s.guest_windows);
+                        s.fullscreen, s.scale, s.guest_windows, s.update, s.update_automatic, s.update_busy);
     };
     const bool changed = !menu_updated || controls(current) != controls(state);
     const bool windows_changed = current.guest_windows != state.guest_windows;
@@ -429,6 +462,14 @@ inline void Update(const HostMenu::State &state)
     Check("fullscreen", state.fullscreen);
     Check("scale1", state.scale == 1);
     Check("scale2", state.scale == 2);
+    if (auto found = checks.find("update"); found != checks.end())
+    {
+        gtk_menu_item_set_label(GTK_MENU_ITEM(found->second), state.update.c_str());
+        gtk_widget_set_sensitive(found->second, !state.update_busy);
+    }
+    Check("update-automatic", state.update_automatic);
+    for (const char *name : {"update", "update-automatic"})
+        if (checks.count(name)) gtk_widget_set_visible(checks[name], !state.update.empty());
     if (status)
         gtk_label_set_text(GTK_LABEL(status), state.paused   ? "Paused"
                                               : state.online ? "Ready · Network connected"

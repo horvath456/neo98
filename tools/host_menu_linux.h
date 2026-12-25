@@ -16,6 +16,9 @@ inline bool Installed() { return linux_installed; }
 inline void Update(const State &state) { linux_state = state; LinuxGtk::Update(state); }
 inline void Pump() { LinuxGtk::Pump(); }
 inline void Notice(const char *title, const char *message) { LinuxGtk::Notice(title, message); }
+inline void Ask(const char *title, const char *message, const std::vector<std::string> &buttons, const std::function<void(int)> &answer)
+{ LinuxGtk::Ask(title, message, buttons, answer); }
+inline void OpenPage(const char *address) { LinuxGtk::OpenPage(address); }
 inline bool Next(Request &request)
 {
     if (linux_requests.empty()) return false;
@@ -61,6 +64,8 @@ inline bool Perform(const char *name, const char *path)
     else if (action == "network") { request.action = Action::Network; request.value = !linux_state.online; }
     else if (action == "network-wifi") { request.action = Action::Wifi; request.value = !linux_state.wifi; }
     else if (action == "microphone") { request.action = Action::Microphone; request.value = !linux_state.microphone; }
+    else if (action == "update") request.action = Action::Update;
+    else if (action == "update-automatic") { request.action = Action::UpdateAutomatic; request.value = !linux_state.update_automatic; }
     else if (action == "ctrl-alt-delete") request.action = Action::CtrlAltDelete;
     else if (action == "seamless") request.action = Action::Seamless;
     else if (action == "seamless-taskbar") request.action = Action::SeamlessTaskbar;

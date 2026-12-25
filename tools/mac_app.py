@@ -24,6 +24,8 @@ Mac without this checkout, without Homebrew and without Python:
     Contents/Resources/toolkit/ QEMU, mtools, cabextract, tesseract and Python for setup
                                        (tools/setup_toolkit.py)
     Contents/Resources/Neo98.icns the icon, drawn by this file
+    Contents/Resources/release.json only in the packages of the release workflow: this app updates itself
+                                       (write_release, docs/UPDATES.md)
     Contents/Info.plist names the app as opener of.exe,.com,.bat,.pif,.lnk,.scr and viewer of.iso and.cue,
                                        and the service "Open as game machine" for.exe and.com in the Finder
 
@@ -32,8 +34,10 @@ The signature is ad hoc; nothing is notarised.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -53,7 +57,7 @@ IDENTIFIER = 'at.andreas-horvath.neo98'
 # --user and win98_import.py import nothing else.
 SETUP_FILES = ('setup_win98.py', 'win98_import.py', 'win98_c.py', 'win98_folder.py', 'win98_time_zone.py',
                'win98_glide_driver.py', 'win98_first_boot.py', 'win98_cabs.py', 'win98_iso.py', 'win98_source.py', 'win98_boot.py',
-               'import_registry.py', 'provenance.py', 'win98_isos.json')
+               'import_registry.py', 'provenance.py', 'win98_isos.json', 'update_app.py')
 SETUP_DIRECTORIES = ('freedos_boot',)
 SYSTEM_PREFIXES = ('/usr/lib/', '/System/')
 
@@ -317,9 +321,28 @@ GAME_SERVICE = {
 }
 
 
+def published_version():
+    """The version the release workflow builds, from NEO98_RELEASE_VERSION
+    (v0.2.0 or 0.2.0); empty for every other build."""
+    version = os.environ.get('NEO98_RELEASE_VERSION', '').strip().removeprefix('v')
+    if version and not re.fullmatch(r'\d+(\.\d+){1,3}', version):
+        raise RuntimeError(f'NEO98_RELEASE_VERSION is no version number: {version}')
+    return version
+
+
+def write_release(folder, platform):
+    """release.json, by which a package knows its version and that it may
+    replace itself with a newer one (tools/host_update.h). A build from a
+    checkout has none: an update would exchange it for a release."""
+    if published_version():
+        (folder / 'release.json').write_text(json.dumps({'version': published_version(), 'platform': platform}) + '\n')
+
+
 def release_version():
-    """The newest release tag reachable from HEAD (v0.2.0 gives 0.2.0); 0.0
-    for a checkout without tags."""
+    """The version of the release workflow, else the newest release tag
+    reachable from HEAD (v0.2.0 gives 0.2.0); 0.0 for a checkout without tags."""
+    if published_version():
+        return published_version()
     try:
         tag = subprocess.check_output(['git', 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'],
                                       cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
@@ -398,6 +421,21 @@ def sign_qemu(path, identity='-'):
         raise RuntimeError(f'{path}: missing allow-jit entitlement')
 
 
+def seal(app):
+    """Sign the bundle around programs and libraries that are signed already.
+
+    The program carries the entitlement of Hypervisor.framework: ARM64
+    programs run in a machine of that framework (docs/ARM64-APPS.md). With
+    the hardened runtime of a release, the camera and the microphone also
+    need theirs: without them macOS answers every capture with nothing,
+    whatever the user allowed."""
+    identity = signing_identity()
+    signing_options = [] if identity == '-' else ['--options', 'runtime', '--timestamp']
+    subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, '--entitlements',
+                    str(ROOT / 'tools/arm64_hypervisor.entitlements'), str(app)], check=True, capture_output=True)
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True, capture_output=True)
+
+
 def build_app(build=True, target=APP):
     from native_app import build_host, with_host_media
     from build_dosbox_pure import core_dylib
@@ -454,6 +492,7 @@ def build_app(build=True, target=APP):
     shutil.copytree(ROOT / 'LICENSES', resources / 'LICENSES')
     shutil.copyfile(ROOT / 'docs/FREEDOS-BOOT.md', resources / 'FREEDOS-BOOT.md')
     build_icon(resources / 'Neo98.icns', target.with_name(target.name + '.icon'))
+    write_release(resources, 'macos-arm64')
     commit = revision()
     for name in ('NEO98HW.EXE', 'NEO98CAP.DRV', 'NEO98FF.DLL', 'CAMERA.EXE', 'CAMERA.LNK'):
         shutil.copy2(ROOT / 'build/host-devices' / name, resources / name)
@@ -474,14 +513,7 @@ def build_app(build=True, target=APP):
             else:
                 subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, str(path)],
                                check=True, capture_output=True)
-    # The program carries the entitlement of Hypervisor.framework: ARM64
-    # programs run in a machine of that framework (docs/ARM64-APPS.md). With
-    # the hardened runtime of a release, the camera and the microphone also
-    # need theirs: without them macOS answers every capture with nothing,
-    # whatever the user allowed.
-    subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, '--entitlements',
-                    str(ROOT / 'tools/arm64_hypervisor.entitlements'), str(staging)], check=True, capture_output=True)
-    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(staging)], check=True, capture_output=True)
+    seal(staging)
     shutil.rmtree(target, ignore_errors=True)
     staging.rename(target)
     leftover = [name for name in dependencies(target / 'Contents/MacOS/Neo98')

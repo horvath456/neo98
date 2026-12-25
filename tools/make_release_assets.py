@@ -10,6 +10,10 @@ pins and patches give the same bytes, so a release can link to sources that
 are already published instead of attaching them again. Neo98's own source is
 the release tag (GitHub's source archive of it).
 
+With NEO98_RELEASE_VERSION (the release workflow sets it) the packages update
+themselves, and update-PLATFORM.json beside them says what
+tools/make_update_feed.py needs of this platform for latest.json.
+
 Run from the release checkout. No upload or GitHub operation is performed.
 """
 import argparse
@@ -104,6 +108,24 @@ def source_assets(output):
     checksums(output)
 
 
+def update_part(output, platform, program):
+    """What latest.json says of this platform, beyond the file itself: the
+    engines of the saved states, asked from the very program in the package."""
+    from mac_app import published_version
+    from update_app import PACKAGES
+    if not published_version():
+        return
+    said = subprocess.run([str(program), '--version'], check=True, capture_output=True, text=True).stdout
+    if said.strip() != 'Neo98 ' + published_version():
+        raise RuntimeError(f'The package calls itself {said.strip()}, not Neo98 {published_version()}')
+    lines = subprocess.run([str(program), '--state-engines'], check=True, capture_output=True, text=True).stdout
+    states = dict(line.split(' = ', 1) for line in lines.splitlines())
+    if not {'dos', 'windows'} <= set(states):
+        raise RuntimeError('The program does not name the engines of its saved states')
+    (output / f'update-{platform}.json').write_text(json.dumps(
+        {'version': published_version(), 'file': PACKAGES[platform], 'states': states}, indent=2) + '\n')
+
+
 def notarize(path, profile):
     """Have Apple's notary service check a signed app or disk image, then staple the ticket."""
     path = Path(path)
@@ -165,6 +187,7 @@ def main():
                                'see build/native-app/neo98-host.layout-problems')
         shutil.copy2(ROOT / 'build/Neo98-linux-x64.tar.gz', args.output / 'Neo98-linux-x64.tar.gz')
         shutil.copy2(ROOT / 'build/Neo98-x86_64.AppImage', args.output / 'Neo98-x86_64.AppImage')
+        update_part(args.output, 'linux-x64', appdir / 'AppRun')
     elif not args.sources_only:
         if sys.platform != 'darwin': parser.error('Binary packaging requires macOS arm64 or Linux x64')
         from mac_app import build_app, build_dmg, signing_identity
@@ -189,6 +212,7 @@ def main():
         allowed = {'libSDL2-2.0.0.dylib', 'libSDL3.dylib', 'libunicorn.2.dylib', 'libdosbox-pure.dylib'}
         unexpected = {p.name for p in frameworks.iterdir()} - allowed
         if unexpected: raise RuntimeError('Review licenses/source coverage for bundled libraries: ' + ', '.join(sorted(unexpected)))
+        update_part(args.output, 'macos-arm64', app / 'Contents/MacOS/Neo98')
         if args.notarize:
             notarize(app, args.notarize)
         dmg = build_dmg(build=False, app=app)

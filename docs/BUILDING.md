@@ -222,6 +222,14 @@ of the GPL components in the app (Unicorn, DOSBox Pure and the FreeDOS boot
 sector) and `SHA256SUMS`. The GitHub workflow in `.github/workflows` does
 the same when a `v*` tag is pushed.
 
+The workflow sets `NEO98_RELEASE_VERSION` to the tag. With it the packages
+know their version and update themselves ([UPDATES.md](UPDATES.md)), and the
+release gets a `latest.json`, by which installed copies find it. They do so
+from the moment the draft is published. Without the variable a package never
+looks for updates. To try an update before a release, start the workflow by
+hand twice, with the versions 0.0.1 and 0.0.2: it signs and notarizes both
+and publishes nothing.
+
 Releases carry a setup toolkit, built by `python3 tools/setup_toolkit.py`:
 QEMU (only `qemu-system-i386`), mtools, cabextract, Tesseract and Python,
 with every library they need. With it a downloaded release installs Windows
