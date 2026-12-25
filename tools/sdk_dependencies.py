@@ -7,7 +7,8 @@ sdk/dependencies.json pins each archive by URL and SHA-256. ensure(name)
 imports the selected files into third_party/<name>, once, and writes
 neo98-import.json there with origin, licence and the hash of every file; a
 later call verifies the files against it. The pattern is the one of
-tools/unicorn_dependencies.py.
+tools/unicorn_dependencies.py. A pin may name mirrors that hold the same
+archive, for a day its own server is away.
 
     musl-math musl (MIT): <math.h> and the algorithms of the C library of sdk/crt
                 (printf, scanf, numbers, strings, wide and multibyte
@@ -29,6 +30,7 @@ docs/ARM64-APPS.md.
 """
 from pathlib import Path, PurePosixPath
 import hashlib
+import http.client
 import io
 import json
 import shutil
@@ -138,16 +140,30 @@ def llvm_runtime(parts):
     return None
 
 
-def fetch(url):
-    with urllib.request.urlopen(url, timeout=300) as response:
+def fetch(url, timeout=300):
+    with urllib.request.urlopen(url, timeout=timeout) as response:
         return response.read()
+
+
+def pinned_archive(name, pin):
+    """The archive of a pin: from its address or, when that does not answer or
+    gives something else, from its mirrors. The checksum decides."""
+    addresses = [pin['url'], *pin.get('mirrors', ())]
+    for number, url in enumerate(addresses, 1):
+        try:
+            data = fetch(url, 300 if len(addresses) == 1 else 60)
+            if hashlib.sha256(data).hexdigest() != pin['sha256']:
+                raise RuntimeError(f'{name}: archive checksum mismatch')
+            return data
+        except (OSError, http.client.HTTPException, RuntimeError) as problem:
+            if number == len(addresses):
+                raise
+            print(f'{name}: {url}: {problem}; trying a mirror', flush=True)
 
 
 def archive_files(name, pin):
     """{relative path: bytes} of the files to import from the archive of a pin."""
-    archive_bytes = fetch(pin['url'])
-    if hashlib.sha256(archive_bytes).hexdigest() != pin['sha256']:
-        raise RuntimeError(f'{name}: archive checksum mismatch')
+    archive_bytes = pinned_archive(name, pin)
     members = {}
     with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode='r:*') as archive:
         if name == 'tzdata':
