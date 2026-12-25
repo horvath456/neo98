@@ -113,7 +113,8 @@ class Packages:
             app = folder / 'Neo98.app'
             contents = app / 'Contents'
             (contents / 'MacOS').mkdir(parents=True)
-            shutil.copy2(self.host if runs else '/usr/bin/false', contents / 'MacOS/Neo98')
+            # Not copy2: macOS protects its own programs with a flag nobody may set.
+            shutil.copy(self.host if runs else '/usr/bin/false', contents / 'MacOS/Neo98')
             with (contents / 'Info.plist').open('wb') as stream:
                 plistlib.dump({'CFBundleIdentifier': update_app.IDENTIFIER, 'CFBundleShortVersionString': version,
                                'CFBundleExecutable': 'Neo98', 'CFBundlePackageType': 'APPL'}, stream)
