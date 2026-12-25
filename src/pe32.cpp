@@ -554,7 +554,7 @@ bool Image::ResourceLabelAt(const ResourceKey *type, unsigned index,
             if (type->name) {
                 if (!candidate.text || candidate.length != type->length) continue;
                 unsigned j = 0;
-                while (j < candidate.length && U16(candidate.text + j * 2) == type->name[j]) ++j;
+                while (j < candidate.length && FoldName(U16(candidate.text + j * 2)) == FoldName(type->name[j])) ++j;
                 if (j != candidate.length) continue;
             } else if (candidate.text || candidate.id != type->id) continue;
             if (!(next & 0x80000000)) return false;

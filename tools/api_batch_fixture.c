@@ -97,6 +97,10 @@ void mainCRTStartup(void){
  Q before,now,after;W time[8];GetSystemTimeAsFileTime(&before);GetSystemTime(time);CHECK(SystemTimeToFileTime(time,&now));GetSystemTimeAsFileTime(&after);CHECK(before<=now&&now<=after);
  CHECK(EnumResourceTypesA(0,type_a,91)&&types==2&&names==3);
  types=names=0;CHECK(EnumResourceTypesW(0,type_w,92)&&types==2&&names==3);
+ /* The type is found whatever its case: Acrobat Reader 5.1 asks its plug-ins for PiPL, which they carry as PIPL. */
+ const W mixed[]={'c','U','s','t','O','m',0};
+ names=0;CHECK(EnumResourceNamesA(0,"cUstOm",name_a,77)&&names==1);
+ names=0;CHECK(EnumResourceNamesW(0,mixed,name_w,78)&&names==1);
  CHECK(!EnumResourceTypesA(0,stop_type,93)&&stops==1);
  CHECK(!EnumResourceTypesW(0,stop_type,93)&&stops==2);
  CHECK(!EnumResourceNamesA(0,ID(10),stop_name,94)&&stops==3);
