@@ -265,7 +265,13 @@ int main(int argc, char **argv)
                    list, User::Owner(list), frame);
             return 4;
         }
-        run(*a, 24); // let the drop-down paint before the capture
+        // The list slides in for 175 ms (src/x86_combobox.cpp). Slices that find
+        // work let no time pass, so a busy machine took the picture before the
+        // items were there: wait for the time, then let the list paint.
+        for (const auto opened = std::chrono::steady_clock::now();
+             std::chrono::steady_clock::now() - opened < std::chrono::milliseconds(500);)
+            run(*a, 1);
+        run(*a, 24);
         {
             // The open list is a real top-level window belonging to this sheet. The
             // capture below has to show it, and the sibling order has to keep it
