@@ -86,7 +86,10 @@ void run_file_test(void)
     check(bytes[0] == 'h' && bytes[4] == 'o' && !bytes[5] && !bytes[6] && !bytes[7] && bytes[8] == '!', 515);
     check(ReadFile(h, bytes, 32, &done, 0) && done == 0, 516);
     check(SetFilePointer(h, 2, 0, 0) == 2 && SetEndOfFile(h) && GetFileSize(h, 0) == 2, 517);
+    /* Acrobat Reader 5 keeps the handle of CreateFile in 16 bits. */
+    check(_llseek(h & 65535, 1, 0) == 1 && _lread((U)(int)(short)h, bytes, 32) == 1 && bytes[0] == 'e', 541);
     check(FlushFileBuffers(h) && CloseHandle(h) && !CloseHandle(h) && GetLastError() == 6, 518);
+    check(_llseek(h & 65535, 0, 0) == ~0u && !CloseHandle(h & 65535), 542);
     U data[80];
     h = FindFirstFileA("*.txt", data);
     check(h != ~0u && data[8] == 2 && equal((char *)data + 44, "contract.txt"), 519);
