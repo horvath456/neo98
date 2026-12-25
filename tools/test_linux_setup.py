@@ -24,6 +24,20 @@ def main():
         win98_c.journal(original).write_bytes(b'journal')
         import_machine(original, work / 'copy')
         assert win98_c.journal(work / 'copy').read_bytes() == b'journal'
+        # A folder off a PC: no files of Neo98 in it. The host opens the drive
+        # by the sidecar of its root ("Could not open drive C:" without it).
+        # Nor are its names in capitals, which a file system of Linux tells apart.
+        # Its registry files have to be real ones, so this needs the Win98 folder.
+        if win98_c.ready():
+            foreign = work / 'foreign'
+            for name in ('Windows/Explorer.exe', 'Windows/SYSTEM.DAT', 'Windows/USER.DAT', 'Windows/system.ini',
+                         'Windows/Fonts/vgafix.fon'):
+                path = foreign / name; path.parent.mkdir(parents=True, exist_ok=True)
+                win98_c.copy('C:\\' + name.replace('/', '\\'), path)
+            import_machine(foreign, work / 'foreign-copy')
+            assert win98_c.ready(work / 'foreign-copy')
+            assert (work / 'foreign-copy' / win98_c.SIDECAR).is_file()
+            assert not (foreign / win98_c.SIDECAR).exists()
         archive = work / 'win98.zip'
         with zipfile.ZipFile(archive, 'w') as stream:
             for file in original.rglob('*'):

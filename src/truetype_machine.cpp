@@ -61,6 +61,7 @@ struct State
     U view_top = ViewBase;
     Handle handles[HandleCount] = {};
     U last_error = 0, locale = 0x409;
+    U entries[EntryEnd] = {};   // address of each driver entry, from FileView up
     Reader reader = nullptr;
     Query query = nullptr;
 } machine;
@@ -596,6 +597,55 @@ bool FaultHook(X86::Cpu &, unsigned, unsigned address, unsigned, void *)
 U Word(const unsigned char *p) { return p[0] | U(p[1]) << 8; }
 U Long(const unsigned char *p) { return Word(p) | Word(p + 2) << 16; }
 
+// The driver entries of this GDI32.DLL. FdThkConnectionDataSL's connection
+// pushes the checksum of the thunk script, its own name and the target table:
+// one stub per entry, ascending. The stub of a driver entry pops the 16-bit
+// arguments and calls the driver; its other calls go through import jumps
+// (FF 25). The checksum is that of the interface with these 35 entries, so
+// another one has no known order and is refused.
+constexpr U FontThunkChecksum = 0x000a8e4e;
+bool FindEntries(const unsigned char *image, U size, U text, U text_end)
+{
+    static const char name[] = "FdThkConnectionDataSL";
+    if (text_end > size || text >= text_end)
+        return false;
+    U title = 0;
+    for (U i = text; i + sizeof name <= text_end && !title; ++i)
+        if (!memcmp(image + i, name, sizeof name))
+            title = i;
+    U table = 0;
+    for (U i = text; title && i + 17 <= text_end && !table; ++i)
+        if (image[i] == 0x68 && Long(image + i + 1) == FontThunkChecksum && image[i + 5] == 0x68 &&
+            Long(image + i + 6) == ImageBase + title && image[i + 10] == 0x68 && image[i + 15] == 0x52 &&
+            image[i + 16] == 0xe9)
+            table = Long(image + i + 11) - ImageBase;
+    if (table < text || table >= text_end || text_end - table < EntryEnd * 4)
+        return false;
+    for (U n = FileView; n < EntryEnd; ++n)
+    {
+        const U stub = Long(image + table + n * 4) - ImageBase;
+        const U end = n + 1 < EntryEnd ? Long(image + table + (n + 1) * 4) - ImageBase : stub + 0x60;
+        if (stub < text || end > text_end || stub >= end)
+            return false;
+        U found = 0;
+        for (U at = stub; at + 5 <= end; ++at)
+        {
+            if (image[at] != 0xe8)
+                continue;
+            const U target = at + 5 + Long(image + at + 1);
+            if (target < text || target >= text_end - 1 || (image[target] == 0xff && image[target + 1] == 0x25))
+                continue;
+            if (found && found != target)
+                return false;
+            found = target;
+        }
+        if (!found)
+            return false;
+        machine.entries[n] = ImageBase + found;
+    }
+    return true;
+}
+
 // Maps GDI32.DLL at its base and points every import at a trap. The image
 // has relocations but keeps its base here, so nothing is relocated.
 bool LoadImage()
@@ -613,6 +663,7 @@ bool LoadImage()
     const U sections = ok ? Word(file + pe + 6) : 0, optional = ok ? Word(file + pe + 0x14) : 0;
     const U image_size = ok ? (Long(file + pe + 0x50) + 0xfff) & ~0xfffu : 0;
     ok = ok && image_size && Map(ImageBase, image_size) && Put(ImageBase, file, Long(file + pe + 0x54));
+    U text = 0, text_end = 0;
     for (U i = 0; ok && i < sections; ++i)
     {
         const unsigned char *s = file + pe + 0x18 + optional + i * 40;
@@ -622,10 +673,24 @@ bool LoadImage()
             break;
         }
         const U address = Long(s + 12), raw = Long(s + 16), offset = Long(s + 20);
+        if (!memcmp(s, ".text\0\0", 8))
+            text = address, text_end = address + (raw < Long(s + 8) || !Long(s + 8) ? raw : Long(s + 8));
         if (raw && (offset > size || raw > size - offset || address + raw > image_size))
             ok = false;
         else if (raw)
             ok = Put(ImageBase + address, file + offset, raw < Long(s + 8) || !Long(s + 8) ? raw : Long(s + 8));
+    }
+    if (ok)
+    {
+        unsigned char *image = static_cast<unsigned char *>(malloc(image_size));
+        const bool found = image && Get(ImageBase, image, image_size) && FindEntries(image, image_size, text, text_end);
+        free(image);
+        if (!found)
+        {
+            free(file);
+            snprintf(machine.failure, sizeof machine.failure, "TrueType machine: GDI32.DLL has no known font driver");
+            return false;
+        }
     }
     // Imports: every name gets a sixteen-byte stub "ret n" (C2 nn 00) that the
     // trap hook serves before it runs; a name without provider gets "hlt".
@@ -747,7 +812,7 @@ bool Start()
 U Call(U entry, const U *arguments, U count, bool &ok)
 {
     ok = false;
-    if (!machine.started || machine.stopped)
+    if (!machine.started || machine.stopped || entry < FileView || entry >= EntryEnd)
         return 0;
     U esp = StackBase + StackBytes - 64 - count * 4;
     for (U i = 0; i < count; ++i)
@@ -756,7 +821,7 @@ U Call(U entry, const U *arguments, U count, bool &ok)
     SetDword(esp, Return);
     SetRegister(X86::Reg::Esp, esp);
     SetRegister(X86::Reg::Ebp, 0);
-    const unsigned error = machine.cpu->Run(entry, Return);
+    const unsigned error = machine.cpu->Run(machine.entries[entry], Return);
     if (error != X86::CpuError::Ok && !machine.stopped)
     {
         char text[120];

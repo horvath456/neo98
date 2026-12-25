@@ -33,24 +33,27 @@ bool Start();
 bool Started();
 const char *Failure();
 
-// The driver entries (index into the table, 32-bit target).
+// The driver entries: their index in the target table of the font-driver
+// thunks. Start reads the addresses out of the installation's own GDI32.DLL:
+// an update of Windows (4.10.2227, say) moves the code by a few bytes.
 enum Entry : U
 {
-    FileView = 0xbff29e30,        // 20
-    FindFile = 0xbff29978,        // 21
-    FixedSqrt = 0xbff29cf9,       // 22
-    Vdmx = 0xbff2c94c,            // 23
-    Glyph = 0xbff29f47,           // 24
-    Widths = 0xbff2bdb2,          // 25
-    FreeContext = 0xbff2c92e,     // 26
-    SetTransform = 0xbff2c6e8,    // 27
-    NewContext = 0xbff2c55a,      // 28
-    Initialize = 0xbff2a9ea,      // 29
-    GlyphIndices = 0xbff2adeb,    // 30
-    FileHeader = 0xbff2b0eb,      // 31
-    FontData = 0xbff2abf4,        // 32
-    CloseFile = 0xbff2ab77,       // 33
-    OpenFile = 0xbff2aac3,        // 34
+    FileView = 20,
+    FindFile = 21,
+    FixedSqrt = 22,
+    Vdmx = 23,
+    Glyph = 24,
+    Widths = 25,
+    FreeContext = 26,
+    SetTransform = 27,
+    NewContext = 28,
+    Initialize = 29,
+    GlyphIndices = 30,
+    FileHeader = 31,
+    FontData = 32,
+    CloseFile = 33,
+    OpenFile = 34,
+    EntryEnd = 35,
 };
 
 // Calls one entry with stdcall arguments. `ok` false: the machine stopped

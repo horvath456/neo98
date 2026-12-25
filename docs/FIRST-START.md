@@ -160,3 +160,24 @@ seconds. The volume now takes the old index away first, so the rename
 replaces nothing (`tools/host_volume.h`); the taskbar came after 63 seconds
 on the same disk. Tests that need a finished desktop start from the kept
 first logon (`tools/first_logon.py`), not from setup's drive.
+
+## A Windows folder with updated system files
+
+A folder copied off a PC can carry newer system files than the CD:
+GDI32.DLL 4.10.2227 and KERNEL32.DLL 4.10.2225 from the updates, MSVCRT.DLL
+6.00.9782 from Internet Explorer or Office. Their code and tables lie a few
+bytes to a few pages away from those of the CD. Neo98 called the font driver
+in GDI32.DLL at the addresses of the CD's version, so no TrueType text
+appeared at all: desktop icons without names, a black Start button, an empty
+taskbar. It also refused an MSVCRT.DLL of another date. It now finds the
+driver through the table of GDI32's font thunks (`FindEntries` in
+`src/truetype_machine.cpp`), and the tables of KERNEL32, GDI32 and MSVCRT
+through their exports and the code that reads them (`tools/host_windows_data.h`,
+`tools/host_windows_locale.h`). A GDI32.DLL whose font thunks have another
+interface is refused with a message.
+
+`tools/linux_setup.py import` gives the root of such a folder its
+`.neo98-index`, which the host opens the drive by; without it the start
+ended with "Could not open drive C:". It also takes a copy whose names are
+not in capitals (`Windows/Explorer.exe`), which Linux tells apart from
+`WINDOWS/EXPLORER.EXE` (`tools/test_linux_setup.py`).
