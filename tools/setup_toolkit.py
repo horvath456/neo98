@@ -317,7 +317,8 @@ def check(toolkit):
     commands = [[toolkit / 'bin/qemu-system-i386', '-L', toolkit / 'share/qemu', '--version'],
                 [toolkit / 'bin/mcopy', '--version'], [toolkit / 'bin/cabextract', '--version'],
                 [toolkit / 'bin/tesseract', '--list-langs'], [toolkit / 'python/bin/python3', '-c',
-                                                             'import ssl, zlib, json, hashlib, zipfile, tarfile, socket, concurrent.futures; print("python ok")']]
+                                                             'import ssl, zlib, json, hashlib, zipfile, tarfile, socket, concurrent.futures, '
+                                                             'ctypes, fcntl, plistlib, urllib.request; print("python ok")']]
     for command in commands:
         result = subprocess.run(list(map(str, command)), capture_output=True, text=True, env=env)
         text = (result.stdout + result.stderr).strip().splitlines()

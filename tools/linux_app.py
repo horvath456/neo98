@@ -11,10 +11,11 @@ import sys
 import tarfile
 from native_app import ROOT, build_host, build_fast, build_kms_host, native_x64, with_host_media
 from build_dosbox_pure import core_dylib
+from mac_app import write_release
 
 SETUP_FILES = ('linux_setup.py', 'setup_win98.py', 'win98_import.py', 'win98_c.py', 'win98_folder.py', 'win98_time_zone.py',
                'win98_glide_driver.py', 'win98_first_boot.py', 'win98_cabs.py', 'win98_iso.py', 'win98_source.py', 'win98_boot.py',
-               'import_registry.py', 'provenance.py', 'win98_isos.json')
+               'import_registry.py', 'provenance.py', 'win98_isos.json', 'update_app.py')
 LAUNCHER = r'''#!/bin/sh
 set -eu
 neo98_bundle=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -120,7 +121,7 @@ APPIMAGE_RUNTIME = {
 }
 
 
-def appimage(appdir):
+def appimage(appdir, out=ROOT / 'build/Neo98-x86_64.AppImage'):
     """The AppDir as one file to download and start: the runtime, then the
     folder as a squashfs image. The same input gives the same bytes."""
     import hashlib, urllib.request
@@ -137,7 +138,6 @@ def appimage(appdir):
     if hashlib.sha256(runtime).hexdigest() != APPIMAGE_RUNTIME['sha256']:
         raise RuntimeError('Cached AppImage runtime checksum mismatch')
     image = ROOT / f'build/.Neo98-{os.getpid()}.squashfs'
-    out = ROOT / 'build/Neo98-x86_64.AppImage'
     try:
         subprocess.run(['mksquashfs', str(appdir), str(image), '-root-owned', '-noappend', '-no-xattrs',
                         '-comp', 'zstd', '-Xcompression-level', '19', '-b', '1M',
@@ -213,6 +213,7 @@ def package(no_build=False, *, release=False, image=False):
     for name in (('MEDIACTR.EXE', 'MEDIACTR.LNK', 'service.neo98')
                  if with_host_media() else ()):
         (shutil.copytree if name == 'service.neo98' else shutil.copy2)(ROOT / 'build/host-media' / name, staging / 'usr/share/neo98' / name)
+    write_release(staging / 'usr/share/neo98', 'linux-x64')
     shutil.copy2(ROOT / 'tools/linux_desktop_install.py', staging / 'usr/share/neo98/linux_desktop_install.py')
     launcher = staging / 'AppRun'; launcher.write_text(LAUNCHER); launcher.chmod(0o755)
     (staging / 'neo98.svg').write_text(ICON)
@@ -230,6 +231,8 @@ def package(no_build=False, *, release=False, image=False):
         'user in the groups video and input.\n'
         'Use ./AppRun --install-launcher to install a launcher and register Neo98 for Open With.\n'
         'For double-click launching, select Neo98 as the default application in your file manager.\n'
+        'Neo98-x86_64.AppImage looks for new versions on GitHub and installs them when it next starts;\n'
+        'Help > Install updates automatically turns that off. This folder only tells you about them.\n'
         'This package contains no Windows files.\n'
         'This package is distributed under the GNU GPL version 3 (LICENSES/GPL-3.0.txt),\n'
         'because it includes shaderc (Apache 2.0). Neo98 itself is licensed under the\n'

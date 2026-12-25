@@ -21,12 +21,12 @@ std::string panel_answer;
 bool panel_answered = false;
 NSMenuItem *com_items[4], *cdrom_info, *drive_info, *eject_item, *scale_items[2], *fullscreen_item, *reboot_item, *mouse_item, *online_item, *pause_item, *pause_unfocused_item, *state_line, *state_save_item, *state_load_item, *state_list_item, *state_info,
     *network_info, *listen_item, *wifi_item, *microphone_item, *seamless_item, *seamless_taskbar_item, *seamless_windows_item,
-    *seamless_icons_item, *seamless_dock_item, *wheel_focus_item;
+    *seamless_icons_item, *seamless_dock_item, *wheel_focus_item, *update_item, *update_automatic_item;
 NSMenu *windows_menu;
 std::vector<std::pair<unsigned, std::string>> listed_windows;
 // The menu bar shows in full screen (FullScreenMenuBar) until a choice in it.
 bool full_screen_menu = false;
-bool online_state = true, listen_lan = false, wifi_state = false, microphone_state = true;
+bool online_state = true, listen_lan = false, wifi_state = false, microphone_state = true, update_automatic_state = true;
 
 void Push(HostMenu::Action action, int value = 0, const std::string &path = std::string())
 {
@@ -170,6 +170,10 @@ std::string com_endpoints[4];
         Push(Action::Wifi, wifi_state ? 0 : 1);
     else if ([name isEqualToString:@"microphone"])
         Push(Action::Microphone, microphone_state ? 0 : 1);
+    else if ([name isEqualToString:@"update"])
+        Push(Action::Update);
+    else if ([name isEqualToString:@"update-automatic"])
+        Push(Action::UpdateAutomatic, update_automatic_state ? 0 : 1);
     else if ([name isEqualToString:@"minimize"])
         Push(Action::Minimize);
     else if ([name isEqualToString:@"mouse-release"])
@@ -484,6 +488,10 @@ bool Install()
         NSMenu *bar = [[NSMenu alloc] initWithTitle:@"Neo98"];
         NSMenu *app = Submenu(bar, @"Neo98");
         Item(app, @"About Neo98", @"about", nil);
+        // Hidden in a build that does not update itself (Update).
+        update_item = Item(app, @"Check for updates …", @"update", nil);
+        update_automatic_item = Item(app, @"Install updates automatically", @"update-automatic", nil);
+        update_automatic_item.toolTip = @"Neo98 asks GitHub once a day for a new version and installs it the next time it starts.";
         [app addItem:[NSMenuItem separatorItem]];
         Item(app, @"Settings …", @"settings", @",");
         [app addItem:[NSMenuItem separatorItem]];
@@ -692,6 +700,11 @@ void Update(const State &state)
         online_item.state = state.online ? NSControlStateValueOn : NSControlStateValueOff;
         wifi_state = state.wifi;
         wifi_item.state = state.wifi ? NSControlStateValueOn : NSControlStateValueOff;
+        update_item.hidden = update_automatic_item.hidden = state.update.empty();
+        update_item.title = [NSString stringWithUTF8String:state.update.c_str()] ?: @"";
+        update_item.enabled = !state.update_busy;
+        update_automatic_state = state.update_automatic;
+        update_automatic_item.state = state.update_automatic ? NSControlStateValueOn : NSControlStateValueOff;
         microphone_state = state.microphone;
         microphone_item.state = state.microphone ? NSControlStateValueOn : NSControlStateValueOff;
         const std::string card = "Network adapter: " + (state.online ? (state.address.empty() ? std::string("disconnected")
@@ -841,6 +854,39 @@ void Notice(const char *title, const char *message)
         [alert addButtonWithTitle:@"OK"];
         [alert runModal];
         SDL_ResetKeyboard();
+    }
+}
+
+void Ask(const char *title, const char *message, const std::vector<std::string> &buttons, const std::function<void(int)> &answer)
+{
+    if (!installed || own_application) return;
+    int chosen = 0;
+    @autoreleasepool
+    {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = [NSString stringWithUTF8String:title] ?: @"";
+        alert.informativeText = [NSString stringWithUTF8String:message] ?: @"";
+        for (const auto &button : buttons)
+        {
+            NSButton *made = [alert addButtonWithTitle:[NSString stringWithUTF8String:button.c_str()] ?: @""];
+            if (button == "Later" || button == "Cancel")
+                made.keyEquivalent = @"\033";
+        }
+        chosen = int([alert runModal] - NSAlertFirstButtonReturn);
+        SDL_ResetKeyboard();
+    }
+    answer(chosen);
+}
+
+void OpenPage(const char *address)
+{
+    printf("NEO98 HOST page %s\n", address);
+    fflush(stdout);
+    if (!installed || own_application) return;
+    @autoreleasepool
+    {
+        if (NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address] ?: @""])
+            [NSWorkspace.sharedWorkspace openURL:url];
     }
 }
 
