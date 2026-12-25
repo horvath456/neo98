@@ -12,7 +12,7 @@ import tarfile
 from native_app import ROOT, build_host, build_fast, build_kms_host, native_x64, with_host_media
 from build_dosbox_pure import core_dylib
 
-SETUP_FILES = ('linux_setup.py', 'setup_win98.py', 'win98_c.py', 'win98_folder.py', 'win98_time_zone.py',
+SETUP_FILES = ('linux_setup.py', 'setup_win98.py', 'win98_import.py', 'win98_c.py', 'win98_folder.py', 'win98_time_zone.py',
                'win98_glide_driver.py', 'win98_first_boot.py', 'win98_cabs.py', 'win98_iso.py', 'win98_source.py', 'win98_boot.py',
                'import_registry.py', 'provenance.py', 'win98_isos.json')
 LAUNCHER = r'''#!/bin/sh

@@ -61,6 +61,8 @@ Neo98 contains no Microsoft software. Setup takes everything it needs from your 
 
 When Setup is done, the Windows 98 desktop appears. From now on, Neo98 starts right there.
 
+**Do you still have the Windows of an old PC?** Copy its whole drive C: into a folder on the Mac and choose that folder with **Use existing installation…** in the setup assistant. Neo98 makes its own copy and starts Windows from it, with your programs, files and desktop. The folder itself stays as it is, and you need no CD image and no product key.
+
 ### On Linux
 
 Download `Neo98-x86_64.AppImage` from the [latest release](https://github.com/horvath456/neo98/releases/latest), make it executable and start it:

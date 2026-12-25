@@ -176,8 +176,27 @@ through their exports and the code that reads them (`tools/host_windows_data.h`,
 `tools/host_windows_locale.h`). A GDI32.DLL whose font thunks have another
 interface is refused with a message.
 
-`tools/linux_setup.py import` gives the root of such a folder its
+The import (`tools/win98_import.py`) gives the root of such a folder its
 `.neo98-index`, which the host opens the drive by; without it the start
 ended with "Could not open drive C:". It also takes a copy whose names are
 not in capitals (`Windows/Explorer.exe`), which Linux tells apart from
 `WINDOWS/EXPLORER.EXE` (`tools/test_linux_setup.py`).
+
+Both setup assistants run it. The one of the Mac app only took drives with
+the marker of setup (`.neo98-setup.json`) before and said "No Windows 98
+installation found in" of every folder off a PC. "Use existing
+installation..." now takes a folder with EXPLORER.EXE, the two registry
+files and VGAFIX.FON in its Windows folder, or the folder above the only one
+of that kind, and imports it. The import works on a copy, because the folder
+may be all that is left of the PC; on APFS the copy is a clone, which takes
+seconds and no space. It goes to the install location of the form, or to a
+free `~/Neo98` or `~/Windows 98` when that location is the old drive itself or
+has a drive C: already. The same happens when such a folder is chosen as the
+machine folder in the settings (`tools/test_setup_assistant_host.py`).
+
+What a Mac copies off a FAT disk keeps two DOS attributes as flags of macOS:
+read-only as "locked" and hidden as "hidden". Nobody can write, rename or
+delete a locked file, so Windows could not have emptied its own Recycle Bin.
+The import takes the lock away and leaves the file read-only for Windows, and
+the volume reads the hidden flag of an entry it has no record of
+(`tools/host_volume.h`, `tools/test_host_volume.cpp`).

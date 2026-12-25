@@ -50,8 +50,8 @@ APP = BUILD / 'Neo98.app'
 DMG = BUILD / 'Neo98.dmg'
 IDENTIFIER = 'at.andreas-horvath.neo98'
 # The Python files of the assistant, relative to tools/. setup_win98.py with
-# --user imports nothing else (tools/test_mac_app_host.py runs it isolated).
-SETUP_FILES = ('setup_win98.py', 'win98_c.py', 'win98_folder.py', 'win98_time_zone.py',
+# --user and win98_import.py import nothing else.
+SETUP_FILES = ('setup_win98.py', 'win98_import.py', 'win98_c.py', 'win98_folder.py', 'win98_time_zone.py',
                'win98_glide_driver.py', 'win98_first_boot.py', 'win98_cabs.py', 'win98_iso.py', 'win98_source.py', 'win98_boot.py',
                'import_registry.py', 'provenance.py', 'win98_isos.json')
 SETUP_DIRECTORIES = ('freedos_boot',)
