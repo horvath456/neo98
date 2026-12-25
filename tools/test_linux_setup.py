@@ -5,11 +5,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 from native_app import ROOT
-from linux_setup import import_machine, validate
+from win98_import import import_machine, validate
 import win98_c
 
 
@@ -38,6 +41,21 @@ def main():
             assert win98_c.ready(work / 'foreign-copy')
             assert (work / 'foreign-copy' / win98_c.SIDECAR).is_file()
             assert not (foreign / win98_c.SIDECAR).exists()
+        # Off a FAT disk a Mac locks the read-only files: the copy is not locked,
+        # its files are read-only for Windows, and the source stays as it is.
+        if sys.platform == 'darwin':
+            locked = work / 'locked'; shutil.copytree(original, locked)
+            names = [locked / 'WINDOWS/SYSTEM.DAT', locked / 'WINDOWS/FONTS/VGAFIX.FON']
+            (names[1].parent / win98_c.SIDECAR).write_text('')
+            for path in names: os.chflags(path, stat.UF_IMMUTABLE | stat.UF_HIDDEN)
+            try:
+                import_machine(locked, work / 'unlocked')
+                found = [(work / 'unlocked' / path.relative_to(locked)).stat() for path in names]
+                assert [info.st_flags for info in found] == [stat.UF_HIDDEN] * 2
+                assert [bool(info.st_mode & 0o222) for info in found] == [False, True]
+                assert all(path.stat().st_flags & stat.UF_IMMUTABLE for path in names)
+            finally:
+                for path in names: os.chflags(path, 0)
         archive = work / 'win98.zip'
         with zipfile.ZipFile(archive, 'w') as stream:
             for file in original.rglob('*'):
@@ -53,6 +71,11 @@ def main():
             except RuntimeError: pass
             else: raise AssertionError('Unsafe archive accepted')
             assert not (work / 'bad-target').exists()
+        # A destination inside the source is refused before anything is made there.
+        try: import_machine(original, original / 'machine/C')
+        except RuntimeError: pass
+        else: raise AssertionError('Destination inside the source accepted')
+        assert not (original / 'machine').exists()
         for protected in (original, work / 'zip-copy'):
             try: import_machine(original, protected)
             except RuntimeError: pass

@@ -2,6 +2,7 @@
 // The setup assistant and the settings window of the Mac app; see
 // tools/host_setup.h and docs/BUILDING.md.
 #include "host_setup.h"
+#include "host_game_machine.h"
 #include "host_product_key.h"
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -94,13 +95,13 @@ bool InstalledDiskWaiting()
 }
 // tools/setup_win98.py: in the bundle under Resources/setup, in a checkout
 // three folders above build/native-app/neo98-host.
-std::string SetupScript()
+std::string SetupScript(const char *name = "setup_win98.py")
 {
     const std::string contents = HostSettings::BundleContents();
     if (!contents.empty())
-        return contents + "/Resources/setup/tools/setup_win98.py";
+        return contents + "/Resources/setup/tools/" + name;
     return HostSettings::Parent(HostSettings::Parent(HostSettings::Parent(HostSettings::Executable()))) +
-           "/tools/setup_win98.py";
+           "/tools/" + name;
 }
 bool KeyLooksRight(NSString *key)
 {
@@ -160,13 +161,9 @@ void ClaimFileTypes()
                                                                  : " claimed"));
                                                   }];
 }
-// ~/Neo98, or ~/Windows 98 where that name is taken by something else (on a
-// Mac ~/Neo98 is also ~/neo98, which may be a checkout of this project).
-std::string FreeDefaultMachine()
+// Whether a folder has something in it that a person would see there.
+bool Occupied(const std::string &folder)
 {
-    const std::string folder = HostSettings::DefaultMachine();
-    if (HostSettings::Ready(folder))
-        return folder;
     bool taken = false;
     if (DIR *directory = opendir(folder.c_str()))
     {
@@ -175,7 +172,77 @@ std::string FreeDefaultMachine()
                 taken = true;
         closedir(directory);
     }
-    return taken ? HostSettings::Home() + "/Windows 98" : folder;
+    return taken;
+}
+// ~/Neo98, or ~/Windows 98 where that name is taken by something else (on a
+// Mac ~/Neo98 is also ~/neo98, which may be a checkout of this project).
+std::string FreeDefaultMachine()
+{
+    const std::string folder = HostSettings::DefaultMachine();
+    if (HostSettings::Ready(folder))
+        return folder;
+    return Occupied(folder) ? HostSettings::Home() + "/Windows 98" : folder;
+}
+// Whether the folder is a drive C: with Windows on it, whoever put it there:
+// the files the import asks for (REQUIRED in tools/win98_import.py). A drive
+// setup has finished has its marker as well (HostSettings::Ready).
+bool HoldsWindows(const std::string &folder)
+{
+    for (const char *file : {"WINDOWS\\EXPLORER.EXE", "WINDOWS\\SYSTEM.DAT", "WINDOWS\\USER.DAT", "WINDOWS\\FONTS\\VGAFIX.FON"})
+        if (HostGameMachine::HostFile(folder, file).empty())
+            return false;
+    return true;
+}
+// The drive C: a chosen folder means: the folder itself, or the only one of
+// its subfolders that is one. Empty when there is none or more than one.
+std::string WindowsIn(const std::string &folder)
+{
+    if (folder.empty() || HoldsWindows(folder))
+        return folder;
+    std::string found;
+    if (DIR *directory = opendir(folder.c_str()))
+    {
+        while (const dirent *entry = readdir(directory))
+        {
+            const std::string inside = folder + "/" + entry->d_name;
+            if (entry->d_name[0] == '.' || !HostSettings::IsDirectory(inside) || !HoldsWindows(inside))
+                continue;
+            if (!found.empty())
+            {
+                found.clear();
+                break;
+            }
+            found = inside;
+        }
+        closedir(directory);
+    }
+    return found;
+}
+// The machine folder an imported drive goes to: the one of the form, else the
+// first free one of the names a new machine gets. Never one inside the drive
+// that is copied, and never one that has a drive C: already.
+std::string ImportFolder(const std::string &source, const std::string &wanted)
+{
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const std::string from = fs::weakly_canonical(source, error).string() + "/";
+    const auto free = [&](const std::string &folder) {
+        const std::string to = fs::weakly_canonical(folder, error).string() + "/";
+        return to.compare(0, from.size(), from) && !HostSettings::Exists(folder + "/C") &&
+               !HostSettings::Exists(folder + "/C.registry");
+    };
+    if (!wanted.empty() && wanted[0] == '/' && free(wanted))
+        return wanted;
+    const std::string usual = HostSettings::Home() + "/Windows 98";
+    for (int number = 0; number < 100; ++number)
+    {
+        const std::string folder = number == 0   ? HostSettings::DefaultMachine()
+                                   : number == 1 ? usual
+                                                 : usual + " " + std::to_string(number);
+        if (!Occupied(folder) && free(folder))
+            return folder;
+    }
+    return std::string();
 }
 NSMenuItem *MenuItem(NSMenu *menu, NSString *title, SEL action, NSString *key)
 {
@@ -206,7 +273,8 @@ void AssistantMenu()
 }
 } // namespace
 
-// A file dropped anywhere on the assistant is the ISO.
+// A file dropped anywhere on the assistant is the ISO, a folder an existing
+// installation.
 @interface NEO98DropView : NSView
 @property(copy) void (^dropped)(NSString *path);
 @end
@@ -248,7 +316,7 @@ void AssistantMenu()
     size_t nextStep;
     std::string cancelOn, machine;
     std::vector<std::string> opens;
-    BOOL headless, success, cancelled, finished;
+    BOOL headless, success, cancelled, finished, importing;
 }
 @end
 
@@ -269,15 +337,20 @@ void AssistantMenu()
     __weak NEO98Assistant *me = self;
     view.dropped = ^(NSString *path) {
         NEO98Assistant *strong = me;
-        if (strong && !strong->task)
+        if (!strong || strong->task)
+            return;
+        if (HostSettings::IsDirectory(Utf8(path)))
+            // After the drop has ended: the import asks first.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [strong existing:Utf8(path)];
+            });
+        else
             strong->isoField.stringValue = path;
     };
     window.contentView = view;
     formViews = [NSMutableArray array];
     titleLabel = Label(view, @"Install Windows 98", NSMakeRect(24, h - 52, w - 48, 28), 20, true);
-    descriptionLabel = Label(view,
-          @"Install from an English Windows 98 SE full-version ISO, ZIP or 7z.",
-          NSMakeRect(24, h - 100, w - 48, 34));
+    descriptionLabel = Label(view, @"", NSMakeRect(24, h - 100, w - 48, 34));
     const NSUInteger formStart = view.subviews.count;
     CGFloat y = h - 136;
     Label(view, @"Windows 98 SE image, choose a file or drop it here:", NSMakeRect(24, y, w - 48, 18));
@@ -353,13 +426,17 @@ void AssistantMenu()
 - (void)showForm:(BOOL)form
 {
     showingForm = form;
-    const CGFloat height = form ? 500 : (showingDetails ? 752 : 640);
+    // An import has no guest screen to show.
+    const CGFloat height = form ? 500 : importing ? (showingDetails ? 350 : 260) : (showingDetails ? 752 : 640);
     [window setContentSize:NSMakeSize(600, height)];
     titleLabel.frame = NSMakeRect(24, height - 52, 552, 28);
     descriptionLabel.frame = NSMakeRect(24, height - 100, 552, 34);
+    titleLabel.stringValue = !form && importing ? @"Import Windows 98" : @"Install Windows 98";
     descriptionLabel.stringValue = form
-        ? @"Install from an English Windows 98 SE full-version ISO, ZIP or 7z."
-        : @"Windows Setup will restart several times.";
+        ? @"Install from an English Windows 98 SE full-version ISO, ZIP or 7z. To run the Windows of "
+          @"an old PC, choose the copy of its drive C: with “Use existing installation…”."
+        : importing ? @"Neo98 copies the installation. The original stays as it is."
+                    : @"Windows Setup will restart several times.";
     for (NSView *view in formViews) view.hidden = !form;
     recheckButton.hidden = !form || MissingTools().empty();
     statusLabel.frame = NSMakeRect(24, height - 146, 552, 20);
@@ -367,7 +444,8 @@ void AssistantMenu()
     // A 4:3 screen with 24 points between it and the progress bar.
     previewView.frame = NSMakeRect(48, height - 572, 504, 378);
     logScroll.frame = NSMakeRect(24, 76, 552, 84);
-    statusLabel.hidden = progress.hidden = previewView.hidden = form;
+    statusLabel.hidden = progress.hidden = form;
+    previewView.hidden = form || importing;
     logScroll.hidden = form || !showingDetails;
     messageLabel.hidden = !form;
     existingButton.hidden = installButton.hidden = !form;
@@ -464,15 +542,53 @@ void AssistantMenu()
 }
 - (void)existing:(const std::string &)folder
 {
-    if (!HostSettings::Ready(folder))
+    if (task)
+        return;
+    // A drive of Neo98 is used where it lies. The Windows of a real PC lacks
+    // what setup leaves in a drive, and it may be somebody's only copy: the
+    // machine is an imported copy of it.
+    const std::string found = HostSettings::Ready(folder) ? folder : WindowsIn(folder);
+    if (found.empty())
     {
         Say("existing " + folder + " refused");
-        [self message:"No Windows 98 installation found in: " + folder];
+        [self message:"No Windows 98 installation found in: " + folder +
+                      ". Choose the folder that contains the WINDOWS folder."];
         return;
     }
-    Say("existing " + folder + " accepted");
-    machine = folder;
+    if (!HostSettings::Ready(found))
+        return [self import:found];
+    Say("existing " + found + " accepted");
+    machine = found;
     [self end:YES];
+}
+- (void)import:(const std::string &)source
+{
+    const std::string folder =
+        ImportFolder(source, Utf8([folderField.stringValue stringByExpandingTildeInPath]));
+    if (folder.empty())
+        return [self message:"Choose an install location that has no Windows yet."];
+    if (!headless)
+    {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Import this Windows 98 installation?";
+        alert.informativeText =
+            [NSString stringWithFormat:@"Neo98 copies %@ to %@ and starts Windows from the copy. The original stays as it is.",
+                                       Text(source), Text(folder)];
+        [alert addButtonWithTitle:@"Import"];
+        [alert addButtonWithTitle:@"Cancel"];
+        if ([alert runModal] != NSAlertFirstButtonReturn)
+            return;
+    }
+    [self message:""];
+    if (!HostSettings::MakeDirectories(folder))
+        return [self message:"Could not create the folder: " + folder];
+    machine = folder;
+    importing = YES;
+    statusLabel.stringValue = @"Starting the import…";
+    [self showForm:NO];
+    if ([self launch:@[ @"-B", Text(SetupScript("win98_import.py")), Text(source), @"--target", Text(folder + "/C") ]
+                 key:nil])
+        Say("import started source=" + source + " folder=" + folder);
 }
 - (void)install:(id)sender
 {
@@ -481,6 +597,10 @@ void AssistantMenu()
     [self message:""];
     const std::string iso = Utf8([isoField.stringValue stringByExpandingTildeInPath]),
                       folder = Utf8([folderField.stringValue stringByExpandingTildeInPath]);
+    // The Windows of an old PC as the install location is the one to use, not
+    // a place for another one inside it.
+    if (!folder.empty() && folder[0] == '/' && !HostSettings::Ready(folder) && HoldsWindows(folder))
+        return [self existing:folder];
     if (iso.empty() || !HostSettings::Exists(iso))
         return [self message:"Choose a Windows 98 SE ISO, ZIP or 7z file."];
     if (folder.empty() || folder[0] != '/')
@@ -502,9 +622,7 @@ void AssistantMenu()
     if (!HostSettings::MakeDirectories(folder) || !HostSettings::MakeDirectories(WorkDirectory()))
         return [self message:"Could not create the folder: " + folder];
     machine = folder;
-    cancelled = NO;
-    partial = [NSMutableData data];
-    logView.string = @"";
+    importing = NO;
     statusLabel.stringValue = @"Starting installation…";
     [self showForm:NO];
     previewDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
@@ -513,13 +631,34 @@ void AssistantMenu()
     { [self showForm:YES]; return [self message:"Could not create the preview folder."]; }
     previewPath = [previewDirectory stringByAppendingPathComponent:@"live.png"];
     previewView.image = nil;
+    // The key goes down the pipe and nowhere else.
+    if (![self launch:@[
+            @"-B", Text(SetupScript()), @"--user", @"--iso", Text(iso), @"--target", Text(folder + "/C"), @"--work",
+            Text(WorkDirectory()), @"--key-stdin", @"--preview", previewPath
+        ]
+                  key:keyField.stringValue])
+        return;
+    __weak NEO98Assistant *me = self;
+    previewTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *) {
+        NEO98Assistant *strong = me;
+        if (!strong) return;
+        NSData *data = [NSData dataWithContentsOfFile:strong->previewPath];
+        NSImage *frame = data ? [[NSImage alloc] initWithData:data] : nil;
+        if (frame) strong->previewView.image = frame;
+    }];
+    Say("install started iso=" + iso + " folder=" + folder);
+}
+// Starts a Python script of setup; its lines and its end come back through
+// line: and ended:. `key` is the line it reads from its standard input.
+- (BOOL)launch:(NSArray<NSString *> *)arguments key:(NSString *)key
+{
+    cancelled = NO;
+    partial = [NSMutableData data];
+    logView.string = @"";
     task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:Text(SetupPython())];
     // -B: no __pycache__ inside the signed bundle.
-    task.arguments = @[
-        @"-B", Text(SetupScript()), @"--user", @"--iso", Text(iso), @"--target", Text(folder + "/C"), @"--work",
-        Text(WorkDirectory()), @"--key-stdin", @"--preview", previewPath
-    ];
+    task.arguments = arguments;
     std::string path;
     for (const auto &directory : ToolDirectories())
         path += directory + ":";
@@ -554,26 +693,20 @@ void AssistantMenu()
         task = nil;
         [self stopPreview];
         [self showForm:YES];
-        return [self message:"Could not start Python: " + Utf8(error.localizedDescription)];
+        [self message:"Could not start Python: " + Utf8(error.localizedDescription)];
+        return NO;
     }
-    previewTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *) {
-        NEO98Assistant *strong = me;
-        if (!strong) return;
-        NSData *data = [NSData dataWithContentsOfFile:strong->previewPath];
-        NSImage *frame = data ? [[NSImage alloc] initWithData:data] : nil;
-        if (frame) strong->previewView.image = frame;
-    }];
-    // The key goes down the pipe and nowhere else.
-    NSString *key = [keyField.stringValue stringByAppendingString:@"\n"];
     @try
     {
-        [input.fileHandleForWriting writeData:[key dataUsingEncoding:NSUTF8StringEncoding]];
+        if (key)
+            [input.fileHandleForWriting
+                writeData:[[key stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
         [input.fileHandleForWriting closeFile];
     }
     @catch (NSException *)
     {
     }
-    Say("install started iso=" + iso + " folder=" + folder);
+    return YES;
 }
 - (void)received:(NSData *)data
 {
@@ -635,7 +768,7 @@ void AssistantMenu()
     [self showForm:YES];
     if (cancelled)
     {
-        [self message:"Installation cancelled."];
+        [self message:importing ? "Import cancelled." : "Installation cancelled."];
         messageLabel.textColor = NSColor.secondaryLabelColor;
     }
     else if (status == 3)
@@ -651,7 +784,7 @@ void AssistantMenu()
         NSString *last = [[logView.string componentsSeparatedByString:@"\n"]
             filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]]
                              .lastObject;
-        [self message:"Installation failed. " + Utf8(last)];
+        [self message:(importing ? "Import failed. " : "Installation failed. ") + Utf8(last)];
     }
     [self runScript];
 }
@@ -778,7 +911,12 @@ bool RunAssistant(HostSettings::Settings &settings)
             [assistant->window makeKeyAndOrderFront:nil];
             [NSApp activateIgnoringOtherApps:YES];
         }
+        // The machine folder chosen in the settings can hold the Windows of an
+        // old PC: its import is what the person came for.
+        const std::string wanted = assistant->steps.empty() ? WindowsIn(settings.machine) : std::string();
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (!wanted.empty())
+                [assistant existing:wanted];
             [assistant runScript];
         });
         [NSApp run];
@@ -824,13 +962,22 @@ bool chosen = false, chosen_restart = false;
     panel.canCreateDirectories = YES;
     if ([panel runModal] != NSModalResponseOK)
         return;
-    const std::string folder = Utf8(panel.URL.path);
+    std::string folder = Utf8(panel.URL.path);
+    // The folder above a drive of Neo98 means that drive.
+    const std::string found = HostSettings::Ready(folder) ? folder : WindowsIn(folder);
+    if (HostSettings::Ready(found))
+        folder = found;
     NSAlert *alert = [NSAlert new];
     if (HostSettings::Ready(folder))
     {
         alert.messageText = @"Machine folder changed";
         alert.informativeText = [NSString
             stringWithFormat:@"%@ will be drive C: after the next machine restart.", Text(HostSettings::DriveC(folder))];
+    }
+    else if (!found.empty())
+    {
+        alert.messageText = @"This Windows 98 has to be imported first";
+        alert.informativeText = @"After restarting, the assistant will offer to copy it into a machine of its own.";
     }
     else
     {

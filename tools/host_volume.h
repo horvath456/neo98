@@ -674,6 +674,18 @@ class Drive final : public Volume::Backend
     std::string open_path;
 
     static U Mode(U attributes) { return attributes & 1 ? 0444u : 0644u; }
+    // The attributes of an entry that came into the folder without the guest.
+    static U Attributes(const struct stat &info)
+    {
+        U attributes = S_ISDIR(info.st_mode) ? 16u : ((info.st_mode & 0222) ? 32u : 33u);
+#ifdef __APPLE__
+        // macOS shows the hidden attribute of a FAT disk as this flag, and
+        // what is copied off the disk of an old PC keeps it.
+        if (info.st_flags & UF_HIDDEN)
+            attributes |= 2;
+#endif
+        return attributes;
+    }
     // When the entries of a host directory last changed.
     static struct timespec Changed(const struct stat &info)
     {
@@ -1024,7 +1036,7 @@ class Drive final : public Volume::Backend
                     struct stat child;
                     if (!stat((host + "/" + ToHost(name)).c_str(), &child))
                     {
-                        record.attributes = S_ISDIR(child.st_mode) ? 16u : ((child.st_mode & 0222) ? 32u : 33u);
+                        record.attributes = Attributes(child);
                         U date = 0, time = 0;
                         Encode(child.st_mtime, date, time);
                         record.created = Files::TimeStamp{date, time, 0};
@@ -1039,7 +1051,7 @@ class Drive final : public Volume::Backend
             struct stat child;
             if (!stat((host + "/" + ToHost(name)).c_str(), &child))
             {
-                record.attributes = S_ISDIR(child.st_mode) ? 16u : ((child.st_mode & 0222) ? 32u : 33u);
+                record.attributes = Attributes(child);
                 U date = 0, time = 0;
                 Encode(child.st_mtime, date, time);
                 record.created = Files::TimeStamp{date, time, 0};

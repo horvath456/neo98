@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Exercise the macOS setup assistant with dummy video. Check missing-tool diagnostics and invalid keys, selecting an existing installation, completing setup from a private installed-image copy, and canceling incomplete setup. Installation cases use local ISO/setup assets and skip when absent. Product keys must not appear in logs or files. Results: build/setup-assistant/results.json."""
+"""Exercise the macOS setup assistant with dummy video. Check missing-tool diagnostics and invalid keys, selecting an existing installation, importing the Windows of a real PC, completing setup from a private installed-image copy, and canceling incomplete setup. Installation cases use local ISO/setup assets and skip when absent. Product keys must not appear in logs or files. Results: build/setup-assistant/results.json."""
 from __future__ import annotations
 if __name__ == '__main__':
     import sys as _sys
@@ -133,6 +133,56 @@ def main():
           f'NEO98 HOST machine {other} ready=0 restart=0' in log
           and f'machine = {other}\n' in (settings / 'settings.ini').read_text())
     shutil.rmtree(machine, ignore_errors=True)
+
+    # --- 2b. The Windows of a real PC --------------------------------------
+    # A drive C: without anything of Neo98 in it. The machine is a copy of it.
+    parent = out / 'old-pc'
+    foreign = parent / 'BACKUP'
+    parent.mkdir()
+    subprocess.run(['cp', '-cR', str(pristine), str(foreign)], check=True)
+    for path in [path for path in foreign.rglob('.neo98-*')]:
+        path.unlink()
+    # The user of the clone has the first start behind it, as an old PC has.
+    if win98_c.journal(pristine).is_file():
+        shutil.copyfile(win98_c.journal(pristine), win98_c.journal(foreign))
+    before = win98_c._state(foreign)
+    settings, home = out / 'settings-2b', out / 'home-2b'
+    home.mkdir()
+    # The install location is the old drive itself, as when it was chosen
+    # there first: the copy goes to the usual folder of the home instead.
+    steps = [f'folder={foreign}', f'existing={foreign}']
+    code, log = run_host([str(binary)],
+                         environment(settings, HOME=str(home), NEO98_HOST_WIZARD=';'.join(steps),
+                                     NEO98_HOST_INPUT='0:wait=Progman;1:menu=quit'), out / 'import.log')
+    lines, machine = wizard(log), home / 'Neo98'
+    check('the Windows of a real PC is imported',
+          f'import started source={foreign} folder={machine}' in lines and f'ready machine={machine}' in lines
+          and (machine / 'C' / win98_c.MARKER).is_file())
+    check('host starts from the imported copy', f'NEO98 HOST drive C: {machine / "C"}' in log
+          and 'NEO98 HOST input wait=Progman reached' in log and code == 0)
+    check('the original of the import is unchanged', win98_c._state(foreign) == before)
+    # The folder above it, chosen in the settings: the import starts by
+    # itself. The machine it makes lies beside the original.
+    settings = out / 'settings-2c'
+    settings.mkdir()
+    (settings / 'settings.ini').write_text(f'machine = {parent}\n')
+    code, log = run_host([str(binary)],
+                         environment(settings, HOME=str(home), NEO98_HOST_INPUT='0:wait=Progman;1:menu=quit'),
+                         out / 'import-settings.log')
+    check('a machine folder with the Windows of a real PC in it is imported',
+          f'import started source={foreign} folder={parent}' in wizard(log)
+          and f'NEO98 HOST drive C: {parent / "C"}' in log and code == 0)
+    # Cancel takes the unfinished copy with it.
+    settings, target = out / 'settings-2d', out / 'machine-2d'
+    steps = [f'folder={target}', 'cancel-on=recording checksums', f'existing={foreign}', 'quit']
+    code, log = run_host([str(binary)], environment(settings, NEO98_HOST_WIZARD=';'.join(steps)),
+                         out / 'import-cancel.log', 300)
+    check('a cancelled import leaves nothing behind',
+          'message Import cancelled.' in wizard(log) and not any(target.iterdir())
+          and not (settings / 'settings.ini').exists() and code == 0)
+    check('the original is unchanged after all imports', win98_c._state(foreign) == before)
+    for folder in (parent, home):
+        shutil.rmtree(folder, ignore_errors=True)
 
     # --- 3. and 4. Install with a finished disk image -----------------
     iso = Path(os.environ.get('NEO98_WIN98_ISO') or Path.home() / 'Downloads/Windows 98 Second Edition.iso')

@@ -63,12 +63,16 @@ int main(int argc, char **argv)
         const std::string stick = scratch + "/stick";
         CHECK(!mkdir(stick.c_str(), 0755) && !mkdir((stick + "/.fseventsd").c_str(), 0755) &&
               !mkdir((stick + "/.Spotlight-V100").c_str(), 0755));
-        for (const char *name : {"._.neo98-index", "PLAIN.TXT", ".profile"})
+        for (const char *name : {"._.neo98-index", "PLAIN.TXT", ".profile", "HIDDEN.TXT"})
         {
             FILE *file = fopen((stick + "/" + name).c_str(), "w");
             CHECK(file);
             fclose(file);
         }
+#ifdef __APPLE__
+        // The hidden attribute of a FAT disk, as macOS keeps it in a copy.
+        CHECK(!chflags((stick + "/HIDDEN.TXT").c_str(), UF_HIDDEN));
+#endif
         FILE *index = fopen((stick + "/.neo98-index").c_str(), "w");
         CHECK(index);
         fputs("0\t16\t0,0,0\tFSEVEN~1\t.fseventsd\n", index);
@@ -80,6 +84,9 @@ int main(int argc, char **argv)
         CHECK(volume.Find("F:\\.Spotlight-V100", entry) && entry.attributes == 18);
         CHECK(volume.Find("F:\\._.neo98-index", entry) && entry.attributes == 34);
         CHECK(volume.Find("F:\\PLAIN.TXT", entry) && entry.attributes == 32);
+#ifdef __APPLE__
+        CHECK(volume.Find("F:\\HIDDEN.TXT", entry) && entry.attributes == 34);
+#endif
         CHECK(volume.Find("F:\\.profile", entry) && entry.attributes == 32);
     }
 
