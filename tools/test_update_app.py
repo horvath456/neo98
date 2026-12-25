@@ -606,6 +606,17 @@ class Host(Case):
             other.wait()
         self.assertIn('RUN 0.2.10', self.start())
 
+    def test_two_starts_at_once(self):
+        """The second waits for the first to install, and goes on in the new version."""
+        self.publish()
+        self.look()
+        starts = [subprocess.Popen(self.command(str(i)), env=self.environment(), stdout=subprocess.PIPE, text=True) for i in range(4)]
+        said = [process.communicate(timeout=60)[0] for process in starts]
+        self.assertEqual([process.returncode for process in starts], [0] * 4, said)
+        self.assertEqual(sum('updated from=' in text for text in said), 1, said)
+        self.assertTrue(all(text.count('RUN ') == 1 for text in said), said)
+        self.assertEqual(self.version(), 'Neo98 0.2.10')
+
     def test_restart_of_the_machine_is_no_start(self):
         self.publish()
         self.look()

@@ -395,11 +395,17 @@ inline void AtStart(int argc, char **argv, const Engines &engines, const std::st
     if (InUse() < 0)
         return;
     // Waits while another start exchanges the package. Then this image is the
-    // old one, and its file is gone from the place.
+    // old one, and its file is gone from the place. Once: a file system that
+    // numbers its files anew each time must not start this over for ever.
     flock(InUse(), LOCK_SH);
+    const bool again = getenv("NEO98_UPDATE_AGAIN");
+    unsetenv("NEO98_UPDATE_AGAIN");
     struct stat mine, there;
-    if (!fstat(InUse(), &mine) && !stat(LockFile().c_str(), &there) && (mine.st_ino != there.st_ino || mine.st_dev != there.st_dev))
+    if (!again && !fstat(InUse(), &mine) && !stat(LockFile().c_str(), &there) && (mine.st_ino != there.st_ino || mine.st_dev != there.st_dev))
+    {
+        setenv("NEO98_UPDATE_AGAIN", "1", 1);
         Continue(argc, argv);
+    }
 }
 // --version and --state-engines, which tools/make_release_assets.py reads. The
 // exit code, or -1 when the command line asks for neither.
