@@ -15,6 +15,30 @@ keeps and the 8.3 alias. Access and write times and the size come from the
 host file itself. A file put into the folder by hand has no line yet; it
 gets one the next time Windows looks into the folder.
 
+## Names on the disk
+
+Windows names a file in the bytes of the ANSI code page (1252), the host in
+UTF-8. Neo98 writes each byte above 127 as the code point of the same number.
+A file that came from elsewhere may be spelled in two other ways:
+
+- macOS keeps an umlaut as the letter and a combining mark in many of the
+  names it copies or unpacks: `u` and U+0308 for FCh.
+- The quotes, dashes and the euro sign of the code page lie elsewhere in
+  Unicode: 93h is U+201C.
+
+Both become the byte Windows knows. Neo98 took the mark for a character of its
+own before: in a German Windows copied off an old PC on a Mac the folder of
+the Start menu, whose name ends in FCh, was not found under its name. The menu
+Programs was empty and the programs of the Startup folder did not start.
+A character with no byte in the code page becomes `_`.
+
+The file keeps its name on the disk. Each folder remembers which of its
+entries are spelled otherwise there (`Drive::Folder::spelled`), and every way
+from a Windows path to a host file goes through it (`Drive::HostFile`). When a
+folder of Linux holds both spellings of one name, Windows sees the one Neo98
+writes itself. An index an older version wrote with the wrong name is put
+right at the next look.
+
 ## Drive C: over another folder
 
 Drive C: is normally the Windows folder itself. It can also be a folder of
@@ -80,6 +104,9 @@ C:\WINDOWS) and a deleted file in a folder Windows made, each found by
 through `CreateFile`; once with drive C: as the Windows folder and once
 with a layer above it.
 `tools/test_legacy_files_host.py` seeks, reads and closes with such handles.
+`tools/test_host_volume_names.py` opens, lists, writes, renames and deletes
+files whose names are spelled with combining marks or with the quotes and
+dashes of the code page.
 `tools/test_host_volume_outside.py` makes and renames files in a folder
 beside the provider and then has Windows write a file there: the files made
 beside it are found afterwards.
