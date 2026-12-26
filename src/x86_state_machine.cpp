@@ -1039,8 +1039,7 @@ struct Machine
             t.state_resumed = started && !finished;
             // A wait for objects is made again from its gate; a signal may end
             // it before (Application::StateResume).
-            t.object_wait.again = t.object_wait.kind && t.state_resumed && WaitsForObjects(a, t);
-            if (!t.object_wait.again)
+            if (!t.state_resumed || !WaitsForObjects(a, t))
                 t.object_wait = {};
             // A thread that slept between two instructions (the pace of the
             // frames) sleeps the rest of its time.
