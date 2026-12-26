@@ -3598,6 +3598,8 @@ private:
     void FreeSentMessages();
     unsigned ThreadApi(ApiName, const unsigned *);
     unsigned KernelAsyncApi(ApiName, const unsigned *);
+    unsigned ThreadContext(unsigned index, unsigned context, unsigned flags, bool set);
+    void ContinueContext(unsigned context);
     bool EnqueueApc(unsigned,unsigned,const unsigned *,unsigned,unsigned);
     bool DeliverApcs();
     unsigned KeyboardLayoutApi(ApiName, const unsigned *);

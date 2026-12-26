@@ -110,6 +110,20 @@ struct Application::ExceptionEnvironment {
   GuestExceptionContext nested_context;if(app.Read(context,&nested_context,sizeof nested_context)){app.Store(record+80,&nested_context,sizeof nested_context);Reraise(record,record+80);}app.Free(record);--nesting;
  }
 };
+// The registers a handler asked to go on with. KERNEL32 hands the context to
+// service 2A0015h of VWIN32, the code that SetThreadContext ends in: it takes
+// the groups the low five bits of ContextFlags name and looks at no other
+// bit. The runtime of the .NET Framework puts a thread it had sent elsewhere
+// back this way, with the x87 and the debug registers (4001003Fh).
+void Application::ContinueContext(unsigned context)
+{
+ GuestExceptionContext continued;
+ if(!Read(context,&continued,sizeof continued))return;
+ const unsigned flags=continued.d[0];
+ if((flags&1)&&(!virtual_memory.Access(continued.d[46],1,false)||!virtual_memory.Access(continued.d[49],1,false))){Fail("SEH continuation targets inaccessible guest memory");return;}
+ for(unsigned i=0;i<16;++i){const unsigned group=i<4?4:(i<10?2:1);if(flags&group)Register(ContextRegisters[i],continued.d[35+i]);}
+ if((flags&0x18)&&ThreadContext(current_thread,context,flags&0x18,true))Fail("SEH continuation could not set the x87 or debug registers");
+}
 unsigned Application::ExceptionApi(ApiName name,const unsigned*a)
 {
  ExceptionEnvironment e{*this};
@@ -135,13 +149,7 @@ unsigned Application::ExceptionApi(ApiName name,const unsigned*a)
  if(!unwind||!a[2]){Win98Exceptions::Record(e,record,unwind?Win98Exceptions::InvalidDisposition:breakpoint?0x80000003u:a[0],unwind||breakpoint?0:a[1],unwind||breakpoint?0:a[2],unwind||breakpoint?0:a[3]);e.Write(record+12,breakpoint?pending:ret);}
  const auto result=!e.Alive()?Win98Exceptions::Stop:unwind?Win98Exceptions::Unwind(e,a[0],record,context):Win98Exceptions::Dispatch(e,context,record,~0u);
  if(result==Win98Exceptions::Continue&&e.Alive()){
-  GuestExceptionContext continued;if(Read(context,&continued,sizeof continued)){
-   // This provider captures/restores integer, control and segment state. The
-   // guest's x87/debug/extended context needs a separate VWIN32 provider.
-   if((continued.d[0]&~ContextFlags)||!(continued.d[0]&0x10000)){Fail("SEH context requests unported register groups");}
-   else if(!virtual_memory.Access(continued.d[46],1,false)||!virtual_memory.Access(continued.d[49],1,false))Fail("SEH continuation targets inaccessible guest memory");
-   else for(unsigned i=0;i<16;++i){unsigned group=i<4?4:(i<10?2:1);if(continued.d[0]&group)Register(ContextRegisters[i],continued.d[35+i]);}
-  }
+  ContinueContext(context);
  }
  Free(lease);return 0;
 }

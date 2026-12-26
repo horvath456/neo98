@@ -101,18 +101,7 @@ bool Application::DispatchGuestException(unsigned code, unsigned trap, unsigned 
                      continued.d[49]);
             log(text);
         }
-        if ((continued.d[0] & ~ContextFlags) || !(continued.d[0] & 0x10000))
-            Fail("SEH context requests unported register groups");
-        else if (!virtual_memory.Access(continued.d[46], 1, false) ||
-                 !virtual_memory.Access(continued.d[49], 1, false))
-            Fail("SEH continuation targets inaccessible guest memory");
-        else
-            for (unsigned i = 0; i < 16; ++i)
-            {
-                const unsigned group = i < 4 ? 4 : (i < 10 ? 2 : 1);
-                if (continued.d[0] & group)
-                    Register(ContextRegisters[i], continued.d[35 + i]);
-            }
+        ContinueContext(context);
     }
     Free(lease);
     return state != Failed && state != Exited;

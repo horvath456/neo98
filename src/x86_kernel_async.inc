@@ -69,6 +69,15 @@ unsigned Application::KernelAsyncApi(ApiName name,const unsigned *a){
     if(!API_IS(name,"GetThreadContext")&&!set){Fail(name);return 0;}
     if(t.done||!virtual_memory.Access(a[1],204,!set)){last_error=87;return 0;}
     const unsigned flags=Read32(a[1]);if(flags&~0x1001fu){last_error=87;return 0;}
+    if(const unsigned error=ThreadContext(index,a[1],flags,set)){last_error=error;return 0;}
+    return 1;
+}
+// The registers of a thread of this process, from or to the CONTEXT at p (204
+// bytes the caller has checked). Only the bits 1, 2, 4, 8 and 10h of flags
+// count, as in VWIN32's services 3 and 4, which GetThreadContext and
+// NDPHLPR.VXD (src/x86_ndphlpr.cpp) both end in. Answers 0 or the error.
+unsigned Application::ThreadContext(unsigned index,unsigned p,unsigned flags,bool set){
+    auto &t=threads[index];
     // A register write to a detached context cannot load segment descriptors
     // (Unicorn's context has no MMU). Switch the live engine temporarily.
     struct ContextScope {
@@ -76,13 +85,13 @@ unsigned Application::KernelAsyncApi(ApiName name,const unsigned *a){
         ~ContextScope(){if(saved){cpu->Restore(saved);cpu->FreeContext(saved);}}
     } scope{cpu};
     if(index!=current_thread){
-        if(cpu->NewContext(scope.saved)!=CpuError::Ok){last_error=8;return 0;}
-        if(cpu->Save(scope.saved)!=CpuError::Ok||cpu->Restore(t.context)!=CpuError::Ok){last_error=87;return 0;}
+        if(cpu->NewContext(scope.saved)!=CpuError::Ok){return 8;}
+        if(cpu->Save(scope.saved)!=CpuError::Ok||cpu->Restore(t.context)!=CpuError::Ok){return 87;}
     }
     const auto reg=[&](unsigned offset,int id,unsigned bytes=4){
         unsigned char value[16]{};unsigned result,word=0;const bool wide=id>=Reg::Fp0;
-        if(set){if(!Read(a[1]+offset,value,bytes))return false;memcpy(&word,value,4);result=wide?cpu->SetWide(id,value):cpu->Set(id,word);}
-        else{if(wide)result=cpu->GetWide(id,value);else{result=cpu->Get(id,word);memcpy(value,&word,4);}if(result==CpuError::Ok)Store(a[1]+offset,value,bytes);}
+        if(set){if(!Read(p+offset,value,bytes))return false;memcpy(&word,value,4);result=wide?cpu->SetWide(id,value):cpu->Set(id,word);}
+        else{if(wide)result=cpu->GetWide(id,value);else{result=cpu->Get(id,word);memcpy(value,&word,4);}if(result==CpuError::Ok)Store(p+offset,value,bytes);}
         return result==CpuError::Ok;
     };
     bool ok=true;
@@ -91,8 +100,11 @@ unsigned Application::KernelAsyncApi(ApiName name,const unsigned *a){
     if(ok&&(flags&4))ok=reg(140,Reg::Gs)&&reg(144,Reg::Fs)&&reg(148,Reg::Es)&&reg(152,Reg::Ds);
     if(ok&&(flags&8)){
         ok=reg(28,Reg::Fpcw)&&reg(32,Reg::Fpsw)&&reg(36,Reg::Fptag)&&reg(40,Reg::Fip)&&reg(44,Reg::Fcs)&&reg(48,Reg::Fdp)&&reg(52,Reg::Fds);
-        for(unsigned i=0;ok&&i<8;++i)ok=reg(56+i*10,Reg::Fp0+i,10);
-        if(!set)Write32(a[1]+136,0);
+        // The registers follow as FNSAVE writes them, the top of the stack
+        // first; the engine names them by their places in the processor.
+        unsigned status=0;ok=ok&&cpu->Get(Reg::Fpsw,status)==CpuError::Ok;
+        for(unsigned i=0;ok&&i<8;++i)ok=reg(56+i*10,Reg::Fp0+((status>>11)+i&7),10);
+        if(!set)Write32(p+136,0);
     }
     if(ok&&(flags&16)){const int ids[]={Reg::Dr0,Reg::Dr1,Reg::Dr2,Reg::Dr3,Reg::Dr6,Reg::Dr7};for(unsigned i=0;ok&&i<6;++i)ok=reg(4+i*4,ids[i]);}
     // A native API wait has no executable x86 body. Expose its caller's
@@ -104,17 +116,17 @@ unsigned Application::KernelAsyncApi(ApiName name,const unsigned *a){
         unsigned sp=0;cpu->Get(Reg::Esp,sp);
         const auto &call=imports[(t.pending-GateBase)/16];
         if(virtual_memory.Access(sp,4,false)){
-            Write32(a[1]+184,Read32(sp));
-            Write32(a[1]+196,sp+4+((call.argc&0x80000000u)?0:(call.argc&0x7fffffffu)*4));
+            Write32(p+184,Read32(sp));
+            Write32(p+196,sp+4+((call.argc&0x80000000u)?0:(call.argc&0x7fffffffu)*4));
         }
     }
     if(ok&&set&&(flags&1)&&native_wait){
         t.context_redirect=flags;
-        t.redirect_eip=Read32(a[1]+184);t.redirect_esp=Read32(a[1]+196);
-        if(flags&2)t.redirect_eax=Read32(a[1]+176);
+        t.redirect_eip=Read32(p+184);t.redirect_esp=Read32(p+196);
+        if(flags&2)t.redirect_eax=Read32(p+176);
     }
     // Win98's public context is the 204-byte i386 structure; extended SSE state
     // requires its separate VWIN32 contract and is not silently claimed here.
     if(ok&&set&&index!=current_thread)ok=cpu->Save(t.context)==CpuError::Ok;
-    if(!ok)last_error=87;return ok;
+    return ok?0:87;
 }
