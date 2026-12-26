@@ -41,7 +41,7 @@ You need:
 - A Mac with Apple Silicon (M1 or newer) and macOS 13 or later, or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
 - A Windows 98 Second Edition CD image in English or German. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
 - The product key that came with your copy of Windows
-- About 2 GB of free disk space
+- About 2 GB for the installation. When installing from an ISO, the temporary directory also needs room for the cabinet files plus an 8 GiB free-space reserve.
 
 Neo98 contains no Microsoft software. Setup takes everything it needs from your CD image. Everything else comes with the download.
 
@@ -72,6 +72,8 @@ chmod +x Neo98-x86_64.AppImage
 ./Neo98-x86_64.AppImage                    # opens the setup the first time
 ./Neo98-x86_64.AppImage --install-launcher # optional: adds Neo98 to your app menu
 ```
+
+If the temporary filesystem is too small, set `TMPDIR` to a private, writable directory on a filesystem with enough space before starting Neo98. This can be a different filesystem from the installation folder.
 
 The same package is there as `Neo98-linux-x64.tar.gz`, for a system without FUSE: unpack it and start `NEO98.AppDir/AppRun`.
 

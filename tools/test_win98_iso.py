@@ -241,15 +241,17 @@ class IsoValidationTests(unittest.TestCase):
         self.make()
         usage = shutil.disk_usage(self.root)._replace(free=w.MIN_FREE_SPACE)
         with patch.object(w.shutil, 'disk_usage', return_value=usage):
-            with self.assertRaisesRegex(w.CompatibilityError, 'free space'):
+            with self.assertRaisesRegex(w.CompatibilityError,
+                                        r'temporary directory.*8193 MiB required.*8192 MiB available'):
                 self.validate()
 
     def test_free_space_rechecked_before_copy(self):
         self.make()
         usage = shutil.disk_usage(self.root)
         with patch.object(w.shutil, 'disk_usage',
-                          side_effect=[usage, usage._replace(free=w.MIN_FREE_SPACE)]):
-            with self.assertRaisesRegex(w.CompatibilityError, 'free space'):
+                          side_effect=[usage, usage._replace(free=w.MIN_FREE_SPACE - 1)]):
+            with self.assertRaisesRegex(w.CompatibilityError,
+                                        r'temporary directory.*8193 MiB required.*8191 MiB available'):
                 self.validate()
 
     def test_truncated_cabinet_data(self):
