@@ -58,7 +58,7 @@ int main(int argc, char **argv)
 {
     assert(argc == 3);
     const auto exe = load(argv[1]), font = load(argv[2]);
-    for (U profile = 0; profile < 7; ++profile)
+    for (U profile = 0; profile < 8; ++profile)
     {
         reset();
         // German has no sort weights of its own in CP_1252.NLS and is served;
@@ -101,6 +101,13 @@ int main(int argc, char **argv)
             value(2, codepage, "OEMCP", "850");
             ansi = 437;
             oem = 850;
+        }
+        else if (profile == 7)
+        {
+            // Spanish (Mexico) has sort weights of its own.
+            value(2, machine, "", "0000080A");
+            value(1, personal, "Locale", "0000080A");
+            resource = locale = 0x80a;
         }
         auto *app = new X86::Application(nullptr);
         assert(FixtureModules::KeepNative(*app));
@@ -154,7 +161,7 @@ int main(int argc, char **argv)
         assert(!app->LocaleInfo(info) && app->last_error == 87);
         info[0] = 0x800;
         assert(app->LocaleInfo(info) == 5);
-        assert(app->Read(buffer, name, sizeof name) && !strcmp(name, locale == 0x407 ? "0407" : "0409"));
+        assert(app->Read(buffer, name, sizeof name) && !strcmp(name, locale == 0x407 ? "0407" : locale == 0x80a ? "080A" : "0409"));
         info[0] = 9;
         assert(app->LocaleInfo(info) == 5);
         value(1, personal, "Locale", nullptr);
@@ -164,5 +171,5 @@ int main(int argc, char **argv)
         delete app;
     }
     reset();
-    puts("SYSTEM LOCALE NATIVE STARTUP PASS: 7 profiles, actual heaps/tables, aliases and cache lifetime");
+    puts("SYSTEM LOCALE NATIVE STARTUP PASS: 8 profiles, actual heaps/tables, aliases and cache lifetime");
 }

@@ -412,10 +412,9 @@ struct Application::NlsSystem
             }
         return 14;
     }
-    // The page of a locale whose sort and case routes read the shared tables
-    // of code page 1252, or 0. A locale with weights of its own in that file
-    // (French, Spanish, the Nordic ones) is not served; German and English
-    // have none.
+    // The page of a locale whose case and type routes read the shared tables
+    // of code page 1252, or 0. The weights of a locale with a sort order of
+    // its own (French, Spanish, the Nordic ones) come from Win98SortOrder.
     unsigned SharedPage(unsigned lcid)
     {
         const char *id = Win98Locale::SystemInfo(lcid, 1);
@@ -428,16 +427,7 @@ struct Application::NlsSystem
         const auto *table = data.CodePage(page);
         if (!table)
             return 0;
-        if (lcid == 0x409)
-            return page;
-        if (page != 1252)
-            return 0;
-        auto word = [&](unsigned p) { return table->Half(p) | (table->Half(p + 2) << 16); };
-        const unsigned overrides = table->Offset(18), count = word(overrides);
-        for (unsigned i = 0; i < count && i < 4096; ++i)
-            if (word(overrides + 4 + i * 8) == lcid)
-                return 0;
-        return page;
+        return lcid == 0x409 || page == 1252 ? page : 0;
     }
     unsigned LoadLocale(unsigned lcid, unsigned &out, bool create)
     {

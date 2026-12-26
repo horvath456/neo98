@@ -3,7 +3,7 @@
 // layout of the session from SDL, the system's keyboard, the layout Windows
 // has installed. Machine() decides once, after HostRegistry::Start and with
 // SDL's video started where the host has a window; every place of the host
-// that turns keys into Windows keys asks German() afterwards, so they all use
+// that turns keys into Windows keys asks Language() afterwards, so they all use
 // the one map. docs/KEYBOARD-MAP.md.
 #pragma once
 #include "host_keymap.h"
@@ -37,10 +37,11 @@ inline const char *FromSdl(std::string &detail)
     const unsigned right_of_t = unsigned(SDL_GetKeyFromScancode(SDL_SCANCODE_Y));
     const unsigned right_of_zero = unsigned(SDL_GetKeyFromScancode(SDL_SCANCODE_MINUS));
     const unsigned right_of_l = unsigned(SDL_GetKeyFromScancode(SDL_SCANCODE_SEMICOLON));
+    const unsigned left_of_backspace = unsigned(SDL_GetKeyFromScancode(SDL_SCANCODE_EQUALS));
     char text[96];
-    snprintf(text, sizeof text, "%s keys %x %x %x", driver, right_of_t, right_of_zero, right_of_l);
+    snprintf(text, sizeof text, "%s keys %x %x %x %x", driver, right_of_t, right_of_zero, right_of_l, left_of_backspace);
     detail = text;
-    return FromKeys(right_of_t, right_of_zero, right_of_l);
+    return FromKeys(right_of_t, right_of_zero, right_of_l, left_of_backspace);
 #endif
 }
 
@@ -65,7 +66,7 @@ inline bool Publish(const char *map)
 {
     if (Registry::SystemInitializationError()) return false;
     const char *id = WindowsId(map);
-    if (Lower(WindowsLayout()) == id) return true;
+    if (Lower(WindowsLayout()) == Lower(id)) return true;
     auto &store = Registry::System();
     unsigned key = 0;
     bool created = false;
@@ -92,7 +93,7 @@ inline Choice Ask(bool registry)
     const char *named_text = getenv("NEO98_KEYMAP");
     const char *named = Named(named_text);
     if (named_text && *named_text && !named)
-        fprintf(stderr, "NEO98 HOST keyboard map %s is not one of DE and US; the host's layout decides\n", named_text);
+        fprintf(stderr, "NEO98 HOST keyboard map %s is not one of DE, US, ES and LA; the host's layout decides\n", named_text);
     std::string session_detail, system_detail, windows_detail;
     const char *session = FromSdl(session_detail);
     const char *system = FromSystem("", system_detail);
@@ -117,9 +118,9 @@ inline const Choice &Machine(FILE *log = stdout)
     return Chosen();
 }
 
-inline bool German()
+inline unsigned Language()
 {
     if (!Decided()) { Chosen() = Ask(false); Decided() = 1; }
-    return Chosen().German();
+    return Chosen().Language();
 }
 } // namespace HostKeymap

@@ -633,7 +633,7 @@ int main(int argc, char **argv)
     });
     LinuxHost::native_input = [&](const std::string &action,const std::string &value) { return seamless.Input(action,value); };
     User::ShowPointer(true);
-    const bool german = HostKeymap::German();
+    const unsigned language = HostKeymap::Language();
     HostMenu::State menu;
     LinuxScroll::Wheel host_wheel;
     LinuxHost::scroll_input = [&](bool trackpad, double up, double right, bool first, bool momentum) {
@@ -1560,10 +1560,10 @@ int main(int argc, char **argv)
                                (mods & KMOD_LALT ? 4 : 0) | (mods & KMOD_LGUI ? 8 : 0) |
                                (mods & KMOD_RCTRL ? 16 : 0) | (mods & KMOD_RSHIFT ? 32 : 0) |
                                (mods & KMOD_RALT ? 64 : 0) | (mods & KMOD_RGUI ? 128 : 0);
-                if (german && (mods & KMOD_RALT))
+                if (language != 0x409 && (mods & KMOD_RALT))
                     usb |= 1;
                 if (!machine_paused) session.app->KeyboardModifiers(usb);
-                auto key = UsbKeys::Map(event.key.keysym.scancode, german, mods & KMOD_NUM);
+                auto key = UsbKeys::Map(event.key.keysym.scancode, language, mods & KMOD_NUM);
                 // Keys during a pause reach nobody; one held when it began is
                 // released when it ends (pause_machine).
                 if (key.vk && !machine_paused)

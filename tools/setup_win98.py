@@ -171,11 +171,11 @@ def prepare_disk(path):
     run("mformat", "-i", f"{path}@@{PARTITION_OFFSET}", "-F", "-v", "NEO98", "::")
 
 
-# What depends on the language of the CD: the locale and keyboard of the
+# What depends on the language of the CD: the name of Setup, the locale and keyboard of the
 # answer file, and the words Setup's pages are recognized by on the screen.
 # The words are lower case and plain ASCII, as the English OCR model reads them.
 LANGUAGES = {
-    "EN": {"locale": "L0409", "keyboard": "KEYBOARD_00000409",
+    "EN": {"setup": win98_iso.SETUP_PROGRAMS["EN"], "locale": "L0409", "keyboard": "KEYBOARD_00000409",
            "key_rejected": r"product key you entered is invalid|you entered is invalid|"
                            r"without a valid product key|piracy hotline|ru-legit",
            "dialogs": (("user information", ("ret",), "user information confirmed"),
@@ -183,13 +183,22 @@ LANGUAGES = {
                        ("windows product key", ("ret",), "product key confirmed"),
                        ("windows 98 saved all information", ("ret",), "start wizard finished"),
                        ("automatically adjust clock", ("ret",), "date and time confirmed"))},
-    "DE": {"locale": "L0407", "keyboard": "KEYBOARD_00000407",
+    "DE": {"setup": win98_iso.SETUP_PROGRAMS["DE"], "locale": "L0407", "keyboard": "KEYBOARD_00000407",
            "key_rejected": r"product key ist ung|eingegebene product key|ohne g.ltigen product key|ru-legit",
            "dialogs": (("benutzerangaben", ("ret",), "user information confirmed"),
                        ("lizenzvertrag", ("tab", "space", "ret"), "license accepted"),
                        ("windows product id", ("ret",), "product key confirmed"),
                        ("informationen wurden gespeichert", ("ret",), "start wizard finished"),
                        ("uhr automatisch auf sommer", ("ret",), "date and time confirmed"))},
+    # The locale and keyboard the CD has as its defaults (Default_Locale of
+    # LOCALE.INF, Default_Keyboard of MULTILNG.INF): Mexico, Latin American.
+    "ES": {"setup": win98_iso.SETUP_PROGRAMS["ES"], "locale": "L080A", "keyboard": "KEYBOARD_0000080A",
+           "key_rejected": r"clave del producto escrita no|sin una clave del producto|antipirater",
+           "dialogs": (("n del usuario", ("ret",), "user information confirmed"),
+                       ("contrato de licencia", ("tab", "space", "ret"), "license accepted"),
+                       ("clave del producto windows", ("ret",), "product key confirmed"),
+                       ("98 ha guardado toda la", ("ret",), "start wizard finished"),
+                       ("el horario de verano", ("ret",), "date and time confirmed"))},
 }
 # The language of the CD being installed; _setup_iso sets it from the ISO.
 language = "EN"
@@ -291,7 +300,7 @@ IF ERRORLEVEL 1 GOTO SYSFAIL
 ECHO NEO98_SYS_OK>COM1
 D:\\WIN98\\SMARTDRV.EXE 8192
 ECHO NEO98_SETUP_START>COM1
-D:\\WIN98\\SETUP.EXE A:\\MSBATCH.INF /IS /IE /IM
+D:\\WIN98\\<SETUP> A:\\MSBATCH.INF /IS /IE /IM
 ECHO NEO98_SETUP_RETURNED>COM1
 GOTO END
 :CDFAIL
@@ -303,7 +312,7 @@ GOTO END
 :MBRFAIL
 ECHO NEO98_MBR_FAIL>COM1
 :END
-'''), "::AUTOEXEC.BAT", scratch)
+'''.replace("<SETUP>", LANGUAGES[language]["setup"])), "::AUTOEXEC.BAT", scratch)
     fat_copy(floppy, answer_file(product_key), "::MSBATCH.INF", scratch)
 
 
@@ -988,7 +997,8 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
                 import win98_boot
                 win98_boot.prepare_bootstrap(iso, disk, floppy, answer_file(product_key), scratch,
                                              cache_dir=work_root / "boot-cache",
-                                             partition_offset=PARTITION_OFFSET)
+                                             partition_offset=PARTITION_OFFSET,
+                                             program=LANGUAGES[language]["setup"])
             else:
                 prepare_floppy(floppy, boot_image, product_key, scratch)
         del product_key
