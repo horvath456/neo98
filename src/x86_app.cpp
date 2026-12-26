@@ -3584,7 +3584,7 @@ void Application::DirectGate(unsigned address)
     }
     // Step, up to the Run of the engine. A sleep the call left behind is
     // slept there, outside the engine.
-    const bool used_up = slice_stop || TurnOver(false);
+    const bool late = TurnOver(true), used_up = slice_stop || (late && TurnOver(false));
     if ((used_up && !budget) || Register(Reg::Eip) == 0 || threads[current_thread].sleep_after_call ||
         (state_point_wanted && !depth))
     {
@@ -3593,14 +3593,12 @@ void Application::DirectGate(unsigned address)
     }
     slice_stop = false;
     slice_blocks = 0;
-    // The blocks up to the next look at the clock (Slice) count on across the
-    // call. Counted anew from each call, they would never be used up in a
-    // program that calls often, and only a call could end its turn.
-    if (used_up || SliceEveryBlock())
-    {
-        if (used_up) --budget;
-        ArmSlice();
-    }
+    if (used_up) --budget;
+    // Once the time of the turn is over, the blocks up to the next look at the
+    // clock (Slice) count on across the call. Counted anew from each call, they
+    // would never be used up in a program that calls often, and only a call
+    // could end its turn.
+    if (!late || used_up || SliceEveryBlock()) ArmSlice();
 }
 
 // USER callbacks belong to the process runtime, regardless of its image
