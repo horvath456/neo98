@@ -1683,6 +1683,7 @@ static int GameMachineStateCommand(int argc, char **argv)
 
 int main(int real_argc, char **real_argv)
 {
+    int gateway_port = 0;
     int argc = real_argc;
     char **argv = real_argv;
     static std::vector<std::string> app_line;
@@ -1707,6 +1708,8 @@ int main(int real_argc, char **real_argv)
         host_first_option = 1;
         if (const int code = HostUpdate::Command(real_argc, real_argv, HostMachineState::Engines()); code >= 0) return code;
         HostSettings::Load(settings);
+        gateway_port = settings.gateway_port;
+        if (gateway_port < 0) { fprintf(stderr, "Invalid net.gateway_port setting.\n"); return 2; }
         if (const int code = GameMachineCommand(real_argc, real_argv); code >= 0) return code;
         if (const int code = GameMachineStateCommand(real_argc, real_argv); code >= 0) return code;
         // A prepared update goes in before anything of this version runs and
@@ -1734,6 +1737,11 @@ int main(int real_argc, char **real_argv)
                 session_logoff_ends = true;
                 HostSettings::FileOverride() = HostGameMachine::SettingsFile(folder);
                 HostSettings::Load(settings);
+                // A game machine cannot relax the normal machine's restriction.
+                if (settings.gateway_port < 0 || (gateway_port && settings.gateway_port && gateway_port != settings.gateway_port)) {
+                    fprintf(stderr, "Invalid or conflicting game machine gateway port.\n"); return 2;
+                }
+                if (!gateway_port) gateway_port = settings.gateway_port;
                 settings.machine = folder;
                 // Its drive C: is the one of the normal machine below its layer.
                 if (!HostSettings::Ready(settings.game_source)) {
@@ -1983,7 +1991,7 @@ int main(int real_argc, char **real_argv)
             if (layered(char('A' + i))) continue;
             else if (!dos_directories[i].empty() && Volume::Exists(char('A' + i)) && Volume::Type(char('A' + i)) != Volume::Cdrom)
                 dos_drives.push_back({char('A' + i), dos_directories[i].c_str(), false});
-        HostDosVm::Install(logger, dos_drives.data(), (unsigned)dos_drives.size());
+        HostDosVm::Install(logger, dos_drives.data(), (unsigned)dos_drives.size(), !gateway_port);
     };
     refresh_dos_drives();
     // A game machine ends with its game, a DOS game included.
@@ -2161,6 +2169,7 @@ int main(int real_argc, char **real_argv)
         setenv("SDL_AUDIODRIVER", "dummy", 1);
     if (!StartVideo()) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 10; }
     hardware.Install();
+    if (gateway_port) wifi = false;
     hardware.SetWifi(wifi);
 #ifdef NEO98_WITH_HOST_MEDIA
     // Kodi's catalogue for Media Center 98, only in a
@@ -2195,20 +2204,21 @@ int main(int real_argc, char **real_argv)
     // The app takes the endpoints from settings.ini (com.1 to com.4); a
     // variable of the environment wins, as an option wins elsewhere.
     static HostComm::Ports serial_ports;
-    if (app_mode)
+    if (app_mode && !gateway_port)
         for (unsigned port = 0; port < 4; ++port)
             if (!settings.com[port].empty() && serial_ports.Endpoint(port).empty())
                 serial_ports.Attach(port, settings.com[port].c_str());
     for (unsigned port = 0; port < 4; ++port) {
+        if (gateway_port) serial_ports.Attach(port, "");
         menu_state.com[port] = serial_ports.Endpoint(port);
         if (!menu_state.com[port].empty()) printf("NEO98 HOST COM%u -> %s\n", port + 1, menu_state.com[port].c_str());
     }
-    serial_ports.Install();
+    if (!gateway_port) serial_ports.Install();
     // The rasterizer behind the Direct3D HAL of the display driver.
     auto *gpu_backend = HostGpu::Install();
     X86::Application::SetGpuBackend(gpu_backend);
     // The sockets of the host under the native WSOCK2.VXD.
-    static HostNet::PosixSockets net;
+    static HostNet::PosixSockets net(gateway_port);
     if (!net.ConfigureListen(net_listen)) {
         fprintf(stderr, "Invalid listen address for the guest network.\n"); return 2;
     }
@@ -2344,6 +2354,7 @@ int main(int real_argc, char **real_argv)
         menu_state.wheel_focus = wheel_focus;
         menu_state.seamless_dock = seamless_dock;
         menu_state.pause_unfocused = pause_unfocused;
+        menu_state.gateway_port = gateway_port;
         menu_state.online = net.Online();
         menu_state.wifi = wifi;
         menu_state.microphone = microphone;
@@ -4377,6 +4388,7 @@ int main(int real_argc, char **real_argv)
                 break;
             }
             case HostMenu::Action::NetworkListen:
+                if (gateway_port) break;
                 net.SetListen(request.value ? "any" : "127.0.0.1");
                 menu_state.net_listen = net.ListenPolicy();
                 SetOption("--net-listen", menu_state.net_listen);
@@ -4384,6 +4396,7 @@ int main(int real_argc, char **real_argv)
                 remember();
                 break;
             case HostMenu::Action::Network:
+                if (gateway_port) break;
                 // The cable: the guest keeps its card, the network goes or
                 // comes back; a restart keeps the choice.
                 net.SetOnline(request.value != 0);
@@ -4398,6 +4411,7 @@ int main(int real_argc, char **real_argv)
                 remember();
                 break;
             case HostMenu::Action::Wifi:
+                if (gateway_port) break;
                 // The Mac's wireless adapter in Windows; a restart keeps the choice.
                 wifi = request.value != 0;
                 hardware.SetWifi(wifi);
@@ -4668,6 +4682,7 @@ int main(int real_argc, char **real_argv)
                 remember();
                 break;
             case HostMenu::Action::ComPort: {
+                if (gateway_port) break;
                 // Machine > Serial ports: where COMn leads from now
                 // on. A port somebody holds keeps its cable until it is
                 // closed.

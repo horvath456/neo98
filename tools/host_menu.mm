@@ -676,6 +676,7 @@ void Update(const State &state)
         drive_info.title = [NSString stringWithUTF8String:d.c_str()];
         for (int port = 0; port < 4; ++port)
         {
+            com_items[port].enabled = !state.gateway_port;
             com_endpoints[port] = state.com[port];
             const std::string line = "COM" + std::to_string(port + 1) + ": " +
                                      (state.com[port].empty() ? std::string("disconnected") : state.com[port]) + " …";
@@ -694,6 +695,7 @@ void Update(const State &state)
         state_load_item.enabled = state.states_last;
         state_info.hidden = !state.states || state.states_blocked.empty();
         state_info.title = [NSString stringWithUTF8String:state.states_blocked.c_str()] ?: @"";
+        online_item.enabled = listen_item.enabled = wifi_item.enabled = !state.gateway_port;
         online_state = state.online;
         listen_lan = state.net_listen.compare(0, 4, "127.") != 0;
         listen_item.state = listen_lan ? NSControlStateValueOn : NSControlStateValueOff;
@@ -710,7 +712,8 @@ void Update(const State &state)
         const std::string card = "Network adapter: " + (state.online ? (state.address.empty() ? std::string("disconnected")
                                                                                          : state.address)
                                                                    : std::string("disconnected"));
-        network_info.title = [NSString stringWithUTF8String:card.c_str()];
+        network_info.title = state.gateway_port ? [NSString stringWithFormat:@"Gateway only: 127.0.0.1:%u", state.gateway_port]
+                                                : [NSString stringWithUTF8String:card.c_str()];
     }
 }
 

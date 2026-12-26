@@ -90,6 +90,7 @@ struct State
     bool states = false, states_last = false;
     std::string states_blocked;
     std::string net_listen = "127.0.0.1";
+    unsigned gateway_port = 0;
     bool online = true;      // the network cable of the guest's card
     bool wifi = false;       // Windows sees the Mac's wireless adapter (tools/host_devices)
     bool microphone = true;  // Windows sees the host's microphone as its recording device (src/sound.h)

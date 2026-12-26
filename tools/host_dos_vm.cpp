@@ -444,6 +444,7 @@ class Machine
   public:
     unsigned slot = 0;
     bool in_use = false;
+    bool allow_network = true;
     Core core;
 #include "host_dos_microphone.inc"
 
@@ -533,14 +534,14 @@ class Machine
         router.reset();
         modem_port = -1;
         std::string network;
-        if (LaunchOption(options, "neo98_modem", network) && network.size() == 4 && !strncmp(network.c_str(), "com", 3) &&
-            network[3] >= '1' && network[3] <= '4')
+        if (allow_network && LaunchOption(options, "neo98_modem", network) && network.size() == 4 &&
+            !strncmp(network.c_str(), "com", 3) && network[3] >= '1' && network[3] <= '4')
         {
             modem_port = network[3] - '1';
             modem = std::make_unique<HostModem::Modem>();
             Logf("DOSVM modem COM%d", modem_port + 1);
         }
-        if (LaunchOption(options, "neo98_packet_driver", network))
+        if (allow_network && LaunchOption(options, "neo98_packet_driver", network))
         {
             const unsigned long vector = strtoul(network.c_str(), nullptr, 16);
             if (vector >= 0x60 && vector <= 0x80)
@@ -2302,6 +2303,7 @@ const SlotCallbacks slot_callbacks[MaxSessions] = {Slot<0>::callbacks, Slot<1>::
 std::mutex slots_lock;
 Neo98DbpDrive configured_drives[Neo98DbpState::DriveCapacity];
 unsigned configured_drive_count = 0, configured_generation = 0;
+bool configured_network = true;
 bool LatestDrives(unsigned seen, unsigned &generation, Neo98DbpDrive *out, unsigned &count)
 {
     std::lock_guard<std::mutex> guard(slots_lock);
@@ -2426,6 +2428,7 @@ DosVm::Session *ProviderStart(void *, const DosVm::Launch &launch, char *error, 
             {
                 free_machine = &m;
                 m.slot = unsigned(&m - machines);
+                m.allow_network = configured_network;
                 m.drive_count = configured_drive_count;
                 m.drive_generation = configured_generation;
                 for (unsigned i = 0; i < m.drive_count; ++i) m.drives[i] = configured_drives[i];
@@ -2534,11 +2537,12 @@ bool ProviderTextCursor(void *, DosVm::Session *session, unsigned &column, unsig
 }
 } // namespace
 
-void Install(Logger log, const Drive *drives, unsigned count)
+void Install(Logger log, const Drive *drives, unsigned count, bool allow_network)
 {
     logger = log;
     {
         std::lock_guard<std::mutex> guard(slots_lock);
+        configured_network = allow_network;
         ++configured_generation;
         configured_drive_count = 0;
         for (unsigned i = 0; i < count && configured_drive_count < Neo98DbpState::DriveCapacity; ++i)
