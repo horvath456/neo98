@@ -37,9 +37,14 @@ def main():
                          'Windows/Fonts/vgafix.fon'):
                 path = foreign / name; path.parent.mkdir(parents=True, exist_ok=True)
                 win98_c.copy('C:\\' + name.replace('/', '\\'), path)
+            # What the PC called Programme stays its name (tools/win98_short_names.py).
+            for name in ('Program Files/Leer.txt', 'Programme/SPIEL/START.EXE'):
+                path = foreign / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b'')
+            (foreign / 'Windows/spiel.ini').write_bytes(b'Pfad=C:\\PROGRA~1\\SPIEL\\START.EXE\r\n')
             import_machine(foreign, work / 'foreign-copy')
             assert win98_c.ready(work / 'foreign-copy')
-            assert (work / 'foreign-copy' / win98_c.SIDECAR).is_file()
+            index = (work / 'foreign-copy' / win98_c.SIDECAR).read_text(encoding='latin-1')
+            assert '\tPROGRA~1\tProgramme\n' in index and '\t\tProgram Files\n' in index, index
             assert not (foreign / win98_c.SIDECAR).exists()
         # Off a FAT disk a Mac locks the read-only files: the copy is not locked,
         # its files are read-only for Windows, and the source stays as it is.
