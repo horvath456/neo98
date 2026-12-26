@@ -98,6 +98,12 @@ KERNEL32 looks for them at the record's start plus eight bytes per pair,
 among the weights, where no letters stand, so none ever matches and
 "dzs" sorts as "dz" and "s"; Neo98 looks where KERNEL32 looks.
 
+The locale of the system can be one with an order of its own too: Spanish
+sorts "n with tilde" as a letter after "n". `LCMapStringA` with
+`LCMAP_SORTKEY` takes the same record (`src/win98_sort_order.h`), so its keys
+sort as `CompareStringA` does; the keys of the pairs follow from that record
+and were not measured in Windows 98 SE.
+
 ## Code pages
 
 `EnumSystemCodePagesA` takes the code pages out of the registry too: the
@@ -242,6 +248,10 @@ of Windows: each way of asking over all locales in one process and in a new
 process per locale, the locales of a sort order of their own validated in
 both orders and compared in, Swedish and its neighbours, another process
 holding locales, and `GetCPInfoExA` for a set of code pages.
+
+`tools/test_sort_order_native.py` compares strings in Spanish, French and
+Danish with the CP_1252.NLS of drive C: and checks that their sort keys give
+the same order.
 
 `tools/test_compare_locale_host.py` runs `tools/compare_locale_fixture.c`,
 84 comparisons in locales of an order of their own and of code pages 1250,
