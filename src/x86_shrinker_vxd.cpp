@@ -208,6 +208,8 @@ unsigned Application::ShrinkerVxdControl(const unsigned *a)
     case 2:
     {
         if (in_bytes < 0x10 || !virtual_memory.Access(in, 0x10, false)) return 50;
+        // Before the image is touched: an error must not leave it unpacked.
+        if (!out || out_bytes < 4 || !virtual_memory.Access(out, 4, true)) return 122;
         const unsigned name = Read32(in), block = Read32(in + 8), base = Read32(in + 12);
         const char *text = virtual_memory.Access(name, 1, false) ? ReadString(name) : nullptr;
         if (!text) return 87;
