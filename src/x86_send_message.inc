@@ -281,6 +281,23 @@ unsigned Application::QueueForegroundActivation(unsigned hwnd,unsigned flags,uns
  r->sender_alive=false;r->sender_done=true;
  return 1;
 }
+// WM_SETTEXT, WM_WININICHANGE and WM_DEVMODECHANGE.
+static bool CarriesString(unsigned message){return message==0x0c||message==0x1a||message==0x1b;}
+// Copies the string of a message into the receiver's memory. False: no memory.
+// A value that is no string of the sender leaves block 0 and goes as it is
+// (Read would end the sender); the probe is the one of IsBadStringPtr.
+bool Application::CopyMessageString(Application&receiver,unsigned string,unsigned&block){
+ block=0;
+ const unsigned probe[2]={string,1u<<20};
+ if(Api("IsBadStringPtrA",probe))return true;
+ unsigned n=0;
+ for(char c=1;c&&n<(1u<<20);++n)if(!Read(string+n,&c,1))return true;
+ auto*text=static_cast<char*>(malloc(n));
+ block=text&&Read(string,text,n)?receiver.Allocate(n):0;
+ if(block){text[n-1]=0;receiver.Store(block,text,n);}
+ free(text);
+ return block!=0;
+}
 // SendNotifyMessage. For a window of the calling thread it is a
 // plain SendMessage; for any other thread the message goes into the
 // receiver's list of sent messages and the call returns at once, TRUE. The
@@ -291,6 +308,9 @@ unsigned Application::QueueForegroundActivation(unsigned hwnd,unsigned flags,uns
 // that waited here hung Explorer's shell start: a SHELL32 thread notified the
 // desktop thread while that thread waited for an event the notifier sets.
 // WM_COPYDATA keeps the synchronous path, whose copy lives only for the send.
+// A string for another process goes as a copy, which the delivery frees:
+// Display Properties announces "Windows" from its own data with
+// WM_WININICHANGE, and Explorer read that address in its own memory.
 unsigned Application::SendNotify(unsigned hwnd,unsigned message,unsigned wp,unsigned lp){
  if(!User::IsWindow(hwnd)){last_error=1400;return 0;}
  const unsigned process=User::WindowProcess(hwnd),id=User::WindowThread(hwnd);
@@ -303,7 +323,13 @@ unsigned Application::SendNotify(unsigned hwnd,unsigned message,unsigned wp,unsi
  if(target==ThreadCapacity){last_error=1400;return 0;}
  auto*s=SendState::Find(*other,true);if(!s){last_error=8;return 0;}
  SendState::Record*r=nullptr;for(auto&v:s->records)if(!v.phase){r=&v;break;}if(!r){last_error=8;return 0;}
+ unsigned block=0;
+ if(other!=this&&CarriesString(message)&&lp){
+  if(!CopyMessageString(*other,lp,block)){last_error=8;return 0;}
+  if(block)lp=block;
+ }
  *r=SendState::Record{};
+ r->copy=block;
  r->phase=1;r->sender=0;r->flags=4;r->receiver_index=target;r->receiver_id=id;r->hwnd=hwnd;r->message=message;r->wp=wp;r->lp=lp;
  r->order=++s->order;r->ticket=++SendState::tickets;r->receiver_app=other==this?nullptr:other;
  r->sender_alive=false;r->sender_done=true;
@@ -356,20 +382,10 @@ unsigned Application::SendCrossProcess(unsigned hwnd,unsigned message,unsigned w
  // duration of the send, like the block of WM_COPYDATA below (the
  // section name of SystemParametersInfo's broadcast reached CALC as a pointer
  // into Explorer's heap).
- if((message==0x0c||message==0x1a||message==0x1b)&&lp){
-  // A value that is no string of the sender goes as it is (Read would end
-  // the sender); the probe is the one of IsBadStringPtr.
-  const unsigned probe[2]={lp,1u<<20};
-  unsigned n=0;bool readable=!Api("IsBadStringPtrA",probe);
-  if(readable)for(char c=1;c&&n<(1u<<20);++n)if(!Read(lp+n,&c,1)){readable=false;break;}
-  if(readable){
-   auto*text=static_cast<char*>(malloc(n));
-   const unsigned block=text&&Read(lp,text,n)?other->Allocate(n):0;
-   if(!block){free(text);last_error=8;return 0;}
-   text[n-1]=0;other->Store(block,text,n);
-   free(text);
-   return copied(block);
-  }
+ if(CarriesString(message)&&lp){
+  unsigned block=0;
+  if(!CopyMessageString(*other,lp,block)){last_error=8;return 0;}
+  if(block)return copied(block);
  }
  // The pointers of the list box, combo box and edit messages, and of
  // WM_GETMINMAXINFO. USER of Windows 95 and 98 carries them to a control of
@@ -580,7 +596,7 @@ void Application::CancelSendsOfThread(unsigned index){
   const auto decision=Win98SendCancel::ReceiverGone(r.flags,r.message,!r.sender_done);
   if(decision.store)r.result=decision.result;
   if(decision.wake){if(r.phase==1)r.phase=3;continue;}
-  if(decision.free_record)r=SendState::Record{};
+  if(decision.free_record){if(r.copy)Free(r.copy);r=SendState::Record{};}
  }
 }
 unsigned Application::SentMessageApi(ApiName name,const unsigned*a){auto*s=SendState::Find(*this,false);auto*r=s?s->active[current_thread]:nullptr;
