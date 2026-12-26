@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reads pull requests and comments on them. It neither approves one
+# nor asks for changes: that is for a maintainer to decide.
+inheritance: true # everything else as it is set in the web interface
+reviews:
+  auto_approvals:
+    enabled: false
