@@ -103,7 +103,7 @@ def extract_boot_files(iso):
 
 
 def prepare_bootstrap(iso, disk, floppy, answer, scratch, *, cache_dir=None,
-                      partition_offset=1048576):
+                      partition_offset=1048576, program='SETUP.EXE'):
     """Stage two boots on an existing private FAT32 disk and fresh helper floppy.
 
     Caller creates NEO98 directory (stage_finish), authenticates ISO, and runs
@@ -169,16 +169,16 @@ PATH=C:\;C:\NEO98;D:\WIN98
 ECHO NEO98_MSDOS_BOOT>COM1
 C:\NEO98\MSCDEX.EXE /D:OEMCD001 /L:D
 IF ERRORLEVEL 1 GOTO CDFAIL
-IF NOT EXIST D:\WIN98\SETUP.EXE GOTO CDFAIL
+IF NOT EXIST D:\WIN98\<SETUP> GOTO CDFAIL
 ECHO NEO98_CD_OK>COM1
 REM Setup must own subsequent boots, including after its first restart.
 DEL C:\AUTOEXEC.BAT
 ECHO NEO98_SETUP_START>COM1
-D:\WIN98\SETUP.EXE C:\NEO98\MSBATCH.INF /IS /IE /IM
+D:\WIN98\<SETUP> C:\NEO98\MSBATCH.INF /IS /IE /IM
 ECHO NEO98_SETUP_RETURNED>COM1
 GOTO END
 :CDFAIL
 ECHO NEO98_CD_FAIL>COM1
 :END
-'''), '::/Neo98/INSTALL.BAT', scratch)
+'''.replace('<SETUP>', program)), '::/Neo98/INSTALL.BAT', scratch)
     _copy(volume, answer, '::/Neo98/MSBATCH.INF', scratch)

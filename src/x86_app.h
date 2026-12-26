@@ -143,7 +143,7 @@ class Application final : private Pe32::AddressSpace
     static void KeepGuestClock();
     static ClockStorage *guest_clock_storage;
     static bool guest_clock_frozen;
-    bool ConfigureKeyboardLayout(const char *map); // Installed physical provider: DE or US, before Start.
+    bool ConfigureKeyboardLayout(const char *map); // Installed physical provider: DE, US, ES or LA, before Start.
     // VkKeyScan of the installed layout: shift state (1 SHIFT, 2 CTRL, 4 ALT)
     // over the virtual key, FFFFh when the layout has no key for it.
     unsigned KeyScan(unsigned character);

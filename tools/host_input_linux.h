@@ -121,14 +121,14 @@ class Script
         };
         return find(find, 0, 0);
     }
-    static void Press(X86::Application &app, unsigned vk, unsigned character, unsigned modifiers, bool german)
+    static void Press(X86::Application &app, unsigned vk, unsigned character, unsigned modifiers, unsigned language)
     {
         // The modifiers the layout needs go down around the key, and USER
         // translates the key with that key state.
         unsigned scan = 0; bool extended = false;
         for (unsigned usage = 1; usage < 128; ++usage)
         {
-            const auto mapped = UsbKeys::Map(usage, german, true);
+            const auto mapped = UsbKeys::Map(usage, language, true);
             if (mapped.vk == vk) { scan = mapped.scan; extended = mapped.extended; break; }
         }
         if (modifiers & 1) app.RawKey(0xa0, 0, true, 0x2a, false);
@@ -191,7 +191,7 @@ class Script
     void Pump(Session &session, SDL_Window *window = nullptr)
     {
         auto &app = *session.app;
-        const bool german = HostKeymap::German();
+        const unsigned language = HostKeymap::Language();
         const auto now = std::chrono::steady_clock::now();
         if (app.SystemRunnable()) busy_at = now;
         const double real = std::chrono::duration<double>(now - start).count() - HostSaveState::SaveSeconds();
@@ -373,7 +373,7 @@ class Script
                 if (step.action == "key")
                 {
                     const unsigned key = strtoul(step.value.c_str(), nullptr, 16);
-                    Press(app, key, key == 0x0d ? '\r' : 0, 0, german);
+                    Press(app, key, key == 0x0d ? '\r' : 0, 0, language);
                 }
                 else for (size_t i = 0; i < step.value.size(); ++i)
                 {
@@ -388,7 +388,7 @@ class Script
                     if (c > 255) continue;
                     // VkKeyScan of the installed layout.
                     const unsigned scanned = app.KeyScan(c);
-                    if (scanned != 0xffff) Press(app, scanned & 255, c, (scanned >> 8) & 7, german);
+                    if (scanned != 0xffff) Press(app, scanned & 255, c, (scanned >> 8) & 7, language);
                 }
                 Say("NEO98 HOST input %s %s\n", step.action.c_str(), step.value.c_str());
             }
@@ -404,7 +404,7 @@ class Script
                 unsigned scan = 0; bool extended = false;
                 for (unsigned usage = 1; usage < 128; ++usage)
                 {
-                    const auto mapped = UsbKeys::Map(usage, german, true);
+                    const auto mapped = UsbKeys::Map(usage, language, true);
                     if (mapped.vk == key) { scan = mapped.scan; extended = mapped.extended; break; }
                 }
                 app.KeyboardModifiers(1);
@@ -418,7 +418,7 @@ class Script
                 unsigned scan = 0; bool extended = false;
                 for (unsigned usage = 1; usage < 128; ++usage)
                 {
-                    const auto mapped = UsbKeys::Map(usage, german, true);
+                    const auto mapped = UsbKeys::Map(usage, language, true);
                     if (mapped.vk == unsigned(step.x)) { scan = mapped.scan; extended = mapped.extended; break; }
                 }
                 switch (step.x)

@@ -105,6 +105,30 @@ class SetupFailuresTest(unittest.TestCase):
              patch.object(setup, 'send_keys'), contextlib.redirect_stdout(io.StringIO()):
             setup.handle_setup_dialog(None, None, {})
 
+    def test_spanish_pages_are_recognised(self):
+        # The texts of SETUPX.DLL and TIMEDATE.CPL of the Spanish Windows 98
+        # SE; the OCR model for English reads the accented letters differently.
+        pages = {'Informaci\u00f3n del usuario': 'user information confirmed',
+                 'Informacion del usuario': 'user information confirmed',
+                 'Contrato de licencia': 'license accepted',
+                 'Clave del producto Windows': 'product key confirmed',
+                 'Windows 98 ha guardado toda la informaci\u00f3n.': 'start wizard finished',
+                 'Cambiar la hora autom\u00e1ticamente seg\u00fan el horario de verano': 'date and time confirmed'}
+        with patch.object(setup, 'language', 'ES'):
+            for text, label in pages.items():
+                with self.subTest(text=text):
+                    output = io.StringIO()
+                    with patch.object(setup, 'screen_text', return_value=text.lower()), \
+                         patch.object(setup, 'send_keys') as keys, contextlib.redirect_stdout(output):
+                        setup.handle_setup_dialog(None, None, {})
+                    keys.assert_called_once()
+                    self.assertEqual(output.getvalue().strip(), 'setup: ' + label)
+            for text in ('La Clave del producto escrita no es v\u00e1lida.',
+                         'No puede completar la instalaci\u00f3n sin una\nClave del producto v\u00e1lida.'):
+                with self.subTest(text=text), patch.object(setup, 'screen_text', return_value=text.lower()), \
+                     self.assertRaises(setup.KeyRejected):
+                    setup.handle_setup_dialog(None, None, {})
+
     def test_german_pages_are_recognised(self):
         # The texts as the German Windows 98 SE shows them on these pages.
         pages = {'Benutzerangaben': 'user information confirmed',

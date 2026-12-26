@@ -117,7 +117,7 @@ class Script
         }
     }
     // Returns false when the script asks to quit.
-    bool Pump(X86::Application &app, const std::function<bool(const std::string &)> &shot)
+    bool Pump(X86::Application &app, unsigned language, const std::function<bool(const std::string &)> &shot)
     {
         const auto now = std::chrono::steady_clock::now();
         if (app.SystemRunnable()) busy_at = now;
@@ -171,7 +171,7 @@ class Script
             unsigned scan = 0; bool extended = false;
             for (unsigned usage = 1; usage < 128; ++usage)
             {
-                const auto mapped = UsbKeys::Map(usage, false, true);
+                const auto mapped = UsbKeys::Map(usage, language, true);
                 if (mapped.vk == key) { scan = mapped.scan; extended = mapped.extended; break; }
             }
             // Alt is a key of its own for Windows (WM_SYSKEYDOWN), not only a state.
@@ -191,7 +191,7 @@ class Script
             unsigned scan = 0; bool extended = false;
             for (unsigned usage = 1; usage < 128; ++usage)
             {
-                const auto mapped = UsbKeys::Map(usage, false, true);
+                const auto mapped = UsbKeys::Map(usage, language, true);
                 if (mapped.vk == key) { scan = mapped.scan; extended = mapped.extended; break; }
             }
             switch (key)

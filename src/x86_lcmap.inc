@@ -6,6 +6,7 @@
 // original code-page weights through win98_lcmap_sort.h.
 #include "win98_lcmap.h"
 #include "win98_lcmap_sort.h"
+#include "win98_sort_order.h"
 #include "win98_lcmap_general.h"
 #include "win98_character_case.h"
 namespace X86 {
@@ -88,17 +89,18 @@ unsigned Application::LcMapStringApi(const unsigned *a)
     {
         struct Sort : Guest
         {
+            Win98SortOrder::Order order;
             explicit Sort(Application &app) : Guest(app) {}
-            unsigned Weight(unsigned d,unsigned c) { const auto *t=Table(d);const unsigned p=t->Offset(13)+c*4;
-                return t->Half(p)|(t->Half(p+2)<<16); }
+            unsigned Weight(unsigned,unsigned c) { return order.Weight(c); }
+            unsigned Compressed(unsigned,unsigned a,unsigned b,unsigned c) { return order.Compressed(a,b,c); }
             unsigned Expansion(unsigned d,unsigned i,unsigned part) {const auto *t=Table(d);return t->Half(t->Offset(14)+i*4+part*2);}
             unsigned Type(unsigned d,unsigned c) {return TypeWord(d,1,c);}
             unsigned Unaccent(unsigned d,unsigned c) {const auto *t=Table(d);return t->data[t->Offset(12)+c];}
-            bool Backward(unsigned) {return false;}
+            bool Backward(unsigned) {return order.backwards;}
             void Unsupported(const char *what) {app.Fail(what);}
         } sort(*this);
         const auto *table=sort.Table(descriptor);
-        if(!table || nls_system->locale.page!=1252) {
+        if(!table || nls_system->locale.page!=1252 || !sort.order.Load(table,resolved)) {
             Fail("LCMapStringA sort/removal locale provider is not installed");return 0;
         }
         const unsigned result=route==Win98LcMap::SortKeyRoute

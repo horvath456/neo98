@@ -2,12 +2,15 @@
 // Machine > Game machines; see tools/host_game_menu.h and
 //
 #include "host_game_menu.h"
+#include "host_text_mac.h"
 #include "host_game_machine.h"
 #include "host_savestate.h"
 #include "host_menu.h"
 #import <AppKit/AppKit.h>
 #include <SDL.h>
 #include <deque>
+
+using HostText::Tr;
 
 namespace
 {
@@ -73,10 +76,10 @@ void Rebuild();
         else if (Screen())
         {
             NSOpenPanel *panel = [NSOpenPanel openPanel];
-            panel.title = @"Choose a program for the game machine";
-            panel.message = @"Choose the game's executable on drive C:. The game machine runs only this "
-                            @"program and keeps its saved files separate.";
-            panel.prompt = @"Choose";
+            panel.title = Tr(@"Choose a program for the game machine");
+            panel.message = Tr(@"Choose the game's executable on drive C:. The game machine runs only this "
+                            @"program and keeps its saved files separate.");
+            panel.prompt = Tr(@"Choose");
             panel.canChooseDirectories = NO;
             panel.canChooseFiles = YES;
             panel.allowsMultipleSelection = NO;
@@ -140,7 +143,7 @@ NEO98GameMenuTarget *target;
 NEO98GameService *service;
 NSMenuItem *Item(NSMenu *menu, NSString *title, NSString *name, const std::string &machine = std::string())
 {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(choose:) keyEquivalent:@""];
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:Tr(title) action:@selector(choose:) keyEquivalent:@""];
     item.identifier = name;
     item.target = target;
     if (!machine.empty())
@@ -156,7 +159,7 @@ void Rebuild()
     Item(games_menu, @"New game machine for a program …", @"game-machine-create");
     NSMenuItem *front = Item(games_menu,
                              front_program.empty() ? @"New game machine for the foreground program"
-                                                   : Text("New game machine for \"" + front_program + "\" …"),
+                                                   : Tr(@"New game machine for \"%@\" …", front_program),
                              @"game-machine-create-front");
     front.enabled = !front_program.empty();
     const auto machines = HostGameMachine::List(machine_folder);
@@ -164,7 +167,7 @@ void Rebuild()
         [games_menu addItem:[NSMenuItem separatorItem]];
     for (const auto &machine : machines)
     {
-        NSMenuItem *holder = [[NSMenuItem alloc] initWithTitle:Text(machine.running ? machine.name + " (running)" : machine.name)
+        NSMenuItem *holder = [[NSMenuItem alloc] initWithTitle:machine.running ? Tr(@"%@ (running)", machine.name) : Text(machine.name)
                                                         action:nil
                                                  keyEquivalent:@""];
         NSMenu *menu = [[NSMenu alloc] initWithTitle:Text(machine.name)];
@@ -174,14 +177,14 @@ void Rebuild()
         // Whose game machine it is: several may run the same program.
         if (@available(macOS 14.4, *))
             holder.subtitle = Text(machine.program);
-        NSMenuItem *program = [[NSMenuItem alloc] initWithTitle:Text("Program: " + machine.program) action:nil keyEquivalent:@""];
+        NSMenuItem *program = [[NSMenuItem alloc] initWithTitle:Tr(@"Program: %@", machine.program) action:nil keyEquivalent:@""];
         program.enabled = NO;
         [menu addItem:program];
         // Its saved states : they go with it when it is deleted.
         if (const unsigned states = HostSaveState::Count(machine.folder))
         {
-            NSMenuItem *saved = [[NSMenuItem alloc] initWithTitle:Text(states == 1 ? std::string("1 saved state")
-                                                                                   : std::to_string(states) + " saved states")
+            NSMenuItem *saved = [[NSMenuItem alloc] initWithTitle:Tr(states == 1 ? std::string("1 saved state")
+                                                                                 : std::to_string(states) + " saved states")
                                                            action:nil
                                                     keyEquivalent:@""];
             saved.enabled = NO;
@@ -212,15 +215,15 @@ bool Install(const std::string &machine, const std::string &drive_c)
             return true;
         if (!HostMenu::Installed() || machine.empty())
             return false;
-        NSMenu *owner = [NSApp.mainMenu itemWithTitle:@"Machine"].submenu;
+        NSMenu *owner = [NSApp.mainMenu itemWithTitle:Tr(@"Machine")].submenu;
         if (!owner)
             return false;
         machine_folder = machine;
         drive_folder = drive_c;
         target = [NEO98GameMenuTarget new];
         [owner addItem:[NSMenuItem separatorItem]];
-        NSMenuItem *holder = [[NSMenuItem alloc] initWithTitle:@"Game machines" action:nil keyEquivalent:@""];
-        games_menu = [[NSMenu alloc] initWithTitle:@"Game machines"];
+        NSMenuItem *holder = [[NSMenuItem alloc] initWithTitle:Tr(@"Game machines") action:nil keyEquivalent:@""];
+        games_menu = [[NSMenu alloc] initWithTitle:Tr(@"Game machines")];
         games_menu.autoenablesItems = NO;
         games_menu.delegate = target;
         holder.submenu = games_menu;
@@ -261,8 +264,8 @@ void Alert(const std::string &title, const std::string &message)
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = Text(title);
-        alert.informativeText = Text(message);
+        alert.messageText = Tr(title);
+        alert.informativeText = Tr(message);
         [alert addButtonWithTitle:@"OK"];
         [alert runModal];
         SDL_ResetKeyboard();
@@ -332,15 +335,15 @@ OpenAs AskOpen(const std::string &program, bool &never)
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = Text("Open \"" + program + "\"");
-        alert.informativeText = @"Normally, this program runs alongside other Windows 98 programs.\n\n"
+        alert.messageText = Tr(@"Open \"%@\"", program);
+        alert.informativeText = Tr(@"Normally, this program runs alongside other Windows 98 programs.\n\n"
                                 @"A game machine gives it a separate window, private "
-                                @"saves, pause controls and saved states.";
-        [alert addButtonWithTitle:@"Open normally"];
-        [alert addButtonWithTitle:@"Open as game machine"];
-        [alert addButtonWithTitle:@"Cancel"];
+                                @"saves, pause controls and saved states.");
+        [alert addButtonWithTitle:Tr(@"Open normally")];
+        [alert addButtonWithTitle:Tr(@"Open as game machine")];
+        [alert addButtonWithTitle:Tr(@"Cancel")];
         alert.showsSuppressionButton = YES;
-        alert.suppressionButton.title = @"Do not show this dialog again";
+        alert.suppressionButton.title = Tr(@"Do not show this dialog again");
         const NSModalResponse answer = [alert runModal];
         SDL_ResetKeyboard();
         if (answer != NSAlertFirstButtonReturn && answer != NSAlertSecondButtonReturn)
@@ -365,8 +368,8 @@ bool Choose(const std::string &program, const std::vector<std::string> &names, s
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = Text("Multiple game machines for \"" + program + "\"");
-        alert.informativeText = @"Which one should start?";
+        alert.messageText = Tr(@"Multiple game machines for \"%@\"", program);
+        alert.informativeText = Tr(@"Which one should start?");
         NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 320, 26) pullsDown:NO];
         for (const auto &name : names)
         {
@@ -376,8 +379,8 @@ bool Choose(const std::string &program, const std::vector<std::string> &names, s
             [list.menu addItem:item];
         }
         alert.accessoryView = list;
-        [alert addButtonWithTitle:@"Start"];
-        [alert addButtonWithTitle:@"Cancel"];
+        [alert addButtonWithTitle:Tr(@"Start")];
+        [alert addButtonWithTitle:Tr(@"Cancel")];
         const NSModalResponse answer = [alert runModal];
         SDL_ResetKeyboard();
         const NSInteger index = list.indexOfSelectedItem;
@@ -476,16 +479,16 @@ bool AskName(const std::string &program, const std::string &suggested, std::stri
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"New game machine";
-        alert.informativeText = Text("A separate machine for " + program + ".\n\nIt runs only this program in its "
+        alert.messageText = Tr(@"New game machine");
+        alert.informativeText = Tr("A separate machine for " + program + ".\n\nIt runs only this program in its "
                                      "own window. It reads the main machine's drive C: and keeps the game's saved files "
                                      "in the game machine.");
         NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 320, 24)];
         field.stringValue = Text(suggested);
-        field.placeholderString = @"Game machine name";
+        field.placeholderString = Tr(@"Game machine name");
         alert.accessoryView = field;
-        [alert addButtonWithTitle:@"Create"];
-        [alert addButtonWithTitle:@"Cancel"];
+        [alert addButtonWithTitle:Tr(@"Create")];
+        [alert addButtonWithTitle:Tr(@"Cancel")];
         alert.window.initialFirstResponder = field;
         const NSModalResponse answer = [alert runModal];
         SDL_ResetKeyboard();
@@ -498,14 +501,15 @@ bool AskName(const std::string &program, const std::string &suggested, std::stri
     }
 }
 
-std::string DeleteQuestion(unsigned states)
+std::string DeleteQuestion(unsigned states, bool translated)
 {
-    std::string text = "This deletes its drive C: and everything the game saved there: "
-                       "saves, settings and high scores.";
+    const auto sentence = [&](const std::string &english) { return translated ? std::string(Tr(english).UTF8String) : english; };
+    std::string text = sentence("This deletes its drive C: and everything the game saved there: "
+                                "saves, settings and high scores.");
     if (states)
-        text += states == 1 ? " Its saved state will also be deleted."
-                            : " Its " + std::to_string(states) + " saved states will also be deleted.";
-    return text + " The main machine and the game installed there are unchanged.";
+        text += " " + sentence(states == 1 ? std::string("Its saved state will also be deleted.")
+                                           : "Its " + std::to_string(states) + " saved states will also be deleted.");
+    return text + " " + sentence("The main machine and the game installed there are unchanged.");
 }
 
 bool ConfirmDelete(const std::string &name, unsigned states)
@@ -516,10 +520,10 @@ bool ConfirmDelete(const std::string &name, unsigned states)
     {
         NSAlert *alert = [NSAlert new];
         alert.alertStyle = NSAlertStyleWarning;
-        alert.messageText = Text("Delete game machine \"" + name + "\"?");
-        alert.informativeText = Text(DeleteQuestion(states));
-        [alert addButtonWithTitle:@"Cancel"];
-        [alert addButtonWithTitle:@"Delete"];
+        alert.messageText = Tr(@"Delete game machine \"%@\"?", name);
+        alert.informativeText = Text(DeleteQuestion(states, true));
+        [alert addButtonWithTitle:Tr(@"Cancel")];
+        [alert addButtonWithTitle:Tr(@"Delete")];
         if (@available(macOS 11.0, *))
             alert.buttons[1].hasDestructiveAction = YES;
         const NSModalResponse answer = [alert runModal];
