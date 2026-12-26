@@ -381,6 +381,16 @@ def _sources(index, filename):
     return matches[0][0], matches[0][1]
 
 
+def _check_cabinet_space(directory, size):
+    required = size + MIN_FREE_SPACE
+    free = shutil.disk_usage(directory).free
+    if free < required:
+        mib = 1 << 20
+        _fail('Not enough free space in the temporary directory for cabinet validation: '
+              f'{(required + mib - 1) // mib} MiB required (including {MIN_FREE_SPACE // mib} MiB reserved), '
+              f'{free // mib} MiB available.')
+
+
 def _content_files(iso, files, wanted):
     with Path(iso).open('rb') as image:
         index = _cabinet_index(image, files)
@@ -396,14 +406,12 @@ def _content_files(iso, files, wanted):
         required = sum(files[name][1] for name in needed)
         # Bundled setup scripts live inside the signed application. Keep
         # temporary cabinet copies in the user's temporary directory.
-        if shutil.disk_usage(tempfile.gettempdir()).free < required + MIN_FREE_SPACE:
-            _fail('Not enough free space for private cabinet validation')
+        _check_cabinet_space(tempfile.gettempdir(), required)
         with tempfile.TemporaryDirectory(prefix='win98-iso-') as tmp:
             target = Path(tmp)
             for name in sorted(needed):
                 lba, size, _ = files[name]
-                if shutil.disk_usage(target).free < size + MIN_FREE_SPACE:
-                    _fail('Not enough free space for private cabinet validation')
+                _check_cabinet_space(target, size)
                 image.seek(lba * SECTOR)
                 with (target / name).open('wb') as out:
                     left = size
