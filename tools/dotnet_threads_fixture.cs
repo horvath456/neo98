@@ -38,8 +38,15 @@ class Threads
     static void Spin(object o)
     {
         long k = 0;
+        turns[(int)o] = 1;
         while (!stop) ++k;
         turns[(int)o] = k;
+    }
+
+    static bool AllRan()
+    {
+        foreach (long n in turns) if (n == 0) return false;
+        return true;
     }
 
     static void Sleep(object o) { while (!stop) { Thread.Sleep(5); ++turns[(int)o]; } }
@@ -62,7 +69,8 @@ class Threads
                                           : i < 6 ? new ParameterizedThreadStart(Spin) : new ParameterizedThreadStart(Sleep));
             workers[i].Start(i);
         }
-        Thread.Sleep(200);
+        // The first run of each thread is compiled, and translated on a Mac.
+        for (int i = 0; i < 2000 && !AllRan(); ++i) Thread.Sleep(10);
         for (int i = 0; i < 200; ++i) GC.Collect();
         Say("collected " + (GC.CollectionCount(2) >= 200));
         stop = true;

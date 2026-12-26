@@ -912,6 +912,7 @@ private:
     unsigned slice_armed = 1;
     bool AddSliceHook();
     void ArmSlice();
+    bool SliceEveryBlock();
     static void Slice(Cpu &, unsigned address, void *context);
     bool Dispatch();
     // The gate of an import on the positive list carries its own return
@@ -936,14 +937,15 @@ private:
     bool direct_break = false;
     // Win98 gives a running thread a quantum (Step); see there.
     static constexpr unsigned long long TurnMicroseconds = 4000;
-    // Where the turn ends must not depend on what the thread does. With the
-    // timer of the native engine it ends at the first tick after its time, in
-    // the middle of whatever runs, as the timer interrupt of Win98 ends it
-    // (Slice). The next call used to end it: a thread that does its long work
-    // without calls and calls only while it holds a lock lost the processor
-    // there and nowhere else, and whoever wanted the lock stood still. The
-    // runtime of .NET does this when it collects garbage. Without a tick for
-    // this long a call ends the turn after all.
+    // Where the turn ends must not depend on what the thread does. It ends at
+    // the first look at the clock after its time, in the middle of whatever
+    // runs, as the timer interrupt of Win98 ends it (Slice): a tick of the
+    // timer of the native engine, or a count of blocks. The next call used to
+    // end it, and any call once the slices of the turn were used up: a thread
+    // that does its long work without calls and calls only while it holds a
+    // lock lost the processor there and nowhere else, and whoever wanted the
+    // lock stood still. The runtime of .NET does this when it collects
+    // garbage. Without such a look for this long a call ends the turn after all.
     static constexpr unsigned long long TickMicroseconds = 4000;
     bool TurnOver(bool tick);
     // The measuring mode of the import census (tools/probe_application.cpp

@@ -48,10 +48,11 @@ segments, x87 and debug registers.
   `ReleaseSemaphore` and `ReleaseMutex` go through the waiting threads, the
   highest priority first, then the one that has waited longest, and give each
   what it waited for.
-- **The turn of a thread ends where its time is up** (`Slice`,
-  `src/x86_app.cpp`), not at its next call of the system. A thread that
-  allocates calls only while it collects, with the locks of the heap held;
-  the others never found them open.
+- **The turn of a thread ends where its time or its blocks are used up**
+  (`Slice`, `src/x86_app.cpp`), not at its next call of the system. A thread
+  that allocates calls only while it collects, with the locks of the heap
+  held; the others never found them open. On a Mac 200 collections against
+  seven threads took up to 17 seconds this way, and take 0.1 now.
 - **An exception handler may go on with every register**, those of the x87
   and the debug registers too (`ContinueContext`, `src/x86_exceptions.inc`).
   A thread stopped in managed code is sent on this way.
@@ -68,4 +69,4 @@ and one with a window of Windows Forms.
 
 Version 1.1 was tried by hand: a program made by its own compiler, with 100
 collections, `Thread.Abort`, the thread pool and a window. Not tested: version
-1.0, ASP.NET, and .NET on a Mac.
+1.0 and ASP.NET.
