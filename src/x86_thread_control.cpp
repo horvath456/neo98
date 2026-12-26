@@ -279,7 +279,7 @@ bool Application::StateResume()
     // was given them, so the call is not made again.
     const auto wait = t.object_wait;
     t.object_wait = {};
-    if (wait.again && wait.done)
+    if (wait.done)
     {
         t.block = 0;
         t.deadline = 0;

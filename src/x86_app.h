@@ -4065,9 +4065,8 @@ private:
         // it (Application::SatisfyWaits, src/x86_multiwait.cpp).
         // kind: 1 a wait for the object of `handle`, 2 one for the objects of
         // `multiwait`; order: when it began; done: a signal has ended it, with
-        // the answer `result`; again: a saved state brought it back, and the
-        // call is made again (Application::StateResume).
-        struct ObjectWait {unsigned kind=0,handle=0,order=0,result=0;bool done=false,again=false;} object_wait;
+        // the answer `result`, which the thread has not seen yet.
+        struct ObjectWait {unsigned kind=0,handle=0,order=0,result=0;bool done=false;} object_wait;
         struct Multiwait {unsigned objects[64]={},count=0,mask=0,flags=0;bool all=false,message=false;} multiwait;
         unsigned block = 0, wait_handle = 0;
         // Set while the thread waits for the lock of the screen (block 17,
