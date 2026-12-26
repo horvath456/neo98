@@ -38,7 +38,7 @@ static void ended(DosVm::Session *session, unsigned expected)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 3);
+    assert(argc == 6);
     HostDosVm::Drive drives[26]{};
     drives[0] = {'G', argv[1], false};
     HostDosVm::Install(nullptr, drives, 1);
@@ -57,6 +57,21 @@ int main(int argc, char **argv)
     drives[1] = {'H', argv[1], false};
     HostDosVm::Install(nullptr, drives, 2);
     ended(start("H:\\", "DONE.COM"), 42);
+    // An unreadable disc must not leave an MSCDEX registration behind.
+    drives[2] = {'D', argv[5], false, nullptr, nullptr, true};
+    HostDosVm::Install(nullptr, drives, 3);
+    ended(start("G:\\", "DISC.COM"), 1);
+    // A new session sees both an ISO and a CD folder as read-only CDs.
+    for (int i = 3; i <= 4; ++i)
+    {
+        drives[2] = {'D', argv[i], false, nullptr, nullptr, true};
+        HostDosVm::Install(nullptr, drives, 3);
+        ended(start("D:\\WIN98", "DISC.COM"), 44);
+        ended(start("G:\\", "FIND.COM"), 45);
+        ended(start("D:\\WIN98", "WRITE.COM"), 5);
+    }
+    HostDosVm::Install(nullptr, drives, 2);
+    ended(start("G:\\", "DISC.COM"), 1);
     // A reused core slot takes the new directory, including clearing an
     // overlay that belonged to the previous configuration.
     drives[1] = {'H', argv[2], false};

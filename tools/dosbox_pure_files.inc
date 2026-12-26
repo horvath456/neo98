@@ -332,11 +332,12 @@ std::string LfnLongOf(const Neo98DbpEntry& e) { return e.long_name[0] ? e.long_n
 // A drive DOSBox keeps itself, of a host directory (D: and the others, and
 // C: without a folder of its own): its long names are the names of the host
 // files, its 8.3 names the ones DOSBox gives them, as a search of DOS finds
-// them. Windows 98 has the long names on every drive of a DOS box.
+// them. COMMAND.COM also uses these searches on an ISO, even when
+// the disc has only 8.3 names.
 bool LfnListed(Bit8u drive)
 {
 	DOS_Drive* d = drive < DOS_DRIVES ? Drives[drive] : NULL;
-	return d && (dynamic_cast<localDrive*>(d) || dynamic_cast<unionDrive*>(d));
+	return d && (dynamic_cast<localDrive*>(d) || dynamic_cast<unionDrive*>(d) || dynamic_cast<isoDrive*>(d));
 }
 // The entries of the directory `shortdir` (8.3, below the root) of such a
 // drive, with their long names; "." and ".." as the drive gives them.
@@ -360,6 +361,7 @@ void LfnDriveList(Bit8u drive, const std::string& shortdir, std::vector<Neo98Dbp
 		Neo98DbpEntry e;
 		safe_strncpy(e.name, name, sizeof e.name);
 		e.attributes = attr; e.size = size; e.date = date; e.time = time;
+		if (d->isRemovable() && !(attr & DOS_ATTR_DIRECTORY)) e.attributes |= DOS_ATTR_READ_ONLY;
 		char longname[256];
 		if (strcmp(name, ".") && strcmp(name, "..") && d->GetLongFileName(LfnJoin(shortdir, name).c_str(), longname))
 			safe_strncpy(e.long_name, longname, sizeof e.long_name);
@@ -650,11 +652,12 @@ namespace
 Bit16u neo98_after_ax = 0; // the call DBP_Neo98Dos21After corrects, 0 for none
 
 // The drive a call names (BL: 0 the default, 1 A:), when it is one of the
-// drives of the session that keep long names.
+// fixed drives of the session. Do not report FAT32 geometry for a CD.
 bool Neo98DosDrive(Bit8u number, Bit8u& drive)
 {
 	drive = number ? (Bit8u)(number - 1) : DOS_GetDefaultDrive();
-	return drive < DOS_DRIVES && Drives[drive] && (dynamic_cast<neo98Drive*>(Drives[drive]) || LfnListed(drive));
+	return drive < DOS_DRIVES && Drives[drive] && !Drives[drive]->isRemovable() &&
+	       (dynamic_cast<neo98Drive*>(Drives[drive]) || LfnListed(drive));
 }
 const Neo98DbpDrive* Neo98DosVolume(Bit8u drive)
 {
