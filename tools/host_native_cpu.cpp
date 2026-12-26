@@ -52,6 +52,7 @@ asm(".text\n.global neo98_native_fault\nneo98_native_fault:\nint3\nud2\n");
 // The coarse clocks are the exception: the vDSO reads them from its data page
 // at the last tick, without the TSC (Application::TurnNow).
 thread_local bool neo98_direct_clock_trap = false;
+thread_local volatile sig_atomic_t neo98_direct_late_tick = 0; // Cpu::LateTick
 // Guest code traps on RDTSC and, where the processor can (CPUID faulting),
 // on CPUID: the guest sees the clock of the machine and a processor of its
 // time (NativeCpu::CpuidInstruction), host code the real ones.

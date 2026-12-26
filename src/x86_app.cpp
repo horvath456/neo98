@@ -3454,7 +3454,11 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
         }
     }
     a.slice_blocks += a.slice_armed;
-    bool late = a.turn_start && TurnNow() - a.turn_start >= TurnMicroseconds;
+    // The native engine asks here for each tick of its timer and before each
+    // call of the guest (TurnOver). A tick that came while a call was served
+    // counts at the next one.
+    const bool tick = cpu.LateTick() || address < Gates || address >= Gates + GateRegionBytes;
+    bool late = a.turn_start && a.TurnOver(tick);
     // The time it takes to bring this guest to the addresses it runs at is
     // not time of its turn. On Linux x64 the guests share the 32-bit
     // addresses of the host, and the first run of a turn after another
@@ -3474,11 +3478,13 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
             const unsigned long long now = TurnNow(), spent = cost.microseconds - a.turn_switches;
             a.turn_start += spent < now - a.turn_start ? spent : now - a.turn_start;
             a.turn_switches = cost.microseconds;
-            late = now - a.turn_start >= TurnMicroseconds;
+            late = a.TurnOver(tick);
         }
     }
     if (a.slice_blocks >= SliceBlocks || late)
     {
+        if (late && tick && cpu.Backend() == CpuBackend::Native)
+            a.budget = 0; // the turn ends here (Step)
         a.slice_stop = true;
         cpu.Stop();
     }
@@ -3536,6 +3542,16 @@ bool Application::direct_gates = [] {
     const char *value = getenv("NEO98_DIRECT_GATES");
     return !value || strcmp(value, "0") != 0;
 }();
+// Has the turn of the thread used up its time? Asked at a tick of the timer or
+// at a call of the guest.
+bool Application::TurnOver(bool tick)
+{
+    const unsigned long long spent = TurnNow() - turn_start;
+    if (spent < TurnMicroseconds)
+        return false;
+    // 16-bit code leaves the engine at each call, which starts the timer anew.
+    return tick || cpu->Backend() != CpuBackend::Native || Win16Code() || spent >= TurnMicroseconds + TickMicroseconds;
+}
 // What Run and Step do after a stop at a gate, done inside the engine: Service
 // the call, then the start of the next Step. Where that start would not go
 // straight back into the guest, the engine stops, and Run and Step take over
@@ -3568,7 +3584,7 @@ void Application::DirectGate(unsigned address)
         cpu->Stop();
         return;
     }
-    const bool free_call = !slice_stop && TurnNow() - turn_start < TurnMicroseconds;
+    const bool free_call = !slice_stop && !TurnOver(false);
     slice_stop = false;
     if (!free_call) --budget;
     slice_blocks = 0;
@@ -4685,7 +4701,7 @@ bool Application::Step()
                 return false;
         }
     }
-    const bool free_call = budget && !slice_stop && TurnNow() - turn_start < TurnMicroseconds;
+    const bool free_call = budget && !slice_stop && !TurnOver(false);
     slice_stop = false;
     if (!budget)
         Suspend(Running);
