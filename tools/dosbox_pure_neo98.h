@@ -59,6 +59,7 @@ struct Neo98DbpDrive
     // The directory is read only and every write lands in a memory overlay
     // that ends with the session. The Win98 tree is mounted this way.
     bool memory_overlay = false;
+    bool cdrom = false;            // directory names a CD folder or an ISO file
     // A host directory over the read-only one that takes the writes and
     // keeps them: the same directory the Windows side writes its C: to, so
     // DOS and Windows programs see each other's files.

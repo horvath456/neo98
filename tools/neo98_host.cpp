@@ -1979,10 +1979,19 @@ int main(int real_argc, char **real_argv)
             dos_drives.push_back({'C', SystemTreeHost::MountedRoot(), true, drive_root});
         else if (drive_root)
             dos_drives.push_back({'C', drive_root, false, nullptr});
-        for (unsigned i = 3; i < 26; ++i)
-            if (layered(char('A' + i))) continue;
-            else if (!dos_directories[i].empty() && Volume::Exists(char('A' + i)) && Volume::Type(char('A' + i)) != Volume::Cdrom)
-                dos_drives.push_back({char('A' + i), dos_directories[i].c_str(), false});
+        for (unsigned i = 3; i < 26; ++i) {
+            const char letter = char('A' + i);
+            if (layered(letter) || !Volume::Mounted(letter)) continue;
+            if (Volume::Type(letter) == Volume::Cdrom) {
+                // The menu uses the mount point of an image; --cdrom can
+                // also name the ISO itself. Do not pass CUE sheets to DOS.
+                const auto &path = host_sources[i];
+                const bool iso = path.size() > 4 && !strcasecmp(path.c_str() + path.size() - 4, ".iso");
+                if (!path.empty() && (!host_roots[i].empty() || iso))
+                    dos_drives.push_back({letter, path.c_str(), false, nullptr, nullptr, true});
+            } else if (!dos_directories[i].empty())
+                dos_drives.push_back({letter, dos_directories[i].c_str(), false});
+        }
         HostDosVm::Install(logger, dos_drives.data(), (unsigned)dos_drives.size());
     };
     refresh_dos_drives();
@@ -4663,6 +4672,7 @@ int main(int real_argc, char **real_argv)
                 RemoveOption("--cdrom");
                 DetachAttached("ejected");
                 menu_state.cdrom.clear();
+                refresh_dos_drives();
                 HostMenu::Update(menu_state);
                 cdrom_source.clear();
                 remember();

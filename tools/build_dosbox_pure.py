@@ -305,6 +305,9 @@ static bool DBP_Neo98WindowsThere()
 #include "neo98_packet.inc"
 // NEO98: the DPMI host of a DOS box of Windows (INT 2Fh AX=1687h, neo98_dpmi.inc).
 #include "neo98_dpmi.inc"
+// The host already knows the medium. Only during these constructors,
+// bypass DOSBox Pure's search for images on guest drives.
+int DBP_Neo98CdromType = 0;
 // The drives of DBP_Neo98.drives, each letter DOS does not have yet: at the
 // start, and again for drives that came while the machine ran. A letter it
 // has stays as it is, also when the host has another folder behind it now:
@@ -324,6 +327,41 @@ static void DBP_Neo98MountDrives()
 			continue;
 		}
 		if (!d.directory[0]) continue;
+		if (d.cdrom)
+		{
+			// Both drives register with MSCDEX. Never fall back to a writable
+			// local drive if the disc has gone away or cannot be opened.
+			struct stat info;
+			if (stat(d.directory, &info)) continue;
+			int error = -1;
+			DOS_Drive* disc;
+			if (S_ISDIR(info.st_mode))
+			{
+				std::string dir = d.directory;
+				if (dir.back() != '/') dir += '/';
+				if (dir.size() + DOS_PATHLENGTH >= CROSS_LEN) continue;
+				DBP_Neo98CdromType = 2;
+				disc = new cdromDrive(letter, dir.c_str(), 2048, 1, 65535, 0, 0xF8, error);
+				if (error == 5) error = 0; // MSCDEX's limited directory emulation
+			}
+			else if (S_ISREG(info.st_mode) && strlen(d.directory) < CROSS_LEN)
+			{
+				DBP_Neo98CdromType = 1;
+				disc = new isoDrive(letter, d.directory, 0xF8, error);
+			}
+			else continue;
+			DBP_Neo98CdromType = 0;
+			if (error)
+			{
+				delete disc;
+				if (MSCDEX_HasDrive(letter)) MSCDEX_RemoveDrive(letter);
+				log_cb(RETRO_LOG_ERROR, "[NEO98] cannot mount CD-ROM %c: (%d)\\n", letter, error);
+				continue;
+			}
+			Drives[letter-'A'] = disc;
+			mem_writeb(Real2Phys(dos.tables.mediaid) + (letter-'A') * 9, disc->GetMediaByte());
+			continue;
+		}
 		std::string dir = d.directory;
 		if (dir[dir.size() - 1] != '/') dir += '/';
 		dir_information* dirp = open_directory(dir.c_str());
@@ -408,7 +446,8 @@ static void init_dosbox_load_dosboxconf(''')
     text = replace_once(text, '''	for (int i = 0; i != ('Z'-'A'); i++)
 		if (Drives[i])
 			DriveFileIterator(Drives[i], Local::FileIter, i,''', '''	for (int i = 0; i != ('Z'-'A'); i++)
-		if (Drives[i] && !dynamic_cast<neo98Drive*>(Drives[i])) // NEO98
+		if (Drives[i] && !dynamic_cast<neo98Drive*>(Drives[i]) && // NEO98: do not scan inserted discs either
+			!(DBP_Neo98.active && MSCDEX_HasDrive(char('A' + i))))
 			DriveFileIterator(Drives[i], Local::FileIter, i,''')
     text = replace_once(text, '''	check_variables();
 	dbp_boot_time = time_cb();
@@ -785,6 +824,45 @@ bool DBP_Neo98TextCursor(unsigned *column, unsigned *row, unsigned *start, unsig
 	return true;
 }
 '''
+
+
+def patch_drives(text):
+    # cdromDrive::UnMount needs MSCDEX too. After MSCDEX_ShutDown it
+    # cannot unregister, leaving a stale drive in the DOS destructor.
+    return replace_once(text, 'dynamic_cast<isoDrive*>(Drives[i])) && Drives[i]->UnMount()',
+                        'dynamic_cast<isoDrive*>(Drives[i]) || dynamic_cast<cdromDrive*>(Drives[i])) && Drives[i]->UnMount()')
+
+
+def patch_mscdex(text):
+    # A host directory can open for reading like a file on Unix. Tell
+    # MSCDEX which interface to use instead of probing it as an image.
+    text = replace_once(text, 'switch (CDROM_GetMountType(physicalPath,forceCD)) {',
+                        '''extern int DBP_Neo98CdromType;
+	switch (DBP_Neo98CdromType ? DBP_Neo98CdromType : CDROM_GetMountType(physicalPath,forceCD)) {''')
+    # A failed SetDevice is not counted in numDrives, so neither
+    # RemoveDrive nor the MSCDEX destructor will release the interface.
+    return replace_once(text, 'if (!cdrom[numDrives]->SetDevice(physicalPath,forceCD)) {',
+                        '''if (!cdrom[numDrives]->SetDevice(physicalPath,forceCD)) {
+		if (DBP_Neo98CdromType == 1) { // NEO98
+			delete cdrom[numDrives];
+			cdrom[numDrives] = NULL;
+			CDROM_Interface_Image::images[numDrives] = NULL;
+		}''')
+
+
+def patch_cdrom_image(text):
+    # Open exactly the host ISO, never a similarly named guest file or
+    # a cue sheet referring to other files.
+    text = replace_once(text, '\tdos_file = FindAndOpenDosFile(filename, NULL, NULL, relative_to);',
+                        '''	extern int DBP_Neo98CdromType;
+	if (DBP_Neo98CdromType == 1) { // NEO98
+		dos_file = rawFile::TryOpen(filename);
+		if (dos_file) dos_file->AddRef();
+	} else dos_file = FindAndOpenDosFile(filename, NULL, NULL, relative_to);''')
+    return replace_once(text, '\tif (LoadCueSheet(path)) return true;',
+                        '''	extern int DBP_Neo98CdromType;
+	if (DBP_Neo98CdromType == 1) return LoadIsoFile(path); // NEO98
+	if (LoadCueSheet(path)) return true;''')
 
 
 def patch_cache(text):
@@ -1514,6 +1592,9 @@ PATCHES = {
     'src/dos/dos_memory.cpp': patch_conventional,
     'src/ints/xms.cpp': patch_xms_limit,
     'src/ints/int10.cpp': patch_int10,
+    'src/dos/drives.cpp': patch_drives,
+    'src/dos/dos_mscdex.cpp': patch_mscdex,
+    'src/dos/cdrom_image.cpp': patch_cdrom_image,
     'src/dos/drive_cache.cpp': patch_cache,
     'src/dbp_serialize.cpp': patch_serialize,
 }
