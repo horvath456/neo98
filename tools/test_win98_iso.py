@@ -237,6 +237,26 @@ class IsoValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(w.CompatibilityError, 'normal file SETUP.EXE'):
             w.setup_files(self.iso)
 
+    def test_translated_setup_name(self):
+        self.iso.write_bytes(iso_bytes([('INSTALAR.EXE', b'setup'), ('SMARTDRV.EXE', b'smartdrv')]))
+        self.assertIn('INSTALAR.EXE', w.setup_files(self.iso))
+
+    def test_setup_name_of_another_language(self):
+        self.make()
+        self.iso.write_bytes(self.iso.read_bytes().replace(b'SETUP.EXE;1', b'OTHER.EXE;1'))
+        with patch.object(w, 'SETUP_PROGRAMS', {'EN': 'SETUP.EXE', 'ES': 'OTHER.EXE'}):
+            with self.assertRaisesRegex(w.CompatibilityError, 'normal file SETUP.EXE'):
+                self.validate()
+
+    def test_other_names_in_the_root_do_not_matter(self):
+        self.make()
+        data = bytearray(self.iso.read_bytes())
+        other = record('READ ME.TXT;1', 21, 0)
+        at = 20 * w.SECTOR + data[20 * w.SECTOR]
+        data[at:at + len(other)] = other
+        self.iso.write_bytes(data)
+        self.assertIn('SETUP.EXE', w.setup_files(self.iso))
+
     def test_low_disk_fails_before_copy(self):
         self.make()
         usage = shutil.disk_usage(self.root)._replace(free=w.MIN_FREE_SPACE)

@@ -10,6 +10,7 @@
 #include "../src/arm64_machine.h"
 #undef private
 #include "../src/usb_keys.h"
+#include "../src/win98_keyboard_layouts.h"
 #include "../sdk/lib/neo98_touch_abi.h"
 #include "crash_report_files.h"
 #include "guest_screen_scale.h"
@@ -153,7 +154,7 @@ static bool screenshot(const char *path,X86::Application *app)
     return fclose(file) == 0;
 }
 // SDL scancodes use USB HID usage numbers, so the shared usage table applies.
-// With the German layout the right Option key is AltGr. A PC keyboard sends
+// With every layout but US English the right Option key is AltGr. A PC keyboard sends
 // CONTROL with it for such a layout, so the key state holds CONTROL and ALT
 // and KEYBOARD.DRV translates with the AltGr state (Q gives @, E the euro).
 static unsigned modifier_mask(bool altgr)
@@ -171,7 +172,7 @@ static unsigned modifier_mask(bool altgr)
     if (altgr && (m & KMOD_RALT)) mask |= 1;
     return mask;
 }
-static unsigned character_for(const SDL_Keysym &k)
+static unsigned character_for(const SDL_Keysym &k, unsigned vk)
 {
     if (k.sym == SDLK_RETURN || k.sym == SDLK_KP_ENTER) return 13;
     if (k.sym == SDLK_BACKSPACE) return 8;
@@ -183,10 +184,10 @@ static unsigned character_for(const SDL_Keysym &k)
     const bool shift = (k.mod & KMOD_SHIFT) != 0, caps = (k.mod & KMOD_CAPS) != 0;
     if (c >= 'a' && c <= 'z') { if (shift != caps) c -= 32; return c; }
     if (shift) {
-        static const char *from = "1234567890-=[];'\\,./`", *to_us = "!@#$%^&*()_+{}:\"|<>?~",
-                          *to_de = "!\"§$%&/()=?`{}:'|;:_~";
-        const char *to = HostKeymap::German() ? to_de : to_us;
-        if (const char *p = strchr(from, (int)c)) return (unsigned char)to[p - from];
+        // By the key: the layout of the host may be another one (NEO98_KEYMAP).
+        const auto &shifted = Win98KeyboardTranslate::FindLayout(HostKeymap::Language())->state[2];
+        const int at = Win98KeyboardTranslate::Find(shifted.keys, shifted.count, vk);
+        if (at >= 0) return shifted.chars[at];
     }
     return c;
 }
@@ -2385,7 +2386,8 @@ int main(int real_argc, char **real_argv)
     User::ShowPointer(true);
     // The map follows the keyboard of the Mac: its current input source
     // (tools/host_keymap_machine.h), after the registry and SDL's video.
-    const bool german = HostKeymap::Machine().German();
+    const auto &keymap = HostKeymap::Machine();
+    const unsigned language = keymap.Language();
     // The guest clock starts at the Mac's local time, as Win98 starts from the
     // battery clock; see StartGuestClock.
     {
@@ -2410,7 +2412,7 @@ int main(int real_argc, char **real_argv)
     });
     {
     a = new X86::Application(logger);
-    a->ConfigureKeyboardLayout(german?"DE":"US");
+    a->ConfigureKeyboardLayout(keymap.map);
     // NEO98_TRACE_CALLS_FROM=N logs every API call of the first program from its call N on.
     if (const char *from = getenv("NEO98_TRACE_CALLS_FROM")) { a->trace_calls = true; a->trace_from = (unsigned)strtoul(from, nullptr, 10); }
     for (auto *name : native_modules)
@@ -3187,7 +3189,7 @@ int main(int real_argc, char **real_argv)
     // Windows key alone (the Start menu).
     bool command_chord = false;
     auto guest_modifiers = [&]() {
-        unsigned mask = modifier_mask(german);
+        unsigned mask = modifier_mask(language != 0x409);
         if (!(mask & (8u | 128u))) command_chord = false;
         if (command_chord) mask &= ~(8u | 128u);
         return mask;
@@ -5777,7 +5779,7 @@ int main(int real_argc, char **real_argv)
                     unsigned scan = 0;
                     bool extended = false;
                     for (unsigned usage = 1; usage < 128; ++usage) {
-                        const auto mapped = UsbKeys::Map(usage, german, true);
+                        const auto mapped = UsbKeys::Map(usage, language, true);
                         if (mapped.vk == unsigned(s.x)) { scan = mapped.scan; extended = mapped.extended; break; }
                     }
                     switch (s.x) {
@@ -5799,7 +5801,7 @@ int main(int real_argc, char **real_argv)
                         unsigned scan = 0;
                         bool extended = false;
                         for (unsigned usage = 1; usage < 128; ++usage) {
-                            const auto mapped = UsbKeys::Map(usage, german, true);
+                            const auto mapped = UsbKeys::Map(usage, language, true);
                             if (mapped.vk == vk) { scan = mapped.scan; extended = mapped.extended; break; }
                         }
                         if (modifiers & 1) a->RawKey(0xa0, 0, true, 0x2a, false);
@@ -6230,10 +6232,10 @@ int main(int real_argc, char **real_argv)
                 if (ev.type == SDL_KEYDOWN) {
                     if (ev.key.repeat && !held_vk[usage]) break;
                     if (!held_vk[usage]) {
-                        const auto key = UsbKeys::Map(usage, german, (SDL_GetModState() & KMOD_NUM) != 0);
+                        const auto key = UsbKeys::Map(usage, language, (SDL_GetModState() & KMOD_NUM) != 0);
                         held_vk[usage] = key.vk; held_scan[usage] = key.scan; held_extended[usage] = key.extended;
                     }
-                    if (held_vk[usage]) a->RawKey(held_vk[usage], character_for(ev.key.keysym), true, held_scan[usage], held_extended[usage]);
+                    if (held_vk[usage]) a->RawKey(held_vk[usage], character_for(ev.key.keysym, held_vk[usage]), true, held_scan[usage], held_extended[usage]);
                 } else {
                     if (held_vk[usage]) a->RawKey(held_vk[usage], 0, false, held_scan[usage], held_extended[usage]);
                     held_vk[usage] = 0;
