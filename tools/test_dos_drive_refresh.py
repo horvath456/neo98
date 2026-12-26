@@ -19,6 +19,9 @@ second.mkdir(exist_ok=True)
 (first / 'WAIT.COM').write_bytes(bytes.fromhex('b400cd16b8074ccd21'))
 (first / 'DONE.COM').write_bytes(bytes.fromhex('b82a4ccd21'))
 (second / 'DONE.COM').write_bytes(bytes.fromhex('b82b4ccd21'))
+# INT 21h: create MARK.TXT, exit with the carry flag as the status.
+(second / 'CREATE.COM').write_bytes(bytes.fromhex('ba110131c9b43ccd2119c0f7d8b44ccd21') + b'MARK.TXT\0')
+(second / 'MARK.TXT').unlink(missing_ok=True)
 core = core_dylib()
 binary = out / 'test-dos-drive-refresh'
 flags = ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', '-pthread', f'-DNEO98_DOSBOX_CORE="{core}"']

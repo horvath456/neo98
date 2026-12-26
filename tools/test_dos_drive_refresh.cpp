@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "host_dos_vm.h"
+#include "host_volume.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <thread>
+#include <unistd.h>
 
 static DosVm::Session *start(const char *directory, const char *command)
 {
@@ -62,6 +64,23 @@ int main(int argc, char **argv)
     drives[1] = {'H', argv[2], false};
     HostDosVm::Install(nullptr, drives, 2);
     ended(start("H:\\", "DONE.COM"), 43);
+    // DOS may create a file on a read-only folder drive, but only in
+    // memory. The next writable mount must not inherit the overlay.
+    HostVolume::Drive folder;
+    assert(folder.Open(argv[2], false, "TEST"));
+    const std::string marker = std::string(argv[2]) + "/MARK.TXT";
+    assert(access(marker.c_str(), F_OK) != 0);
+    Volume::Mount('H', &folder, Volume::Fixed, false);
+    HostDosVm::Install(nullptr, drives, 2);
+    ended(start("H:\\", "CREATE.COM"), 0);
+    assert(access(marker.c_str(), F_OK) != 0);
+    HostVolume::Drive writable;
+    assert(writable.Open(argv[2], true, "TEST"));
+    Volume::Mount('H', &writable, Volume::Fixed, true);
+    HostDosVm::Install(nullptr, drives, 2);
+    ended(start("H:\\", "CREATE.COM"), 0);
+    assert(remove(marker.c_str()) == 0);
+    Volume::Mount('H', nullptr);
     for (unsigned i = 0; i < 26; ++i) drives[i] = {char('A' + i), argv[2], false};
     HostDosVm::Install(nullptr, drives, 26);
     ended(start("Y:\\", "DONE.COM"), 43);
