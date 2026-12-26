@@ -936,7 +936,10 @@ class NativeCpu : public Cpu
         return true;
     }
     // UMIP prevents legacy ring-3 reads of CPU status on current Linux.
-    // Windows 98 DLLs use SMSW to check that the FPU is enabled.
+    // Windows 98 DLLs use SMSW to check that the FPU is enabled. The thread
+    // pool of .NET tells the processors apart by the address SGDT stores.
+    // SGDT and SIDT answer what Linux and FEX answer a program there: a table
+    // of no entries at an address no program can reach.
     bool SystemStatusInstruction()
     {
         const unsigned ip = InstructionAddress();
@@ -956,8 +959,18 @@ class NativeCpu : public Cpu
             if (!byte(first)) return false;
         }
         unsigned second, modrm;
-        if (first != 0x0f || !byte(second) || second != 0x01 || !byte(modrm) || ((modrm >> 3) & 7) != 4 || !Bits32(state.regs[Reg::Cs])) return false;
-        const unsigned value = state.regs[Reg::Cr0] & 0xffff, mode = modrm >> 6, rm = modrm & 7;
+        if (first != 0x0f || !byte(second) || second != 0x01 || !byte(modrm) || !Bits32(state.regs[Reg::Cs])) return false;
+        const unsigned value = state.regs[Reg::Cr0] & 0xffff, mode = modrm >> 6, rm = modrm & 7, kind = (modrm >> 3) & 7;
+        const bool table = kind < 2 && mode != 3; // SGDT, SIDT
+        if (kind != 4 && !table) return false;
+        const unsigned bytes = table ? 6 : 2;
+        unsigned char stored[6] = {(unsigned char)value, (unsigned char)(value >> 8)};
+        if (table)
+        {
+            const unsigned base = kind ? 0xffff0000u : 0xfffe0000u;
+            stored[0] = stored[1] = 0;
+            memcpy(stored + 2, &base, 4);
+        }
         if (mode == 3)
             state.regs[rm] = prefix ? (state.regs[rm] & 0xffff0000) | value : value;
         else
@@ -974,17 +987,16 @@ class NativeCpu : public Cpu
             for (unsigned n = 0; n < disp_bytes; ++n) { unsigned b; if (!byte(b)) return false; displacement |= b << (8 * n); }
             if (disp_bytes == 1) displacement = static_cast<unsigned>(static_cast<int>(static_cast<signed char>(displacement)));
             address += displacement + Base(state.regs[segment]);
-            for (unsigned n = 0; n < 2; ++n)
+            for (unsigned n = 0; n < bytes; ++n)
             {
                 const unsigned p = (address + n) / Page;
                 if (!(rights[p] & Mapped) || !(rights[p] & Prot::Write))
                 {
-                    unsigned kind = (rights[p] & Mapped) ? CpuFault::WriteProtected : CpuFault::WriteUnmapped;
-                    if (!fault || !fault(*this, kind, address + n, 1, fault_context)) return false;
+                    unsigned reason = (rights[p] & Mapped) ? CpuFault::WriteProtected : CpuFault::WriteUnmapped;
+                    if (!fault || !fault(*this, reason, address + n, 1, fault_context)) return false;
                 }
             }
-            const unsigned short word = static_cast<unsigned short>(value);
-            if (Write(address, &word, 2)) return false;
+            if (Write(address, stored, bytes)) return false;
         }
         state.regs[Reg::Eip] += length; return true;
     }
