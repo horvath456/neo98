@@ -11,6 +11,7 @@
 #include "../build/generated/nls_unicode.h"
 #endif
 #include "win98_nls.h"
+#include "win98_resource_language.h"
 #include "win98_character_type.h"
 #include "win98_user_characters.h"
 #include "win98_nls_composite.h"
@@ -541,6 +542,7 @@ bool Application::InitializeNls()
         nls_system->InitializeLock();
         CrtLock(false);
         default_locale.user = system_locale.user;
+        PreferResourceLanguages();
         return state != Failed;
     }
     if (!nls_system || !Win98SystemLocale::Start(*nls_system, system_locale) || state == Failed)
@@ -556,6 +558,7 @@ bool Application::InitializeNls()
     default_locale.user = system_locale.user;
     // Read from the registry just now, so nothing of it is out of date.
     default_locale.generation = NlsSystem::cache_generation;
+    PreferResourceLanguages();
     return true;
 }
 void Application::FreeNls()
@@ -565,22 +568,32 @@ void Application::FreeNls()
     delete nls_system;
     nls_system = nullptr;
 }
+struct Application::UserLocaleEnvironment
+{
+    NlsSystem &system;
+    unsigned ReadUserLocale(char *&text, unsigned capacity, unsigned &allocated)
+    {
+        return system.ReadRegistry(0x80000001, Win98SystemLocale::UserPath(), "Locale", text, capacity,
+                                   allocated);
+    }
+    unsigned ParseHex(const char *text) { return Win98SystemLocale::ParseHex(text); }
+    void FreeLocale(char *text) { system.Free(system.app.system_locale.heap, 0, text); }
+    unsigned SystemLocale() { return Win98SystemLocale::GetSystem(system.app.system_locale); }
+};
+// Which language of a resource a program gets (src/win98_resource_language.h).
+// Beside the cache of the user's locale, which each process fills when it
+// first asks for it.
+void Application::PreferResourceLanguages()
+{
+    UserLocaleEnvironment e{*nls_system};
+    Win98DefaultLocale::State now;
+    Win98ResourceLanguage::Prefer(e.SystemLocale(), Win98DefaultLocale::GetUser(e, now));
+}
 unsigned Application::UserDefaultLocale()
 {
     if (!InitializeNls())
         return 0;
-    struct Environment
-    {
-        NlsSystem &system;
-        unsigned ReadUserLocale(char *&text, unsigned capacity, unsigned &allocated)
-        {
-            return system.ReadRegistry(0x80000001, Win98SystemLocale::UserPath(), "Locale", text, capacity,
-                                       allocated);
-        }
-        unsigned ParseHex(const char *text) { return Win98SystemLocale::ParseHex(text); }
-        void FreeLocale(char *text) { system.Free(system.app.system_locale.heap, 0, text); }
-        unsigned SystemLocale() { return Win98SystemLocale::GetSystem(system.app.system_locale); }
-    } e{*nls_system};
+    UserLocaleEnvironment e{*nls_system};
     if (default_locale.generation != NlsSystem::cache_generation)
     {
         Win98SystemLocale::Invalidate(system_locale);
@@ -612,6 +625,7 @@ unsigned Application::DefaultLocaleApi(ApiName name)
         const unsigned result = Win98SystemLocale::Invalidate(system_locale);
         default_locale.user = system_locale.user;
         default_locale.generation = ++NlsSystem::cache_generation;
+        PreferResourceLanguages();
         return result;
     }
     default:

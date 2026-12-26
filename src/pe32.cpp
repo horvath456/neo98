@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include "pe32.h"
 #include "win98_exports.h"
+#include "win98_resource_language.h"
 namespace Pe32 {
 static unsigned U16(const unsigned char *p) { return p[0] | unsigned(p[1]) << 8; }
 static U32 U32At(const unsigned char *p) { return U16(p) | U32(U16(p + 2)) << 16; }
@@ -513,6 +514,26 @@ bool Image::FindResource(const ResourceKey &type, const ResourceKey &name, U32 l
     if (failure) *failure = 0;
     return true;
 }
+bool Image::LocalResource(const ResourceKey &type, const ResourceKey &name, U32 language,
+                          ResourceEntry &result, U32 *failure) const
+{
+    result = {};
+    U32 present[64];
+    const unsigned count = ResourceLanguages(type, name, present, 64, failure);
+    if (!count) return false;
+    const unsigned chosen = Win98ResourceLanguage::Find(present, count, language);
+    if (chosen < count) return FindResource(type, name, present[chosen], result, failure);
+    if (failure) *failure = 1815;
+    return false;
+}
+bool Image::UserResource(const ResourceKey &type, const ResourceKey &name, ResourceEntry &result,
+                         U32 *failure) const
+{
+    result = {};
+    U32 present[64];
+    const unsigned count = ResourceLanguages(type, name, present, 64, failure);
+    return count && FindResource(type, name, present[Win98ResourceLanguage::FindForUser(present, count)], result, failure);
+}
 bool Image::ResourceLabelAt(const ResourceKey *type, unsigned index,
                             ResourceLabel &label, U32 *failure) const
 {
@@ -627,15 +648,10 @@ const unsigned char *Image::Resource(unsigned type, unsigned id, U32 *size) cons
     if (!size) return nullptr;
     *size = 0;
     ResourceEntry entry;
-    // Same order as the FindResourceA path in x86_resources.cpp: LANG_NEUTRAL,
-    // then English, then the first language in the directory. JOY.CPL keeps its
-    // applet name as string 1076 in seventeen languages and lists Chinese first,
-    // so taking the first entry named the Control Panel icon in a script the
-    // ANSI code page turns into question marks.
-    U32 error = 0;
-    if (!FindResource({type}, {id}, 0, entry, &error) &&
-        !(error == 1815 && (FindResource({type}, {id}, 0x409, entry, &error) ||
-                            FindResource({type}, {id}, ~0u, entry, &error))))
+    // JOY.CPL keeps its applet name as string 1076 in seventeen languages and
+    // lists Chinese first, so taking the first entry named the Control Panel
+    // icon in a script the ANSI code page turns into question marks.
+    if (!(type == 4 || type == 5 ? UserResource({type}, {id}, entry) : LocalResource({type}, {id}, 0, entry)))
         return nullptr;
     *size = entry.size;
     return Rva(entry.data, entry.size);

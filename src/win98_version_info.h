@@ -2,6 +2,7 @@
 // Windows 98 version-resource queries, ANSI/Unicode block conversion, and
 // language-name handling.
 #pragma once
+#include "win98_resource_language.h"
 
 namespace Win98VersionInfo
 {
@@ -884,10 +885,9 @@ inline unsigned Long(const unsigned char *p, unsigned at) { return Word(p, at) |
 // instead: this is a native provider that never enters the guest, and the
 // bytes are the same ones LoadResource would have handed over. The guest path
 // is implemented (src/x86_datafile.cpp).
-// One directory level: the entry for an integer id, or the first entry with an
-// integer id when `any` is set.
+// One directory level: the entry for an integer id.
 inline bool PeDirectoryEntry(const unsigned char *image, unsigned size, unsigned table, unsigned id,
-                             bool any, unsigned &offset, bool &directory)
+                             unsigned &offset, bool &directory)
 {
     if (table + 16 > size)
         return false;
@@ -898,9 +898,7 @@ inline bool PeDirectoryEntry(const unsigned char *image, unsigned size, unsigned
         if (entry + 8 > size)
             return false;
         const unsigned name = Long(image, entry), value = Long(image, entry + 4);
-        if (!any && ((name & 0x80000000u) || name != id))
-            continue;
-        if (any && i < named)
+        if (name != id || i < named)
             continue;
         directory = (value & 0x80000000u) != 0;
         offset = value & 0x7fffffffu;
@@ -944,21 +942,29 @@ inline bool PeResource(const unsigned char *image, unsigned size, unsigned heade
         return false;
     unsigned at = 0;
     bool nested = false;
-    if (!PeDirectoryEntry(image, size, base, type, false, at, nested) || !nested)
+    if (!PeDirectoryEntry(image, size, base, type, at, nested) || !nested)
         return false;
-    if (!PeDirectoryEntry(image, size, base + at, id, false, at, nested) || !nested)
+    if (!PeDirectoryEntry(image, size, base + at, id, at, nested) || !nested)
         return false;
-    // The language: FindResource's order (src/x86_resources.cpp), LANG_NEUTRAL,
-    // then English, then the first one in the directory. DirectX 9's DDRAW.DLL,
-    // D3D8.DLL and D3D9.DLL carry seventeen version resources and list Chinese
-    // (Taiwan) first; Windows 98 shows their English one (DxDiag's DirectX
-    // Files page, the Version page of the file's properties).
+    // The language: FindResource's order (src/win98_resource_language.h).
+    // DirectX 9's DDRAW.DLL, D3D8.DLL and D3D9.DLL carry seventeen version
+    // resources and list Chinese (Taiwan) first; an English Windows 98 shows
+    // their English one (DxDiag's DirectX Files page, the Version page of the
+    // file's properties).
     const unsigned languages = base + at;
-    if (!PeDirectoryEntry(image, size, languages, 0, false, at, nested) &&
-        !PeDirectoryEntry(image, size, languages, 0x409, false, at, nested) &&
-        !PeDirectoryEntry(image, size, languages, 0, true, at, nested))
+    if (languages + 16 > size)
         return false;
-    if (nested)
+    unsigned present[64], count = 0;
+    const unsigned named = Word(image, languages + 12), ids = Word(image, languages + 14);
+    for (unsigned i = named; i < named + ids && count < 64; ++i)
+    {
+        const unsigned entry = languages + 16 + i * 8;
+        if (entry + 8 > size)
+            return false;
+        present[count++] = Long(image, entry);
+    }
+    if (!count || !PeDirectoryEntry(image, size, languages, present[Win98ResourceLanguage::Find(present, count, 0)],
+                                    at, nested) || nested)
         return false;
     if (base + at + 16 > size)
         return false;

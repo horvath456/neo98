@@ -20,7 +20,7 @@ unsigned Application::LoadClassMenu(unsigned token,unsigned module) {
  const unsigned guest=PublishClassMenu(token);if(!guest||!ResourceName(guest,key,wide))return 0;
  if(!key.name)return LoadMenu(key.id,module,false);
  Pe32::Image::ResourceEntry resource;
- if(!source->FindResource(type,key,~0u,resource)||resource.size<4||resource.size>1024*1024)return 0;
+ if(!source->UserResource(type,key,resource)||resource.size<4||resource.size>1024*1024)return 0;
  // Resource bytes are guest-mapped by the same module loader used by FindResource.
  unsigned char *data=(unsigned char*)malloc(resource.size);if(!data){last_error=8;return 0;}
  if(!Read(source->Base()+resource.data,data,resource.size)){free(data);return 0;}

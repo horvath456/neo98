@@ -143,9 +143,7 @@ struct Application::ImageResources final:IR::Environment {
    mapped.pe=app.modules[index].pe;if(!mapped.pe){app.last_error=1812;return 0;}}
   const auto*pe=mapped.pe;
   Pe32::Image::ResourceEntry entry;Pe32::Image::ResourceKey tk;tk.id=type;unsigned error=0;
-  bool found=pe->FindResource(tk,key,0,entry,&error);
-  if(!found&&error==1815)found=pe->FindResource(tk,key,0x409,entry,&error)||pe->FindResource(tk,key,~0u,entry,&error);
-  if(!found){app.last_error=error;return 0;}
+  if(!pe->LocalResource(tk,key,0,entry,&error)){app.last_error=error;return 0;}
   const unsigned address=mapped.Address(entry.data);
   if(!entry.size||!address){app.last_error=13;return 0;}
   *r={true,address,entry.size,type,nullptr,nullptr};return slot+1;

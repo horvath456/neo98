@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Which language of a resource a program gets (src/win98_resource_language.h),
+// against the answers of a Spanish Windows 98 SE (Latin America, 080Ah).
+// Run by tools/test_resource_language_native.py.
+#include "../src/win98_resource_language.h"
+#include <cstdio>
+#include <vector>
+
+namespace
+{
+using Languages = std::vector<unsigned>;
+constexpr unsigned None = ~0u;
+int failures = 0;
+
+void Check(const char *what, const Languages &file, unsigned asked, unsigned got, unsigned wanted)
+{
+    if (got == wanted) return;
+    std::printf("FAIL %s %04x of", what, asked);
+    for (const unsigned l : file) std::printf(" %04x", l);
+    std::printf(": %04x instead of %04x\n", got, wanted);
+    ++failures;
+}
+unsigned Find(const Languages &file, unsigned language)
+{
+    const unsigned i = Win98ResourceLanguage::Find(file.data(), unsigned(file.size()), language);
+    return i < file.size() ? file[i] : None;
+}
+unsigned ForUser(const Languages &file)
+{
+    return file[Win98ResourceLanguage::FindForUser(file.data(), unsigned(file.size()))];
+}
+
+// FindResourceEx for these languages, in this order.
+const unsigned asked[] = {0, 0x400, 0x800, 0x409, 0x809, 0xa, 0x40a, 0x80a, 0xc0a, 7, 0x407, 0xc07, 9, 0x411};
+struct Row
+{
+    Languages file;
+    unsigned answer[14];
+};
+constexpr unsigned N = None;
+const Row user_like_system[] = {
+    {{0, 0x400, 0x407, 0x409, 0x40a, 0xc0a}, {0, 0x400, 0, 0x409, 0, 0, 0x40a, 0, 0xc0a, 0, 0x407, 0, 0, 0}},
+    {{0x407, 0x409, 0x40a}, {0x409, 0x409, 0x409, 0x409, N, N, 0x40a, N, N, N, 0x407, N, N, N}},
+    {{0x409, 0x80a}, {0x80a, 0x80a, 0x80a, 0x409, N, N, N, 0x80a, N, N, N, N, N, N}},
+    {{0x407, 0x40c}, {0x407, 0x407, 0x407, N, N, N, N, N, N, N, 0x407, N, N, N}},
+    {{0x407, 0x809}, {0x407, 0x407, 0x407, N, 0x809, N, N, N, N, N, 0x407, N, N, N}},
+    {{0xa, 0x409}, {0xa, 0xa, 0xa, 0x409, N, 0xa, 0xa, 0xa, 0xa, N, N, N, N, N}},
+    {{0x40a, 0xc0a}, {0x40a, 0x40a, 0x40a, N, N, N, 0x40a, N, 0xc0a, N, N, N, N, N}},
+    {{0x40c, 0x80a}, {0x80a, 0x80a, 0x80a, N, N, N, N, 0x80a, N, N, N, N, N, N}},
+    {{9, 0x407}, {9, 9, 9, 9, 9, N, N, N, N, N, 0x407, N, 9, N}},
+    {{0, 0x409}, {0, 0, 0, 0x409, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
+    {{0, 0x40a}, {0, 0, 0, 0, 0, 0, 0x40a, 0, 0, 0, 0, 0, 0, 0}},
+    {{0x40a, 0x80a}, {0x80a, 0x80a, 0x80a, N, N, N, 0x40a, 0x80a, N, N, N, N, N, N}},
+};
+// The user's locale is that of Spain here, 0C0Ah.
+const Row user_of_spain[] = {
+    {{0, 0x409, 0x80a}, {0, 0, 0, 0x409, 0, 0, 0, 0x80a, 0, 0, 0, 0, 0, 0}},
+    {{0xa, 0x80a}, {0x80a, 0x80a, 0x80a, N, N, 0xa, 0xa, 0x80a, 0xa, N, N, N, N, N}},
+    {{0, 0xa, 0x409}, {0, 0, 0, 0x409, 0, 0xa, 0xa, 0xa, 0xa, 0, 0, 0, 0, 0}},
+    {{7, 9}, {7, 7, 7, 9, 9, N, N, N, N, 7, 7, 7, 9, N}},
+    {{0x409, 0x80a, 0xc0a}, {0x80a, 0x80a, 0x80a, 0x409, N, N, N, 0x80a, 0xc0a, N, N, N, N, N}},
+    {{0x409, 0xc0a}, {0xc0a, 0xc0a, 0x409, 0x409, N, N, N, N, 0xc0a, N, N, N, N, N}},
+    {{7, 0xa}, {0xa, 0xa, 0xa, N, N, 0xa, 0xa, 0xa, 0xa, 7, 7, 7, N, N}},
+    {{0x400, 0x80a}, {0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x80a, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400}},
+    {{0x400, 0x409}, {0x400, 0x400, 0x400, 0x409, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400}},
+    {{7, 0x409}, {0x409, 0x409, 0x409, 0x409, N, N, N, N, N, 7, 7, 7, N, N}},
+    {{0x407, 0x800}, {0x800, 0x800, 0x800, 0x800, 0x800, 0x800, 0x800, 0x800, 0x800, 0x800, 0x407, 0x800, 0x800, 0x800}},
+};
+// LoadMenu and CreateDialogParam.
+const struct { Languages file; unsigned answer; } menus[] = {
+    {{0x407, 0x409, 0x40a}, 0x40a}, {{0x407, 0x40c}, 0x40c}, {{0x407, 0x409, 0x40a, 0x411}, 0x40a},
+    {{0x409, 0x40a, 0x40c}, 0x40a}, {{0x407, 0x409, 0x411}, 0x409}, {{0x409, 0x411}, 0x409},
+    {{0x40a, 0x411}, 0x40a}, {{0x409, 0x40a, 0xc0a}, 0xc0a}, {{0x409, 0xc0a, 0x100a}, 0x100a},
+    {{0x407, 0x409, 0x80a}, 0x80a}, {{0x407, 0x409}, 0x409}, {{0xa, 0x409}, 0xa}, {{0, 0x409, 0x80a}, 0},
+};
+} // namespace
+
+int main()
+{
+    Win98ResourceLanguage::Prefer(0x80a, 0x80a);
+    for (const auto &row : user_like_system)
+        for (unsigned i = 0; i < 14; ++i) Check("FindResource", row.file, asked[i], Find(row.file, asked[i]), row.answer[i]);
+    for (const auto &row : menus) Check("LoadMenu", row.file, 0, ForUser(row.file), row.answer);
+    Win98ResourceLanguage::Prefer(0x80a, 0xc0a);
+    for (const auto &row : user_of_spain)
+        for (unsigned i = 0; i < 14; ++i) Check("FindResource", row.file, asked[i], Find(row.file, asked[i]), row.answer[i]);
+    if (failures) return 1;
+    std::printf("RESOURCE LANGUAGE PASS\n");
+    return 0;
+}
