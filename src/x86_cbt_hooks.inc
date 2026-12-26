@@ -128,7 +128,7 @@ unsigned Application::CbtDestroyWindow(unsigned hwnd,bool creation_failure)
         if(child&&!(User::ExtendedStyle(hwnd)&4)){
             const unsigned parent=User::Parent(hwnd);
             if(parent&&parent!=User::GetDesktopWindow()){
-                CallWindow(parent,0x210,2|((User::ControlID(hwnd)&65535)<<16),hwnd);
+                NotifyParent(parent,0x210,2|((User::ControlID(hwnd)&65535)<<16),hwnd);
                 if(!User::IsWindow(hwnd))return 1;
             }
         }

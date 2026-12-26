@@ -3177,6 +3177,7 @@ private:
     int EditWordBreak(unsigned procedure, const char *, unsigned current, unsigned length, unsigned code);
     int Win16WordBreakCallback(unsigned procedure, const char *, unsigned current, unsigned length, unsigned code);
     unsigned CallWindow(unsigned, unsigned, unsigned = 0, unsigned = 0);
+    unsigned NotifyParent(unsigned, unsigned, unsigned, unsigned);
     unsigned CallWindowProcedure(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned tail);
     unsigned LoadMenu(unsigned id, unsigned module = 0, bool shared = true);
     // A menu resource named by a string, as LoadMenuA and a dialog template
