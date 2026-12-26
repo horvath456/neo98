@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Which language of a version resource GetFileVersionInfo hands over when a
 // PE file carries several (src/win98_version_info.h, PeResource). The files
-// of DirectX 9 carry seventeen and list Chinese (Taiwan) first; Windows 98
-// shows the English one, as FindResource takes it: LANG_NEUTRAL, then
-// English, then the first language of the directory.
+// of DirectX 9 carry seventeen and list Chinese (Taiwan) first; an English
+// Windows 98 shows the English one, as FindResource takes it
+// (src/win98_resource_language.h), a German one the German.
 #include "../src/win98_version_info.h"
 #include <cstdio>
 #include <cstdlib>
@@ -105,6 +105,9 @@ int main()
     Check(Chosen({0x407, 0x409, 0}) == 0, "a neutral resource comes before English");
     Check(Chosen({0x407, 0x40c}) == 0x407, "neither neutral nor English: the first language");
     Check(Chosen({0x409}) == 0x409, "one language");
+    Win98ResourceLanguage::Prefer(0x407, 0xc07);
+    Check(Chosen(directx9) == 0x407, "seventeen languages on a German Windows: the German one");
+    Check(Chosen({0x40c, 0x409}) == 0x409, "no German one: the English one");
     if (failures) return 1;
     printf("VERSION LANGUAGE PASS\n");
     return 0;

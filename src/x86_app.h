@@ -3263,6 +3263,8 @@ private:
     static void ForgetSessionNls(unsigned heap);
     unsigned DefaultLocaleApi(ApiName);
     unsigned UserDefaultLocale();
+    struct UserLocaleEnvironment;
+    void PreferResourceLanguages();
     unsigned NlsApi(unsigned ordinal, const unsigned *args);
     struct CharacterTypeEnvironment;
     unsigned StringTypeApi(const unsigned *args);

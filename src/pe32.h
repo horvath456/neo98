@@ -72,6 +72,13 @@ public:
                          U32 *failure = nullptr) const;
     bool FindResource(const ResourceKey &type, const ResourceKey &name, U32 language,
                       ResourceEntry &, U32 *failure = nullptr) const;
+    // The entry Windows 98 takes when a program asks for `language`, 0 for
+    // none in particular, and the one USER takes for a menu or a dialog
+    // (src/win98_resource_language.h).
+    bool LocalResource(const ResourceKey &type, const ResourceKey &name, U32 language,
+                       ResourceEntry &, U32 *failure = nullptr) const;
+    bool UserResource(const ResourceKey &type, const ResourceKey &name, ResourceEntry &,
+                      U32 *failure = nullptr) const;
     // The language ids under one type/name pair, for EnumResourceLanguages.
     unsigned ResourceLanguages(const ResourceKey &type, const ResourceKey &name, U32 *out,
                                unsigned capacity, U32 *failure = nullptr) const;

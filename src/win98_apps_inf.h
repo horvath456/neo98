@@ -49,7 +49,8 @@ inline bool Space(char c) { return c == ' ' || c == '\t'; }
 
 // The lines of a section: calls `line(key, key_length, value, value_length)`
 // for every "key=value" between "[name]" and the next section, until it
-// answers false.
+// answers false. A semicolon outside of quotes begins a comment: the Spanish
+// APPS.INF has COMMAND.COM = "MS-DOS" ; Keep like this.
 template <typename Line>
 inline void Lines(const char *text, unsigned size, const char *name, Line line)
 {
@@ -80,6 +81,13 @@ inline void Lines(const char *text, unsigned size, const char *name, Line line)
         while (key_end > a && Space(text[key_end - 1])) --key_end;
         unsigned value = equal + 1;
         while (value < b && Space(text[value])) ++value;
+        bool quoted = false;
+        for (unsigned i = value; i < b; ++i)
+        {
+            if (text[i] == '"') quoted = !quoted;
+            if (text[i] == ';' && !quoted) b = i;
+        }
+        while (b > value && Space(text[b - 1])) --b;
         if (!line(text + a, key_end - a, text + value, b - value)) return;
     }
 }

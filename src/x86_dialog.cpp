@@ -161,9 +161,7 @@ unsigned Application::CreateDialog(unsigned instance, unsigned resource, unsigne
         return 0;
     Pe32::Image::ResourceEntry entry;
     unsigned error = 0;
-    bool found = pe->FindResource(type, id, 0, entry, &error);
-    if (!found && error == 1815)
-        found = pe->FindResource(type, id, 0x409, entry, &error) || pe->FindResource(type, id, ~0u, entry, &error);
+    const bool found = pe->UserResource(type, id, entry, &error);
     if (!found || !entry.size || entry.size > 1024 * 1024)
     {
         // Win98 USER finds no template and CreateDialogParam answers NULL

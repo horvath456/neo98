@@ -54,12 +54,7 @@ bool Application::ModuleMessage(unsigned module, unsigned identifier, unsigned l
     return false;
   const Pe32::Image::ResourceKey type{11, nullptr, 0}, id{1, nullptr, 0};
   Pe32::Image::ResourceEntry resource;
-  unsigned error = 0;
-  // The same neutral-language fallback FindResourceA takes: English, then the
-  // first language present.
-  if (!image->FindResource(type, id, language, resource, &error) &&
-      !(error == 1815 && (image->FindResource(type, id, 0x409, resource, &error) ||
-                          image->FindResource(type, id, ~0u, resource, &error))))
+  if (!image->LocalResource(type, id, language, resource))
     return false;
   // A table above one mebibyte is not a Win98 message table; refuse it rather
   // than reading an arbitrary length out of the guest.

@@ -6308,9 +6308,7 @@ unsigned Application::LoadNamedMenu(const char *name, unsigned module)
     key.length = n;
     Pe32::Image::ResourceEntry entry;
     unsigned error = 0;
-    bool found = source->FindResource(type, key, 0, entry, &error);
-    if (!found && error == 1815)
-        found = source->FindResource(type, key, 0x409, entry, &error) || source->FindResource(type, key, ~0u, entry, &error);
+    const bool found = source->UserResource(type, key, entry, &error);
     if (!found || entry.size < 4 || entry.size > 1024 * 1024)
     {
         last_error = found ? 1812 : (error ? error : 1814);
@@ -8718,13 +8716,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
                 ResourceModule mapped;
                 Pe32::Image::ResourceKey type, id;
                 Pe32::Image::ResourceEntry entry;
-                unsigned error = 0;
                 type.id = 6;
                 id.id = (a[1] & 65535) / 16 + 1;
-                if (ResolveResourceModule(a[0], mapped) &&
-                    (mapped.pe->FindResource(type, id, 0, entry, &error) ||
-                     mapped.pe->FindResource(type, id, 0x409, entry, &error) ||
-                     mapped.pe->FindResource(type, id, ~0u, entry, &error)))
+                if (ResolveResourceModule(a[0], mapped) && mapped.pe->LocalResource(type, id, 0, entry))
                 {
                     const unsigned address = mapped.Address(entry.data);
                     if (address && entry.size && virtual_memory.Access(address, entry.size, false))
