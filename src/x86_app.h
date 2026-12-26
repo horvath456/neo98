@@ -1668,6 +1668,10 @@ private:
     bool DrWatsonFault(unsigned code, const unsigned *context, unsigned exception_record, const char *text);
     // The EXCEPTION_RECORD of the fault FaultBox shows, for Dr. Watson.
     unsigned fault_exception_record = 0;
+    // src/x86_shrinker_vxd.cpp: the VxD of programs packed with Shrinker 3.3.
+    bool ShrinkerVxdOpen(const char *name);
+    unsigned ShrinkerVxdControl(const unsigned *);
+    unsigned ShrinkerUnpack(const char *path, unsigned block, unsigned base);
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
     struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
     QuartzRing quartz_rings[8];
