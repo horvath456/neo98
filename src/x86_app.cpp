@@ -3386,9 +3386,14 @@ bool Application::AddSliceHook()
     budget_slices = counted;
     return Check(error);
 }
-// Sets the budget for the rest of the slice before a run. While the frame of an
-// exception handler is open, Slice has to see every block, so the
-// budget is one block; that costs what the block hook cost, and only then.
+// While the frame of an exception handler is open, Slice has to see every
+// block, so the budget is one block; that costs what the block hook cost, and
+// only then.
+bool Application::SliceEveryBlock()
+{
+    return ExceptionState().handler_frames && ExceptionState().abandon_from == ~0u;
+}
+// Sets the budget for the rest of the slice before a run.
 void Application::ArmSlice()
 {
     if (!budget_slices)
@@ -3397,7 +3402,7 @@ void Application::ArmSlice()
     // letting a long arithmetic block repeat 50,000 times before yielding.
     constexpr unsigned check_blocks = 256;
     const unsigned remaining = SliceBlocks - slice_blocks;
-    slice_armed = ExceptionState().handler_frames && ExceptionState().abandon_from == ~0u ? 1 : (remaining > check_blocks ? check_blocks : remaining);
+    slice_armed = SliceEveryBlock() ? 1 : (remaining > check_blocks ? check_blocks : remaining);
     cpu->Budget((int)slice_armed - 1);
 }
 // Unicorn calls this before a translated block: before each one as a block
@@ -3483,7 +3488,7 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
     }
     if (a.slice_blocks >= SliceBlocks || late)
     {
-        if (late && tick && cpu.Backend() == CpuBackend::Native)
+        if (late && tick && !a.Arm64Process())
             a.budget = 0; // the turn ends here (Step)
         a.slice_stop = true;
         cpu.Stop();
@@ -3549,8 +3554,9 @@ bool Application::TurnOver(bool tick)
     const unsigned long long spent = TurnNow() - turn_start;
     if (spent < TurnMicroseconds)
         return false;
-    // 16-bit code leaves the engine at each call, which starts the timer anew.
-    return tick || cpu->Backend() != CpuBackend::Native || Win16Code() || spent >= TurnMicroseconds + TickMicroseconds;
+    // 16-bit code and ARM64 code leave the engine at each call, which starts
+    // the timer anew.
+    return tick || Win16Code() || Arm64Process() || spent >= TurnMicroseconds + TickMicroseconds;
 }
 // What Run and Step do after a stop at a gate, done inside the engine: Service
 // the call, then the start of the next Step. Where that start would not go
@@ -3578,17 +3584,23 @@ void Application::DirectGate(unsigned address)
     }
     // Step, up to the Run of the engine. A sleep the call left behind is
     // slept there, outside the engine.
-    if (!budget || Register(Reg::Eip) == 0 || threads[current_thread].sleep_after_call ||
+    const bool used_up = slice_stop || TurnOver(false);
+    if ((used_up && !budget) || Register(Reg::Eip) == 0 || threads[current_thread].sleep_after_call ||
         (state_point_wanted && !depth))
     {
         cpu->Stop();
         return;
     }
-    const bool free_call = !slice_stop && !TurnOver(false);
     slice_stop = false;
-    if (!free_call) --budget;
     slice_blocks = 0;
-    ArmSlice();
+    // The blocks up to the next look at the clock (Slice) count on across the
+    // call. Counted anew from each call, they would never be used up in a
+    // program that calls often, and only a call could end its turn.
+    if (used_up || SliceEveryBlock())
+    {
+        if (used_up) --budget;
+        ArmSlice();
+    }
 }
 
 // USER callbacks belong to the process runtime, regardless of its image
@@ -4682,8 +4694,8 @@ void Application::Suspend(State reason)
 // program runs as one piece: Super Collapse's paint thread still had its back
 // buffer selected into a memory DC when the drawing thread, woken by
 // LeaveCriticalSection, tried to select it and got NULL. A call now
-// costs a unit only after TurnMicroseconds of the turn; a used-up slice of
-// blocks always does. The turn stays short of the Win98 quantum because the
+// costs a unit only long after TurnMicroseconds of the turn (TurnOver); a
+// used-up slice of blocks always does. The turn stays short of the Win98 quantum because the
 // host composes a frame between pumps.
 bool Application::Step()
 {
@@ -4701,13 +4713,13 @@ bool Application::Step()
                 return false;
         }
     }
-    const bool free_call = budget && !slice_stop && !TurnOver(false);
+    const bool used_up = slice_stop || TurnOver(false);
     slice_stop = false;
-    if (!budget)
+    if (used_up && !budget)
         Suspend(Running);
     if (state == Failed || state == Exited || threads[current_thread].done)
         return false;
-    if (!free_call) --budget;
+    if (used_up) --budget;
     pending = 0;
     const unsigned eip = Register(Reg::Eip);
     // uc_emu_start stops as soon as it reaches its "until" address, and that
