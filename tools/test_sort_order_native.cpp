@@ -34,6 +34,17 @@ struct Provider {
     void Error(unsigned) { failed = true; }
     void Unsupported(const char *) { failed = true; }
 };
+// The letters are bytes of code page 1252, which the runners do not read.
+std::string Shown(const char *text)
+{
+    std::string shown;
+    for (; *text; ++text) {
+        char byte[5];
+        snprintf(byte, sizeof byte, (unsigned char)*text < 0x7f ? "%c" : "\\x%02x", (unsigned char)*text);
+        shown += byte;
+    }
+    return shown;
+}
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
@@ -53,7 +64,7 @@ int main(int argc, char **argv)
         Win98LcMapSort::Sort(e, 1, 0x400, 0x2000, unsigned(e.right.size()), 0x3000, 256);
         const unsigned keyed = first < e.key ? 1 : first == e.key ? 2 : 3;
         const bool good = !e.failed && compared == want && keyed == want;
-        printf("%s %04x \"%s\" \"%s\": compared %u, by key %u, expected %u\n", good ? "ok  " : "FAIL", locale, left, right, compared, keyed, want);
+        printf("%s %04x \"%s\" \"%s\": compared %u, by key %u, expected %u\n", good ? "ok  " : "FAIL", locale, Shown(left).c_str(), Shown(right).c_str(), compared, keyed, want);
         failures += !good;
     };
     for (unsigned locale : {0x080au, 0x0c0au, 0x340au, 0x040au}) {

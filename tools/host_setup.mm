@@ -1029,7 +1029,7 @@ void ShowPreferences(const Info &info)
         text += name + ": " + value + "\n";
         [shown appendFormat:@"%@: %@\n", Tr(name), HostText::Fixed(Text(value))];
     };
-    row("Machine folder", info.machine.empty() ? "(keiner)" : info.machine);
+    row("Machine folder", info.machine.empty() ? "(none)" : info.machine);
     row("Drive C", info.drive_c);
     for (char letter = 'D'; letter <= 'Z'; ++letter)
         if (!info.drives[letter - 'A'].empty())
@@ -1037,7 +1037,7 @@ void ShowPreferences(const Info &info)
     row("CD-ROM", info.cdrom.empty() ? "no media" : std::string(1, info.cdrom_letter ? info.cdrom_letter : '?') +
                                                                ": " + info.cdrom);
     row("Scale", info.fullscreen ? "Fullscreen" : std::to_string(info.scale) + "x");
-    row("Network", info.online ? "verbunden" : "disconnected");
+    row("Network", info.online ? "connected" : "disconnected");
     row("Logs", info.logs);
     row("Settings file", info.settings_file);
     size_t at = 0;

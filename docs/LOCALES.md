@@ -100,9 +100,9 @@ among the weights, where no letters stand, so none ever matches and
 
 The locale of the system can be one with an order of its own too: Spanish
 sorts "n with tilde" as a letter after "n". `LCMapStringA` with
-`LCMAP_SORTKEY` takes the same record (`src/win98_sort_order.h`), so its keys
-sort as `CompareStringA` does; the keys of the pairs follow from that record
-and were not measured in Windows 98 SE.
+`LCMAP_SORTKEY` takes the same record (`src/win98_sort_order.h`) for the
+locales of code page 1252, so its keys sort as `CompareStringA` does; the keys
+of the pairs follow from that record and were not measured in Windows 98 SE.
 
 ## Code pages
 

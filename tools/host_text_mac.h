@@ -323,9 +323,9 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"Registros",
         @"Settings file" :
             @"Archivo de configuración",
-        @"(keiner)" :
+        @"(none)" :
             @"(ninguna)",
-        @"verbunden" :
+        @"connected" :
             @"conectada",
         @"Change drives, CD-ROM, scale and networking in the menu bar. Settings are saved here. A new machine folder takes effect after restarting the machine." :
             @"Cambia las unidades, el CD-ROM, la escala y la red en la barra de menús. La configuración se guarda aquí. Una carpeta de máquina nueva se aplica al reiniciar la máquina.",

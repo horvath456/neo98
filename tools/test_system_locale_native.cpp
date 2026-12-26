@@ -161,7 +161,7 @@ int main(int argc, char **argv)
         assert(!app->LocaleInfo(info) && app->last_error == 87);
         info[0] = 0x800;
         assert(app->LocaleInfo(info) == 5);
-        assert(app->Read(buffer, name, sizeof name) && !strcmp(name, locale == 0x407 ? "0407" : locale == 0x80a ? "080A" : "0409"));
+        assert(app->Read(buffer, name, sizeof name) && !strcmp(name, locale == 0x407 ? "0407" : locale == 0x80a ? "080a" : "0409"));
         info[0] = 9;
         assert(app->LocaleInfo(info) == 5);
         value(1, personal, "Locale", nullptr);
