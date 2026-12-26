@@ -203,3 +203,42 @@ delete a locked file, so Windows could not have emptied its own Recycle Bin.
 The import takes the lock away and leaves the file read-only for Windows, and
 the volume reads the hidden flag of an entry it has no record of
 (`tools/host_volume.h`, `tools/test_host_volume.cpp`).
+
+### Short names of an old PC
+
+A FAT disk keeps an 8.3 name beside every long one, and Windows writes that
+name into many places: the registry of one German PC names
+`C:\PROGRA~1` about a thousand times. A copy of the disk on a Mac or a PC has
+the long names only. The host then gave the short ones anew, in the order of
+the alphabet, but on the PC the number went to the file that was there first.
+Beside a `C:\Program Files` the folder `C:\Programme` became PROGRA~2; a game
+started from its shortcut in a folder that did not exist and ended with a
+memory access violation, and Ulead Photo Explorer did not find its MPEG
+driver. Microsoft Games stood before Microsoft Office in the same way.
+
+`tools/win98_short_names.py` finds the old names, and the import writes them
+into the sidecars of the new drive. It looks, in this order,
+
+- at the disk itself, when the folder is a mounted FAT disk and the host finds
+  files by their short names: Linux does, macOS 27 does not;
+- otherwise at what the files of the PC say. A shortcut holds the long and the
+  short name of every folder on the way to its target. A path in SYSTEM.DAT,
+  USER.DAT, an .INI file, a PIF, a batch file or the log of an installer gives
+  a name to a folder when only one can be meant:
+  `C:\PROGRA~1\MICROS~1\OFFICE` means the one of two folders that holds an
+  OFFICE. A path two folders fit says nothing. Where two witnesses differ, the
+  one whose path goes on into the folder counts more than one that ends there.
+
+A name without a witness gets the first free number, as before; no file that
+was read names it. A folder that has a sidecar keeps it, and with it a machine
+of Neo98. Run on a folder, the tool prints what it finds and writes nothing.
+
+Measured: on the installation of setup, whose sidecars hold the names of the
+FAT directories, all 25 names found this way were right; mounted read-only on
+Linux, the disk of that installation gave all 177 of its 177. The copy of the
+German PC (40,000 files) gave 165 names in under a second, 17 of them others
+than the host would have chosen. Two witnesses differed once: 982 paths went on
+into Programme as PROGRA~1, three led nowhere as PROGRA~2.
+
+A machine imported by an earlier version keeps the names it got.
+Tests: `tools/test_short_name_import.py`, `tools/test_linux_setup.py`.
