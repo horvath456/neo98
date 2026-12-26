@@ -67,7 +67,8 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{source}/.', str(drive)], check=True)
+    copy = ['cp', '-c', '-R', '-p'] if sys.platform == 'darwin' else ['cp', '-a', '--reflink=auto']
+    subprocess.run([*copy, str(source), str(drive)], check=True)
     if win98_c.journal(source).is_file():
         shutil.copy2(win98_c.journal(source), win98_c.journal(drive))
     binary = ROOT / 'build/native-app/neo98-host' if args.no_build else build_host()
