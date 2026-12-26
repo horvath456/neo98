@@ -303,6 +303,7 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             if (h && SameText(h->name, "WSOCK2")) return app.Wsock2VxdControl(a);
             if (h && SameText(h->name, "VDHCP")) return app.VdhcpVxdControl(a);
             if (h && SameText(h->name, "VIP")) return app.VipVxdControl(a);
+            if (h && SameText(h->name, "NDPHLPR.VXD")) return app.NdphlprVxdControl(a);
             if (h && SameText(h->name, "DINPUT.VXD")) return app.DinputVxdControl(a);
             if (h && SameText(h->name, "DSOUND.VXD")) return app.DsoundVxdControl(a);
             if (h && SameText(h->name, "QUARTZ.VXD")) return app.QuartzVxdControl(a);
@@ -449,6 +450,15 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
         if (Win98DDrawDriver::DeviceName(path))
         {
             const unsigned handle = a[5] & 0x00800000u ? S::AddGlobal(S::Device, "DDRAW.VXD") : ps.Add(S::Device, 0, "DDRAW.VXD", false);
+            if (!handle) { last_error = 4; return ~0u; }
+            ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
+            return handle;
+        }
+        // \\.\NDPHLPR.VXD, which the .NET Framework puts into the system
+        // folder and its runtime opens at its start (src/x86_ndphlpr.cpp).
+        if (SameText(path, "NDPHLPR.VXD") && NdphlprVxdOpen())
+        {
+            const unsigned handle = a[5] & 0x00800000u ? S::AddGlobal(S::Device, "NDPHLPR.VXD") : ps.Add(S::Device, 0, "NDPHLPR.VXD", false);
             if (!handle) { last_error = 4; return ~0u; }
             ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
             return handle;

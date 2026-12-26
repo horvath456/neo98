@@ -72,7 +72,7 @@ void Application::CommPump()
             Write32(p.pending_pointer, pending);
             p.events &= ~pending;
             auto *h = FindKernelHandle(p.pending_event);
-            if (h && h->kind == 1) events[h->object].signaled = true;
+            if (h && h->kind == 1) SignalEvent(h->object);
             p.pending_pointer = p.pending_event = 0;
         }
     }

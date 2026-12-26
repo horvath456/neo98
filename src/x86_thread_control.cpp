@@ -275,6 +275,17 @@ bool Application::StateResume()
     // frames are entered again (Application::ResumeHostCall).
     if (t.host_resume)
         return Service();
+    // A wait for objects that a signal has ended since the load: the thread
+    // was given them, so the call is not made again.
+    const auto wait = t.object_wait;
+    t.object_wait = {};
+    if (wait.again && wait.done)
+    {
+        t.block = 0;
+        t.deadline = 0;
+        waiting = false;
+        return FinishGate(pending, wait.result);
+    }
     if (strcmp(item.name, "SuspendThread") || Win16Process())
         return Service();
     ThreadControlEnvironment e(*this);

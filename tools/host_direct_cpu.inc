@@ -418,7 +418,10 @@ extern "C" int neo98_direct_handle_signal(int signal, siginfo_t *info, void *opa
         return 1;
     }
     if (direct_arena && signal == int(direct_arena->signal_number))
+    {
+        neo98_direct_late_tick = 1;
         return 0;
+    }
     if (direct_arena)
     {
         const auto &before = direct_arena->previous[signal];
@@ -1186,6 +1189,12 @@ class DirectCpu final : public NativeCpu
             return CpuError::Hook;
         instruction_traces.push_back({begin, hook, context});
         return CpuError::Ok;
+    }
+    bool LateTick() override
+    {
+        const bool late = neo98_direct_late_tick != 0;
+        neo98_direct_late_tick = 0;
+        return late;
     }
     bool SwitchCosts(SwitchCost &out) const override
     {

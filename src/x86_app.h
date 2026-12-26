@@ -936,6 +936,16 @@ private:
     bool direct_break = false;
     // Win98 gives a running thread a quantum (Step); see there.
     static constexpr unsigned long long TurnMicroseconds = 4000;
+    // Where the turn ends must not depend on what the thread does. With the
+    // timer of the native engine it ends at the first tick after its time, in
+    // the middle of whatever runs, as the timer interrupt of Win98 ends it
+    // (Slice). The next call used to end it: a thread that does its long work
+    // without calls and calls only while it holds a lock lost the processor
+    // there and nowhere else, and whoever wanted the lock stood still. The
+    // runtime of .NET does this when it collects garbage. Without a tick for
+    // this long a call ends the turn after all.
+    static constexpr unsigned long long TickMicroseconds = 4000;
+    bool TurnOver(bool tick);
     // The measuring mode of the import census (tools/probe_application.cpp
     // --census). A call of an export the port does not
     // implement then writes a line and returns the answer of an unimplemented
@@ -1666,6 +1676,9 @@ private:
     unsigned DrWatsonVxdControl(const unsigned *);
     void DrWatsonRelease();
     bool DrWatsonFault(unsigned code, const unsigned *context, unsigned exception_record, const char *text);
+    // src/x86_ndphlpr.cpp: \\.\NDPHLPR.VXD, the VxD of the .NET Framework.
+    bool NdphlprVxdOpen();
+    unsigned NdphlprVxdControl(const unsigned *);
     // The EXCEPTION_RECORD of the fault FaultBox shows, for Dr. Watson.
     unsigned fault_exception_record = 0;
     // src/x86_shrinker_vxd.cpp: the VxD of programs packed with Shrinker 3.3.
@@ -3562,6 +3575,15 @@ private:
     unsigned QueueStatusApi(ApiName,const unsigned *);
     bool MultiwaitReady(unsigned);
     unsigned AcquireWaitObject(unsigned,unsigned);
+    bool WaitObjectReady(unsigned key, unsigned tid);
+    // The threads that stand in a wait for objects, a bit for each slot. A
+    // bit may stay behind; Thread::object_wait has the last word.
+    unsigned object_waiters[(ThreadCapacity + 31) / 32] = {};
+    static unsigned object_wait_order;
+    bool WaitEndsFor(unsigned thread, unsigned key, unsigned &index);
+    void EndObjectWait(unsigned thread, unsigned index);
+    static void SatisfyWaits(unsigned kind, unsigned object);
+    static void SignalEvent(unsigned object);
     bool TimerMessage(User::Message &, unsigned hwnd, unsigned minimum, unsigned maximum, bool remove);
     struct ShellThreadEnvironment;
     struct ShellOsEnvironment;
@@ -3602,6 +3624,8 @@ private:
     void FreeSentMessages();
     unsigned ThreadApi(ApiName, const unsigned *);
     unsigned KernelAsyncApi(ApiName, const unsigned *);
+    unsigned ThreadContext(unsigned index, unsigned context, unsigned flags, bool set);
+    void ContinueContext(unsigned context);
     bool EnqueueApc(unsigned,unsigned,const unsigned *,unsigned,unsigned);
     bool DeliverApcs();
     unsigned KeyboardLayoutApi(ApiName, const unsigned *);
@@ -4040,7 +4064,14 @@ private:
         bool crt_legacy = false;
         bool waiting = false, done = false, alertable = false;
         struct Apc {unsigned procedure=0,args[3]{},count=0,io=0;} apcs[64];
-        unsigned apc_count=0,pulse_handle=0,execution_state=0x80000000;
+        unsigned apc_count=0,execution_state=0x80000000;
+        // The wait for objects the thread stands in, for the signal that ends
+        // it (Application::SatisfyWaits, src/x86_multiwait.cpp).
+        // kind: 1 a wait for the object of `handle`, 2 one for the objects of
+        // `multiwait`; order: when it began; done: a signal has ended it, with
+        // the answer `result`; again: a saved state brought it back, and the
+        // call is made again (Application::StateResume).
+        struct ObjectWait {unsigned kind=0,handle=0,order=0,result=0;bool done=false,again=false;} object_wait;
         struct Multiwait {unsigned objects[64]={},count=0,mask=0,flags=0;bool all=false,message=false;} multiwait;
         unsigned block = 0, wait_handle = 0;
         // Set while the thread waits for the lock of the screen (block 17,
@@ -4123,6 +4154,16 @@ private:
         // frames (Application::PaceFrame, Application::Step).
         unsigned long long sleep_after_call = 0;
     } threads[ThreadCapacity];
+    // Around the loop of a call that waits for objects (src/x86_multiwait.cpp).
+    struct ObjectWaitScope
+    {
+        Application &app;
+        const unsigned thread;
+        const Thread::ObjectWait outer;
+        explicit ObjectWaitScope(Application &);
+        ~ObjectWaitScope();
+        void Stand(unsigned kind, unsigned handle);
+    };
     ExceptionTask &ExceptionState() { return threads[current_thread].exceptions; }
     unsigned current_thread = 0, next_thread_id = 2, threads_created = 1, scheduler_cursor = 0;
     unsigned control_scan_period = 48;

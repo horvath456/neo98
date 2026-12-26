@@ -63,6 +63,15 @@ unsigned Application::QueueStatusApi(ApiName name,const unsigned*a){
  unsigned changed=status&65535;
  return Win98QueueStatus::Query(status>>16,changed,mask,input);
 }
+bool Application::WaitObjectReady(unsigned key,unsigned tid){
+ const unsigned kind=key>>16,object=(key&65535)-1;
+ return kind==ForeignThreadKind?ForeignThreadDone(object):
+  kind==1?events[object].signaled:kind==2?threads[object].done:
+  kind==3?(!kernel_mutexes[object].owner||kernel_mutexes[object].owner==tid):
+  kind==4?Win98Semaphore::CanAcquire(semaphores[object].data):
+  kind==8?change_notifications[object].signaled:
+  kind==9?ForeignProcessSignaled(object):ChildSignaled(object,kind==7);
+}
 bool Application::MultiwaitReady(unsigned index){
  auto&t=threads[index];auto&w=t.multiwait;
  if(w.message&&index==InputThread()&&InputPending())return true; // Drain real input before retesting its queue category.
@@ -70,13 +79,7 @@ bool Application::MultiwaitReady(unsigned index){
  bool queue=w.message&&((status|((w.flags&4)?status>>16:0))&w.mask&65535);
  bool all=true;
  for(unsigned i=0;i<w.count;++i){
-  unsigned key=w.objects[i],kind=key>>16,object=(key&65535)-1;
-  bool ready=kind==ForeignThreadKind?ForeignThreadDone(object):
-   kind==1?events[object].signaled:kind==2?threads[object].done:
-   kind==3?(!kernel_mutexes[object].owner||kernel_mutexes[object].owner==t.id):
-   kind==4?Win98Semaphore::CanAcquire(semaphores[object].data):
-   kind==8?change_notifications[object].signaled:
-   kind==9?ForeignProcessSignaled(object):ChildSignaled(object,kind==7);
+  const bool ready=WaitObjectReady(w.objects[i],t.id);
   if(ready&&!w.all)return true;if(!ready)all=false;
  }
  return (w.all?all&&(!w.message||queue):queue)||(t.deadline&&Now()>=t.deadline);
@@ -87,6 +90,99 @@ unsigned Application::AcquireWaitObject(unsigned key,unsigned tid){
  if(kind==4)Win98Semaphore::Acquire(semaphores[object].data);
  if(kind==3){auto&m=kernel_mutexes[object];bool abandoned=m.abandoned;m.owner=tid;++m.recursion;m.abandoned=false;return abandoned?0x80:0;}
  return 0;
+}
+// ---- A signal ends the waits for its object ----
+// VWIN32 does it in the call that signals (SetEvent, PulseEvent,
+// ReleaseSemaphore, ReleaseMutex): it goes through the waits for the object,
+// the thread of the highest priority first and among equals the one that has
+// waited longest, and gives each of them what it waited for while the object
+// has something to give. An event with automatic reset is used up by the
+// first, a mutex belongs to it. The thread runs later and finds its answer.
+//
+// The threads used to look at the signal themselves when they ran again. A
+// SetEvent with a ResetEvent behind it then woke nobody, and a thread that set
+// an event with automatic reset and waited for it itself took it from the one
+// that had waited before. The runtime of .NET stands still for both: a
+// collection of its garbage stops its threads with such events.
+//
+// The look at the signal stays (Runnable, WaitForSingleObject, Wait below): a
+// thread or a process that ends has no such call.
+unsigned Application::object_wait_order;
+// Would the wait of this thread end if it took the object now? The index of
+// the object in the wait comes with the answer.
+bool Application::WaitEndsFor(unsigned thread,unsigned key,unsigned&index){
+ auto&t=threads[thread];const auto&wait=t.object_wait;
+ if(!wait.kind||wait.done||!t.fiber||t.done||(t.alertable&&t.apc_count))return false;
+ index=0;
+ if(wait.kind==1){
+  const auto*h=FindKernelHandle(wait.handle);
+  return h&&((h->kind<<16)|(h->object+1))==key;
+ }
+ const auto&w=t.multiwait;
+ while(index<w.count&&w.objects[index]!=key)++index;
+ if(index==w.count)return false;
+ for(unsigned i=0;i<w.count;++i){
+  if(i==index)continue;
+  // Another object that is ready has ended a wait for any of them already.
+  if(WaitObjectReady(w.objects[i],t.id)!=w.all)return false;
+ }
+ if(!w.all||!w.message)return true;
+ struct Binding{unsigned p=User::CurrentProcess(),t=User::CurrentThread();~Binding(){User::BindTask(p,t);}}binding;
+ User::BindTask(process_id,t.id);
+ const unsigned status=WaitQueueStatus(thread);
+ return((status|((w.flags&4)?status>>16:0))&w.mask&65535)!=0;
+}
+void Application::EndObjectWait(unsigned thread,unsigned index){
+ auto&t=threads[thread];auto&wait=t.object_wait;const auto&w=t.multiwait;
+ unsigned abandoned=0;
+ if(wait.kind==1){
+  const auto*h=FindKernelHandle(wait.handle);
+  abandoned=AcquireWaitObject((h->kind<<16)|(h->object+1),t.id);
+ }
+ else if(!w.all)abandoned=AcquireWaitObject(w.objects[index],t.id);
+ else for(unsigned i=0;i<w.count;++i)abandoned|=AcquireWaitObject(w.objects[i],t.id);
+ wait.result=abandoned+(w.all||wait.kind==1?0:index);wait.done=true;
+}
+void Application::SatisfyWaits(unsigned kind,unsigned object){
+ const unsigned key=(kind<<16)|(object+1);
+ for(;;){
+  if(kind==1?!events[object].signaled:kind==3?kernel_mutexes[object].owner!=0:!Win98Semaphore::CanAcquire(semaphores[object].data))return;
+  Application*process=nullptr;unsigned thread=0,index=0;
+  for(auto*each:session_processes){
+   if(!each||each->state==Failed||each->state==Exited)continue;
+   for(unsigned i=0;i<ThreadCapacity;++i){
+    if(!(each->object_waiters[i/32]&(1u<<(i%32))))continue;
+    unsigned at=0;if(!each->WaitEndsFor(i,key,at))continue;
+    const auto&t=each->threads[i];
+    if(process){
+     const auto&first=process->threads[thread];
+     const unsigned a=t.control_priority.effective,b=first.control_priority.effective;
+     if(a<b||(a==b&&int(t.object_wait.order-first.object_wait.order)>0))continue;
+    }
+    process=each;thread=i;index=at;
+   }
+  }
+  if(!process)return;
+  process->EndObjectWait(thread,index);
+ }
+}
+void Application::SignalEvent(unsigned object){events[object].signaled=true;SatisfyWaits(1,object);}
+// The call that waits, around its loop. The thread may wait a second time
+// inside of it: a callback of a paint that a message wait serves.
+Application::ObjectWaitScope::ObjectWaitScope(Application&a):app(a),thread(a.current_thread),outer(a.threads[a.current_thread].object_wait){
+ app.threads[thread].object_wait={};
+}
+Application::ObjectWaitScope::~ObjectWaitScope(){
+ app.threads[thread].object_wait=outer;
+ if(!outer.kind)app.object_waiters[thread/32]&=~(1u<<(thread%32));
+}
+// Nothing is ready: from here a signal may end the wait. The place in the
+// queue is the one of the first time.
+void Application::ObjectWaitScope::Stand(unsigned kind,unsigned handle){
+ auto&wait=app.threads[thread].object_wait;
+ if(wait.kind)return;
+ wait.kind=kind;wait.handle=handle;wait.order=++object_wait_order;
+ app.object_waiters[thread/32]|=1u<<(thread%32);
 }
 struct Application::MultiwaitEnvironment {
  Application&app;bool message=false;unsigned mask=0,flags=0;
@@ -136,6 +232,7 @@ struct Application::MultiwaitEnvironment {
  unsigned Wait(unsigned count,const unsigned*objects,unsigned timeout,unsigned all,unsigned alert){
 
   auto&t=app.threads[app.current_thread];auto saved=t.multiwait;
+  ObjectWaitScope scope(app);
   const bool saved_alert=t.alertable;t.alertable=alert!=0;
   t.multiwait={};auto&w=t.multiwait;w.count=count;w.all=all!=0;w.message=message;w.mask=mask;w.flags=flags;
   for(unsigned i=0;i<count;++i)w.objects[i]=objects[i];
@@ -144,6 +241,7 @@ struct Application::MultiwaitEnvironment {
   for(;;){
    if(message)app.DrainInput();
    if(app.state==Failed||app.state==Exited)break;
+   if(t.object_wait.done){result=t.object_wait.result;break;}
    if(t.alertable&&t.apc_count){result=0xc0;break;}
    unsigned status=message?app.WaitQueueStatus(app.current_thread):0;
    // A journal hook of the thread has work: it is done when the thread reads
@@ -158,9 +256,7 @@ struct Application::MultiwaitEnvironment {
                         User::HasQueueActivation(t.id)),ready=true;
    unsigned first=~0u;
    for(unsigned i=0;i<count;++i){
-    unsigned key=objects[i],k=key>>16,o=(key&65535)-1;
-    bool yes=k==ForeignThreadKind?ForeignThreadDone(o):
-     k==1?(app.events[o].signaled||(t.pulse_handle&&app.FindKernelHandle(t.pulse_handle)&&app.FindKernelHandle(t.pulse_handle)->object==o)):k==2?app.threads[o].done:k==3?(!app.kernel_mutexes[o].owner||app.kernel_mutexes[o].owner==t.id):k==4?Win98Semaphore::CanAcquire(app.semaphores[o].data):k==8?app.change_notifications[o].signaled:k==9?Application::ForeignProcessSignaled(o):app.ChildSignaled(o,k==7);
+    const bool yes=app.WaitObjectReady(objects[i],t.id);
     if(!yes)ready=false;else if(first==~0u)first=i;
    }
    bool acquired=all?(ready&&(!message||queue)):(first!=~0u||queue);
@@ -174,9 +270,9 @@ struct Application::MultiwaitEnvironment {
     break;
    }
    if(!timeout||(deadline&&app.Now()>=deadline)){result=258;break;}
-   t.block=7;app.ArmTimeout(timeout);t.deadline=deadline;app.Suspend(Idle);
+   scope.Stand(2,0);t.block=7;app.ArmTimeout(timeout);t.deadline=deadline;app.Suspend(Idle);
   }
-  t.multiwait=saved;t.alertable=saved_alert;t.block=0;t.deadline=0;t.pulse_handle=0;return result;
+  t.multiwait=saved;t.alertable=saved_alert;t.block=0;t.deadline=0;return result;
  }
  unsigned Status(){return app.WaitQueueStatus(app.current_thread);}
  bool Allocate(unsigned count){if(!count||count>64){Error(151);return false;}return true;}

@@ -375,6 +375,13 @@ int main(int argc, char **argv)
     okay(cpu->Write(sp, &back, 4)); okay(cpu->Set(Reg::Esp, sp)); okay(cpu->Run(Code, back));
     unsigned short msw = 0; okay(cpu->Read(Data + 4, &msw, 2)); unsigned cr0 = 0; okay(cpu->Get(Reg::Cr0, cr0));
     assert(msw == (cr0 & 0xffff));
+    // The thread pool of .NET stores the address of the descriptor table on
+    // its stack: push eax; sgdt [esp-2]; pop eax; ret. Zero is a free place there.
+    const unsigned char sgdt[] = {0x50, 0x0f, 0x01, 0x44, 0x24, 0xfe, 0x58, 0xc3};
+    okay(cpu->Write(Code, sgdt, sizeof sgdt)); okay(cpu->Set(Reg::Eax, 0));
+    okay(cpu->Write(sp, &back, 4)); okay(cpu->Set(Reg::Esp, sp)); okay(cpu->Run(Code, back));
+    okay(cpu->Get(Reg::Eax, got)); assert(got != 0);
+    okay(cpu->Get(Reg::Esp, got)); assert(got == sp + 4);
     okay(cpu->Set(Reg::Eax, 98));
     // An instruction watch uses hardware breakpoints while the loop runs natively.
     const unsigned watched = Code + 0x300;
