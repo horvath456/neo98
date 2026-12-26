@@ -137,6 +137,7 @@ def import_machine(source, target):
             import win98_folder
             import win98_time_zone
             import win98_glide_driver
+            import win98_short_names
             print('setup: preparing Windows 98', flush=True)
             journal = Path(temporary) / 'C.registry'
             win98_folder.cleanup(staging, staging, journal)
@@ -146,6 +147,10 @@ def import_machine(source, target):
                 # A PC whose registry lacks the zone keeps the one it has.
                 print(f'setup: time zone unchanged: {error}', flush=True)
             win98_glide_driver.apply(staging, journal)
+            # Registry, shortcuts and settings of the PC name files by 8.3
+            # names a copy has lost.
+            count = win98_short_names.apply(staging, source)
+            print(f'setup: {count} short file names of the PC found', flush=True)
             # The host opens a drive by the sidecar of its root; a folder copied
             # off a PC has none. The host fills it, and those of the folders
             # below, with the 8.3 names it gives when it first lists them.
