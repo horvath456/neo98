@@ -5,7 +5,9 @@
 #include "../src/linux_shared_memory.h"
 #include <cassert>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <thread>
@@ -51,6 +53,22 @@ static void Interrupt(Cpu &cpu, unsigned number, void *context)
 static void TimeSlice(Cpu &cpu, unsigned, void *context)
 {
     ++*static_cast<unsigned *>(context); cpu.Stop();
+}
+// The timer of the time slice may tick at the end of another handler, where FS
+// is loaded and its base is not there yet (tools/direct_bridge.S): its handler
+// reaches nothing of the thread's own storage then.
+static void TickWithoutStorage()
+{
+    volatile sig_atomic_t late = 0;
+    siginfo_t info = {};
+    info.si_signo = SIGRTMIN + 6; info.si_code = SI_TIMER; info.si_value.sival_ptr = const_cast<sig_atomic_t *>(&late);
+    const long pid = getpid(), tid = syscall(SYS_gettid), signal = info.si_signo;
+    unsigned long storage; long result = SYS_rt_tgsigqueueinfo;
+    asm volatile("rdfsbase %0" : "=r"(storage));
+    register siginfo_t *value asm("r10") = &info;
+    asm volatile("wrfsbase %2\n\tsyscall\n\twrfsbase %1"
+                 : "+a"(result) : "r"(storage), "r"(0ul), "D"(pid), "S"(tid), "d"(signal), "r"(value) : "rcx", "r11", "memory");
+    assert(result == 0 && late == 1);
 }
 static unsigned PortIn(Cpu &, unsigned port, unsigned size, void *context)
 { assert(port == 0x12 && size == 2); ++*static_cast<unsigned *>(context); return 0xbeef; }
@@ -382,6 +400,7 @@ int main(int argc, char **argv)
     okay(cpu->Write(sp, &back, 4)); okay(cpu->Set(Reg::Esp, sp)); okay(cpu->Run(Code, back));
     okay(cpu->Get(Reg::Eax, got)); assert(got != 0);
     okay(cpu->Get(Reg::Esp, got)); assert(got == sp + 4);
+    if (const char *mode = getenv("NEO98_NATIVE_MODE"); mode && !strcmp(mode, "direct")) TickWithoutStorage();
     okay(cpu->Set(Reg::Eax, 98));
     // An instruction watch uses hardware breakpoints while the loop runs natively.
     const unsigned watched = Code + 0x300;
