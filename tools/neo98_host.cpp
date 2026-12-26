@@ -587,7 +587,7 @@ static bool ClipboardImage(void *, unsigned char **dib, unsigned *bytes)
 // machine: a hard disk it is given while it runs goes below a write layer
 // there, like the ones it starts with.
 static std::string swap_layers_folder;
-static bool SwapMedium(X86::Application &app, char letter, const std::string &path, bool cdrom, bool announce = true)
+static bool SwapMedium(X86::Application &app, char letter, const std::string &path, bool cdrom, bool readonly = false)
 {
     const unsigned index = unsigned(letter - 'A');
     if (index >= 26 || letter == 'C') return false;
@@ -608,8 +608,9 @@ static bool SwapMedium(X86::Application &app, char letter, const std::string &pa
         CdAudio::Insert(letter, image);
     } else if (!path.empty()) {
         const bool layered = !cdrom && !swap_layers_folder.empty();
+        const bool writable = !cdrom && !layered && !readonly;
         drive = new HostVolume::Drive;
-        if (!drive->Open(path.c_str(), !cdrom && !layered, HostVolume::LeafLabel(path.c_str()).c_str())) {
+        if (!drive->Open(path.c_str(), writable, HostVolume::LeafLabel(path.c_str()).c_str())) {
             printf("NEO98 HOST drive %c: cannot open %s\n", letter, path.c_str());
             delete drive;
             return false;
@@ -625,7 +626,7 @@ static bool SwapMedium(X86::Application &app, char letter, const std::string &pa
             HostVolume::Layer(letter) = layer;
             Volume::Mount(letter, layer, Volume::Fixed, true);
             CdAudio::Insert(letter, nullptr);
-            app.ChangeMedium(letter, announce);
+            app.ChangeMedium(letter);
             delete live_drives[index];
             delete live_images[index];
             live_drives[index] = nullptr;
@@ -637,13 +638,13 @@ static bool SwapMedium(X86::Application &app, char letter, const std::string &pa
             fflush(stdout);
             return true;
         }
-        Volume::Mount(letter, drive, cdrom ? Volume::Cdrom : Volume::Fixed, !cdrom);
+        Volume::Mount(letter, drive, cdrom ? Volume::Cdrom : Volume::Fixed, writable);
         CdAudio::Insert(letter, nullptr);
     } else {
         Volume::Mount(letter, nullptr, cdrom ? Volume::Cdrom : Volume::Fixed, false);
         CdAudio::Insert(letter, nullptr);
     }
-    app.ChangeMedium(letter, announce);
+    app.ChangeMedium(letter);
     // The store no longer knows the old provider.
     delete live_drives[index];
     delete live_images[index];
@@ -3216,7 +3217,8 @@ int main(int real_argc, char **real_argv)
         // Computer had the icon of a document (the drive's ID list carried
         // 21h for 23h).
         const char letter = FreeLetter();
-        if (!letter || !SwapMedium(*a, letter, directory, false) || !GuestPathOf(path, guest)) return false;
+        if (!letter || !SwapMedium(*a, letter, directory, false, settings.drives_readonly) || !GuestPathOf(path, guest))
+            return false;
         dos_directories[letter - 'A'] = directory;
         refresh_dos_drives();
         if (letter == 'D') {
@@ -4704,7 +4706,9 @@ int main(int real_argc, char **real_argv)
                     break;
                 }
                 const bool cd_on_d = menu_state.cdrom_letter == 'D';
-                if (!SwapMedium(*a, 'D', request.path, false)) break;
+                const bool readonly = swap_layers_folder.empty() &&
+                    (settings.drives_readonly || (Volume::Exists('D') && Volume::Type('D') == Volume::Fixed && !Volume::Writable('D')));
+                if (!SwapMedium(*a, 'D', request.path, false, readonly)) break;
                 dos_directories['D' - 'A'] = request.path;
                 if (cd_on_d) {
                     const char moved = FreeLetter();
@@ -4716,7 +4720,7 @@ int main(int real_argc, char **real_argv)
                 }
                 RemoveOption("--drive", "D");
                 RemoveOption("--drive-readonly", "D");
-                host_arguments.push_back("--drive");
+                host_arguments.push_back(readonly ? "--drive-readonly" : "--drive");
                 host_arguments.push_back("D=" + request.path);
                 menu_state.drive_d = request.path;
                 drive_d_session = false;

@@ -2574,6 +2574,12 @@ void Install(Logger log, const Drive *drives, unsigned count)
             d.memory_overlay = drives[i].memory_overlay;
             if (Volume::Backend *volume = drives[i].volume ? drives[i].volume : Volume::Mounted(char(d.letter & 0x5f)))
             {
+                // A plain folder drive opens the directory directly in DOS.
+                // Keep writes off a read-only host folder, even after a remount.
+                const char letter = char(d.letter & 0x5f);
+                if (!drives[i].volume && !drives[i].overlay && letter >= 'D' &&
+                    Volume::Type(letter) == Volume::Fixed && !Volume::Writable(letter))
+                    d.memory_overlay = true;
                 snprintf(d.label, sizeof d.label, "%s", volume->Label() ? volume->Label() : "");
                 d.serial = volume->Serial();
             }
