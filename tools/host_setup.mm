@@ -4,11 +4,14 @@
 #include "host_setup.h"
 #include "host_game_machine.h"
 #include "host_product_key.h"
+#include "host_text_mac.h"
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <dirent.h>
 #include <string>
 #include <vector>
+
+using HostText::Tr;
 
 namespace
 {
@@ -246,7 +249,7 @@ std::string ImportFolder(const std::string &source, const std::string &wanted)
 }
 NSMenuItem *MenuItem(NSMenu *menu, NSString *title, SEL action, NSString *key)
 {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:key];
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:Tr(title) action:action keyEquivalent:key];
     [menu addItem:item];
     return item;
 }
@@ -259,8 +262,8 @@ void AssistantMenu()
     app.submenu = [[NSMenu alloc] initWithTitle:@"Neo98"];
     MenuItem(app.submenu, @"Quit Neo98", @selector(terminate:), @"q");
     [bar addItem:app];
-    NSMenuItem *edit = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nil keyEquivalent:@""];
-    edit.submenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+    NSMenuItem *edit = [[NSMenuItem alloc] initWithTitle:Tr(@"Edit") action:nil keyEquivalent:@""];
+    edit.submenu = [[NSMenu alloc] initWithTitle:Tr(@"Edit")];
     MenuItem(edit.submenu, @"Undo", @selector(undo:), @"z");
     MenuItem(edit.submenu, @"Redo", @selector(redo:), @"z").keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [edit.submenu addItem:NSMenuItem.separatorItem];
@@ -329,7 +332,7 @@ void AssistantMenu()
                                                    NSWindowStyleMaskMiniaturizable
                                            backing:NSBackingStoreBuffered
                                              defer:NO];
-    window.title = @"Set up Neo98";
+    window.title = Tr(@"Set up Neo98");
     window.delegate = self;
     window.releasedWhenClosed = NO;
     NEO98DropView *view = [[NEO98DropView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
@@ -349,29 +352,29 @@ void AssistantMenu()
     };
     window.contentView = view;
     formViews = [NSMutableArray array];
-    titleLabel = Label(view, @"Install Windows 98", NSMakeRect(24, h - 52, w - 48, 28), 20, true);
+    titleLabel = Label(view, Tr(@"Install Windows 98"), NSMakeRect(24, h - 52, w - 48, 28), 20, true);
     descriptionLabel = Label(view, @"", NSMakeRect(24, h - 100, w - 48, 34));
     const NSUInteger formStart = view.subviews.count;
     CGFloat y = h - 136;
-    Label(view, @"Windows 98 SE image, choose a file or drop it here:", NSMakeRect(24, y, w - 48, 18));
-    isoField = Field(view, @"ISO, ZIP or 7z file", NSMakeRect(24, y - 28, w - 48 - 110, 24));
-    isoButton = Button(view, @"Choose…", self, @selector(chooseIso:), NSMakeRect(w - 24 - 104, y - 32, 104, 32));
+    Label(view, Tr(@"Windows 98 SE image, choose a file or drop it here:"), NSMakeRect(24, y, w - 48, 18));
+    isoField = Field(view, Tr(@"ISO, ZIP or 7z file"), NSMakeRect(24, y - 28, w - 48 - 110, 24));
+    isoButton = Button(view, Tr(@"Choose…"), self, @selector(chooseIso:), NSMakeRect(w - 24 - 104, y - 32, 104, 32));
     y -= 64;
-    Label(view, @"Product key:", NSMakeRect(24, y, w - 48, 18));
+    Label(view, Tr(@"Product key:"), NSMakeRect(24, y, w - 48, 18));
     keyField = Field(view, @"", NSMakeRect(24, y - 28, 350, 24));
     keyField.font = [NSFont monospacedSystemFontOfSize:14 weight:NSFontWeightRegular];
     keyField.formatter = [NEO98ProductKeyFormatter new];
     keyField.delegate = self;
-    keyField.placeholderString = @"25-character product key";
+    keyField.placeholderString = Tr(@"25-character product key");
     y -= 64;
-    Label(view, @"Install location:", NSMakeRect(24, y, w - 48, 18));
+    Label(view, Tr(@"Install location:"), NSMakeRect(24, y, w - 48, 18));
     folderField = Field(view, @"", NSMakeRect(24, y - 28, w - 48 - 110, 24));
     folderField.stringValue = Text(folder);
-    folderButton = Button(view, @"Choose…", self, @selector(chooseFolder:), NSMakeRect(w - 24 - 104, y - 32, 104, 32));
+    folderButton = Button(view, Tr(@"Choose…"), self, @selector(chooseFolder:), NSMakeRect(w - 24 - 104, y - 32, 104, 32));
     y -= 62;
     toolsLabel = Label(view, @"", NSMakeRect(24, y - 22, w - 48 - 150, 40), 12);
-    recheckButton = Button(view, @"Check again", self, @selector(recheck:), NSMakeRect(w - 24 - 140, y - 18, 140, 32));
-    claimBox = [NSButton checkboxWithTitle:@"Open Windows programs with Neo98"
+    recheckButton = Button(view, Tr(@"Check again"), self, @selector(recheck:), NSMakeRect(w - 24 - 140, y - 18, 140, 32));
+    claimBox = [NSButton checkboxWithTitle:Tr(@"Open Windows programs with Neo98")
                                     target:nil
                                     action:nil];
     claimBox.frame = NSMakeRect(22, 116, w - 48, 20);
@@ -398,11 +401,11 @@ void AssistantMenu()
     [view addSubview:logScroll];
     messageLabel = Label(view, @"", NSMakeRect(24, 62, w - 48, 40), 12);
     messageLabel.textColor = NSColor.systemRedColor;
-    existingButton = Button(view, @"Use existing installation…", self, @selector(useExisting:),
+    existingButton = Button(view, Tr(@"Use existing installation…"), self, @selector(useExisting:),
                             NSMakeRect(18, 16, 210, 32));
-    cancelButton = Button(view, @"Quit", self, @selector(cancel:), NSMakeRect(w - 24 - 220, 16, 100, 32));
-    installButton = Button(view, @"Install", self, @selector(install:), NSMakeRect(w - 24 - 112, 16, 112, 32));
-    detailsButton = Button(view, @"Show details", self, @selector(toggleDetails:), NSMakeRect(18, 16, 120, 32));
+    cancelButton = Button(view, Tr(@"Quit"), self, @selector(cancel:), NSMakeRect(w - 24 - 220, 16, 100, 32));
+    installButton = Button(view, Tr(@"Install"), self, @selector(install:), NSMakeRect(w - 24 - 112, 16, 112, 32));
+    detailsButton = Button(view, Tr(@"Show details"), self, @selector(toggleDetails:), NSMakeRect(18, 16, 120, 32));
     cancelButton.keyEquivalent = @"\e";
     installButton.keyEquivalent = @"\r";
     [self showForm:YES];
@@ -431,12 +434,12 @@ void AssistantMenu()
     [window setContentSize:NSMakeSize(600, height)];
     titleLabel.frame = NSMakeRect(24, height - 52, 552, 28);
     descriptionLabel.frame = NSMakeRect(24, height - 100, 552, 34);
-    titleLabel.stringValue = !form && importing ? @"Import Windows 98" : @"Install Windows 98";
-    descriptionLabel.stringValue = form
-        ? @"Install from an English Windows 98 SE full-version ISO, ZIP or 7z. To run the Windows of "
+    titleLabel.stringValue = Tr(!form && importing ? @"Import Windows 98" : @"Install Windows 98");
+    descriptionLabel.stringValue = Tr(form
+        ? @"Install from an English, German or Spanish Windows 98 SE full-version ISO, ZIP or 7z. For the Windows of "
           @"an old PC, choose the copy of its drive C: with “Use existing installation…”."
         : importing ? @"Neo98 copies the installation. The original stays as it is."
-                    : @"Windows Setup will restart several times.";
+                    : @"Windows Setup will restart several times.");
     for (NSView *view in formViews) view.hidden = !form;
     recheckButton.hidden = !form || MissingTools().empty();
     statusLabel.frame = NSMakeRect(24, height - 146, 552, 20);
@@ -450,8 +453,8 @@ void AssistantMenu()
     messageLabel.hidden = !form;
     existingButton.hidden = installButton.hidden = !form;
     detailsButton.hidden = form;
-    detailsButton.title = showingDetails ? @"Hide details" : @"Show details";
-    cancelButton.title = form ? @"Quit" : @"Cancel";
+    detailsButton.title = Tr(showingDetails ? @"Hide details" : @"Show details");
+    cancelButton.title = Tr(form ? @"Quit" : @"Cancel");
     cancelButton.frame = NSMakeRect(form ? 344 : 464, 16, 112, 32);
     if (form) [progress stopAnimation:nil];
     else [progress startAnimation:nil];
@@ -467,7 +470,7 @@ void AssistantMenu()
     recheckButton.hidden = missing.empty();
     if (missing.empty())
     {
-        toolsLabel.stringValue = @"Ready to install.";
+        toolsLabel.stringValue = Tr(@"Ready to install.");
         toolsLabel.textColor = NSColor.secondaryLabelColor;
         Say("tools ok");
         return true;
@@ -475,7 +478,7 @@ void AssistantMenu()
     std::string names;
     for (const auto &name : missing)
         names += (names.empty() ? "" : " ") + name;
-    toolsLabel.stringValue = Text("Missing: " + names);
+    toolsLabel.stringValue = Tr("Missing: " + names);
     toolsLabel.textColor = NSColor.systemRedColor;
     Say("tools missing: " + names + "; " + BrewLine);
     return false;
@@ -498,14 +501,13 @@ void AssistantMenu()
         opens.push_back(Utf8(url.path));
         Say("open " + Utf8(url.path) + " kept");
         messageLabel.textColor = NSColor.secondaryLabelColor;
-        messageLabel.stringValue = [NSString
-            stringWithFormat:@"%@ will open when Windows 98 is ready.", url.lastPathComponent];
+        messageLabel.stringValue = Tr([url.lastPathComponent stringByAppendingString:@" will open when Windows 98 is ready."]);
     }
 }
 - (void)message:(const std::string &)text
 {
     messageLabel.textColor = NSColor.systemRedColor;
-    messageLabel.stringValue = Text(text);
+    messageLabel.stringValue = Tr(text);
     if (!text.empty())
         Say("message " + text);
 }
@@ -516,9 +518,9 @@ void AssistantMenu()
 - (NSString *)choose:(NSString *)title files:(BOOL)files
 {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.title = title;
-    panel.message = title;
-    panel.prompt = @"Choose";
+    panel.title = Tr(title);
+    panel.message = Tr(title);
+    panel.prompt = Tr(@"Choose");
     panel.canChooseFiles = files;
     panel.canChooseDirectories = !files;
     panel.canCreateDirectories = YES;
@@ -570,12 +572,12 @@ void AssistantMenu()
     if (!headless)
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Import this Windows 98 installation?";
+        alert.messageText = Tr(@"Import this Windows 98 installation?");
         alert.informativeText =
-            [NSString stringWithFormat:@"Neo98 copies %@ to %@ and starts Windows from the copy. The original stays as it is.",
+            [NSString stringWithFormat:Tr(@"Neo98 copies %@ to %@ and starts Windows from the copy. The original stays as it is."),
                                        Text(source), Text(folder)];
-        [alert addButtonWithTitle:@"Import"];
-        [alert addButtonWithTitle:@"Cancel"];
+        [alert addButtonWithTitle:Tr(@"Import")];
+        [alert addButtonWithTitle:Tr(@"Cancel")];
         if ([alert runModal] != NSAlertFirstButtonReturn)
             return;
     }
@@ -584,7 +586,7 @@ void AssistantMenu()
         return [self message:"Could not create the folder: " + folder];
     machine = folder;
     importing = YES;
-    statusLabel.stringValue = @"Starting the import…";
+    statusLabel.stringValue = Tr(@"Starting the import…");
     [self showForm:NO];
     if ([self launch:@[ @"-B", Text(SetupScript("win98_import.py")), Text(source), @"--target", Text(folder + "/C") ]
                  key:nil])
@@ -623,7 +625,7 @@ void AssistantMenu()
         return [self message:"Could not create the folder: " + folder];
     machine = folder;
     importing = NO;
-    statusLabel.stringValue = @"Starting installation…";
+    statusLabel.stringValue = Tr(@"Starting installation…");
     [self showForm:NO];
     previewDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
     if (![[NSFileManager defaultManager] createDirectoryAtPath:previewDirectory withIntermediateDirectories:NO
@@ -736,7 +738,13 @@ void AssistantMenu()
                                                         }]];
     [logView scrollToEndOfDocument:nil];
     if (!line.compare(0, 7, "setup: "))
-        statusLabel.stringValue = Text(line.substr(7));
+    {
+        // "5 min elapsed, 300 MiB written to disk" is two texts.
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        for (NSString *part in [Text(line.substr(7)) componentsSeparatedByString:@", "])
+            [parts addObject:Tr(part)];
+        statusLabel.stringValue = [parts componentsJoinedByString:@", "];
+    }
     if (!cancelOn.empty() && line.find(cancelOn) != std::string::npos)
     {
         cancelOn.clear();
@@ -796,7 +804,7 @@ void AssistantMenu()
     {
         cancelled = YES;
         Say("cancel");
-        statusLabel.stringValue = @"Cancelling…";
+        statusLabel.stringValue = Tr(@"Cancelling…");
         [task terminate];
         return;
     }
@@ -955,8 +963,8 @@ bool chosen = false, chosen_restart = false;
 - (void)chooseMachine:(id)sender
 {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.title = panel.message = @"Choose another machine folder";
-    panel.prompt = @"Choose";
+    panel.title = panel.message = Tr(@"Choose another machine folder");
+    panel.prompt = Tr(@"Choose");
     panel.canChooseFiles = NO;
     panel.canChooseDirectories = YES;
     panel.canCreateDirectories = YES;
@@ -970,23 +978,22 @@ bool chosen = false, chosen_restart = false;
     NSAlert *alert = [NSAlert new];
     if (HostSettings::Ready(folder))
     {
-        alert.messageText = @"Machine folder changed";
-        alert.informativeText = [NSString
-            stringWithFormat:@"%@ will be drive C: after the next machine restart.", Text(HostSettings::DriveC(folder))];
+        alert.messageText = Tr(@"Machine folder changed");
+        alert.informativeText = Tr(HostSettings::DriveC(folder) + " will be drive C: after the next machine restart.");
     }
     else if (!found.empty())
     {
-        alert.messageText = @"This Windows 98 has to be imported first";
-        alert.informativeText = @"After restarting, the assistant will offer to copy it into a machine of its own.";
+        alert.messageText = Tr(@"This Windows 98 has to be imported first");
+        alert.informativeText = Tr(@"After restarting, the assistant will offer to copy it into a machine of its own.");
     }
     else
     {
-        alert.messageText = @"This folder has no Windows 98 installation";
-        alert.informativeText = @"After restarting, the assistant will help you set up Windows in this folder.";
+        alert.messageText = Tr(@"This folder has no Windows 98 installation");
+        alert.informativeText = Tr(@"After restarting, the assistant will help you set up Windows in this folder.");
     }
-    [alert addButtonWithTitle:@"Restart now"];
-    [alert addButtonWithTitle:@"Later"];
-    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:Tr(@"Restart now")];
+    [alert addButtonWithTitle:Tr(@"Later")];
+    [alert addButtonWithTitle:Tr(@"Cancel")];
     const NSModalResponse answer = [alert runModal];
     if (answer == NSAlertThirdButtonReturn)
         return;
@@ -1014,8 +1021,13 @@ NEO98Preferences *preferences_target;
 
 void ShowPreferences(const Info &info)
 {
+    // The log in English, the window in the language of the Mac.
     std::string text;
-    auto row = [&](const std::string &name, const std::string &value) { text += name + ": " + value + "\n"; };
+    NSMutableString *shown = [NSMutableString string];
+    auto row = [&](const std::string &name, const std::string &value) {
+        text += name + ": " + value + "\n";
+        [shown appendFormat:@"%@: %@\n", Tr(name), Tr(value)];
+    };
     row("Machine folder", info.machine.empty() ? "(keiner)" : info.machine);
     row("Drive C", info.drive_c);
     for (char letter = 'D'; letter <= 'Z'; ++letter)
@@ -1046,23 +1058,23 @@ void ShowPreferences(const Info &info)
                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
-        preferences.title = @"Settings";
+        preferences.title = Tr(@"Settings");
         preferences.releasedWhenClosed = NO;
         NSView *view = preferences.contentView;
         preferences_target = [NEO98Preferences new];
         preferences_target.machine = Text(info.machine);
-        Label(view, @"Machine", NSMakeRect(24, h - 46, w - 48, 24), 16, true);
-        NSTextField *body = Label(view, Text(text), NSMakeRect(24, 92, w - 48, h - 146), 12);
+        Label(view, Tr(@"Machine"), NSMakeRect(24, h - 46, w - 48, 24), 16, true);
+        NSTextField *body = Label(view, shown, NSMakeRect(24, 92, w - 48, h - 146), 12);
         body.selectable = YES;
         Label(view,
-              @"Change drives, CD-ROM, scale and networking in the menu bar. Settings are saved here. "
-              @"A new machine folder takes effect after restarting the machine.",
+              Tr(@"Change drives, CD-ROM, scale and networking in the menu bar. Settings are saved here. "
+                           @"A new machine folder takes effect after restarting the machine."),
               NSMakeRect(24, 54, w - 48, 34), 11)
             .textColor = NSColor.secondaryLabelColor;
-        Button(view, @"Choose another machine folder …", preferences_target, @selector(chooseMachine:),
+        Button(view, Tr(@"Choose another machine folder …"), preferences_target, @selector(chooseMachine:),
                NSMakeRect(18, 12, 270, 32));
-        Button(view, @"Show in Finder", preferences_target, @selector(reveal:), NSMakeRect(292, 12, 150, 32));
-        Button(view, @"Close", preferences_target, @selector(close:), NSMakeRect(w - 24 - 110, 12, 110, 32))
+        Button(view, Tr(@"Show in Finder"), preferences_target, @selector(reveal:), NSMakeRect(292, 12, 150, 32));
+        Button(view, Tr(@"Close"), preferences_target, @selector(close:), NSMakeRect(w - 24 - 110, 12, 110, 32))
             .keyEquivalent = @"\r";
         [preferences center];
         [NSApp activateIgnoringOtherApps:YES];

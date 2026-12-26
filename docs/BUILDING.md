@@ -61,6 +61,10 @@ English, Spanish or Latin American from your desktop session, or from the
 system's keyboard settings, and `NEO98_KEYMAP=DE`, `US`, `ES` or `LA` chooses
 one yourself. [KEYBOARD-MAP.md](KEYBOARD-MAP.md) explains the details.
 
+The menu bar and the setup assistant on the Mac are in Spanish when Spanish is the first language of
+the Mac, else in English. `NEO98_LANGUAGE=en` or `es` chooses one yourself.
+The texts are in `tools/host_text_mac.h`.
+
 Programs that write to drive C: really change it. When you experiment, point
 `--drive-c` at a copy.
 

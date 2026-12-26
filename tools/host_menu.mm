@@ -2,6 +2,7 @@
 // The macOS menu bar of the host window; see tools/host_menu.h and
 //
 #include "host_menu.h"
+#include "host_text_mac.h"
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <Carbon/Carbon.h>
@@ -9,6 +10,8 @@
 #include <deque>
 #include <string>
 #include <unistd.h>
+
+using HostText::Tr;
 
 namespace
 {
@@ -50,9 +53,9 @@ std::string Choose(NSString *title, bool files, bool directories = true)
     if (own_application)
         return std::string(); // no window server session to show a panel in
     NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.title = title;
-    panel.message = title;
-    panel.prompt = @"Choose";
+    panel.title = Tr(title);
+    panel.message = Tr(title);
+    panel.prompt = Tr(@"Choose");
     panel.canChooseDirectories = directories ? YES : NO;
     panel.canChooseFiles = files ? YES : NO;
     panel.allowsMultipleSelection = NO;
@@ -78,10 +81,10 @@ bool ChooseEndpoint(int port, const std::string &current, std::string &endpoint)
     if (own_application)
         return false;
     NSAlert *alert = [NSAlert new];
-    alert.messageText = [NSString stringWithFormat:@"Serial port COM%d", port];
-    alert.informativeText = @"Connect to a TCP endpoint (tcp:HOST:PORT) or a "
+    alert.messageText = Tr([NSString stringWithFormat:@"Serial port COM%d", port]);
+    alert.informativeText = Tr(@"Connect to a TCP endpoint (tcp:HOST:PORT) or a "
                             @"Mac serial device (/dev/cu.NAME). The connection opens when a "
-                            @"program opens the port.";
+                            @"program opens the port.");
     NSComboBox *box = [[NSComboBox alloc] initWithFrame:NSMakeRect(0, 0, 320, 26)];
     box.placeholderString = @"tcp:127.0.0.1:7898";
     box.stringValue = [NSString stringWithUTF8String:current.c_str()] ?: @"";
@@ -90,9 +93,9 @@ bool ChooseEndpoint(int port, const std::string &current, std::string &endpoint)
         if ([device hasPrefix:@"cu."])
             [box addItemWithObjectValue:[@"/dev/" stringByAppendingString:device]];
     alert.accessoryView = box;
-    [alert addButtonWithTitle:@"Apply"];
-    [alert addButtonWithTitle:@"Cancel"];
-    [alert addButtonWithTitle:@"Disconnected"];
+    [alert addButtonWithTitle:Tr(@"Apply")];
+    [alert addButtonWithTitle:Tr(@"Cancel")];
+    [alert addButtonWithTitle:Tr(@"Disconnected")];
     alert.window.initialFirstResponder = box;
     const NSModalResponse answer = [alert runModal];
     SDL_ResetKeyboard();
@@ -220,7 +223,7 @@ std::string com_endpoints[4];
         [NSApp orderFrontStandardAboutPanelWithOptions:@{
             NSAboutPanelOptionApplicationName : @"Neo98",
             NSAboutPanelOptionCredits : [[NSAttributedString alloc]
-                initWithString:@"Windows 98 applications on your Apple silicon Mac."],
+                initWithString:Tr(@"Windows 98 applications on your Apple silicon Mac.")],
         }];
     }
 }
@@ -233,6 +236,9 @@ NEO98MenuTarget *target;
 NSMenuItem *Item(NSMenu *menu, NSString *title, NSString *name, NSString *key,
                  NSEventModifierFlags modifiers = NSEventModifierFlagCommand)
 {
+    // The title of a window of the guest is the guest's own.
+    if (![name isEqualToString:@"guest-window"])
+        title = Tr(title);
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(choose:) keyEquivalent:key ?: @""];
     item.identifier = name;
     item.target = target;
@@ -250,6 +256,7 @@ NSMenuItem *Info(NSMenu *menu)
 }
 NSMenu *Submenu(NSMenu *bar, NSString *title)
 {
+    title = Tr(title);
     NSMenuItem *holder = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
     menu.autoenablesItems = NO;
@@ -491,7 +498,7 @@ bool Install()
         // Hidden in a build that does not update itself (Update).
         update_item = Item(app, @"Check for updates …", @"update", nil);
         update_automatic_item = Item(app, @"Install updates automatically", @"update-automatic", nil);
-        update_automatic_item.toolTip = @"Neo98 asks GitHub once a day for a new version and installs it the next time it starts.";
+        update_automatic_item.toolTip = Tr(@"Neo98 asks GitHub once a day for a new version and installs it the next time it starts.");
         [app addItem:[NSMenuItem separatorItem]];
         Item(app, @"Settings …", @"settings", @",");
         [app addItem:[NSMenuItem separatorItem]];
@@ -552,16 +559,16 @@ bool Install()
             com_items[port] = Item(serial, @"", [NSString stringWithFormat:@"com-%d", port + 1], nil);
         // The microphone of the Mac as the recording device of Windows.
         microphone_item = Item(machine, @"Microphone in Windows", @"microphone", nil);
-        microphone_item.toolTip = @"Windows programs record through your Mac's microphone. macOS asks for permission on first use.";
+        microphone_item.toolTip = Tr(@"Windows programs record through your Mac's microphone. macOS asks for permission on first use.");
 
         // The network cable of the guest's card: out, the guest keeps its
         // adapter and address and the network stops answering.
         NSMenu *network = Submenu(bar, @"Network");
         online_item = Item(network, @"Internet connected", @"network-online", nil);
         listen_item = Item(network, @"Allow LAN connections", @"network-listen", nil);
-        listen_item.toolTip = @"Applies to newly opened game ports. Restart running game servers.";
+        listen_item.toolTip = Tr(@"Applies to newly opened game ports. Restart running game servers.");
         wifi_item = Item(network, @"Wi-Fi in Windows", @"network-wifi", nil);
-        wifi_item.toolTip = @"Windows shows your Mac's Wi-Fi in the system tray and lets you select networks.";
+        wifi_item.toolTip = Tr(@"Windows shows your Mac's Wi-Fi in the system tray and lets you select networks.");
         network_info = Info(network);
 
         NSMenu *view = Submenu(bar, @"View");
@@ -671,20 +678,20 @@ void Update(const State &state)
         const std::string cd = state.cdrom.empty()
                                    ? std::string("No CD-ROM mounted")
                                    : std::string("CD-ROM ") + state.cdrom_letter + ": " + Leaf(state.cdrom);
-        cdrom_info.title = [NSString stringWithUTF8String:cd.c_str()];
+        cdrom_info.title = Tr(cd);
         const std::string d = state.drive_d.empty() ? std::string("D: not mounted") : "D: " + state.drive_d;
-        drive_info.title = [NSString stringWithUTF8String:d.c_str()];
+        drive_info.title = Tr(d);
         for (int port = 0; port < 4; ++port)
         {
             com_endpoints[port] = state.com[port];
             const std::string line = "COM" + std::to_string(port + 1) + ": " +
-                                     (state.com[port].empty() ? std::string("disconnected") : state.com[port]) + " …";
+                                     (state.com[port].empty() ? std::string(Tr(@"disconnected").UTF8String) : state.com[port]) + " …";
             com_items[port].title = [NSString stringWithUTF8String:line.c_str()] ?: @"COM";
         }
-        reboot_item.title = state.hang ? @"Restart (guest not responding)" : @"Restart";
+        reboot_item.title = Tr(state.hang ? @"Restart (guest not responding)" : @"Restart");
         mouse_item.enabled = state.mouse == 1;
-        mouse_item.title = state.mouse == 2 ? @"Mouse released (click the window to capture it)"
-                                            : @"Release mouse (Ctrl+Option)";
+        mouse_item.title = Tr(state.mouse == 2 ? @"Mouse released (click the window to capture it)"
+                                               : @"Release mouse (Ctrl+Option)");
         pause_item.state = state.paused ? NSControlStateValueOn : NSControlStateValueOff;
         pause_unfocused_item.state = state.pause_unfocused ? NSControlStateValueOn : NSControlStateValueOff;
         for (NSMenuItem *item in @[state_line, state_save_item, state_load_item, state_list_item])
@@ -693,7 +700,7 @@ void Update(const State &state)
         state_save_item.enabled = state.states_blocked.empty();
         state_load_item.enabled = state.states_last;
         state_info.hidden = !state.states || state.states_blocked.empty();
-        state_info.title = [NSString stringWithUTF8String:state.states_blocked.c_str()] ?: @"";
+        state_info.title = Tr(state.states_blocked);
         online_state = state.online;
         listen_lan = state.net_listen.compare(0, 4, "127.") != 0;
         listen_item.state = listen_lan ? NSControlStateValueOn : NSControlStateValueOff;
@@ -701,16 +708,14 @@ void Update(const State &state)
         wifi_state = state.wifi;
         wifi_item.state = state.wifi ? NSControlStateValueOn : NSControlStateValueOff;
         update_item.hidden = update_automatic_item.hidden = state.update.empty();
-        update_item.title = [NSString stringWithUTF8String:state.update.c_str()] ?: @"";
+        update_item.title = Tr(state.update);
         update_item.enabled = !state.update_busy;
         update_automatic_state = state.update_automatic;
         update_automatic_item.state = state.update_automatic ? NSControlStateValueOn : NSControlStateValueOff;
         microphone_state = state.microphone;
         microphone_item.state = state.microphone ? NSControlStateValueOn : NSControlStateValueOff;
-        const std::string card = "Network adapter: " + (state.online ? (state.address.empty() ? std::string("disconnected")
-                                                                                         : state.address)
-                                                                   : std::string("disconnected"));
-        network_info.title = [NSString stringWithUTF8String:card.c_str()];
+        const std::string address = state.online && !state.address.empty() ? state.address : Tr(@"disconnected").UTF8String;
+        network_info.title = Tr("Network adapter: " + address);
     }
 }
 
@@ -849,8 +854,8 @@ void Notice(const char *title, const char *message)
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = [NSString stringWithUTF8String:title];
-        alert.informativeText = [NSString stringWithUTF8String:message];
+        alert.messageText = Tr(std::string(title));
+        alert.informativeText = Tr(std::string(message));
         [alert addButtonWithTitle:@"OK"];
         [alert runModal];
         SDL_ResetKeyboard();
@@ -864,11 +869,11 @@ void Ask(const char *title, const char *message, const std::vector<std::string> 
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = [NSString stringWithUTF8String:title] ?: @"";
-        alert.informativeText = [NSString stringWithUTF8String:message] ?: @"";
+        alert.messageText = Tr(std::string(title));
+        alert.informativeText = Tr(std::string(message));
         for (const auto &button : buttons)
         {
-            NSButton *made = [alert addButtonWithTitle:[NSString stringWithUTF8String:button.c_str()] ?: @""];
+            NSButton *made = [alert addButtonWithTitle:Tr(button)];
             if (button == "Later" || button == "Cancel")
                 made.keyEquivalent = @"\033";
         }
@@ -900,11 +905,11 @@ int DosFailure(const char *path, const char *message)
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Could not run the DOS program";
+        alert.messageText = Tr(@"Could not run the DOS program");
         alert.informativeText = [NSString stringWithUTF8String:(std::string(path) + "\n" + message).c_str()];
-        [alert addButtonWithTitle:@"Close"];
-        [alert addButtonWithTitle:@"Settings …"];
-        [alert addButtonWithTitle:@"Restart"];
+        [alert addButtonWithTitle:Tr(@"Close")];
+        [alert addButtonWithTitle:Tr(@"Settings …")];
+        [alert addButtonWithTitle:Tr(@"Restart")];
         const auto result = [alert runModal];
         SDL_ResetKeyboard();
         return result == NSAlertSecondButtonReturn ? 1 : result == NSAlertThirdButtonReturn ? 2 : 0;
