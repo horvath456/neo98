@@ -141,7 +141,7 @@ unsigned Application::SemaphoreApi(ApiName name, const unsigned *a)
                 Error(298);
                 return 0;
             }
-            // Runnable observes the count; WaitForSingleObject consumes it.
+            SatisfyWaits(4, object - 1);
             return app.state != Failed;
         }
         void ReleaseReference(unsigned object) { --app.semaphores[object - 1].references; }

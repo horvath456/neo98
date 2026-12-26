@@ -448,7 +448,7 @@ bool Application::Runnable(unsigned i)
     TickNetwork();
     struct Binding{unsigned p=User::CurrentProcess(),t=User::CurrentThread();~Binding(){User::BindTask(p,t);}} binding;User::BindTask(process_id,t.id);
     if (t.alertable && t.apc_count) return true;
-    if (t.pulse_handle) return true;
+    if (t.object_wait.done && (t.block == 2 || t.block == 7)) return true;
     if (t.block == 10 || t.block == 11) return PipeReady(t.wait_handle,t.block==11);
     if (t.block == 9) return ConsoleReady();
     if (t.block == 12 && KernelPipeReady(t.wait_handle)) return true; // mailslot read
@@ -901,7 +901,8 @@ unsigned Application::ThreadApi(ApiName name, const unsigned *a)
             last_error = 5;
             return 0;
         }
-        events[h->object].signaled = API_IS(name,"SetEvent");
+        if (API_IS(name,"SetEvent")) SignalEvent(h->object);
+        else events[h->object].signaled = false;
         return 1;
     }
     // DuplicateHandle (KERNEL32 ordinal 222) first touches the caller's
@@ -1097,8 +1098,11 @@ unsigned Application::ThreadApi(ApiName name, const unsigned *a)
     {
         auto &t = threads[current_thread];
         const auto deadline = a[1] == 0xffffffff ? 0 : Now() + (unsigned long long)a[1] * 1000;
+        ObjectWaitScope scope(*this);
         for (;;)
         {
+            if (t.object_wait.done)
+                return t.object_wait.result;
             auto *h = FindKernelHandle(a[0]);
             // A mapping object and a Toolhelp snapshot are not waitable; a
             // process handle is, whether the process is a child of this one
@@ -1113,9 +1117,8 @@ unsigned Application::ThreadApi(ApiName name, const unsigned *a)
             // for a non-zero mask), so a process opened with
             // PROCESS_QUERY_INFORMATION alone is waitable. RPCRT4 waits on
             // exactly such a handle for its LRPC client.
-            if (Signaled(a[0], t.id) || t.pulse_handle == a[0])
+            if (Signaled(a[0], t.id))
             {
-                t.pulse_handle = 0;
                 if (h->kind == 1 && !events[h->object].manual)
                     events[h->object].signaled = false;
                 if (h->kind == 4)
@@ -1138,6 +1141,7 @@ unsigned Application::ThreadApi(ApiName name, const unsigned *a)
             }
             if (!a[1] || (deadline && Now() >= deadline))
                 return 258;
+            scope.Stand(1, a[0]);
             t.block = 2;
             t.wait_handle = a[0];
             ArmTimeout(a[1]);

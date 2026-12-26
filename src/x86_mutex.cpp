@@ -11,6 +11,7 @@ void Application::AbandonMutexes(unsigned thread)
         {
             m.owner = m.recursion = 0;
             m.abandoned = true;
+            SatisfyWaits(3, unsigned(&m - kernel_mutexes));
         }
 }
 unsigned Application::MutexApi(ApiName name, const unsigned *a)
@@ -30,7 +31,10 @@ unsigned Application::MutexApi(ApiName name, const unsigned *a)
             return 0;
         }
         if (!--m.recursion)
+        {
             m.owner = 0;
+            SatisfyWaits(3, h->object);
+        }
         return 1;
     }
     const bool open = API_IS(name,"OpenMutexA");

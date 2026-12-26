@@ -41,12 +41,7 @@ unsigned Application::KernelAsyncApi(ApiName name,const unsigned *a){
     API_CASE("PulseEvent"){
         auto *h=FindKernelHandle(a[0]);if(!h||h->kind!=1||events[h->object].timer){last_error=6;return 0;}
         if(!(h->access&2)){last_error=5;return 0;}
-        auto &event=events[h->object];event.signaled=true;
-        // Capture only threads already waiting, before resetting the event.
-        for(unsigned i=0;i<ThreadCapacity;++i){auto &t=threads[i];if(t.done||!t.fiber)continue;
-            if(t.block==2&&FindKernelHandle(t.wait_handle)&&FindKernelHandle(t.wait_handle)->kind==1&&FindKernelHandle(t.wait_handle)->object==h->object){t.pulse_handle=t.wait_handle;if(!event.manual)break;}
-            else if(t.block==7){auto &w=t.multiwait;for(unsigned j=0;j<w.count;++j)if(w.objects[j]==((1u<<16)|(h->object+1))&&MultiwaitReady(i)){t.pulse_handle=a[0];break;}if(t.pulse_handle&&!event.manual)break;}
-        }event.signaled=false;return 1;
+        SignalEvent(h->object);events[h->object].signaled=false;return 1;
     }
     API_CASE("TerminateProcess"){
         auto *target=ProcessFromHandle(a[0]);if(!target){last_error=6;return 0;}
@@ -63,7 +58,7 @@ unsigned Application::KernelAsyncApi(ApiName name,const unsigned *a){
     if(API_IS(name,"TerminateThread")){
         if(user_initialized){HandForegroundOn(t.id);DestroyThreadWindows(t.id);User::ForgetThreadQueue(t.id);}
         t.done=true;t.result=a[1];t.apc_count=0;User::ReleaseWindowUpdateLock(process_id,t.id);User::DropScreenThread(process_id,t.id);
-        for(auto &m:kernel_mutexes)if(m.owner==t.id){m.owner=0;m.recursion=0;m.abandoned=true;}return 1;
+        AbandonMutexes(t.id);return 1;
     }
     const bool set=API_IS(name,"SetThreadContext");
     if(!API_IS(name,"GetThreadContext")&&!set){Fail(name);return 0;}

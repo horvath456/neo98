@@ -87,6 +87,15 @@ struct Machine
         return slot < a.import_count ? a.imports[slot].name : nullptr;
     }
 
+    // Does the thread stand in a call that only waits for objects?
+    static bool WaitsForObjects(Application &a, const Application::Thread &t)
+    {
+        if ((t.block != 2 && t.block != 7) || a.Win16Process())
+            return false;
+        const char *name = ImportName(a, t.pending);
+        return name && (strstr(name, "ForSingleObject") || strstr(name, "ForMultipleObjects"));
+    }
+
     // ---- Can the machine be saved now? ----------------------------------------
     // Null when the thread can be taken up again from its registers.
     // Whether a call a thread stands in lasts until the person does
@@ -343,9 +352,9 @@ struct Machine
                      a.program_name, index, eip);
             return false;
         }
-        if (t.pulse_handle)
+        if (t.object_wait.done)
         {
-            snprintf(why, bytes, "%s thread %u was woken by a PulseEvent it has not seen yet", a.program_name, index);
+            snprintf(why, bytes, "%s thread %u was given an object it waited for and has not run since", a.program_name, index);
             return false;
         }
         if (!t.pending && frames)
@@ -1028,6 +1037,11 @@ struct Machine
             if (finished)
                 t.fiber->Retire();
             t.state_resumed = started && !finished;
+            // A wait for objects is made again from its gate; a signal may end
+            // it before (Application::StateResume).
+            t.object_wait.again = t.object_wait.kind && t.state_resumed && WaitsForObjects(a, t);
+            if (!t.object_wait.again)
+                t.object_wait = {};
             // A thread that slept between two instructions (the pace of the
             // frames) sleeps the rest of its time.
             if (t.state_resumed && !t.pending && t.block == 3 && t.deadline)
