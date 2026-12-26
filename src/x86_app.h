@@ -3594,6 +3594,7 @@ private:
     unsigned SendCrossThread(unsigned,unsigned,unsigned,unsigned,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr);
     // SendNotifyMessage to a window of another thread: queued, no wait.
     unsigned SendNotify(unsigned hwnd,unsigned message,unsigned wp,unsigned lp);
+    bool CopyMessageString(Application&receiver,unsigned string,unsigned&block);
     unsigned SentMessageApi(ApiName,const unsigned *);
     void FreeSentMessages();
     unsigned ThreadApi(ApiName, const unsigned *);
