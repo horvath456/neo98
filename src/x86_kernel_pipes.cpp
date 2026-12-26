@@ -303,16 +303,7 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             if (h && SameText(h->name, "WSOCK2")) return app.Wsock2VxdControl(a);
             if (h && SameText(h->name, "VDHCP")) return app.VdhcpVxdControl(a);
             if (h && SameText(h->name, "VIP")) return app.VipVxdControl(a);
-            // .NET 2.0 queries its Win9x helper during CLR initialization.
-            if (h && SameText(h->name, "NDPHLPR.VXD"))
-            {
-                if (a[1] != 0x86427531u) return 50;
-                if (a[5] < 4 || !app.virtual_memory.Access(a[4], 4, true)) return 122;
-                if (a[6] && !app.virtual_memory.Access(a[6], 4, true)) return 87;
-                app.Write32(a[4], 0x40);
-                if (a[6]) app.Write32(a[6], 4);
-                return 0;
-            }
+            if (h && SameText(h->name, "NDPHLPR.VXD")) return app.NdphlprVxdControl(a);
             if (h && SameText(h->name, "DINPUT.VXD")) return app.DinputVxdControl(a);
             if (h && SameText(h->name, "DSOUND.VXD")) return app.DsoundVxdControl(a);
             if (h && SameText(h->name, "QUARTZ.VXD")) return app.QuartzVxdControl(a);
@@ -462,7 +453,9 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
             return handle;
         }
-        if (SameText(path, "NDPHLPR.VXD"))
+        // \\.\NDPHLPR.VXD, which the .NET Framework puts into the system
+        // folder and its runtime opens at its start (src/x86_ndphlpr.cpp).
+        if (SameText(path, "NDPHLPR.VXD") && NdphlprVxdOpen())
         {
             const unsigned handle = a[5] & 0x00800000u ? S::AddGlobal(S::Device, "NDPHLPR.VXD") : ps.Add(S::Device, 0, "NDPHLPR.VXD", false);
             if (!handle) { last_error = 4; return ~0u; }

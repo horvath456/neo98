@@ -1666,6 +1666,9 @@ private:
     unsigned DrWatsonVxdControl(const unsigned *);
     void DrWatsonRelease();
     bool DrWatsonFault(unsigned code, const unsigned *context, unsigned exception_record, const char *text);
+    // src/x86_ndphlpr.cpp: \\.\NDPHLPR.VXD, the VxD of the .NET Framework.
+    bool NdphlprVxdOpen();
+    unsigned NdphlprVxdControl(const unsigned *);
     // The EXCEPTION_RECORD of the fault FaultBox shows, for Dr. Watson.
     unsigned fault_exception_record = 0;
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
