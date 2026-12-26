@@ -6162,6 +6162,17 @@ unsigned Application::SendDispatch(unsigned hwnd, unsigned message, unsigned wp,
     GiveTail(tail);
     return CallWindow(hwnd, message, wp, lp);
 }
+// A notification of a child to its parent. The parent may belong to another
+// thread; its procedure then runs there, at that thread's next message read,
+// as for any sent message. Hover! creates the window of DISPDIB in a second
+// thread as a child of its MFC view; run in the creating thread, MFC found no
+// CWnd for the view (its handle maps are per thread) and used a null pointer.
+unsigned Application::NotifyParent(unsigned parent, unsigned message, unsigned wp, unsigned lp)
+{
+    if (User::WindowThread(parent) && User::WindowThread(parent) != ThreadId())
+        return Send(parent, message, wp, lp);
+    return CallWindow(parent, message, wp, lp);
+}
 
 unsigned Application::ParseMenu(const unsigned char *data, unsigned length, unsigned &position,
                                 unsigned level,bool extended)
@@ -6383,7 +6394,7 @@ unsigned Application::ContinueCreateWindow(bool resumed)
     auto call = [&](unsigned n, unsigned target, unsigned message, unsigned wp, unsigned lp) {
         phase(n);
         GiveTail(TailRecord);
-        return CallWindow(target, message, wp, lp);
+        return target == hwnd ? CallWindow(target, message, wp, lp) : NotifyParent(target, message, wp, lp);
     };
     auto finish = [&](unsigned result) { PopHostFrame(); return result; };
     auto failed = [&]() {
@@ -6713,13 +6724,13 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
             for (const unsigned code : codes)
                 if (User::IsWindow(hwnd))
                     if (const unsigned parent = User::Parent(hwnd))
-                        CallWindow(parent, 0x111, (a[9] & 65535u) | code, hwnd);
+                        NotifyParent(parent, 0x111, (a[9] & 65535u) | code, hwnd);
         }
         InitializeCreatedWindowState(hwnd);
         if (!User::IsWindow(hwnd)) return 0;
         if ((User::Style(hwnd) & 0xc0000000u) == 0x40000000u && !(User::ExtendedStyle(hwnd) & 4u))
             if (const unsigned parent = User::Parent(hwnd); parent && parent != User::GetDesktopWindow())
-                CallWindow(parent, 0x210, 1u | ((a[9] & 65535u) << 16), hwnd);
+                NotifyParent(parent, 0x210, 1u | ((a[9] & 65535u) << 16), hwnd);
         if (User::IsWindow(hwnd)) FinishCreatedWindow(hwnd, show, show_command);
         return User::IsWindow(hwnd) ? hwnd : 0;
     }
@@ -6790,7 +6801,7 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
     if ((style & 0xc0000000) == 0x40000000 && !(User::ExtendedStyle(hwnd) & 4))
         if (const unsigned parent = User::Parent(hwnd); parent && parent != User::GetDesktopWindow())
         {
-            CallWindow(parent, 0x210, 1 | ((a[9] & 65535) << 16), hwnd);
+            NotifyParent(parent, 0x210, 1 | ((a[9] & 65535) << 16), hwnd);
             if (!User::IsWindow(hwnd)) return 0;
         }
     FinishCreatedWindow(hwnd, show, show_command);
