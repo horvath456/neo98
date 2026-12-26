@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Host unit tests for the network of a DOS machine: tools/host_ethernet.h,
+"""Host unit tests for the guest network: tools/host_ethernet.h,
 the router behind its packet driver (DHCP, BOOTP, ARP, ICMP echo, DNS, UDP and TCP
-against servers of this host, TCP with lost segments), and
+against servers of this host, TCP with lost segments),
 tools/host_modem.h, the modem on its COM port (AT commands, dialing a
-server of this host, +++, hanging up). clang++ with ASan/UBSan.
+server of this host, +++, hanging up), and the loopback-only guest gateway.
+clang++ with ASan/UBSan.
 
     build/analysis-venv/bin/python tools/test_host_network_native.py
 """
@@ -27,7 +28,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 env = neo98.tool_environment()
 env['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
 env['ASAN_OPTIONS'] = 'halt_on_error=1'
-for name in ('host_ethernet', 'host_modem'):
+for name in ('host_ethernet', 'host_modem', 'host_gateway'):
     binary = OUT / f'test-{name}'
     build = subprocess.run(
         ['clang++', '-std=c++17', '-O1', '-g', '-Wall', '-fsanitize=address,undefined', '-pthread',
