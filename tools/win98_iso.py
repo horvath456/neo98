@@ -26,7 +26,7 @@ EXTRACT_TIMEOUT = 30
 MIN_FREE_SPACE = 8 << 30
 MANIFEST = Path(__file__).with_name('win98_isos.json')
 # Setup's name in the WIN98 folder: the Spanish CD translates it.
-SETUP_PROGRAMS = ('SETUP.EXE', 'INSTALAR.EXE')
+SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE'}
 SAFE_NAME = re.compile(r'[A-Z0-9_][A-Z0-9_.-]{0,126}\Z')
 
 
@@ -139,7 +139,7 @@ def setup_files(iso: Path) -> dict:
         if 'WIN98' not in entries:
             _fail('ISO has no WIN98 setup directory')
         files = directory(entries['WIN98'])
-        for name in (next((n for n in SETUP_PROGRAMS if n in files), SETUP_PROGRAMS[0]), 'SMARTDRV.EXE'):
+        for name in (next((n for n in SETUP_PROGRAMS.values() if n in files), 'SETUP.EXE'), 'SMARTDRV.EXE'):
             if name not in files or files[name][2] & 2 or not files[name][1]:
                 _fail(f'WIN98 is missing a normal file {name}')
         return files
@@ -464,6 +464,10 @@ def content_record(iso: Path, *, digest=None) -> dict:
     languages = sorted({p['language'] for p in profiles})
     if language not in languages:
         _fail(f'Unsupported SETUPPP.INF language {language!r}; expected ' + ' or '.join(languages))
+    # setup_files took the name of any language.
+    program = SETUP_PROGRAMS[language]
+    if program not in files or files[program][2] & 2 or not files[program][1]:
+        _fail(f'WIN98 is missing a normal file {program}')
     candidates = [p for p in profiles if p['os_version'] == version and p['language'] == language]
     if not candidates:
         _fail(f'Unsupported SETUPPP.INF OS_VERSION {version!r}; expected Windows 98 SE 4,10,0,2222')

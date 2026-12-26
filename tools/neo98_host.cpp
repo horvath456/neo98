@@ -172,7 +172,7 @@ static unsigned modifier_mask(bool altgr)
     if (altgr && (m & KMOD_RALT)) mask |= 1;
     return mask;
 }
-static unsigned character_for(const SDL_Keysym &k)
+static unsigned character_for(const SDL_Keysym &k, unsigned vk)
 {
     if (k.sym == SDLK_RETURN || k.sym == SDLK_KP_ENTER) return 13;
     if (k.sym == SDLK_BACKSPACE) return 8;
@@ -184,10 +184,10 @@ static unsigned character_for(const SDL_Keysym &k)
     const bool shift = (k.mod & KMOD_SHIFT) != 0, caps = (k.mod & KMOD_CAPS) != 0;
     if (c >= 'a' && c <= 'z') { if (shift != caps) c -= 32; return c; }
     if (shift) {
-        // The shifted state of a layout lists the same keys as the plain one.
-        const auto *layout = Win98KeyboardTranslate::FindLayout(HostKeymap::Language());
-        const int at = Win98KeyboardTranslate::Find(layout->state[0].chars, layout->state[0].count, c);
-        if (at >= 0) return layout->state[2].chars[at];
+        // By the key: the layout of the host may be another one (NEO98_KEYMAP).
+        const auto &shifted = Win98KeyboardTranslate::FindLayout(HostKeymap::Language())->state[2];
+        const int at = Win98KeyboardTranslate::Find(shifted.keys, shifted.count, vk);
+        if (at >= 0) return shifted.chars[at];
     }
     return c;
 }
@@ -6235,7 +6235,7 @@ int main(int real_argc, char **real_argv)
                         const auto key = UsbKeys::Map(usage, language, (SDL_GetModState() & KMOD_NUM) != 0);
                         held_vk[usage] = key.vk; held_scan[usage] = key.scan; held_extended[usage] = key.extended;
                     }
-                    if (held_vk[usage]) a->RawKey(held_vk[usage], character_for(ev.key.keysym), true, held_scan[usage], held_extended[usage]);
+                    if (held_vk[usage]) a->RawKey(held_vk[usage], character_for(ev.key.keysym, held_vk[usage]), true, held_scan[usage], held_extended[usage]);
                 } else {
                     if (held_vk[usage]) a->RawKey(held_vk[usage], 0, false, held_scan[usage], held_extended[usage]);
                     held_vk[usage] = 0;

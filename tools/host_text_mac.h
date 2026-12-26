@@ -491,6 +491,17 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
     return texts;
 }
 
+// Only a text that is in the table as it stands: for what may be a path.
+inline NSString *Fixed(NSString *text) { return Spanish() ? SpanishTexts()[text] ?: text : text; }
+
+// A text with a name in it. The name stays as it is, whatever it reads like.
+inline NSString *Tr(NSString *format, const std::string &name)
+{
+    return [Fixed(format) stringByReplacingOccurrencesOfString:@"%@" withString:[NSString stringWithUTF8String:name.c_str()] ?: @""];
+}
+
+// A text that other code has put together already. Of the texts that fit
+// around a name, the one with the most text of its own is meant.
 inline NSString *Tr(NSString *text)
 {
     if (!text.length || !Spanish())
@@ -498,19 +509,20 @@ inline NSString *Tr(NSString *text)
     NSDictionary<NSString *, NSString *> *texts = SpanishTexts();
     if (NSString *found = texts[text])
         return found;
+    NSString *best = nil, *name = nil;
     for (NSString *key in texts)
     {
         const NSRange hole = [key rangeOfString:@"%@"];
-        if (hole.location == NSNotFound)
+        if (hole.location == NSNotFound || key.length <= best.length)
             continue;
         NSString *before = [key substringToIndex:hole.location], *after = [key substringFromIndex:NSMaxRange(hole)];
         if (text.length <= before.length + after.length || (before.length && ![text hasPrefix:before]) ||
             (after.length && ![text hasSuffix:after]))
             continue;
-        NSString *name = [text substringWithRange:NSMakeRange(before.length, text.length - before.length - after.length)];
-        return [texts[key] stringByReplacingOccurrencesOfString:@"%@" withString:name];
+        best = key;
+        name = [text substringWithRange:NSMakeRange(before.length, text.length - before.length - after.length)];
     }
-    return text;
+    return best ? [texts[best] stringByReplacingOccurrencesOfString:@"%@" withString:name] : text;
 }
 inline NSString *Tr(const std::string &text) { return Tr([NSString stringWithUTF8String:text.c_str()] ?: @""); }
 } // namespace HostText

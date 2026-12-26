@@ -19,7 +19,9 @@ TOOLS = Path(__file__).resolve().parent
 STRING = r'@"(?:[^"\\]|\\.)*"(?:\s*@"(?:[^"\\]|\\.)*")*'
 CASES = {'Machine': 'Máquina', 'Install Neo98 1.2 …': 'Instalar Neo98 1.2…', '3 saved states': '3 estados guardados',
          'Open "A.EXE"': 'Abrir «A.EXE»', 'D: /Volumes/Games': 'D: /Volumes/Games', 'Drive C': 'Unidad C',
-         'Drive E': 'Unidad E'}
+         'Drive E': 'Unidad E', 'Drive Doom (running)': 'Drive Doom (en ejecución)'}
+NAMES = {'Drive Doom (running)': 'Drive Doom (en ejecución)', 'Program: A (running)': 'Programa: A (running)',
+         '/Games (running)': '/Games (running)'}
 
 
 def main():
@@ -53,9 +55,9 @@ def main():
         env = {key: value for key, value in os.environ.items() if key != 'NEO98_LANGUAGE'}
         return subprocess.run([str(binary), *CASES], env=dict(env, **settings), capture_output=True, text=True,
                               check=True).stdout.splitlines()
-    assert run(NEO98_LANGUAGE='es') == list(CASES.values()), run(NEO98_LANGUAGE='es')
-    assert run(NEO98_LANGUAGE='en') == list(CASES)
-    assert run(SDL_VIDEODRIVER='dummy') == list(CASES)
+    assert run(NEO98_LANGUAGE='es') == [*CASES.values(), *NAMES.values()], run(NEO98_LANGUAGE='es')
+    assert run(NEO98_LANGUAGE='en') == [*CASES, *NAMES]
+    assert run(SDL_VIDEODRIVER='dummy') == [*CASES, *NAMES]
     print(f'HOST TEXT MAC PASS: {len(texts)} texts')
     return 0
 

@@ -175,7 +175,7 @@ def prepare_disk(path):
 # answer file, and the words Setup's pages are recognized by on the screen.
 # The words are lower case and plain ASCII, as the English OCR model reads them.
 LANGUAGES = {
-    "EN": {"setup": "SETUP.EXE", "locale": "L0409", "keyboard": "KEYBOARD_00000409",
+    "EN": {"setup": win98_iso.SETUP_PROGRAMS["EN"], "locale": "L0409", "keyboard": "KEYBOARD_00000409",
            "key_rejected": r"product key you entered is invalid|you entered is invalid|"
                            r"without a valid product key|piracy hotline|ru-legit",
            "dialogs": (("user information", ("ret",), "user information confirmed"),
@@ -183,7 +183,7 @@ LANGUAGES = {
                        ("windows product key", ("ret",), "product key confirmed"),
                        ("windows 98 saved all information", ("ret",), "start wizard finished"),
                        ("automatically adjust clock", ("ret",), "date and time confirmed"))},
-    "DE": {"setup": "SETUP.EXE", "locale": "L0407", "keyboard": "KEYBOARD_00000407",
+    "DE": {"setup": win98_iso.SETUP_PROGRAMS["DE"], "locale": "L0407", "keyboard": "KEYBOARD_00000407",
            "key_rejected": r"product key ist ung|eingegebene product key|ohne g.ltigen product key|ru-legit",
            "dialogs": (("benutzerangaben", ("ret",), "user information confirmed"),
                        ("lizenzvertrag", ("tab", "space", "ret"), "license accepted"),
@@ -192,7 +192,7 @@ LANGUAGES = {
                        ("uhr automatisch auf sommer", ("ret",), "date and time confirmed"))},
     # The locale and keyboard the CD has as its defaults (Default_Locale of
     # LOCALE.INF, Default_Keyboard of MULTILNG.INF): Mexico, Latin American.
-    "ES": {"setup": "INSTALAR.EXE", "locale": "L080A", "keyboard": "KEYBOARD_0000080A",
+    "ES": {"setup": win98_iso.SETUP_PROGRAMS["ES"], "locale": "L080A", "keyboard": "KEYBOARD_0000080A",
            "key_rejected": r"clave del producto escrita no|sin una clave del producto|antipirater",
            "dialogs": (("n del usuario", ("ret",), "user information confirmed"),
                        ("contrato de licencia", ("tab", "space", "ret"), "license accepted"),

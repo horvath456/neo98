@@ -478,7 +478,7 @@ void AssistantMenu()
     std::string names;
     for (const auto &name : missing)
         names += (names.empty() ? "" : " ") + name;
-    toolsLabel.stringValue = Tr("Missing: " + names);
+    toolsLabel.stringValue = Tr(@"Missing: %@", names);
     toolsLabel.textColor = NSColor.systemRedColor;
     Say("tools missing: " + names + "; " + BrewLine);
     return false;
@@ -501,7 +501,7 @@ void AssistantMenu()
         opens.push_back(Utf8(url.path));
         Say("open " + Utf8(url.path) + " kept");
         messageLabel.textColor = NSColor.secondaryLabelColor;
-        messageLabel.stringValue = Tr([url.lastPathComponent stringByAppendingString:@" will open when Windows 98 is ready."]);
+        messageLabel.stringValue = Tr(@"%@ will open when Windows 98 is ready.", Utf8(url.lastPathComponent));
     }
 }
 - (void)message:(const std::string &)text
@@ -741,7 +741,8 @@ void AssistantMenu()
     {
         // "5 min elapsed, 300 MiB written to disk" is two texts.
         NSMutableArray<NSString *> *parts = [NSMutableArray array];
-        for (NSString *part in [Text(line.substr(7)) componentsSeparatedByString:@", "])
+        const bool time = line.find(" min elapsed, ") != std::string::npos;
+        for (NSString *part in time ? [Text(line.substr(7)) componentsSeparatedByString:@", "] : @[ Text(line.substr(7)) ])
             [parts addObject:Tr(part)];
         statusLabel.stringValue = [parts componentsJoinedByString:@", "];
     }
@@ -979,7 +980,7 @@ bool chosen = false, chosen_restart = false;
     if (HostSettings::Ready(folder))
     {
         alert.messageText = Tr(@"Machine folder changed");
-        alert.informativeText = Tr(HostSettings::DriveC(folder) + " will be drive C: after the next machine restart.");
+        alert.informativeText = Tr(@"%@ will be drive C: after the next machine restart.", HostSettings::DriveC(folder));
     }
     else if (!found.empty())
     {
@@ -1026,7 +1027,7 @@ void ShowPreferences(const Info &info)
     NSMutableString *shown = [NSMutableString string];
     auto row = [&](const std::string &name, const std::string &value) {
         text += name + ": " + value + "\n";
-        [shown appendFormat:@"%@: %@\n", Tr(name), Tr(value)];
+        [shown appendFormat:@"%@: %@\n", Tr(name), HostText::Fixed(Text(value))];
     };
     row("Machine folder", info.machine.empty() ? "(keiner)" : info.machine);
     row("Drive C", info.drive_c);

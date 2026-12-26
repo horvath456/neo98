@@ -159,7 +159,7 @@ void Rebuild()
     Item(games_menu, @"New game machine for a program …", @"game-machine-create");
     NSMenuItem *front = Item(games_menu,
                              front_program.empty() ? @"New game machine for the foreground program"
-                                                   : Text("New game machine for \"" + front_program + "\" …"),
+                                                   : Tr(@"New game machine for \"%@\" …", front_program),
                              @"game-machine-create-front");
     front.enabled = !front_program.empty();
     const auto machines = HostGameMachine::List(machine_folder);
@@ -167,7 +167,7 @@ void Rebuild()
         [games_menu addItem:[NSMenuItem separatorItem]];
     for (const auto &machine : machines)
     {
-        NSMenuItem *holder = [[NSMenuItem alloc] initWithTitle:machine.running ? Tr(machine.name + " (running)") : Text(machine.name)
+        NSMenuItem *holder = [[NSMenuItem alloc] initWithTitle:machine.running ? Tr(@"%@ (running)", machine.name) : Text(machine.name)
                                                         action:nil
                                                  keyEquivalent:@""];
         NSMenu *menu = [[NSMenu alloc] initWithTitle:Text(machine.name)];
@@ -177,7 +177,7 @@ void Rebuild()
         // Whose game machine it is: several may run the same program.
         if (@available(macOS 14.4, *))
             holder.subtitle = Text(machine.program);
-        NSMenuItem *program = [[NSMenuItem alloc] initWithTitle:Tr("Program: " + machine.program) action:nil keyEquivalent:@""];
+        NSMenuItem *program = [[NSMenuItem alloc] initWithTitle:Tr(@"Program: %@", machine.program) action:nil keyEquivalent:@""];
         program.enabled = NO;
         [menu addItem:program];
         // Its saved states : they go with it when it is deleted.
@@ -335,7 +335,7 @@ OpenAs AskOpen(const std::string &program, bool &never)
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = Tr("Open \"" + program + "\"");
+        alert.messageText = Tr(@"Open \"%@\"", program);
         alert.informativeText = Tr(@"Normally, this program runs alongside other Windows 98 programs.\n\n"
                                 @"A game machine gives it a separate window, private "
                                 @"saves, pause controls and saved states.");
@@ -368,7 +368,7 @@ bool Choose(const std::string &program, const std::vector<std::string> &names, s
     @autoreleasepool
     {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = Tr("Multiple game machines for \"" + program + "\"");
+        alert.messageText = Tr(@"Multiple game machines for \"%@\"", program);
         alert.informativeText = Tr(@"Which one should start?");
         NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 320, 26) pullsDown:NO];
         for (const auto &name : names)
@@ -501,9 +501,9 @@ bool AskName(const std::string &program, const std::string &suggested, std::stri
     }
 }
 
-std::string DeleteQuestion(unsigned states)
+std::string DeleteQuestion(unsigned states, bool translated)
 {
-    const auto sentence = [](const std::string &english) { return std::string(Tr(english).UTF8String); };
+    const auto sentence = [&](const std::string &english) { return translated ? std::string(Tr(english).UTF8String) : english; };
     std::string text = sentence("This deletes its drive C: and everything the game saved there: "
                                 "saves, settings and high scores.");
     if (states)
@@ -520,8 +520,8 @@ bool ConfirmDelete(const std::string &name, unsigned states)
     {
         NSAlert *alert = [NSAlert new];
         alert.alertStyle = NSAlertStyleWarning;
-        alert.messageText = Tr("Delete game machine \"" + name + "\"?");
-        alert.informativeText = Text(DeleteQuestion(states));
+        alert.messageText = Tr(@"Delete game machine \"%@\"?", name);
+        alert.informativeText = Text(DeleteQuestion(states, true));
         [alert addButtonWithTitle:Tr(@"Cancel")];
         [alert addButtonWithTitle:Tr(@"Delete")];
         if (@available(macOS 11.0, *))

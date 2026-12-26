@@ -678,9 +678,9 @@ void Update(const State &state)
         const std::string cd = state.cdrom.empty()
                                    ? std::string("No CD-ROM mounted")
                                    : std::string("CD-ROM ") + state.cdrom_letter + ": " + Leaf(state.cdrom);
-        cdrom_info.title = Tr(cd);
+        cdrom_info.title = state.cdrom.empty() ? Tr(cd) : [NSString stringWithUTF8String:cd.c_str()];
         const std::string d = state.drive_d.empty() ? std::string("D: not mounted") : "D: " + state.drive_d;
-        drive_info.title = Tr(d);
+        drive_info.title = state.drive_d.empty() ? Tr(d) : [NSString stringWithUTF8String:d.c_str()];
         for (int port = 0; port < 4; ++port)
         {
             com_endpoints[port] = state.com[port];
@@ -715,7 +715,7 @@ void Update(const State &state)
         microphone_state = state.microphone;
         microphone_item.state = state.microphone ? NSControlStateValueOn : NSControlStateValueOff;
         const std::string address = state.online && !state.address.empty() ? state.address : Tr(@"disconnected").UTF8String;
-        network_info.title = Tr("Network adapter: " + address);
+        network_info.title = Tr(@"Network adapter: %@", address);
     }
 }
 

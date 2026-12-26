@@ -322,7 +322,7 @@ int main(int argc, char **argv)
 #endif
         const bool idle = session.app->Pump(8) == X86::Application::Idle;
         render(false);
-        if (!script.Pump(*session.app, shot)) running = false;
+        if (!script.Pump(*session.app, language, shot)) running = false;
         unsigned flags = 0, code = 0;
         if (session_end.requested || X86::Application::SessionCommitted(flags, code)) running = false;
         if (options.seconds && std::chrono::steady_clock::now() - start >= std::chrono::seconds(options.seconds)) { expired = true; break; }
