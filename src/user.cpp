@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win98_draw_text_gdi.h"
+#include "win98_simsun.h"
 #include "user.h"
 #include "win98_mouse_acceleration.h"
 #include <new>
@@ -1900,19 +1901,22 @@ void PaintNativeClient(HWND h, Window &w, Gdi::POINT p, Gdi::RECT client, Gdi::R
                 if (password) {
                     char masked[256]; memset(masked, password, sizeof masked);
                     while (first < last) {
-                        const unsigned count = last - first < sizeof masked ? last - first : sizeof masked;
+                        unsigned count = 0;
+                        while (first < last && count < sizeof masked) {
+                            first = w.edit->Next(first);
+                            ++count;
+                        }
                         Gdi::TextOutA(screen, cp.x + format.left + w.edit->LineOffset(row) + x - w.edit->HorizontalPosition(),
                                       y, masked, count);
                         for (unsigned i = 0; i < count; ++i)
                             x += w.edit->CharacterAdvance(password, x);
-                        first += count;
                     }
                     return;
                 }
                 unsigned run=first;
                 for(unsigned i=first;i<=last;++i)if(i==last||w.edit->Data()[i]=='\t'){
                     if(i>run)Gdi::TextOutA(screen,cp.x+format.left+w.edit->LineOffset(row)+x-w.edit->HorizontalPosition(),y,w.edit->Data()+run,i-run);
-                    for(unsigned j=run;j<=i&&j<last;++j)x+=w.edit->CharacterAdvance((unsigned char)w.edit->Data()[j],x);
+                    for(unsigned j=run;j<=i&&j<last;j=w.edit->Next(j))x+=w.edit->AdvanceAt(j,x);
                     run=i+1;
                 }
             };
@@ -6255,6 +6259,7 @@ bool ReplaceEditSelection(HWND h,const char *text,unsigned length,bool undo)
         if(i<e.SelectionStart()||i>=e.SelectionEnd())kept+=e.Data()[i]=='\n'?2:1;
     unsigned available=w->edit_limit>kept?w->edit_limit-kept:0, count=0;
     while(count<length){const unsigned bytes=text[count]=='\n'?2:1;if(bytes>available)break;available-=bytes;++count;}
+    count=Win98SimSun::Prefix(text,length,count);
     count=e.FitInsertion(text,count,(w->style&4u)!=0,(w->style&0x80u)||(w->style&0x100000u),(w->style&0x40u)||(w->style&0x200000u));
     const bool truncated=count<length;
     char *folded=(w->style&0x18u)&&count?new char[count]:nullptr;
@@ -6325,7 +6330,14 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
     // and in byte +38h of the edit record. Every path that changes text tests
     // it first and does nothing when set. Copying and selecting stay allowed.
     const bool readonly=(w->style&0x800u)!=0;
-    auto input=[&](const char*text,unsigned count){if(readonly)return false;unsigned kept=e.Length()-(e.SelectionEnd()-e.SelectionStart());unsigned available=w->edit_limit>kept?w->edit_limit-kept:0;if(count>available)count=available;return e.Insert(text,count);};
+    auto input=[&](const char*text,unsigned count){
+        if(readonly)return false;
+        const unsigned kept=e.Length()-(e.SelectionEnd()-e.SelectionStart());
+        const unsigned available=w->edit_limit>kept?w->edit_limit-kept:0;
+        const unsigned bytes=Win98SimSun::Prefix(text,count,available);
+        if(count&&!bytes&&Win98SimSun::page.data)return false;
+        return e.Insert(text,bytes);
+    };
     switch(msg) {
     // EM_SETREADONLY. hands the style helper the code 508h
     // with wParam, mirrors the same bit into byte +38h of the edit record,
@@ -6374,8 +6386,8 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         const auto &row=e.GetLine(line);
         int x=(short)lp-r.left+e.HorizontalPosition()-e.LineOffset(line), position=0;
         unsigned index=0;
-        for(;index<row.length;++index){
-            const int width=e.CharacterAdvance((unsigned char)e.Data()[row.start+index],position);
+        for(;index<row.length;index=e.Next(row.start+index)-row.start){
+            const int width=e.AdvanceAt(row.start+index,position);
             // Single-line EDIT rounds midpoint ties forward; multiline
             // EDIT keeps the character on the left of an exact midpoint.
             const int midpoint=(w->style&4u)?width/2+1:width/2;
@@ -6487,6 +6499,11 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         // inserts it like any other); the single-line body has no case for it
         // and beeps like for every control character it does not name, which Application::Edit does.
         else if(wp==9){if(w->style&4u){const char tab='\t';changed=input(&tab,1);}}
+        else if(Win98SimSun::Pair(wp>>8,wp&255)){
+            // An IME commit reaches this ANSI control as one indivisible pair.
+            const char pair[]={char(wp>>8),char(wp)};
+            changed=input(pair,2);
+        }
         else if(wp>=32 || ((w->style&4u)&&(wp==13 || wp==10))){char ch=wp==13?'\n':(char)wp;EditCaseFold(h,*w,&ch,1);changed=input(&ch,1);}
         dirty=true;break;
     default:return 0;

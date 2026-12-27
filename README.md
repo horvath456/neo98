@@ -39,7 +39,7 @@ The project is young. Plenty of programs already work, some don't yet. If you ru
 You need:
 
 - A Mac with Apple Silicon (M1 or newer) and macOS 15 or later, or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
-- A Windows 98 Second Edition CD image in English, German or Spanish. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
+- A Windows 98 Second Edition **full version** CD image in English, German or Spanish. Source builds on macOS also support [one Simplified Chinese edition experimentally](docs/BUILDING.md#simplified-chinese-windows-98-se-experimental). An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive. Upgrade CDs are unsupported.
 - The product key that came with your copy of Windows
 - About 2 GB of free disk space
 
@@ -125,7 +125,8 @@ Not every program runs yet, and some run with glitches. If you find one, please 
 
 Some limits you should know about:
 
-- Only the English, the German and the Spanish Windows 98 Second Edition CD can be installed for now. The German and the Spanish one are new and have seen little testing.
+- Neo98 runs the English, German and Spanish editions of Windows 98 SE. The German and Spanish editions are new and have seen little testing.
+  On the experimental Simplified Chinese desktop, System Properties fails to open. Notepad and WordPad use a macOS input source. See the [known limitations](docs/BUILDING.md#simplified-chinese-limitations).
 - Saving a game's state doesn't work in every situation yet.
 - The Linux version is newer than the Mac version and has seen fewer programs so far.
 - [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md) lists what Windows 98 SE does and Neo98 does not do yet, one line each.

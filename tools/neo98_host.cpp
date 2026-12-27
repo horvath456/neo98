@@ -1,4 +1,7 @@
 #include "host_windows_state_data.h"
+#ifdef __APPLE__
+#include "host_simsun_mac.h"
+#endif
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Interactive host runner: the same native USER/GDI/kernel code and Unicorn
 // x86 execution as the probe runner, presented in an SDL2
@@ -10,6 +13,7 @@
 #include "../src/arm64_machine.h"
 #undef private
 #include "../src/usb_keys.h"
+#include "../src/win98_simsun.h"
 #include "../src/win98_keyboard_layouts.h"
 #include "../sdk/lib/neo98_touch_abi.h"
 #include "crash_report_files.h"
@@ -951,6 +955,10 @@ static bool StartVideo()
     // that recentres the pointer every frame does exactly that. The Mac
     // pointer then stays caught in the window after the program ends; the warps are the host's own, so they stay warps.
     SDL_SetHint("SDL_MOUSE_EMULATE_WARP_WITH_RELATIVE", "0");
+    if (Win98SimSun::page.data) {
+        SDL_SetHint("SDL_IME_SHOW_UI", "1");
+        SDL_SetHint("SDL_IME_IMPLEMENTED_UI", "none");
+    }
     // USER supplies its own primary-finger fallback and suppresses it for
     // registered games. SDL's promoted mouse events would double-deliver it.
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
@@ -1911,6 +1919,9 @@ int main(int real_argc, char **real_argv)
         }
     }
     HostWindowsData::RegisterStateData();
+#ifdef __APPLE__
+    if (Win98SimSun::lookup) Win98SimSun::lookup = HostSimSunMac::LookupAtSize;
+#endif
     if (drive_root) {
         printf("NEO98 HOST drive C: %s\n", drive_root);
         host_roots['C' - 'A'] = RealPath(drive_root);
@@ -2670,6 +2681,7 @@ int main(int real_argc, char **real_argv)
     int script_pointer_x = 0, script_pointer_y = 0;
     unsigned seamless_buttons = 0;
     constexpr Uint32 ScriptMouse = 0x98;
+    constexpr Sint32 ScriptText = 0x9854, ScriptEdit = 0x9845;
     auto seamless_arguments = [&]() {
         RemoveFlag("--seamless");
         RemoveFlag("--seamless-no-taskbar");
@@ -3133,6 +3145,40 @@ int main(int real_argc, char **real_argv)
     const char *reboot_reason = "reboot";
     bool safe_mode_next = false;
     unsigned shots = 0, held_vk[256] = {}, held_scan[256] = {};
+    // Let macOS own composition for a Chinese EDIT. Games, menus and
+    // shortcuts retain the scan-code path and the guest keyboard layout.
+    unsigned composing_edit = 0;
+    auto rich_edit = [](unsigned h) {
+        char klass[32]{};
+        return User::GetClassName(h, klass, sizeof klass) &&
+            (!strcasecmp(klass, "RichEdit20A") || !strcasecmp(klass, "RichEdit"));
+    };
+    auto text_target = [&]() -> unsigned {
+        if (!Win98SimSun::page.data || User::InputBlocked() || User::PopupActive()) return 0;
+        const unsigned h = User::GetFocus();
+        return h && (User::IsEdit(h) || rich_edit(h)) && !(User::Style(h) & (0x08000000u | 0x800u)) ? h : 0;
+    };
+    auto candidate_position = [&](unsigned h) {
+        Gdi::RECT client{};
+        Gdi::POINT p{};
+        unsigned height = 0;
+        bool selected = false;
+        if (!User::ClientScreenRect(h, &client)) return;
+        if (!User::EditCaretInfo(h, p, height, selected)) {
+            p = {0, 0};
+            height = 16;
+            if (a->caret.owner == h) {
+                p = {Win98Caret::Signed(a->caret.x), Win98Caret::Signed(a->caret.y)};
+                height = a->caret.height;
+            }
+        }
+        const auto layout = LayoutFor(window, renderer);
+        if (!layout.canvas_w || !layout.canvas_h) return;
+        SDL_Rect at{0, 0, 1, int(height * layout.guest.h / layout.canvas_h)};
+        CanvasToWindow(layout, client.left + p.x - (canvas_crop ? canvas_crop_x : 0),
+                       client.top + p.y - (canvas_crop ? canvas_crop_y : 0), at.x, at.y);
+        SDL_SetTextInputRect(&at);
+    };
     int last_mouse_x = -1, last_mouse_y = -1;
     unsigned last_mouse_buttons = 0;
     // A guest that calls SetCursorPos moves the pointer of the window with it,
@@ -5242,6 +5288,7 @@ int main(int real_argc, char **real_argv)
                         Step s{strtod(item.c_str(), nullptr), item.substr(colon + 1, equals - colon - 1), 0, 0, "", item};
                         const std::string value = item.substr(equals + 1);
                         if (s.action == "wheel" || s.action == "scroll" || s.action == "shot" || s.action == "type" || s.action == "menu" || s.action == "open" || s.action == "guestopen" || s.action == "pbtext" || s.action == "pbfiles" || s.action == "pbimage" || s.action == "pbdump" || s.action == "button" || s.action == "mask" || s.action == "choose" || s.action == "dock-restore" || s.action == "close" || s.action == "touch" || s.action == "touchcancel" || s.action == "state" || s.action == "wstate") s.path = value;
+                        else if (s.action == "sdltext" || s.action == "sdledit") s.path = value;
                         else if (s.action == "wait" || s.action == "waitchild") {
                             // wait=x,y,rrggbb waits for a pixel, wait=CLASS|TITLE for a window.
                             char colour[16] = {};
@@ -5697,6 +5744,19 @@ int main(int real_argc, char **real_argv)
                     fflush(stdout);
                     continue;
                 }
+                if (s.action == "sdltext" || s.action == "sdledit") {
+                    SDL_Event event{};
+                    // SDL2-compat cannot push a synthetic SDL2 text union
+                    // through SDL3's pointer-based text events. Queue a
+                    // reference to the immutable script, then expand below.
+                    event.type = SDL_USEREVENT;
+                    event.user.code = s.action == "sdltext" ? ScriptText : ScriptEdit;
+                    if (s.path.size() < sizeof event.text.text) {
+                        event.user.data1 = const_cast<char *>(s.path.c_str());
+                        SDL_PushEvent(&event);
+                    }
+                    continue;
+                }
                 // sdlkey=USAGE,1 and sdlkey=USAGE,0: a key of the Mac's
                 // keyboard goes down or up, as an SDL event with that USB
                 // usage. Unlike key= it takes the way of a real key, so the
@@ -6010,7 +6070,16 @@ int main(int real_argc, char **real_argv)
         if (scroll_log.Due(SDL_GetTicks64())) scroll_log_line();
         static bool close_asked = false;
         watch_pointer(window);
+        if (composing_edit && (machine_paused || text_target() != composing_edit)) composing_edit = 0;
         while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_USEREVENT && (ev.user.code == ScriptText || ev.user.code == ScriptEdit)) {
+                const char *value = static_cast<const char *>(ev.user.data1);
+                const bool editing = ev.user.code == ScriptEdit;
+                ev = {};
+                ev.type = editing ? SDL_TEXTEDITING : SDL_TEXTINPUT;
+                ev.text.windowID = SDL_GetWindowID(window);
+                SDL_strlcpy(editing ? ev.edit.text : ev.text.text, value, sizeof ev.text.text);
+            }
             if (ev.type == SDL_USEREVENT && ev.user.code == int(ScriptMouse) && ev.user.data1 &&
                 !strncmp(static_cast<const char *>(ev.user.data1), "scroll:", 7)) {
                 // A scripted step of the trackpad.
@@ -6199,6 +6268,7 @@ int main(int real_argc, char **real_argv)
                 break;
             }
             case SDL_WINDOWEVENT:
+                if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) composing_edit = 0;
                 if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) host_wheel.Reset();
                 if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) User::TouchCancelAll(true);
                 if (ev.window.event == SDL_WINDOWEVENT_LEAVE) host_pointer(false);
@@ -6265,6 +6335,35 @@ int main(int real_argc, char **real_argv)
                     SDL_free(ev.drop.file);
                 }
                 break;
+            case SDL_TEXTEDITING:
+                composing_edit = !machine_paused && ev.edit.text[0] ? text_target() : 0;
+                if (composing_edit) candidate_position(composing_edit);
+                break;
+            case SDL_TEXTINPUT: {
+                const unsigned h = machine_paused ? 0 : text_target();
+                const unsigned prior = composing_edit;
+                composing_edit = 0;
+                if (!h || (prior && prior != h) || (SDL_GetModState() & (KMOD_CTRL | KMOD_GUI | KMOD_ALT))) break;
+                // Only the final UTF-8 string belongs in the guest. Never
+                // synthesize keystrokes for the phonetic spelling or touch
+                // the clipboard. Each ANSI pair is a single edit operation.
+                auto *text = SDL_iconv_string("UTF-32LE", "UTF-8", ev.text.text, strlen(ev.text.text) + 1);
+                if (!text) break;
+                a->NoteHardwareInput();
+                for (const auto *p = reinterpret_cast<const Uint32 *>(text); *p; ++p) {
+                    const unsigned c = SDL_SwapLE32(*p);
+                    if (c < 32 || c == 127) continue;
+                    const unsigned code = c > 0xffff ? '?' : Win98SimSun::Narrow(c);
+                    // RICHED20 handles WM_IME_CHAR internally as UTF-16,
+                    // even when WordPad creates the RichEdit20A class.
+                    const bool ime = code > 255 && rich_edit(h);
+                    if (!User::PostMessage(h, ime ? 0x286 : 0x102, ime ? c : code ? code : '?', 1)) break;
+                }
+                SDL_free(text);
+                last_input_time = std::chrono::steady_clock::now();
+                pacing.Input();
+                break;
+            }
             case SDL_KEYDOWN:
             case SDL_KEYUP: {
                 const unsigned usage = (unsigned)ev.key.keysym.scancode;
@@ -6299,6 +6398,18 @@ int main(int real_argc, char **real_argv)
                 // Keys of a pause reach nobody; machine_pause settles the
                 // ones that changed when the machine goes on.
                 if (machine_paused) break;
+                if (ev.type == SDL_KEYDOWN && !(ev.key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT))) {
+                    const auto sym = ev.key.keysym.sym;
+                    const bool printable = (sym >= 32 && sym < 127) ||
+                        (usage >= SDL_SCANCODE_A && usage <= SDL_SCANCODE_0) ||
+                        (usage >= SDL_SCANCODE_SPACE && usage <= SDL_SCANCODE_SLASH) ||
+                        (usage >= SDL_SCANCODE_KP_DIVIDE && usage <= SDL_SCANCODE_KP_PLUS) ||
+                        ((ev.key.keysym.mod & KMOD_NUM) && usage >= SDL_SCANCODE_KP_1 && usage <= SDL_SCANCODE_KP_PERIOD);
+                    if (const unsigned h = text_target(); h && (printable || composing_edit == h)) {
+                        if (!composing_edit) candidate_position(h);
+                        break;
+                    }
+                }
                 a->KeyboardModifiers(guest_modifiers());
                 last_input_time = std::chrono::steady_clock::now();
                 if (usage >= 0xe0 || usage >= 128) break; // modifiers travel through the mask

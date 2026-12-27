@@ -4,31 +4,6 @@
 #include "win98_nls_decompose.h"
 namespace Win98Nls
 {
-U Table::Half(U offset) const
-{
-    return data && offset <= size && size - offset >= 2 ? data[offset] | U(data[offset + 1]) << 8 : 0;
-}
-U Table::Offset(U index) const { return (Half(index * 4) | Half(index * 4 + 2) << 16) * 2; }
-U Table::Wide(U byte, bool glyphs) const
-{
-    U table = glyphs && Offset(3) ? Offset(3) : Offset(2);
-    return Half(table + byte * 2);
-}
-U Table::Narrow(U character) const
-{
-    U table = Offset(5), first = Half(table + (character >> 8) * 2);
-    U second = Half(table + (first + ((character >> 4) & 15)) * 2);
-    return Half(table + (second + (character & 15)) * 2) & 255;
-}
-bool Table::Valid() const
-{
-    if (!data || size < 512 || Half(0) || Half(2))
-        return false;
-    for (U i = 1; i <= 5; ++i)
-        if ((i == 1 || i == 2 || i == 5) && (!Offset(i) || Offset(i) >= size))
-            return false;
-    return Offset(1) <= size - 22 && Offset(2) <= size - 512 && Half(Offset(1)) == 1;
-}
 namespace
 {
 constexpr U Limit = 1048576;
@@ -304,6 +279,59 @@ U Utf7Encode(Environment &e, U input, U count, U output, U capacity)
         close();
     return full ? Error(e, 122) : produced;
 }
+U ConvertDbcs(Environment &e, const Table &table, const U *a, U count, bool wide)
+{
+    const U flags = a[1], input = a[2], output = a[4], capacity = a[5], info = table.Offset(1);
+    U produced = 0;
+    if (!wide)
+    {
+        const U fallback = table.Half(info + 4), original = table.Half(info + 8);
+        for (U i = 0; i < count; ++i)
+        {
+            if (capacity && produced == capacity)
+                return Error(e, 122);
+            U code = Byte(e, input + i);
+            const bool lead = table.Lead(code);
+            if (lead && i + 1 < count && Byte(e, input + i + 1))
+                code = (code << 8) | Byte(e, input + ++i);
+            const U ch = lead && code < 256 ? fallback : table.Wide(code, flags & 4);
+            if ((flags & 8) && ((ch == fallback && code != original) || (ch >= 0xe000 && ch < 0xf900)))
+                return Error(e, 1113);
+            if (capacity)
+                PutHalf(e, output + produced * 2, ch);
+            ++produced;
+        }
+        return produced;
+    }
+    const U fallback = table.Half(info + 2), original = table.Half(info + 6);
+    U replacement = a[6] ? Byte(e, a[6]) : fallback;
+    if (a[6] && table.Lead(replacement))
+        replacement = (replacement << 8) | Byte(e, a[6] + 1);
+    if (a[7])
+        e.Word(a[7], 0);
+    for (U i = 0; i < count; ++i)
+    {
+        const U ch = Half(e, input + i * 2);
+        U code = table.Narrow(ch);
+        if ((code == fallback && ch != original) || ((flags & 0x400) && table.Wide(code) != ch))
+        {
+            if (a[7])
+                e.Word(a[7], 1);
+            code = replacement;
+        }
+        const U bytes = code > 255 ? 2 : 1;
+        if (capacity && bytes > capacity - produced)
+            return Error(e, 122);
+        if (capacity)
+        {
+            if (bytes == 2)
+                PutByte(e, output + produced, code >> 8);
+            PutByte(e, output + produced + bytes - 1, code);
+        }
+        produced += bytes;
+    }
+    return produced;
+}
 U Convert(Environment &e, const U *a, bool wide)
 {
     U page = a[0], flags = a[1], input = a[2], count = a[3], output = a[4], capacity = a[5];
@@ -333,6 +361,8 @@ U Convert(Environment &e, const U *a, bool wide)
     if (unicode)
         return wide ? Utf8Encode(e, input, count, output, capacity)
                     : Utf8Decode(e, input, count, output, capacity);
+    if (table->Multibyte())
+        return ConvertDbcs(e, *table, a, count, wide);
     if (wide && (flags & 0x200))
     {
         const auto *composition = e.Unicode();
@@ -407,8 +437,7 @@ U Call(Environment &e, U ordinal, const U *a)
         // / : classify the low byte through the optional lead-byte table.
         const auto *table = Lookup(e, ordinal == 537 ? 0 : a[0]);
         if (!table) return Error(e, ordinal == 537 ? 2 : 87);
-        const U offset = table->Offset(4), byte = a[ordinal == 537 ? 0 : 1] & 255;
-        return offset && table->Half(offset + byte * 2) != 0;
+        return table->Lead(a[ordinal == 537 ? 0 : 1]);
     }
     if (ordinal == 594 || ordinal == 811)
         return Convert(e, a, ordinal == 811);

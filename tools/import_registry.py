@@ -143,8 +143,9 @@ def records(data):
     return first, found
 
 
-def parse(path):
+def parse(path, encoding=None):
     """Decode a CREG hive into a key tree with its values, in stored order."""
+    encoding = encoding or win98_c.ansi_encoding(path.parent.parent)
     data = path.read_bytes()
     assert data[:4] == b'CREG' and data[0x20:0x24] == b'RGKN', f'{path.name} is not a CREG hive'
     first, found = records(data)
@@ -162,7 +163,7 @@ def parse(path):
         for _ in range(count):
             kind, reserved, n, length = struct.unpack_from('<IIHH', data, cursor)
             cursor += 12
-            name = data[cursor:cursor + n].decode('cp1252')
+            name = data[cursor:cursor + n].decode(encoding, "surrogateescape")
             cursor += n
             payload = data[cursor:cursor + length]
             cursor += length
@@ -181,7 +182,7 @@ def parse(path):
             seen.add(absolute)
             word = node(absolute)
             record = found.get(word[6])
-            name = data[record[0] + 20:record[0] + 20 + record[2]].decode('cp1252') if record else ''
+            name = data[record[0] + 20:record[0] + 20 + record[2]].decode(encoding, "surrogateescape") if record else ''
             assert '\\' not in name, 'A key name may not contain a separator'
             full = f'{path_text}\\{name}' if path_text else name
             assert full.lower() not in tree, f'Duplicate key {full}'
@@ -303,7 +304,7 @@ def select(hives, whole_hives=False):
     return keys, skipped
 
 
-def encode(keys):
+def encode(keys, encoding="cp1252"):
     """Pack the selection into five blobs: names, anchor paths, keys, values, payloads."""
     frequency = {}
     for key in keys:
@@ -314,14 +315,14 @@ def encode(keys):
     # Frequent names first, so their pool offsets stay one or two varint bytes.
     for name in sorted(frequency, key=lambda n: (-frequency[n], n)):
         names[name] = len(pool)
-        pool += name.encode('cp1252') + b'\0'
+        pool += name.encode(encoding, "surrogateescape") + b'\0'
     anchors, key_stream, value_stream, payloads = bytearray(), bytearray(), bytearray(), bytearray()
     value_count, previous = 0, 0
     for index, key in enumerate(keys):
         if 'anchor' in key:
             root, path = key['anchor']
             key_stream += varint(0) + varint(root) + varint(len(anchors))
-            anchors += path.encode('cp1252') + b'\0'
+            anchors += path.encode(encoding, "surrogateescape") + b'\0'
         else:
             key_stream += varint(index - key['parent'])
         key_stream += varint(names[key['name']])
@@ -365,7 +366,8 @@ def main():
                         help='Print imported keys as JSON instead of generating the data image')
     args = parser.parse_args()
     files = hive_files(args.folder.resolve(), args.output)
-    hives = {name: parse(path) for name, path in files.items()}
+    encoding = win98_c.ansi_encoding(args.folder)
+    hives = {name: parse(path, encoding) for name, path in files.items()}
     keys, skipped = select(hives, args.whole_hives)
     if args.dump:
         lookup, children = {}, {}
@@ -380,7 +382,7 @@ def main():
                                       for n, t, v in lookup.get(path.lower(), {'values': []})['values']]}
                           for path in args.dump], indent=2))
         return
-    image = encode(keys)
+    image = encode(keys, encoding)
     args.generated.mkdir(parents=True, exist_ok=True)
     generated = args.generated / 'win98_registry_data.h'
     generated.write_text(header(image))

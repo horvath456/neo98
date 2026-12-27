@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Original KERNEL32's general comparison for the SBCS code pages and the
-// locale records of their files: weights, pairs and doubled pairs (no DBCS,
-// remapping or class 1/3).
+// KERNEL32 general comparison using installed NLS weights. The input
+// lengths count bytes, even when a CP936 character occupies two.
 #pragma once
 namespace Win98CompareString {
 template<class E> auto Backward(E &e,unsigned table,int)->decltype(e.Backward(table)){return e.Backward(table);}
@@ -17,12 +16,26 @@ template<class E> unsigned Compressed(E &,unsigned,unsigned,unsigned,unsigned,lo
 template<class E> auto Doubled(E &e,unsigned table,int)->decltype(e.Doubled(table)){return e.Doubled(table);}
 template<class E> bool Doubled(E &,unsigned,long){return false;}
 
+template<class E> auto Multibyte(E&e,unsigned table,int)->decltype(e.SortMultibyte(table)){return e.SortMultibyte(table);}
+template<class E> bool Multibyte(E&,unsigned,long){return false;}
+template<class E> auto Lead(E&e,unsigned table,unsigned c,int)->decltype(e.SortLead(table,c)){return e.SortLead(table,c);}
+template<class E> bool Lead(E&,unsigned,unsigned,long){return false;}
 struct BoundedCursor{
  unsigned address,remaining,saved=0,index=0;unsigned char expansion[2]{};bool expanded=false,terminated;
- BoundedCursor(unsigned p,unsigned n):address(p),remaining(n),terminated(int(n)<0){}
- template<class E> unsigned Byte(E&e)const{return expanded?expansion[index]:e.Read8(address);}
+ unsigned table, width=1;
+ BoundedCursor(unsigned p,unsigned n,unsigned descriptor=0):address(p),remaining(n),terminated(int(n)<0),table(descriptor){}
+ template<class E> unsigned Byte(E&e){
+  if(expanded)return expansion[index];
+  const unsigned first=e.Read8(address);
+  width=1;
+  if((terminated||remaining>1)&&first>=128&&Lead(e,table,first,0)){
+   const unsigned trail=e.Read8(address+1);
+   if(trail){width=2;return (first<<8)|trail;}
+  }
+  return first;
+ }
  template<class E> bool Has(E&e)const{if(e.Aborted())return false;return expanded||(!terminated?remaining!=0:e.Read8(address)!=0);}
- void Advance(){if(expanded){if(++index<2)return;expanded=false;address=saved+1;}else ++address;if(!terminated)--remaining;}
+ void Advance(){if(expanded){if(++index<2)return;expanded=false;address=saved;}address+=width;if(!terminated)remaining-=width;width=1;}
  template<class E> void Expand(E&e,unsigned table,unsigned pair){saved=address;index=0;expanded=true;expansion[0]=e.Expansion(table,pair,0);expansion[1]=e.Expansion(table,pair,1);}
  // The k-th code unit after the current one, 0 past the end of the string.
  template<class E> unsigned Next(E&e,unsigned k)const{
@@ -64,7 +77,7 @@ template<class E> void Compress(E&e,unsigned table,unsigned mask,BoundedCursor&l
 }
 inline unsigned GeneralOrder(unsigned a,unsigned b){return a<b?1:a>b?3:2;}
 template<class E> unsigned GeneralRun(E&e,unsigned table,unsigned flags,unsigned left,unsigned leftCount,unsigned right,unsigned rightCount){
- BoundedCursor l(left,leftCount),r(right,rightCount);
+ BoundedCursor l(left,leftCount,table),r(right,rightCount,table);
  const bool compressions=Compressions(e,table,0);
  // skips identical code units without reading past either
  // explicit byte count. NUL is a class0 unit in explicit-length strings.

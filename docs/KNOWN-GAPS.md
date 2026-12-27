@@ -52,6 +52,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 
 | Gap | Where | Windows 98 SE | Who | Rank |
 | --- | --- | --- | --- | --- |
+| KERNEL ordinal 208 reports allocation failure for the private heap requested by `IMM.DLL` | `src/ne_loader.cpp`, [reproduction](BUILDING.md#simplified-chinese-limitations) | initializes the 16-bit input method manager | Simplified Chinese `SYSDM.CPL` exits with loader error 20 when opening My Computer → Properties | 1 |
 | TOOLHELP's task list has no task database and stack for the tasks of other processes (`StackTraceFirst`, `TaskGetCSIP` and `TaskSwitch` of them answer 0), the global heap walk the blocks of this process only | WIN16-TOOLHELP.md | every task and block of the session | task managers and debuggers of Windows 3.1 | 3 |
 | USER has no data segment: USER's handle is no selector a 16-bit program can read (the table of hook chains `UserSeeUserDo` 16 points into, `LocalInfo` of USER's heap answers FALSE); MSINFO32 reads a view of it through `MapSL` | WIN16-ENTRIES.md | USER's heap and data | heap walkers of Windows 3.1 | 3 |
 | `GetCodeInfo` gives the flags of a segment as the file has them | `src/ne_loader.cpp` | the flags KRNL386 keeps for a loaded segment (C146h for KERNEL's first, D40h in the file) | none found | 3 |

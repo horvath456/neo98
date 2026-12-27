@@ -27,7 +27,7 @@ EXTRACT_TIMEOUT = 30
 MIN_FREE_SPACE = 64 << 20
 MANIFEST = Path(__file__).with_name('win98_isos.json')
 # Setup's name in the WIN98 folder: the Spanish CD translates it.
-SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE'}
+SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE', 'CN': 'SETUP.EXE'}
 SAFE_NAME = re.compile(r'[A-Z0-9_][A-Z0-9_.-]{0,126}\Z')
 
 
@@ -368,10 +368,15 @@ def _extract(cabinet, filename, expected_size):
 
 def _sources(index, filename):
     # MINI.CAB holds the separate minimal setup environment, including a
-    # different USER.EXE. It is not a source for installed system files.
+    # different USER.EXE. The Simplified Chinese CD splits it across two
+    # cabinets. Only exclude MINI1 when it really continues that setup set.
+    mini = index.get('MINI.CAB')
+    second = index.get('MINI1.CAB')
+    split = (mini and second and mini['next'] == 'MINI1.CAB' and
+             second['previous'] == 'MINI.CAB' and mini['set'] == second['set'])
     matches = [(name, size, folder) for name, info in index.items()
                for item, size, folder in info['files']
-               if item == filename and name != 'MINI.CAB']
+               if item == filename and name != 'MINI.CAB' and not (split and name == 'MINI1.CAB')]
     if not matches:
         return None
     if len({index[name]['set'] for name, _, _ in matches}) != 1:
@@ -443,6 +448,16 @@ def _content_files(iso, files, wanted):
                     _fail(f'Missing required setup file {name}')
                 result[name] = direct if direct is not None else cabinet
             return result
+
+
+def chinese_runtime_files(iso):
+    """The native host also needs CP866, which Chinese Setup leaves on CD."""
+    return _content_files(iso, setup_files(iso), ['CP_866.NLS'])
+
+
+def precopy_cabinets(iso):
+    """The three pinned cabinets the Chinese CD stages for hardware detection."""
+    return _content_files(iso, setup_files(iso), ['BASE5.CAB', 'BASE6.CAB', 'CATALOG4.CAB'])
 
 
 def _metadata(data):

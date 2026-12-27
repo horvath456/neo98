@@ -72,6 +72,31 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
             return (U(size.cx)&65535)|((U(size.cy)&65535)<<16);}
         bool Mapped(){return false;}U Map(U v,U){return v;}
     }e{*this,a[0],extent?0:Win98GdiWideText::SignedWord(a[1]),extent?0:Win98GdiWideText::SignedWord(a[2]),rectangle,dx,outline,metrics.tmCharSet};
+    // The SBCS font table cannot represent Chinese shell captions. Keep
+    // ETO_GLYPH_INDEX untouched and give a GBK pair one logical advance.
+    if(system_locale.ansi==936 && count && !(flags&0x10) && metrics.tmCharSet!=2){
+        int spacing[4096];
+        U bytes=0;
+        if(!Read(source,e.glyphs,count*2))return 0;
+        for(U i=0;i<count;++i){
+            const U code=AnsiNarrow(e.glyphs[i]);
+            if(bytes+(code>255?2:1)>sizeof e.bytes){last_error=122;return 0;}
+            if(code>255){
+                if(dx)spacing[bytes]=0;
+                e.bytes[bytes++]=char(code>>8);
+            }
+            if(dx)spacing[bytes]=dx[i];
+            e.bytes[bytes++]=char(code);
+        }
+        if(dx)e.dx=spacing;
+        if(extent){
+            Gdi::SIZE size{};
+            return a[3] && Gdi::GetTextExtentPoint32A(a[0],e.bytes,bytes,&size) && Store(a[3],&size,8);
+        }
+        const U result=e.Draw(0,bytes,flags);
+        if(result)User::DrawingChanged(a[0]);
+        return result;
+    }
     if(extent){U packed=0;U result=Win98GdiWideText::ExtentPoint(e,source,count,packed);
         Gdi::SIZE size{Win98GdiWideText::SignedWord(packed),Win98GdiWideText::SignedWord(packed>>16)};
         if(!a[3]||!Store(a[3],&size,8))return 0;return e.failed?0:result;}

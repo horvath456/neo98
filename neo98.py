@@ -462,6 +462,8 @@ def main():
     parser.add_argument("--iso", type=Path, help="setup: local, bootable Windows 98 SE ISO; without it setup only completes a finished build/win98-c")
     parser.add_argument("--setup-timeout", type=int, default=7200,
                         help="setup: maximum installation time in seconds (default 7200)")
+    parser.add_argument("--disk-only", action="store_true",
+                        help="setup: keep disk.raw without importing drive C:")
     parser.add_argument("--reset", action="store_true",
                         help="setup: discard this ISO's incomplete generated install and start again")
     parser.add_argument("--winmine-exe", type=Path, help="original Windows 95 OSR2 WINMINE.EXE")
@@ -509,6 +511,8 @@ def main():
     parser.add_argument("--seamless", action="store_true",
                         help="run: start in the seamless view ")
     args = parser.parse_args()
+    if args.disk_only and (args.command != "setup" or not args.iso):
+        parser.error("--disk-only requires setup --iso")
     if args.host_media:
         os.environ["NEO98_WITH_HOST_MEDIA"] = "1"
     try:
@@ -527,8 +531,9 @@ def main():
         if args.command == "setup":
             # Without --iso setup only completes a finished folder with the
             # steps a newer setup adds (tools/setup_win98.py, complete).
-            from tools.setup_win98 import setup
-            return setup(args.iso, args.setup_timeout, args.reset)
+            from tools.setup_win98 import setup, use_toolkit
+            use_toolkit()
+            return setup(args.iso, args.setup_timeout, args.reset, disk_only=args.disk_only)
         if args.command == "import-user":
             user_assets(refresh=True)
             return 0

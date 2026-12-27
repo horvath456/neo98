@@ -312,7 +312,8 @@ def host_menu_objects(flags, cache, host_media=False):
                                      *([ROOT / 'tools/host_media/picture_macos.mm', ROOT / 'tools/host_media/capture_macos.mm']
                                        if host_media else [])],
                               [*flags, '-fobjc-arc'], neo98.tool_environment(), cache)
-    frameworks = ['-framework', 'AppKit', '-framework', 'QuartzCore', '-framework', 'UniformTypeIdentifiers', '-framework', 'CoreWLAN', '-framework', 'CoreLocation', '-framework', 'IOKit', '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo']
+    frameworks = ['-framework', 'AppKit', '-framework', 'CoreText', '-framework', 'CoreGraphics',
+                  '-framework', 'QuartzCore', '-framework', 'UniformTypeIdentifiers', '-framework', 'CoreWLAN', '-framework', 'CoreLocation', '-framework', 'IOKit', '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo']
     if host_media:
         frameworks += ['-framework', 'ImageIO', '-framework', 'ScreenCaptureKit']
     return objects, frameworks

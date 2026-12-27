@@ -15,6 +15,9 @@ drive C:. The original ISO stays read-only, and all Windows files and the
 temporary answer file remain under ignored build/. QEMU has no visible
 display; DOS and the installed guest report milestones through its first
 serial port. README.md.
+
+--disk-only stops after validating disk.raw. Setup without this flag
+can later import the completed installation without booting QEMU.
 """
 from __future__ import annotations
 
@@ -57,7 +60,7 @@ MILESTONES = {
 
 def require_commands():
     use_toolkit()
-    missing = [name for name in TOOLS if not shutil.which(name)]
+    missing = [name for name in TOOLS if not (language == "CN" and name == "tesseract") and not shutil.which(name)]
     if missing:
         install = "sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux") else BREW_LINE
         raise RuntimeError("Missing " + ", ".join(missing) + ". Install: " + install)
@@ -68,9 +71,9 @@ def require_commands():
 INSTALL_SPACE = 2 << 30
 
 
-def check_space(work, folder):
+def check_space(*paths):
     """Refuse an installation that would run out of space on its way."""
-    for path in (work, folder):
+    for path in paths:
         path = Path(path).absolute()
         while not path.exists():
             path = path.parent
@@ -233,6 +236,14 @@ LANGUAGES = {
                        ("clave del producto windows", ("ret",), "product key confirmed"),
                        ("98 ha guardado toda la", ("ret",), "start wizard finished"),
                        ("el horario de verano", ("ret",), "date and time confirmed"))},
+    # Defaults from LOCALE.INF and MULTILNG.INF. The labels below come
+    # from chinese_setup_page, not the bundled English OCR model.
+    "CN": {"setup": win98_iso.SETUP_PROGRAMS["CN"], "locale": "L0804", "keyboard": "KEYBOARD_00000409",
+           "timezone": "China", "key_rejected": "invalid key",
+           "dialogs": (("user information", ("ret",), "user information confirmed"),
+                       ("license agreement", ("tab", "space", "ret"), "license accepted"),
+                       ("windows product key", ("ret",), "product key confirmed"),
+                       ("saved all information", ("ret",), "start wizard finished"))},
 }
 # The language of the CD being installed; _setup_iso sets it from the ISO.
 language = "EN"
@@ -273,7 +284,7 @@ CleanBoot=0
 Display=0
 DevicePath=0
 NoDirWarn=1
-TimeZone="{win98_time_zone.ZONE}"
+TimeZone="{LANGUAGES[language].get("timezone", win98_time_zone.ZONE)}"
 Uninstall=0
 NoPrompt2Boot=1
 
@@ -466,6 +477,38 @@ def screen_text(monitor, screen, ocr_processes=None):
         screen.unlink(missing_ok=True)
 
 
+# The 640x480 Cirrus display draws the Simplified Chinese wizard with
+# bitmap fonts. Match only the static label, never the name or key fields.
+# Each entry is (left, top, width, height, SHA-256 prefix of the RGB rows,
+# page). Test a modal error before the page underneath it.
+CHINESE_LABELS = (
+    (159, 134, 130, 15, "69f6ba37ee184f23d7e926c4", "invalid key"),
+    (226, 102, 70, 19, "af4d85d9ef084521326f33f2", "user information"),
+    (226, 104, 70, 19, "53d6d507cb9b18944f836a7f", "license agreement"),
+    (223, 102, 142, 19, "880e6aacae8f258aaf330f19", "windows product key"),
+    (218, 166, 172, 16, "aba15f70ddcc8f3c6b6678fa", "saved all information"),
+)
+
+
+def chinese_setup_page(screen):
+    try:
+        data = screen.read_bytes()
+    except OSError:
+        return ""
+    header = re.match(rb"P6\s+640\s+480\s+255\s", data)
+    if not header or len(data) - header.end() != 640 * 480 * 3:
+        return ""
+    pixels = memoryview(data)[header.end():]
+    for x, y, width, height, digest, page in CHINESE_LABELS:
+        label = hashlib.sha256()
+        for row in range(y, y + height):
+            start = (row * 640 + x) * 3
+            label.update(pixels[start:start + width * 3])
+        if label.hexdigest()[:24] == digest:
+            return page
+    return ""
+
+
 class SetupPreview:
     """One monitor owner; one bounded OCR job; one atomically replaced PNG."""
     def __init__(self, monitor, work, preview):
@@ -518,6 +561,8 @@ class SetupPreview:
             pass
 
     def text(self):
+        if language == "CN":
+            return chinese_setup_page(self.screen)
         if self.future is not None:
             if not self.future.done():
                 return ""
@@ -580,6 +625,9 @@ class KeyRejected(RuntimeError):
 def handle_setup_dialog(monitor, screen, handled):
     visible = screen_text(monitor, screen)
     if re.search(LANGUAGES[language]["key_rejected"], " ".join(visible.split())):
+        if language == "CN":
+            raise KeyRejected("Windows Setup did not accept the product key. "
+                              "Check it and repeat setup with --reset to start over.")
         raise KeyRejected("Windows Setup did not accept the product key. "
                           "Check it and click Install again.")
     dialogs = LANGUAGES[language]["dialogs"]
@@ -600,6 +648,24 @@ def handle_setup_dialog(monitor, screen, handled):
         handled[title] = (time.monotonic(), 1)
         print("setup: " + label, flush=True)
         return
+
+
+def check_precopy(iso, disk):
+    """Check the local cabinet cache while QEMU is down for the first reboot.
+
+    On the CN CD Setup copied 8 KiB of other data over part of BASE6.CAB.
+    Windows then retried the extraction of KS.SYS indefinitely. Restore
+    mismatches from this ISO before Plug and Play reads the cached copies.
+    """
+    volume = f"{disk}@@{PARTITION_OFFSET}"
+    for name, original in win98_iso.precopy_cabinets(iso).items():
+        path = "::/WINDOWS/SYSTEM/PRECOPY/" + name
+        read = ("mcopy", "-i", volume, path, "-")
+        if subprocess.check_output(read) != original:
+            print(f"setup: restoring {name} from the installation CD", flush=True)
+            subprocess.run(("mcopy", "-o", "-i", volume, "-", path), input=original, check=True)
+            if subprocess.check_output(read) != original:
+                raise RuntimeError(f"Could not restore the cached {name} from the installation CD")
 
 
 def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
@@ -697,6 +763,8 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
         bootstrap_reboot = bootstrap and boot == 0 and "NEO98_SYS_OK" in seen
         if process.returncode != 0 or ("NEO98_SETUP_START" not in seen and not bootstrap_reboot):
             raise RuntimeError(f"QEMU stopped before Setup completed; see {qemu_log} and {serial}")
+        if language == "CN" and not resume and boot == (1 if bootstrap else 0):
+            check_precopy(iso, disk)
         print("setup: guest reboot; restarting QEMU", flush=True)
     else:
         raise RuntimeError("Windows Setup rebooted too many times")
@@ -706,8 +774,11 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
 
 def validate_disk(disk):
     volume = f"{disk}@@{PARTITION_OFFSET}"
-    for file in ("::/Neo98.DONE", "::/WINDOWS/SYSTEM.DAT", "::/WINDOWS/USER.DAT",
-                 "::/WINDOWS/EXPLORER.EXE", "::/WINDOWS/SYSTEM/KERNEL32.DLL"):
+    required = ["::/Neo98.DONE", "::/WINDOWS/SYSTEM.DAT", "::/WINDOWS/USER.DAT",
+                "::/WINDOWS/EXPLORER.EXE", "::/WINDOWS/SYSTEM/KERNEL32.DLL"]
+    if language == "CN":
+        required.append("::/WINDOWS/SYSTEM/CP_936.NLS")
+    for file in required:
         result = subprocess.run(("mdir", "-a", "-i", volume, file), stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         if result.returncode:
@@ -828,12 +899,19 @@ def import_folder(disk, iso, folder=None, user=False, iso_path=None):
     journal = win98_c.journal(folder)
     journal.unlink(missing_ok=True)
     print(f"setup: copying the installation into {folder}", flush=True)
-    report = win98_folder.copy_tree(disk, PARTITION_OFFSET, folder, quiet=True)
+    cn = iso.get("language") == "CN"
+    zone = LANGUAGES["CN"]["timezone"] if cn else win98_time_zone.ZONE
+    report = win98_folder.copy_tree(disk, PARTITION_OFFSET, folder, quiet=True, cp936=cn)
     if report["truncated"]:
         raise RuntimeError("Truncated files on the installed disk: " + ", ".join(report["truncated"][:10]))
+    if cn and not (folder / "WINDOWS/SYSTEM/CP_866.NLS").is_file():
+        if not iso_path:
+            raise RuntimeError("The Chinese installation needs the original ISO for CP_866.NLS")
+        for name, data in win98_iso.chinese_runtime_files(iso_path).items():
+            (folder / "WINDOWS/SYSTEM" / name).write_bytes(data)
     win98_folder.cleanup(folder, folder, journal)
     # The zone of the answer file, as TIMEDATE.CPL /Z would have set it.
-    win98_time_zone.apply(folder, journal)
+    win98_time_zone.apply(folder, journal, zone=zone)
     # What the setup of the Glide driver writes.
     win98_glide_driver.apply(folder, journal)
     # The cabinets of the CD on C:, as on a preinstalled PC: Windows takes
@@ -852,7 +930,7 @@ def import_folder(disk, iso, folder=None, user=False, iso_path=None):
               "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
               "files": report["files"], "directories": report["directories"], "bytes": report["bytes"],
               "checksums": count, "volume": {"label": report["label"], "serial": report["serial"]},
-              "registry_journal": str(journal), "time_zone": win98_time_zone.ZONE,
+              "registry_journal": str(journal), "time_zone": zone,
               "glide_driver": win98_glide_driver.VERSION}
     for key in ("profile", "language", "os_version", "product_type", "media_type", "validation"):
         if key in iso:
@@ -878,8 +956,9 @@ def complete(folder=None, iso=None):
     if iso:
         check_source_iso(folder, check_iso(Path(iso)))
     journal = win98_c.journal(folder)
-    if win98_time_zone.apply(folder, journal):
-        print(f"setup: time zone {win98_time_zone.ZONE!r} added ({journal})")
+    zone = LANGUAGES["CN"]["timezone"] if win98_c.ansi_encoding(folder) == "gbk" else win98_time_zone.ZONE
+    if win98_time_zone.apply(folder, journal, zone=zone):
+        print(f"setup: time zone {zone!r} added ({journal})")
     if win98_glide_driver.apply(folder, journal):
         print(f"setup: Glide driver registered ({journal})")
     # The wallpaper RUNONCE.EXE puts back at the end of the first boot
@@ -926,16 +1005,18 @@ def read_product_key(given=None):
 
 
 def setup(iso=None, timeout=7200, reset=False, folder=None, work_root=None, product_key=None,
-          user=False, keep_install=True, preview=None):
+          user=False, keep_install=True, preview=None, disk_only=False):
     """Install from an ISO or one ISO inside a ZIP/7z archive."""
+    if disk_only and (iso is None or user):
+        raise RuntimeError("--disk-only requires --iso and cannot be used by the drive C: assistant")
     if iso is None:
         return _setup_iso(None, timeout, reset, folder, work_root, product_key, user, keep_install, preview)
     with win98_source.installation_iso(iso) as image:
-        return _setup_iso(image, timeout, reset, folder, work_root, product_key, user, keep_install, preview)
+        return _setup_iso(image, timeout, reset, folder, work_root, product_key, user, keep_install, preview, disk_only)
 
 
 def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None, product_key=None,
-               user=False, keep_install=True, preview=None):
+               user=False, keep_install=True, preview=None, disk_only=False):
     """Install from `iso` and make `folder` drive C:.
 
     The defaults are those of `python3 neo98.py setup`: build/win98-c, the
@@ -958,7 +1039,7 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
     iso = iso.expanduser().resolve()
     if not iso.is_file():
         raise RuntimeError(f"ISO not found: {iso}")
-    if win98_c.ready(folder):
+    if not disk_only and win98_c.ready(folder):
         print(f"Windows 98 is already installed in {folder}")
         if not user:
             complete(folder, iso)
@@ -969,7 +1050,7 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
             if win98_cabs.apply(iso, folder):
                 print(f"setup: files of the CD copied to {win98_cabs.SOURCE}", flush=True)
         return 0
-    if foreign_folder(folder):
+    if not disk_only and foreign_folder(folder):
         raise RuntimeError(f"{folder} is not empty; choose another install location")
     print("setup: checking the ISO", flush=True)
     pinned = check_iso(iso)
@@ -981,6 +1062,9 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
     state = work / "state.json"
 
     def finish():
+        if disk_only:
+            print(f"Windows 98 installation disk: {disk} (not imported into Neo98)", flush=True)
+            return 0
         import_folder(disk, pinned, folder, user, iso_path=iso)
         if not keep_install:
             # The folder is drive C: now; the disk image is not read again.
@@ -993,6 +1077,8 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
     if reset and work.exists():
         shutil.rmtree(work)
     if state.is_file() and disk.is_file():
+        if disk_only:
+            validate_disk(disk)
         # The installation is done; only the copy into the folder is left.
         return finish()
     require_commands()
@@ -1020,7 +1106,10 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
         # The assistant has no --reset; an unfinished attempt starts over.
         shutil.rmtree(work)
     product_key = read_product_key(product_key)
-    check_space(work, folder)
+    if disk_only:
+        check_space(work)
+    else:
+        check_space(work, folder)
     work.mkdir(parents=True, mode=0o700)
     floppy = work / "setup-floppy.img"
     try:
@@ -1142,10 +1231,13 @@ def main(argv=None):
                         help="only what a user needs; no generated assets, no snapshot for the tests")
     parser.add_argument("--keep-install", action="store_true",
                         help="with --user: keep the installed disk image after the copy")
+    parser.add_argument("--disk-only", action="store_true", help="keep disk.raw without importing drive C:")
     parser.add_argument("--timeout", type=int, default=7200)
     parser.add_argument("--reset", action="store_true")
     parser.add_argument("--check-tools", action="store_true", help="print the missing tools and stop")
     args = parser.parse_args(argv)
+    if args.disk_only and (args.user or args.target or not args.iso):
+        parser.error("--disk-only requires --iso and cannot be combined with --user or --target")
     if args.user:
         os.environ["PATH"] = os.pathsep.join([*TOOL_DIRECTORIES, "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
     use_toolkit()
@@ -1168,7 +1260,7 @@ def main(argv=None):
     try:
         temporary = use_work_for_temporary_files(work_root)
         return setup(args.iso, args.timeout, args.reset, folder, work_root, key, args.user,
-                     keep_install=args.keep_install or not args.user, preview=args.preview)
+                     keep_install=args.keep_install or not args.user, preview=args.preview, disk_only=args.disk_only)
     except KeyMissing as error:
         print(f"setup: ERROR: {error}", flush=True)
         return 3

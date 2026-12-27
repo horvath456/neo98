@@ -7,6 +7,7 @@
 #include "x86_app.h"
 #include "gdi_font_catalog.h"
 #include "gdi_truetype.h"
+#include "win98_simsun.h"
 #include <string.h>
 #include <stdlib.h>
 namespace X86 {
@@ -43,8 +44,12 @@ unsigned Application::GdiTextExtentExApi(ApiName, const unsigned *a)
     Gdi::SIZE size{0, 0};
     int fits = 0;
     bool ok = true;
-    for (int i = 1; ok && i <= count; ++i)
+    for (int i = 0; ok && i < count; )
     {
+        // ANSI offsets count bytes. Neither lpFit nor an intermediate
+        // measurement may end between a DBCS lead and its trail.
+        const int first = i;
+        i += Win98SimSun::Step(bytes + i, count - i);
         if (!Gdi::GetTextExtentPoint32A(dc, bytes, i, &size))
         {
             ok = false;
@@ -52,11 +57,10 @@ unsigned Application::GdiTextExtentExApi(ApiName, const unsigned *a)
         }
         if (unsigned(size.cx) > limit)
             break;
-        if (a[5] && !Store(a[5] + unsigned(i - 1) * 4, &size.cx, 4))
-        {
-            ok = false;
-            break;
-        }
+        if (a[5])
+            for (int j = first; j < i; ++j)
+                if (!Store(a[5] + unsigned(j) * 4, &size.cx, 4)) { ok = false; break; }
+        if (!ok) break;
         fits = i;
     }
     if (ok && a[4] && !Store(a[4], &fits, 4))

@@ -51,7 +51,7 @@ struct Order {
  }
  unsigned Weight(unsigned c) const {
   if(overridden)return weights[c&255];
-  const unsigned at=table->Offset(13)+(c&255)*4;
+  const unsigned at=table->Offset(13)+c*4;
   return table->Half(at)|(table->Half(at+2)<<16);
  }
  // The weight of the pair (third 0) or triple of letters, or 0.

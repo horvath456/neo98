@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Failed user installations retain useful logs after cleanup."""
 import contextlib
+import hashlib
 import io
 import os
 import signal
@@ -145,6 +146,34 @@ class SetupFailuresTest(unittest.TestCase):
                         setup.handle_setup_dialog(None, None, {})
                     keys.assert_called_once()
                     self.assertEqual(output.getvalue().strip(), 'setup: ' + label)
+
+    def test_chinese_pages_only_act_on_matching_labels(self):
+        # Synthetic two-row labels, without storing a Windows screenshot.
+        with tempfile.TemporaryDirectory() as temporary, patch.object(setup, 'language', 'CN'):
+            work = Path(temporary)
+            live = setup.SetupPreview(work / 'monitor.sock', work, None)
+            self.addCleanup(live.close)
+            header = b'P6\n640 480\n255\n'
+            pixels = bytearray(640 * 480 * 3)
+            for row in (3, 4):
+                at = (640 * row + 5) * 3
+                pixels[at:at+6] = b'pixels'
+            digest = hashlib.sha256(b'pixelspixels').hexdigest()[:24]
+            with patch.object(setup, 'send_keys') as keys, patch.object(live.ocr_processes, 'read') as ocr, \
+                    patch.object(setup, 'CHINESE_LABELS', ((5, 3, 2, 2, digest, 'license agreement'),)):
+                for data in (header + pixels[:-1], header + bytes(len(pixels)), header.replace(b'640', b'800') + pixels):
+                    live.screen.write_bytes(data)
+                    setup.handle_setup_dialog(live, None, {})
+                keys.assert_not_called()
+                live.screen.write_bytes(header + pixels)
+                handled = {}
+                setup.handle_setup_dialog(live, None, handled)
+                setup.handle_setup_dialog(live, None, handled)
+                keys.assert_called_once_with(live, 'tab', 'space', 'ret')
+                ocr.assert_not_called()
+            with patch.object(setup, 'CHINESE_LABELS', ((5, 3, 2, 2, digest, 'invalid key'),)), \
+                    self.assertRaises(setup.KeyRejected):
+                setup.handle_setup_dialog(live, None, {})
 
     def run_setup(self, root, body, environment):
         with patch.dict(os.environ, environment), \

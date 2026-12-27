@@ -24,6 +24,7 @@
 #pragma once
 #include "legacy_data.h"
 #include "../src/volume.h"
+#include "../src/win98_nls.h"
 #include "../src/system_tree.h"
 #include "host_cd_image.h"
 #include "../src/win98_short_alias.h"
@@ -58,17 +59,52 @@ namespace HostVolume
 {
 using U = unsigned;
 inline U Fold(U c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+// Guest names are bytes, while macOS paths are UTF-8. Use the page from
+// the installation itself, before the registry and guest file APIs exist.
+inline Win98Nls::Table namePage;
+inline bool LoadNamePage(const std::string &root)
+{
+    namePage = {};
+    if (access((root + "/.neo98-cp936").c_str(), F_OK))
+        return true;
+    static std::vector<unsigned char> bytes;
+    FILE *file = fopen((root + "/WINDOWS/SYSTEM/CP_936.NLS").c_str(), "rb");
+    if (!file) return false;
+    bytes.resize(1024 * 1024);
+    const auto n = fread(bytes.data(), 1, bytes.size(), file);
+    const bool ok = feof(file) && !ferror(file);
+    fclose(file);
+    namePage = {bytes.data(), unsigned(n)};
+    return ok && namePage.Valid() && namePage.Multibyte();
+}
+inline bool Pair(const char *p)
+{
+    return namePage.data && namePage.Lead((unsigned char)*p) &&
+           (unsigned char)p[1] >= 0x40 && (unsigned char)p[1] <= 0xfe && p[1] != 0x7f;
+}
+inline std::string Part(const char *&p)
+{
+    const char *first = p;
+    while (*p && *p != '\\' && *p != '/')
+        p += Pair(p) ? 2 : 1;
+    return std::string(first, p);
+}
 inline std::string Upper(const std::string &text)
 {
     std::string out = text;
-    for (auto &c : out)
-        c = char(Win98ShortAlias::NameFold((unsigned char)c));
+    for (size_t i = 0; i < out.size(); ++i)
+        if (Pair(out.c_str() + i))
+            ++i;
+        else
+            out[i] = char(Win98ShortAlias::NameFold((unsigned char)out[i]));
     return out;
 }
 inline bool Same(const std::string &a, const std::string &b)
 {
     if (a.size() != b.size())
         return false;
+    if (namePage.data)
+        return Upper(a) == Upper(b);
     for (size_t i = 0; i < a.size(); ++i)
         if (a[i] != b[i] && Win98ShortAlias::NameFold((unsigned char)a[i]) != Win98ShortAlias::NameFold((unsigned char)b[i]))
             return false;
@@ -121,10 +157,23 @@ class AliasTails
 inline std::string ToHost(const std::string &guest)
 {
     std::string out;
-    for (unsigned char c : guest)
+    for (size_t i = 0; i < guest.size(); ++i)
     {
+        U c = (unsigned char)guest[i];
+        if (Pair(guest.c_str() + i))
+        {
+            c = namePage.Wide((c << 8) | (unsigned char)guest[++i]);
+            // A damaged page must never introduce ASCII path separators.
+            if (c < 128) c = '_';
+        }
         if (c < 0x80)
             out += char(c);
+        else if (c >= 0x800)
+        {
+            out += char(0xe0 | (c >> 12));
+            out += char(0x80 | ((c >> 6) & 0x3f));
+            out += char(0x80 | (c & 0x3f));
+        }
         else
         {
             out += char(0xc0 | (c >> 6));
@@ -188,6 +237,18 @@ inline std::string ToGuest(const std::string &host)
             while (i + 1 < host.size() && ((unsigned char)host[i + 1] & 0xc0) == 0x80)
                 ++i;
             code = 0;
+        }
+        if (namePage.data)
+        {
+            const U encoded = code && code <= 65535 ? namePage.Narrow(code) : 0;
+            if (encoded > 255 && namePage.Wide(encoded) == code)
+            {
+                out += char(encoded >> 8);
+                out += char(encoded);
+            }
+            else
+                out += '_';
+            continue;
         }
         if (const U whole = out.empty() ? 0 : ComposedByte(out.back(), code))
         {
@@ -729,6 +790,7 @@ class Drive final : public Volume::Backend
     {
         for (size_t at = 0; at <= relative.size(); ++at)
         {
+            if (Pair(relative.c_str() + at)) { ++at; continue; }
             if (at != relative.size() && relative[at] != '\\')
                 continue;
             if (!at)
@@ -971,7 +1033,12 @@ class Drive final : public Volume::Backend
     {
         std::string host = root, inside, part;
         for (size_t at = 0; at <= relative.size(); ++at)
-            if (at == relative.size() || relative[at] == '\\')
+            if (Pair(relative.c_str() + at))
+            {
+                part.append(relative, at, 2);
+                ++at;
+            }
+            else if (at == relative.size() || relative[at] == '\\')
             {
                 if (!part.empty())
                 {
@@ -1350,9 +1417,7 @@ class Drive final : public Volume::Backend
         {
             while (*p == '\\' || *p == '/')
                 ++p;
-            std::string part;
-            while (*p && *p != '\\' && *p != '/')
-                part += *p++;
+            const auto part = Part(p);
             if (part.empty())
                 break;
             const char *rest = p;
@@ -1425,9 +1490,7 @@ class Drive final : public Volume::Backend
                 ++p;
             if (!*p)
                 break;
-            std::string part;
-            while (*p && *p != '\\' && *p != '/')
-                part += *p++;
+            const auto part = Part(p);
             if (!folder)
                 return false;
             place.parent = relative;
@@ -2174,7 +2237,12 @@ class Layered final : public Volume::Backend
     {
         std::string host = root, part;
         for (size_t at = 0; at <= relative.size(); ++at)
-            if (at == relative.size() || relative[at] == '\\')
+            if (Pair(relative.c_str() + at))
+            {
+                part.append(relative, at, 2);
+                ++at;
+            }
+            else if (at == relative.size() || relative[at] == '\\')
             {
                 if (!part.empty())
                     host += "/" + ToHost(part);
@@ -2196,9 +2264,7 @@ class Layered final : public Volume::Backend
         {
             while (*p == '\\' || *p == '/')
                 ++p;
-            std::string part;
-            while (*p && *p != '\\' && *p != '/')
-                part += *p++;
+            const auto part = Part(p);
             if (!part.empty())
                 parts.push_back(part);
         }
@@ -2602,6 +2668,9 @@ inline bool Mount(const Options &options, const char *default_root = nullptr)
     if (!options.ram)
     {
         const char *root = options.drive_c ? options.drive_c : default_root ? default_root : DefaultDriveC();
+        // Only the installation determines the session's file-name page.
+        // External disks and write layers must not change it.
+        if (!TreeDrive() && !LoadNamePage(root)) return false;
         // Drive C: is the Win98 folder itself: everything the tree below
         // would lend is already here, and a write must not copy a file of the
         // folder onto itself. The tree layer goes.

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include "host_simsun.h"
 
 // This reader supports the Windows 98 SE table layout. Resource payloads are
 // never build inputs. Every read comes from the mounted user's installation.
@@ -209,8 +210,9 @@ inline bool codePage(const Bytes &data) {
 }
 inline void word(Bytes &out, unsigned v) { out.push_back(v); out.push_back(v >> 8); }
 inline void dword(Bytes &out, unsigned v) { word(out, v); word(out, v >> 16); }
-// CP1252 is read from the installed NLS file, including punctuation above ASCII.
+// Decode the byte strings in NE templates using the installed ANSI page.
 inline unsigned wide(unsigned c) {
+    if (Win98SimSun::page.data) return Win98SimSun::page.Wide(c);
     unsigned at = (OriginalCodePage1252[8] | unsigned(OriginalCodePage1252[9]) << 8 | unsigned(OriginalCodePage1252[10]) << 16 | unsigned(OriginalCodePage1252[11]) << 24) * 2 + c * 2;
     return at + 1 < OriginalCodePage1252.size ? OriginalCodePage1252[at] | unsigned(OriginalCodePage1252[at + 1]) << 8 : 0;
 }
@@ -220,7 +222,15 @@ inline bool menuItems(Reader &r, unsigned &at, Bytes &out, unsigned depth) {
         unsigned flags = r.get(at, 2); at += 2; word(out, flags);
         if (!(flags & 16)) { word(out, r.get(at, 2)); at += 2; }
         unsigned c;
-        do { c = r.get(at++, 1); word(out, wide(c)); } while (c && r.ok);
+        do {
+            c = r.get(at++, 1);
+            if (Win98SimSun::page.Lead(c)) {
+                const unsigned trail = r.get(at++, 1);
+                if (!trail) return false;
+                c = (c << 8) | trail;
+            }
+            word(out, wide(c));
+        } while (c && r.ok);
         if ((flags & 16) && !menuItems(r, at, out, depth + 1)) return false;
         if (flags & 128) return r.ok;
     }
@@ -237,7 +247,12 @@ inline void dialogString(Reader &r, unsigned &at, Bytes &out, bool klass = false
     std::string text;
     while ((c = r.get(at++, 1)) && r.ok) text.push_back(char(c));
     if (klass && text == "msctls_trackbar") text = "msctls_trackbar32";
-    for (unsigned char ch : text) word(out, wide(ch));
+    for (size_t i = 0; i < text.size(); ++i) {
+        unsigned ch = (unsigned char)text[i];
+        if (Win98SimSun::page.Lead(ch) && i + 1 < text.size())
+            ch = (ch << 8) | (unsigned char)text[++i];
+        word(out, wide(ch));
+    }
     word(out, 0);
 }
 inline Bytes dialog(const Bytes &data) {
@@ -304,6 +319,15 @@ template<class Read> bool Load(Read read, std::string &error) {
     std::memset(Win98MessageTable::Data, 0, sizeof Win98MessageTable::Data);
     std::memcpy(Win98MessageTable::Data, messages.data(), messages.size());
     Win98MessageTable::Bytes = unsigned(messages.size()); Win98MessageTable::Language = language;
+    Win98SimSun::page = {};
+    Win98SimSun::lookup = nullptr;
+    if (language == 0x804) {
+        Bytes cp, font;
+        if (!file("CP_936.NLS", cp)) return false;
+        if (!read("C:\\WINDOWS\\FONTS\\SIMSUN.TTF", font)) return invalid("SIMSUN.TTF");
+        identify(font);
+        if (!HostSimSun::Load(std::move(cp), std::move(font))) return invalid("CP_936.NLS / SIMSUN.TTF");
+    }
     if (!loadKernelNames(kernel) || OriginalLanguageNames.empty() || OriginalCountryNames.empty())
         return invalid("KERNEL32.DLL names");
     // The OEM bytes of a computer name: movzx eax,al / mov al,[eax+table] for
@@ -317,12 +341,20 @@ template<class Read> bool Load(Read read, std::string &error) {
         !copy(OriginalComputerOemBytes, kernel.peData(oem, 160)) || !kernel.ok) return invalid("KERNEL32.DLL");
     if (!file("KRNL386.EXE", data)) return false;
     Reader krnl{data};
-    if (!copy(OriginalAtomUpper, krnl.segment(4, 0x20e2, 128)) || !krnl.ok) return invalid("KRNL386.EXE");
+    const bool chinese = language == 0x804;
+    if (chinese) {
+        // The Western 128-byte case table is absent on the DBCS kernel.
+        // Folding high bytes through its offset would collapse them to NUL.
+        for (unsigned i = 0; i < 128; ++i) OriginalAtomUpper[i] = 128 + i;
+    } else if (!copy(OriginalAtomUpper, krnl.segment(4, 0x20e2, 128)) || !krnl.ok) return invalid("KRNL386.EXE");
     if (!file("GDI.EXE", data)) return false;
     Reader gdi{data};
-    if (!copy(OriginalGdiAnsiCharset, gdi.segment(11, 0x6ee, 512)) ||
-        !copy(Win98GdiPalette::DefaultColors, gdi.segment(11, 0x25da, 80)) ||
+    // The Simplified Chinese 4.10.2222 GDI has a longer segment 11.
+    if (!copy(OriginalGdiAnsiCharset, gdi.segment(11, chinese ? 0x769 : 0x6ee, 512)) ||
+        !copy(Win98GdiPalette::DefaultColors, gdi.segment(11, chinese ? 0x2dd8 : 0x25da, 80)) ||
         !copy(Win98GdiPalette::HalftoneColors, gdi.segment(2, 0x118a, 1024)) || !gdi.ok) return invalid("GDI.EXE");
+    if (chinese && (OriginalGdiAnsiCharset['A'] != 'A' || OriginalGdiAnsiCharset['0'] != '0'))
+        return invalid("GDI.EXE ANSI table");
     if (!file("GDI32.DLL", data)) return false;
     Reader gdi32{data};
     // GetObjectType: movzx eax,[eax+table] / cmp byte [ebp-1],0 / je.
@@ -333,7 +365,9 @@ template<class Read> bool Load(Read read, std::string &error) {
     if (!offsets) offsets = 0x4791;
     if (!copy(OriginalGdiObjectTypes, gdi32.peData(types, 13)) ||
         !copy(OriginalGdiCurrentOffsets, gdi32.peData(offsets - 1, 8)) ||
-        !copy(OriginalGdiCharsetInfo, gdi32.peData(0x1f300, 168)) || !gdi32.ok) return invalid("GDI32.DLL");
+        !copy(OriginalGdiCharsetInfo, gdi32.peData(chinese ? 0x20328 : 0x1f300, 168)) || !gdi32.ok) return invalid("GDI32.DLL");
+    if (chinese && (OriginalGdiCharsetInfo[0][4] != 134 || OriginalGdiCharsetInfo[1][4] != 936))
+        return invalid("GDI32.DLL charset table");
     if (!file("USER.EXE", data)) return false;
     std::vector<Resource> user;
     if (!resources(data, user)) return invalid("USER.EXE");

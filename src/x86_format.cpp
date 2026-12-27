@@ -249,12 +249,14 @@ unsigned Application::FormatMessage(const unsigned *a) {
         const char *text;
         if (wide) {
           unsigned n = 0;
-          for (;;) {
+          for (unsigned i = 0;; ++i) {
             unsigned short ch = 0;
-            if (!Read(argument + n * 2, &ch, sizeof ch)) return 0;
+            if (!Read(argument + i * 2, &ch, sizeof ch)) return 0;
             if (!ch) break;
-            if (n == sizeof converted - 1) { last_error = 122; return 0; }
-            converted[n++] = char(AnsiNarrow(ch));
+            const unsigned code = AnsiNarrow(ch);
+            if (n + (code > 255 ? 2 : 1) >= sizeof converted) { last_error = 122; return 0; }
+            if (code > 255) converted[n++] = char(code >> 8);
+            converted[n++] = char(code);
           }
           converted[n] = 0;
           text = converted;

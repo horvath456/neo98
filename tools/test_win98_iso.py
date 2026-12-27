@@ -56,9 +56,9 @@ def iso_bytes(entries):
     return image
 
 
-def cabinet(entries, *, next_name=None, folder=0):
+def cabinet(entries, *, next_name=None, previous=None, number=0, set_id=123, folder=0):
     """A real, uncompressed Microsoft CAB with one CFDATA block."""
-    links = (next_name.encode('ascii') + b'\0disk\0') if next_name else b''
+    links = b''.join(name.encode('ascii') + b'\0disk\0' for name in (previous, next_name) if name)
     file_table, payload = bytearray(), bytearray()
     for name, data in entries:
         file_table.extend(struct.pack('<IIHHHH', len(data), len(payload), folder, 0, 0, 0))
@@ -71,7 +71,8 @@ def cabinet(entries, *, next_name=None, folder=0):
     struct.pack_into('<I', header, 8, block_offset + 8 + len(payload))
     struct.pack_into('<I', header, 16, offset)
     header[24:26] = b'\x03\x01'
-    struct.pack_into('<5H', header, 26, 1, len(entries), 2 if next_name else 0, 123, 0)
+    flags = (1 if previous else 0) | (2 if next_name else 0)
+    struct.pack_into('<5H', header, 26, 1, len(entries), flags, set_id, number)
     return (header + links + struct.pack('<IHH', block_offset, 1, 0) + file_table
             + struct.pack('<IHH', 0, len(payload), len(payload)) + payload)
 
@@ -190,6 +191,27 @@ class IsoValidationTests(unittest.TestCase):
     def test_minimal_setup_user_is_not_installed_user(self):
         self.make(extra=[('MINI.CAB', cabinet([('USER.EXE', b'minimal setup user')]))])
         self.assertEqual(self.validate()['media_type'], 'full')
+
+    def test_chinese_split_minimal_setup(self):
+        manifest = json.loads(self.manifest.read_text())
+        profile = manifest['content_profiles'][0]
+        profile.update(language='CN', full_product_types=['9'])
+        page = b'fixture for CP_936.NLS'
+        profile['files']['CP_936.NLS'] = dict(size=len(page), sha256=hashlib.sha256(page).hexdigest())
+        self.manifest.write_text(json.dumps(manifest))
+        extra = [('MINI.CAB', cabinet([('SETUP.DLL', b'mini')], next_name='MINI1.CAB', set_id=456)),
+                 ('MINI1.CAB', cabinet([('USER.EXE', b'mini')], previous='MINI.CAB', number=1, set_id=456))]
+        self.make(inf=metadata(language='CN', product='9'), extra=extra,
+                  payloads=self.payloads + [('CP_936.NLS', page)])
+        self.assertEqual(self.validate()['language'], 'CN')
+        self.make(inf=metadata(language='CN', product='9'), extra=extra)
+        with self.assertRaisesRegex(w.CompatibilityError, 'Missing required setup file CP_936'):
+            self.validate()
+
+    def test_unrelated_mini1_cannot_hide_a_duplicate(self):
+        self.make(extra=[('MINI1.CAB', cabinet([('USER.EXE', b'other')], set_id=456))])
+        with self.assertRaisesRegex(w.CompatibilityError, 'Duplicate cabinet file'):
+            self.validate()
 
     def test_duplicate_iso_name(self):
         self.make(extra=[('setup.exe', b'other')])

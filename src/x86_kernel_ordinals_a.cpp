@@ -21,6 +21,16 @@ namespace K = Win98KernelOrdinals;
 bool Application::BuildOemTables()
 {
     if (oem_tables_ready) return true;
+    if (!InitializeNls()) return false;
+    if (system_locale.ansi == system_locale.oem)
+    {
+        // Identical ANSI and OEM pages need no conversion. In particular
+        // CP936 lead bytes cannot be translated independently of their trails.
+        for (unsigned i = 0; i < 128; ++i)
+            ansi_high[i] = oem_high[i] = (unsigned char)(0x80 + i);
+        oem_tables_ready = true;
+        return true;
+    }
     const unsigned alloc[] = {0x40, 0x300};
     const unsigned scratch = Api("GlobalAlloc", alloc);
     if (!scratch) { Fail("OEM table scratch allocation failed"); return false; }

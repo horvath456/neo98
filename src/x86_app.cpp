@@ -75,6 +75,19 @@ const ApiSpec specs[] = {{"NEO98TOUCH.DLL", "Neo98TouchGetCaps", 3},
                          {"NEO98TOUCH.DLL", "Neo98TouchRegister", 3},
                          {"NEO98TOUCH.DLL", "Neo98TouchUnregister", 1},
                          {"NEO98TOUCH.DLL", "Neo98TouchRead", 3},
+                         {"IMM32.DLL", "ImmGetContext", 1},
+                         {"IMM32.DLL", "ImmAssociateContext", 2},
+                         {"IMM32.DLL", "ImmReleaseContext", 2},
+                         {"IMM32.DLL", "ImmGetCompositionStringA", 4},
+                         {"IMM32.DLL", "ImmGetCompositionStringW", 4},
+                         {"IMM32.DLL", "ImmSetCompositionWindow", 2},
+                         {"IMM32.DLL", "ImmNotifyIME", 4},
+                         {"IMM32.DLL", "ImmIsIME", 1},
+                         {"IMM32.DLL", "ImmGetOpenStatus", 1},
+                         {"IMM32.DLL", "ImmSetOpenStatus", 2},
+                         {"IMM32.DLL", "ImmGetDefaultIMEWnd", 1},
+                         {"IMM32.DLL", "ImmSetCompositionFontA", 2},
+                         {"IMM32.DLL", "ImmSetCompositionFontW", 2},
                          {"GDI32.DLL", "GetBkColor", 1},
                          {"GDI32.DLL", "GetBkMode", 1},
                          {"GDI32.DLL", "GdiGetBatchLimit", 0},
@@ -2994,7 +3007,9 @@ bool Application::NativeModule(const char *dll) const
     for (const char *p = dll; p && *p; ++p)
         if (*p == '\\' || *p == '/')
             leaf = p + 1;
-    bool forced = false;
+    // On CHS the IMM32 exports thunk into 16-bit IMM.DLL. Composition
+    // belongs to the host, so no guest input context is associated.
+    bool forced = system_locale.ansi == 936 && Equal(leaf, "IMM32.DLL");
     for (auto *entry = native_modules; entry; entry = entry->next)
         if (Equal(dll, entry->name) || Equal(leaf, entry->name))
             forced = true;
@@ -6261,7 +6276,13 @@ unsigned Application::ParseMenu(const unsigned char *data, unsigned length, unsi
             position += 2;
             if (!ch)
                 break;
-            label[n++] = ch < 256 ? ch : '?';
+            const unsigned code = system_locale.ansi == 936 ? AnsiNarrow(ch) : ch < 256 ? ch : '?';
+            if (code > 255)
+            {
+                if (n + 2 >= sizeof label) { Fail("Invalid menu label"); return 0; }
+                label[n++] = char(code >> 8);
+            }
+            label[n++] = char(code);
         }
         label[n] = 0;
         if (!n && !(flags & 16))
@@ -7470,6 +7491,13 @@ unsigned Application::Api(ApiName name, const unsigned *a)
 #define API(n) case API_ID(#n):
     switch (name.id)
     {
+    API(ImmGetCompositionStringA) API(ImmGetCompositionStringW)
+        return ~0u; // IMM_ERROR_NODATA
+    API(ImmGetContext) API(ImmAssociateContext) API(ImmGetDefaultIMEWnd)
+    API(ImmReleaseContext) API(ImmNotifyIME) API(ImmIsIME)
+    API(ImmGetOpenStatus) API(ImmSetOpenStatus) API(ImmSetCompositionWindow)
+    API(ImmSetCompositionFontA) API(ImmSetCompositionFontW)
+        return 0; // US guest layout, no HIMC or guest IME window
     API(Neo98TouchGetCaps) {
         if (a[0] != NEO98_TOUCH_VERSION || !a[1] || a[2] < sizeof(NEO98_TOUCH_CAPS)) { last_error = 87; return 0; }
         const NEO98_TOUCH_CAPS caps = {sizeof caps, NEO98_TOUCH_VERSION, NEO98_TOUCH_MAX_CONTACTS, NEO98_TOUCH_CAP_MULTITOUCH |
@@ -8763,17 +8791,22 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             if (i == a[1] % 16)
             {
                 char text[8192];
-                if (n >= sizeof text)
-                {
-                    Fail("String resource too long");
-                    return 0;
-                }
+                unsigned bytes = 0;
                 for (unsigned j = 0; j < n; ++j)
                 {
-                    unsigned ch = word(at + j * 2);
-                    text[j] = AnsiNarrow(ch);
+                    const unsigned code = AnsiNarrow(word(at + j * 2));
+                    const unsigned width = code > 255 ? 2 : 1;
+                    if (bytes + width >= sizeof text)
+                    {
+                        Fail("String resource too long");
+                        return 0;
+                    }
+                    if (width == 2 && bytes + width >= a[3])
+                        break;
+                    if (width == 2) text[bytes++] = char(code >> 8);
+                    text[bytes++] = char(code);
                 }
-                text[n] = 0;
+                text[bytes] = 0;
                 return PutString(a[2], text, a[3]);
             }
             at += n * 2;

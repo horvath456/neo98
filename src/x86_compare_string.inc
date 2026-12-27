@@ -12,7 +12,7 @@ unsigned Application::CompareStringApi(const unsigned*a) {
   Win98SortOrder::Order order;
   explicit E(Application&a):CharacterTypeEnvironment(a){}
   unsigned LookupLocale(unsigned lcid) {
-   if(lcid==0x409)return CharacterTypeEnvironment::LookupLocale(lcid);
+   if(lcid==0x409&&SystemLocale()!=0x804)return CharacterTypeEnvironment::LookupLocale(lcid);
    const char *id=Win98Locale::SystemInfo(lcid,1),*cp=Win98Locale::SystemInfo(lcid,0x1004);
    if(!id||!cp||Win98SystemLocale::ParseHex(id)!=lcid)return 0;
    // The weights of the locale's ANSI code page, out of that page's file
@@ -34,6 +34,14 @@ unsigned Application::CompareStringApi(const unsigned*a) {
   unsigned Compressed(unsigned descriptor,unsigned first,unsigned second,unsigned third){
    return Compressions(descriptor)?order.Compressed(first,second,third):0;
   }
+  bool SortMultibyte(unsigned descriptor) {
+   const auto*t=Table(descriptor);
+   return t&&t->Multibyte();
+  }
+  bool SortLead(unsigned descriptor,unsigned c) {
+   const auto*t=Table(descriptor);
+   return t&&t->Multibyte()&&t->Lead(c);
+  }
   bool FastTable(unsigned descriptor) {return Table(descriptor)!=nullptr;}
   bool Aborted() const {return app.state==Failed;}
   unsigned Read8(unsigned p) {
@@ -43,7 +51,7 @@ unsigned Application::CompareStringApi(const unsigned*a) {
   }
   unsigned Weight(unsigned descriptor,unsigned c) {
    if(Own(descriptor))return order.Weight(c);
-   const auto*t=Table(descriptor);unsigned offset=t->Offset(13)+(c&255)*4;
+   const auto*t=Table(descriptor);unsigned offset=t->Offset(13)+c*4;
    return t->Half(offset)|(t->Half(offset+2)<<16);
   }
   // Asked only whether the character has a primary weight, which no order of

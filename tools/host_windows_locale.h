@@ -8,23 +8,29 @@ inline const char *keep(std::string text) { localeStrings.push_back(std::move(te
 // The texts of the format lists stand apart, so the retained strings above
 // keep their order and with it their names in a saved state.
 inline std::deque<std::string> formatStrings;
-// A character of Unicode in a single-byte code page, through the table of
+// A character of Unicode in an installed code page, through the table of
 // its CP_*.NLS file from Unicode to the code page.
 inline unsigned narrowWith(const unsigned char *table, size_t size, unsigned c) {
     auto half = [&](unsigned at) { return at + 1 < size ? unsigned(table[at]) | unsigned(table[at + 1]) << 8 : 0u; };
     unsigned base = (half(20) | half(22) << 16) * 2;
     unsigned first = half(base + (c >> 8) * 2), second = half(base + (first + ((c >> 4) & 15)) * 2);
-    return half(base + (second + (c & 15)) * 2) & 255;
+    return half(base + (second + (c & 15)) * 2) & (half(0) == 1 ? 65535 : 255);
 }
 inline unsigned narrow(unsigned c) { return narrowWith(OriginalCodePage1252, OriginalCodePage1252.size, c); }
 // The code page the texts of a locale record are read in: KERNEL32 hands the
 // texts of a locale out in the locale's own ANSI code page. Null is 1252.
 inline const Bytes *localePage = nullptr;
-inline std::string localeText(Reader &r, unsigned at) {
+inline std::string localeText(Reader &r, unsigned at, unsigned *next = nullptr) {
     std::string text;
     for (unsigned i = 0; i < 4096 && r.ok; ++i, at += 2) {
-        unsigned c = r.get(at, 2); if (!c) return text;
-        text.push_back(char(localePage ? narrowWith(localePage->data(), localePage->size(), c) : narrow(c)));
+        unsigned c = r.get(at, 2);
+        if (!c) {
+            if (next) *next = at + 2;
+            return text;
+        }
+        const unsigned code = localePage ? narrowWith(localePage->data(), localePage->size(), c) : narrow(c);
+        if (code > 255) text.push_back(char(code >> 8));
+        text.push_back(char(code));
     }
     r.ok = false; return {};
 }
@@ -146,15 +152,16 @@ inline unsigned field(Reader &r, unsigned base, unsigned type) {
 // for Russian, say), and Regional Settings does not offer it.
 // The names of languages and countries out of KERNEL32: the string table from
 // 1024 up and the RCDATA resources named by a language identifier, each a
-// text of UTF-16 characters, here in code page 1252 (the names are those of
-// the installation's language).
+// text of UTF-16 characters in the installation's language.
 inline bool loadKernelNames(Reader &kernel) {
     auto text = [](const Bytes &utf16, size_t at, size_t chars) {
         std::string out;
         for (size_t i = 0; i < chars && at + 2 * i + 1 < utf16.size(); ++i) {
             const unsigned c = utf16[at + 2 * i] | utf16[at + 2 * i + 1] << 8;
             if (!c) break;
-            out.push_back(char(narrow(c)));
+            const unsigned code = Win98SimSun::page.data ? Win98SimSun::page.Narrow(c) : narrow(c);
+            if (code > 255) out.push_back(char(code >> 8));
+            out.push_back(char(code));
         }
         return out;
     };
@@ -226,8 +233,7 @@ template <class Page> inline bool loadLocale(const Bytes &data, const Bytes &crt
             const unsigned end = base + r.get(base + heads[list] + 2, 2) * 2;
             while (at < end && r.ok && r.get(at, 2)) {
                 if (formats.counts[list] == 12) return false;
-                std::string text = localeText(r, at);
-                at += (unsigned(text.size()) + 1) * 2;
+                std::string text = localeText(r, at, &at);
                 formatStrings.push_back(std::move(text));
                 formats.values[list][formats.counts[list]++] = formatStrings.back().c_str();
             }

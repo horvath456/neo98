@@ -50,7 +50,7 @@ class Tree final : public SystemTree::Backend
         if (stat(LegacyData::ReadPath(root + "/.neo98-index").c_str(), &info))
             return false;
         description = root + " (read-only)";
-        return drive.Open(root_directory, false, "NEO98");
+        return HostVolume::LoadNamePage(root) && drive.Open(root_directory, false, "NEO98");
     }
     bool Find(const char *absolute, SystemTree::Entry &out) override
     {

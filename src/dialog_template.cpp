@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "dialog_template.h"
+#include "win98_simsun.h"
 namespace DialogResource
 {
 namespace
@@ -52,12 +53,14 @@ struct Reader
         unsigned n = 0;
         while (valid && word)
         {
-            if (n + 1 >= capacity)
+            const unsigned code = Win98SimSun::Narrow(word);
+            if (n + (code > 255 ? 2 : 1) >= capacity)
             {
                 valid = false;
                 break;
             }
-            out[n++] = word < 256 ? (char)word : '?';
+            if (code > 255) out[n++] = char(code >> 8);
+            out[n++] = char(code);
             word = Word();
         }
         out[n] = 0;

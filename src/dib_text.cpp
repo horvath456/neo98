@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "dib_text.h"
+#include "win98_simsun.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "gdi_font_catalog.h"
 #else
@@ -197,6 +198,68 @@ Font OriginalFont(unsigned i)
 }
 #endif
 
+// A run with GBK pairs uses SimSun for those cells only. Reuse the normal
+// renderer for the intervening single-byte runs, including outline fonts.
+// Measurement and painting walk exactly the same byte boundaries.
+static Win98SimSun::Glyph ChineseGlyph(const unsigned char *text, int remaining, unsigned height)
+{
+    if (remaining < 2 || !Win98SimSun::Pair(text[0], text[1]))
+        return {};
+    return Win98SimSun::lookup((unsigned(text[0]) << 8) | text[1], height);
+}
+
+static unsigned ChineseText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip,
+                            const unsigned char *text, int count, const Font &font, DrawMode &dm,
+                            const short *dx, const Rect *opaque, unsigned options)
+{
+    const bool draw = count > 0;
+    const int length = draw ? count : -count;
+    const int height = font.Height();
+    Rect bounded{};
+    if (draw) {
+        if (!bitmap || !DibEng::Valid(*bitmap) || Overflow(x) || Overflow(y)) return 0x80000000;
+        if (!Intersect(bounded, clip, {0, 0, bitmap->width, bitmap->height})) return 0;
+        if ((options & 4) && opaque && !Intersect(bounded, bounded, *opaque)) return 0;
+        Rect fill;
+        if ((options & 2) && opaque && Intersect(fill, bounded, *opaque)) Fill(*bitmap, fill, dm.background);
+    }
+    int width = 0;
+    for (int i = 0; i < length;) {
+        const auto glyph = ChineseGlyph(text + i, length - i, height);
+        if (!glyph.bits) {
+            const int first = i++;
+            while (i < length && !ChineseGlyph(text + i, length - i, height).bits) ++i;
+            const short *advance = dx ? dx + first : nullptr;
+            const int n = i - first;
+            DrawMode run = dm;
+            const unsigned extent = Measure(font, text + first, n, dm, advance);
+            if (draw && ExtTextOut(bitmap, x + width, y, bounded, text + first, n, font, run, advance))
+                return 0x80000000;
+            width += int(extent & 65535);
+        } else {
+            const int size = int(glyph.size);
+            const int advance = (dx ? dx[i] + dx[i + 1] : size) + dm.char_extra;
+            const int left = x + width, top = y + (height - size) / 2;
+            if (draw) {
+                Rect visible;
+                if (dm.background_mode == 2 && Intersect(visible, bounded, {left, y, left + advance, y + height}))
+                    Fill(*bitmap, visible, dm.background);
+                if (Intersect(visible, bounded, {left, top, left + size, top + size}))
+                    for (int row = visible.top; row < visible.bottom; ++row)
+                        for (int col = visible.left; col < visible.right; ++col) {
+                            const unsigned bit = (row - top) * size + col - left;
+                            if (glyph.bits[bit / 8] & (0x80 >> (bit & 7)))
+                                DibEng::WritePixel(*bitmap, col, row, dm.foreground);
+                        }
+            }
+            width += advance;
+            i += 2;
+        }
+        if (Overflow(width)) { width = 32767; break; }
+    }
+    return draw ? 0 : (unsigned(height) << 16) | (width & 65535);
+}
+
 unsigned ExtTextOut(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip,
                     const unsigned char *text, int count, const Font &font, DrawMode &dm,
                     const short *dx, const Rect *opaque, unsigned options)
@@ -205,6 +268,10 @@ unsigned ExtTextOut(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip,
         options & ~0x16u || (dm.background_mode != 1 && dm.background_mode != 2)) return 0x80000000;
     if(options&0x10)
         return font.outline&&outline_text?outline_text(bitmap,x,y,clip,text,count,font,dm,dx,opaque,options):0x80000000u;
+    if (Win98SimSun::lookup)
+        for (int i = 0, n = count < 0 ? -count : count; i + 1 < n; ++i)
+            if (ChineseGlyph(text + i, n - i, font.Height()).bits)
+                return ChineseText(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options);
     if (count < 0) return Measure(font, text, -count, dm, dx);
     if (font.outline)
         return outline_text ? outline_text(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options) : 0x80000000;

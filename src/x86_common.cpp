@@ -129,6 +129,12 @@ unsigned Application::Printf(unsigned output, unsigned format, unsigned argument
             const unsigned byte = app.AnsiNarrow(character);
             if (!byte || app.AnsiWide(byte) != character)
                 return 0;
+            if (byte > 255)
+            {
+                bytes[0] = (unsigned char)(byte >> 8);
+                bytes[1] = (unsigned char)byte;
+                return 2;
+            }
             bytes[0] = (unsigned char)byte;
             return 1;
         }

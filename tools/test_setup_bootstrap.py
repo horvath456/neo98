@@ -51,6 +51,26 @@ class BootstrapSequence(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'before Setup completed'):
             self.sequence([['NEO98_DOS_BOOT', 'NEO98_SYS_OK']], bootstrap=False)
 
+    def test_chinese_precopy_checked_only_between_copy_and_detection(self):
+        with patch.object(setup, 'language', 'CN'), patch.object(setup, 'check_precopy') as check:
+            self.sequence([['NEO98_DOS_BOOT', 'NEO98_CD_OK', 'NEO98_SYS_OK', 'NEO98_SETUP_START'],
+                           [], ['NEO98_SETUP_COMPLETE']], bootstrap=False)
+            check.assert_called_once_with(None, self.disk)
+
+    def test_chinese_precopy_restores_and_verifies_only_mismatches(self):
+        originals = {'BASE5.CAB': b'intact', 'BASE6.CAB': b'original'}
+        with patch.object(setup.win98_iso, 'precopy_cabinets', return_value=originals), \
+                patch.object(subprocess, 'check_output', side_effect=[b'intact', b'damaged!', b'original']), \
+                patch.object(subprocess, 'run') as write:
+            setup.check_precopy(None, self.disk)
+            write.assert_called_once_with(('mcopy', '-o', '-i', f'{self.disk}@@{setup.PARTITION_OFFSET}',
+                                           '-', '::/WINDOWS/SYSTEM/PRECOPY/BASE6.CAB'),
+                                          input=b'original', check=True)
+        with patch.object(setup.win98_iso, 'precopy_cabinets', return_value=originals), \
+                patch.object(subprocess, 'check_output', return_value=b'damaged!'), \
+                patch.object(subprocess, 'run'), self.assertRaisesRegex(RuntimeError, 'BASE5.CAB'):
+            setup.check_precopy(None, self.disk)
+
     def test_bootstrap_requires_a_successful_system_transfer(self):
         with self.assertRaisesRegex(RuntimeError, 'before Setup completed'):
             self.sequence([['NEO98_DOS_BOOT']], bootstrap=True)

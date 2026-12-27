@@ -98,14 +98,18 @@ def parts(guest: str) -> list[str]:
     return [part for part in text.split("/") if part and part != "."]
 
 
-def _aliases(directory: Path) -> dict[str, str]:
+def ansi_encoding(folder):
+    return "gbk" if (Path(folder) / ".neo98-cp936").is_file() else "cp1252"
+
+
+def _aliases(directory: Path, encoding="latin-1") -> dict[str, str]:
     """8.3 alias -> long name of one directory, out of its sidecar."""
     out = {}
     try:
-        text = legacy_read(directory / SIDECAR).read_bytes().decode("latin-1")
+        text = legacy_read(directory / SIDECAR).read_bytes().decode(encoding, "surrogateescape")
     except OSError:
         return out
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if line.startswith("#"):
             continue
         fields = line.split("\t")
@@ -167,9 +171,7 @@ def _path(names: list[str], folder: Path | None) -> Path | None:
         names.sort(key=lambda n: unicodedata.normalize("NFC", n) != n)
         name = next((n for n in names if unicodedata.normalize("NFC", n).upper() == upper and not metadata_name(n)), None)
         if name is None:
-            long = _aliases(current).get(upper)
-            # Sidecar names are guest bytes; the host spells them as the code
-            # points of the same numbers (tools/host_volume.h ToHost).
+            long = _aliases(current, "gbk" if ansi_encoding(folder) == "gbk" else "latin-1").get(upper)
             name = next((n for n in names if long is not None and
                          unicodedata.normalize("NFC", n).upper() == long.upper()), None)
         if name is None:
@@ -375,7 +377,9 @@ def _remove(target: Path):
 def _rebuild_pristine(live: Path, target: Path) -> Path:
     """Redo setup's copy out of its installed disk image into the snapshot."""
     import datetime
+    import win98_cabs
     import win98_folder
+    import win98_glide_driver
     import win98_time_zone
     from setup_win98 import PARTITION_OFFSET
     info = record(live)
@@ -387,11 +391,29 @@ def _rebuild_pristine(live: Path, target: Path) -> Path:
     _remove(staging)
     journal(staging).unlink(missing_ok=True)
     print(f"win98_c: rebuilding pristine copy {target.name} from {disk.name}", flush=True)
-    win98_folder.copy_tree(disk, PARTITION_OFFSET, staging, quiet=True)
+    cn = info["iso"].get("language") == "CN"
+    win98_folder.copy_tree(disk, PARTITION_OFFSET, staging, quiet=True, cp936=cn)
+    # Setup adds these files from the CD after importing disk.raw. Reuse only
+    # the original bytes, never new guest files or modified cabinet contents.
+    if cn or info.get("cabs"):
+        original = checksums(live)
+        cabinets = "/".join(win98_cabs.TARGET) + "/"
+        for name in files(live):
+            if not ((cn and name == "WINDOWS/SYSTEM/CP_866.NLS") or
+                    (info.get("cabs") and name.startswith(cabinets))):
+                continue
+            source = live / name
+            if name in original and not source.is_symlink() and source.is_file() and sha256(source) == original[name]:
+                (staging / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, staging / name)
     win98_folder.cleanup(staging, staging, journal(staging))
     created = datetime.datetime.fromisoformat(info["created"])
     if info.get("time_zone"):
         win98_time_zone.apply(staging, journal(staging), zone=info["time_zone"], now=created)
+    if info.get("glide_driver"):
+        win98_glide_driver.append(journal(staging))
+    if info.get("cabs"):
+        win98_cabs.append(journal(staging))
     shutil.copyfile(legacy_read(live / CHECKSUMS), staging / CHECKSUMS)
     shutil.copyfile(legacy_read(live / MARKER), staging / MARKER)
     result = verify(staging)

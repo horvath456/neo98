@@ -208,8 +208,8 @@ def entries(volume, cluster):
                 raw = record[1:11] + record[14:26] + record[28:32]
                 parts[order] = raw.decode("utf-16-le", "replace")
             continue
-        base = record[0:8].decode("latin-1").rstrip()
-        extension = record[8:11].decode("latin-1").rstrip()
+        base = record[0:8].decode("latin-1").rstrip(" ")
+        extension = record[8:11].decode("latin-1").rstrip(" ")
         short = base + ("." + extension if extension else "")
         if record[0] == 0x05:
             short = "å" + short[1:]
@@ -248,7 +248,7 @@ def short_checksum(name):
     return value
 
 
-def walk(volume, limit=None):
+def walk(volume, limit=None, *, cp936=False):
     """Every entry of the volume, depth first, parents before children."""
     stack, seen = [("", volume.root_cluster if volume.bits == 32 else 0)], set()
     while stack:
@@ -257,6 +257,9 @@ def walk(volume, limit=None):
             continue
         seen.add(cluster)
         for entry in entries(volume, cluster):
+            # Decode before checking separators. A GBK trail byte can be 5Ch.
+            if cp936 and not entry["lfn"]:
+                entry["name"] = entry["short"].encode("latin-1").decode("gbk")
             entry["path"] = f"{path}/{entry['name']}" if path else entry["name"]
             entry["short_path"] = f"{path}/{entry['short']}" if path else entry["short"]
             yield entry
@@ -275,7 +278,7 @@ def safe(path):
 JOURNAL_SIGNATURE = b"NEO98REG1"
 
 
-def journal_record(kind, path, name=None):
+def journal_record(kind, path, name=None, *, encoding="cp1252"):
     """One record of the registry change journal of src/registry_persist.cpp.
 
     Kind 4 is `delete value`: the key path, then the value name, each as a two
@@ -284,7 +287,7 @@ def journal_record(kind, path, name=None):
     """
     out = bytearray([kind])
     for text in (path, name) if kind >= 3 else (path,):
-        raw = (text or "").encode("cp1252")
+        raw = (text or "").encode(encoding, "surrogateescape")
         out += len(raw).to_bytes(2, "little") + raw
     return bytes(out)
 
@@ -319,7 +322,7 @@ def journal_walk(body):
             at += 8 + int.from_bytes(body[at + 4:at + 8], "little")
             if at > end:
                 return
-        yield kind, path.decode("cp1252"), name.decode("cp1252")
+        yield kind, path.decode("cp1252", "surrogateescape"), name.decode("cp1252", "surrogateescape")
 
 
 def journal_bytes(records, existing=b""):
@@ -373,6 +376,13 @@ def registry_overlay(drive, registry=None, keep_standard=False):
     """
     target = Path(registry) if registry else Path(str(drive) + ".registry")
     entries = cleanup_entries(keep_standard)
+    if not keep_standard and (Path(drive) / ".neo98-cp936").is_file():
+        # The Chinese keyboard indicator requires IMM32 and the Win98 IME
+        # drivers. Leave them installed but do not launch the tray process.
+        entries.append({"place": RUN, "name": "internat.exe", "data": "internat.exe",
+                        "standard": True, "remove": True, "group": "keyboard",
+                        "evidence": "Simplified Chinese SYSTEM.DAT Run key",
+                        "reason": "IMM32 cannot initialize on the native host"})
     records = [journal_record(4, entry["place"], entry["name"]) for entry in entries]
     existing = target.read_bytes() if target.is_file() else b""
     image = journal_bytes(records, existing)
@@ -534,7 +544,7 @@ def write_volume(folder, serial, label):
 ANSWER_FILES = {"WINDOWS/MSBATCH.INF"}
 
 
-def copy_tree(image, offset, out, quiet=False):
+def copy_tree(image, offset, out, quiet=False, *, cp936=False):
     """Copy the whole FAT volume into the empty folder `out`, once.
 
     Every file lands under its long name, every directory gets the sidecar
@@ -552,16 +562,26 @@ def copy_tree(image, offset, out, quiet=False):
     stamps = []
     count_files = count_directories = count_bytes = 0
     truncated = []
-    for entry in walk(volume):
+    for entry in walk(volume, cp936=cp936):
         path = entry["path"]
         if not safe(path) or path.split("/")[0].upper() in SETUP_HELPERS or path.upper() in ANSWER_FILES:
             continue
         parent = folders.get(path.rpartition("/")[0])
         if parent is None:
             continue
-        name = guest_name(entry)
-        host = parent[0] / name
-        parent[1].append((entry["attributes"], tuple(entry["dos"][:3]), guest_alias(entry), name))
+        if cp936:
+            # Both ANSI and OEM are CP936. Keep Unicode on the Mac and the
+            # original byte sequences in the FAT index, including 8.3 names.
+            host = parent[0] / entry["name"]
+            name = entry["name"].encode("gbk").decode("latin-1")
+            short = entry["short"]
+            alias = "" if short.encode("latin-1").decode("gbk").upper() == entry["name"].upper() else short
+            if host.exists():
+                raise RuntimeError(f"Duplicate file name during CP936 import: {path}")
+        else:
+            name, alias = guest_name(entry), guest_alias(entry)
+            host = parent[0] / name
+        parent[1].append((entry["attributes"], tuple(entry["dos"][:3]), alias, name))
         if entry["attributes"] & DIRECTORY:
             host.mkdir(exist_ok=True)
             folders[path] = (host, [])
@@ -574,6 +594,8 @@ def copy_tree(image, offset, out, quiet=False):
             count_files += 1
             count_bytes += len(data)
         stamps.append((host, entry))
+    if cp936:
+        (out / ".neo98-cp936").touch()
     for directory, records in folders.values():
         write_sidecar(directory, records)
     # Times last, deepest first: writing a child changes its directory.

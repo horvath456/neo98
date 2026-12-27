@@ -4900,6 +4900,13 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         words = 0;
         if (!Win16KernelConstant(178, result)) return false;
         return true;
+    case 208: // KRNL386 K208: create a private 32-bit heap for a Win16 DLL.
+        // The Chinese control-panel scan loads a module requesting a heap
+        // with paired selector arrays. No such heap is available here.
+        // Return the kernel's allocation failure (DX:AX=0, retf 14).
+        words = 7;
+        result = 0;
+        return true;
     case 207: // IsDBCSLeadByte(byte): the same lead-byte table the 32-bit
               // entry reads for the ANSI code page. SETUPX walks INF lines
               // with it.

@@ -41,6 +41,82 @@ Setup asks for the product key without showing it, installs Windows in the
 background and puts drive C: in `build/win98-c`. To use a Windows folder
 somewhere else, set `NEO98_WIN98_ROOT` to it.
 
+### Simplified Chinese Windows 98 SE (experimental)
+
+The Simplified Chinese Full CD with `LANG=CN`, `ProductType=9` and version
+`4,10,0,2222` can start Explorer from an imported drive C: on Apple Silicon.
+Use a host built from this checkout. An older installed app still has its
+original language checks and runtime.
+
+If you already used `--disk-only`, give setup the same ISO again without the
+flag. It reuses the completed installation and keeps the raw disk. On a Mac
+with Neo98 installed, you can use its bundled setup tools.
+
+```sh
+NEO98_TOOLKIT=/Applications/Neo98.app/Contents/Resources/toolkit \
+  python3 neo98.py setup --iso '/path/to/Windows 98 SE Simplified Chinese.iso'
+NEO98_CPU=unicorn python3 neo98.py run --desktop 800x600
+```
+
+Omit the first line if the setup tools are already on your PATH. For a new
+installation, enter the product key at the hidden prompt. Setup uses locale
+0804, a US keyboard and China time. Detection of the four wizard pages and the
+invalid-key message was tested at 640x480 on the bundled Cirrus display.
+
+The Mac stores Chinese file names in Unicode. The volume index preserves
+CP936 names and FAT aliases. Setup also extracts CP_866.NLS from the same CD
+for the host. Explorer runs its per-user setup on the first launch, so the
+taskbar can take a minute to appear.
+
+On macOS, select a Simplified Chinese input source such as Pinyin in the Mac
+input menu, then click in Notepad or WordPad. The Mac handles composition
+and candidate selection. Neo98 delivers committed text to Windows EDIT
+and RichEdit controls. The Windows keyboard layout stays US and setup
+disables the `internat.exe` Run entry in its journal. The Chinese IMM32
+provider reports no guest input context, so programs that require a Windows
+IME or draw their own input fields may not accept this input. Use characters
+that CP936 can represent when saving ANSI text. Clipboard text converts
+between that code page and the Mac's Unicode pasteboard.
+
+The desktop uses the installed SIMSUN.TTF bitmap strikes at their native
+sizes. At other sizes the macOS host rasterizes outlines from the same file
+in cells of 8 to 96 pixels. Custom font engines, character sorting and
+advanced formatting still need testing.
+
+Use `--disk-only` to stop after installation in QEMU. Keep the raw disk under
+`build/setup-win98/<id>/disk.raw`, drive C: and its snapshot private. They
+contain the Windows registry. The ID is the first 16 hex digits of the ISO's
+SHA-256. Use `--reset` only to discard an unfinished installation for this ISO.
+Run `python3 tools/test_cp936.py` to check the setup snapshot's code page,
+Chinese names, string conversions, editing and font rendering. With a built
+macOS host, run `python3 tools/test_cp936_host.py` for the end-to-end
+Notepad and WordPad tests. They use a temporary copy of the setup snapshot,
+a private pasteboard and synthetic SDL composition and commit events. The
+onscreen candidate window and physical keyboard need a manual check.
+
+#### Simplified Chinese limitations
+
+- The tested medium is a Simplified Chinese Windows 98 SE Full CD with
+  `ProductType=9`. The validator requires matching critical files. Other
+  SKUs, Traditional Chinese and other Windows releases are outside this profile.
+  The setup wizard uses exact bitmap labels at 640 × 480. A different
+  display configuration or changed labels may stall unattended setup.
+- **System Properties fails to open.** Right-click My Computer and choose
+  Properties, or run `RUNDLL32.EXE shell32.dll,Control_RunDLL SYSDM.CPL`.
+  Explorer launches the command. The Chinese `SYSDM.CPL` imports the 16-bit
+  `IMM.DLL`, which requests a private heap through KERNEL ordinal 208.
+  Neo98 returns allocation failure. The loader logs `handle=0000 error=20`
+  and closes the applet before it can show a dialog.
+- Host input covers standard text controls. Windows IMEs such as Intelligent
+  ABC and programs that require a guest IME context remain unsupported.
+  Characters outside CP936 can be lost in ANSI programs. The tests inject
+  composition events and cannot verify the physical Mac input source.
+- The tested path used Apple Silicon, Unicorn and an 800 × 600 desktop.
+  Linux, FEX, save states and third-party programs need separate testing.
+  Tests ran offline. The Chinese profile leaves the network setting alone.
+  A host started with `--offline` starts disconnected. To reconnect during
+  that session on a Mac, select **Network → Internet connected**.
+
 ## Running from the command line
 
 ```sh

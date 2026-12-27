@@ -166,12 +166,13 @@ struct Application::KernelPathEnvironment
             return i < 3 && tables[i].Valid() ? &tables[i] : nullptr;
         };
         const auto *ansi = table(app.system_locale.ansi), *oem = table(app.system_locale.oem);
-        if (!ansi || !oem) { Invalid("Path conversion needs a configured SBCS code page"); return; }
+        const bool same = app.system_locale.ansi == app.system_locale.oem;
+        if (!same && (!ansi || !oem)) { Invalid("Path conversion needs a configured SBCS code page"); return; }
         const auto *source = direction ? ansi : oem, *target = direction ? oem : ansi;
         for (U n = 0; n < Maximum; ++n)
         {
             U c = Read8(from + n);
-            Write8(to + n, target->Narrow(source->Wide(c)));
+            Write8(to + n, same ? c : target->Narrow(source->Wide(c)));
             if (!c) return;
         }
         Invalid("DOS task path exceeds native storage");

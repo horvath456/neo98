@@ -296,23 +296,28 @@ const Face *Install(const char *name)
     // Entry 31 : the header, then header and strings together.
     // The total is the header plus every string length.
     const U scratch = M::Allocate(0x400);
-    const U got = Call(M::FileHeader, file, 0, scratch, 0x9a);
-    if (got != 0x9a)
+    const U extra = M::HeaderExtra();
+    const U got = Call(M::FileHeader, file, 0, scratch, 0x9a + extra);
+    if (got != 0x9a + extra)
     {
         M::Release(scratch);
         Call(M::CloseFile, file);
         return nullptr;
     }
-    M::Read(scratch, f.header, 0x9a);
+    // The Chinese driver inserts two DWORDs of code-page coverage after
+    // the glyph count. Normalize the fixed fields, but use the original
+    // offsets to read the names in the full record.
+    M::Read(scratch, f.header, 0x5a);
+    M::Read(scratch + 0x5a + extra, f.header + 0x5a, 0x40);
     const unsigned char *h = f.header;
-    const U total = 0x9a + UWord(h, 0x8c) + UWord(h, 0x90) + UWord(h, 0x94) + UWord(h, 0x98);
+    const U total = 0x9a + extra + UWord(h, 0x8c) + UWord(h, 0x90) + UWord(h, 0x94) + UWord(h, 0x98);
     unsigned char all[0x400] = {};
     if (total <= sizeof all && Call(M::FileHeader, file, 0, scratch, total) == total)
     {
         M::Read(scratch, all, total);
-        NameAt(all, total, 0x8a, f.family, sizeof f.family);
-        NameAt(all, total, 0x92, f.style, sizeof f.style);
-        NameAt(all, total, 0x8e, f.full, sizeof f.full);
+        NameAt(all, total, 0x8a + extra, f.family, sizeof f.family);
+        NameAt(all, total, 0x92 + extra, f.style, sizeof f.style);
+        NameAt(all, total, 0x8e + extra, f.full, sizeof f.full);
     }
     M::Release(scratch);
     if (!f.family[0])
@@ -1129,7 +1134,7 @@ U OutlineTextMetrics(const Font &font, const Gdi::TEXTMETRICA &tm, unsigned char
     if (!buffer)
         return size16 + 0x62;
     unsigned char all[0x400] = {};
-    const U total = 0x9a + units;
+    const U total = 0x9a + M::HeaderExtra() + units;
     const U scratch = M::Allocate(0x400);
     if (!scratch || total > sizeof all || Call(M::FileHeader, face.file, 0, scratch, total) != total)
     {
@@ -1197,7 +1202,7 @@ U OutlineTextMetrics(const Font &font, const Gdi::TEXTMETRICA &tm, unsigned char
     {
         put32(196 + i * 4, at);
         char name[128];
-        NameAt(all, total, slots[i], name, sizeof name);
+        NameAt(all, total, slots[i] + M::HeaderExtra(), name, sizeof name);
         const U n = U(strlen(name)) + 1;
         if (at + n > sizeof out)
             return 0;

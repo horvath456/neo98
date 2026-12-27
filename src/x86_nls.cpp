@@ -414,7 +414,7 @@ struct Application::NlsSystem
         return 14;
     }
     // The page of a locale whose case and type routes read the shared tables
-    // of code page 1252, or 0. The weights of a locale with a sort order of
+    // of code page 1252 or 936, or 0. The weights of a locale with a sort order of
     // its own (French, Spanish, the Nordic ones) come from Win98SortOrder.
     unsigned SharedPage(unsigned lcid)
     {
@@ -428,7 +428,7 @@ struct Application::NlsSystem
         const auto *table = data.CodePage(page);
         if (!table)
             return 0;
-        return lcid == 0x409 || page == 1252 ? page : 0;
+        return lcid == 0x409 || page == 1252 || (lcid == 0x804 && page == 936 && table->Multibyte()) ? page : 0;
     }
     unsigned LoadLocale(unsigned lcid, unsigned &out, bool create)
     {
@@ -684,13 +684,17 @@ struct Application::CharacterTypeEnvironment {
         if (!table) { app.Fail("Missing native locale character-type table"); return 0; }
         return table->Half(table->Offset(type == 1 ? 15 : type == 2 ? 16 : 17) + index * 2);
     }
-    // The shared locale loader currently installs the original US/SBCS locale.
-    // The implemented generic DBCS core can use a future locale-table provider.
-    bool Multibyte(unsigned) { return false; }
-    bool LocaleLead(unsigned, unsigned) { return false; }
+    bool Multibyte(unsigned descriptor) {
+        const auto *table = Table(descriptor);
+        return table && table->Multibyte();
+    }
+    bool LocaleLead(unsigned descriptor, unsigned byte) {
+        const auto *table = Table(descriptor);
+        return table && table->Lead(byte);
+    }
     bool SystemLead(unsigned byte) {
         const auto *table = tables.CodePage(app.system_locale.ansi);
-        return table && table->Offset(4) && table->Half(table->Offset(4) + byte * 2);
+        return table && table->Lead(byte);
     }
     void Error(unsigned value) { app.last_error = value; }
 };
@@ -731,8 +735,8 @@ unsigned Application::CharacterApi(unsigned operation, const unsigned *a)
         void Error(unsigned error) { app.last_error = error; }
     } e{*this};
     if (operation < 4) return Win98UserCharacters::Predicate(e, operation, a[0]);
-    if (operation == 4) return Win98UserCharacters::Next(e, a[0], false, 0);
-    if (operation == 5) return Win98UserCharacters::Previous(e, a[0], a[1], false, 0);
+    if (operation == 4) return Win98UserCharacters::Next(e, a[0], system_locale.ansi == 936, 0);
+    if (operation == 5) return Win98UserCharacters::Previous(e, a[0], a[1], system_locale.ansi == 936, 0);
     if (operation == 6) return Win98UserCharacters::Next(e, a[1], true, a[0]);
     return Win98UserCharacters::Previous(e, a[1], a[2], true, a[0]);
 }

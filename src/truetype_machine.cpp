@@ -61,6 +61,7 @@ struct State
     U view_top = ViewBase;
     Handle handles[HandleCount] = {};
     U last_error = 0, locale = 0x409;
+    bool chinese = false;
     U entries[EntryEnd] = {};   // address of each driver entry, from FileView up
     Reader reader = nullptr;
     Query query = nullptr;
@@ -368,9 +369,9 @@ U Serve(const char *name, U esp)
     if (is("RegOpenKeyA") || is("RegCreateKeyExA") || is("RegQueryValueExA") || is("RegCloseKey"))
         return RegistryCall(name, esp);
     if (is("GetSystemDefaultLCID"))
-        return machine.locale;
+        return machine.chinese ? 0x804 : machine.locale;
     if (is("GetOEMCP"))
-        return 437;
+        return machine.chinese ? 936 : 437;
     if (is("GetCurrentProcessId"))
         return 1;
     if (is("lstrlenA"))
@@ -601,9 +602,9 @@ U Long(const unsigned char *p) { return Word(p) | Word(p + 2) << 16; }
 // pushes the checksum of the thunk script, its own name and the target table:
 // one stub per entry, ascending. The stub of a driver entry pops the 16-bit
 // arguments and calls the driver; its other calls go through import jumps
-// (FF 25). The checksum is that of the interface with these 35 entries, so
-// another one has no known order and is refused.
-constexpr U FontThunkChecksum = 0x000a8e4e;
+// (FF 25). The Chinese GDI adds an entry before the font driver and
+// extends OpenFile and CloseFile. Only these two layouts are known.
+constexpr U FontThunkChecksum = 0x000a8e4e, ChineseFontThunkChecksum = 0x000b2ad1;
 bool FindEntries(const unsigned char *image, U size, U text, U text_end)
 {
     static const char name[] = "FdThkConnectionDataSL";
@@ -615,10 +616,15 @@ bool FindEntries(const unsigned char *image, U size, U text, U text_end)
             title = i;
     U table = 0;
     for (U i = text; title && i + 17 <= text_end && !table; ++i)
-        if (image[i] == 0x68 && Long(image + i + 1) == FontThunkChecksum && image[i + 5] == 0x68 &&
+        if (image[i] == 0x68 && image[i + 5] == 0x68 &&
+            (Long(image + i + 1) == FontThunkChecksum || Long(image + i + 1) == ChineseFontThunkChecksum) &&
             Long(image + i + 6) == ImageBase + title && image[i + 10] == 0x68 && image[i + 15] == 0x52 &&
             image[i + 16] == 0xe9)
+        {
+            machine.chinese = Long(image + i + 1) == ChineseFontThunkChecksum;
             table = Long(image + i + 11) - ImageBase;
+            if (machine.chinese) table += 4;
+        }
     if (table < text || table >= text_end || text_end - table < EntryEnd * 4)
         return false;
     for (U n = FileView; n < EntryEnd; ++n)
@@ -752,6 +758,7 @@ void SetReader(Reader reader) { machine.reader = reader; }
 void SetQuery(Query query) { machine.query = query; }
 void SetLocale(U locale) { machine.locale = locale; }
 bool Started() { return machine.started; }
+U HeaderExtra() { return machine.chinese ? 8 : 0; }
 const char *Failure() { return machine.failure; }
 
 bool Start()
@@ -814,6 +821,27 @@ U Call(U entry, const U *arguments, U count, bool &ok)
     ok = false;
     if (!machine.started || machine.stopped || entry < FileView || entry >= EntryEnd)
         return 0;
+    U extra[3]{};
+    if (machine.chinese && entry == OpenFile && count == 2)
+    {
+        // The third argument points to a file-view descriptor. A null
+        // mapping asks the driver to open the file by name. Flags at +8
+        // select the regular horizontal face.
+        const U view = StackBase + StackBytes - 64;
+        const U empty[4]{};
+        if (!Put(view, empty, sizeof empty)) return 0;
+        extra[0] = arguments[0];
+        extra[1] = arguments[1];
+        extra[2] = view;
+        arguments = extra;
+        count = 3;
+    }
+    else if (machine.chinese && entry == CloseFile && count == 1)
+    {
+        extra[0] = arguments[0];
+        arguments = extra;
+        count = 2;
+    }
     U esp = StackBase + StackBytes - 64 - count * 4;
     for (U i = 0; i < count; ++i)
         SetDword(esp + i * 4, arguments[i]);

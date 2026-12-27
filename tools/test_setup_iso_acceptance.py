@@ -95,6 +95,60 @@ class Acceptance(unittest.TestCase):
             action.assert_not_called()
         self.assertFalse(target.exists())
 
+    def test_chinese_import_reuses_completed_disk(self):
+        record = dict(self.known, language='CN')
+        work = self.root / 'work'
+        disk = work / record['sha256'][:16] / 'disk.raw'
+        disk.parent.mkdir(parents=True)
+        disk.write_bytes(b'disk')
+        disk.with_name('state.json').write_text('{}')
+        with patch.object(setup, 'language', 'EN'), patch.object(setup, 'check_iso', return_value=record), \
+                patch.object(setup, 'read_product_key') as key, patch.object(setup, 'import_folder') as copy:
+            target = self.root / 'C'
+            self.assertEqual(setup.setup(self.iso, folder=target, work_root=work, user=True), 0)
+            key.assert_not_called()
+            copy.assert_called_once_with(disk, record, target, True, iso_path=self.iso.resolve())
+        self.assertEqual(disk.read_bytes(), b'disk')
+
+    def test_disk_only_preserves_the_disk_and_existing_drive(self):
+        target = self.root / 'C'
+        target.mkdir()
+        marker = target / setup.win98_c.MARKER
+        marker.write_bytes(b'existing installation')
+        record = dict(self.known, language='CN')
+        work = self.root / 'work'
+        disk = work / record['sha256'][:16] / 'disk.raw'
+
+        def prepare(floppy, boot, key, scratch):
+            answer = setup.answer_file(key)
+            self.assertIn(b'Locale=L0804\r\n', answer)
+            self.assertIn(b'SelectedKeyboard=KEYBOARD_00000409\r\n', answer)
+            self.assertIn(b'TimeZone="China"', answer)
+            floppy.write_bytes(answer)
+
+        def install():
+            return setup.setup(self.iso, folder=target, work_root=work, product_key='X' * 25,
+                               disk_only=True, keep_install=False)
+
+        with patch.object(setup, 'language', 'EN'), patch.object(setup, 'check_iso', return_value=record), \
+                patch.object(setup, 'require_commands'), patch.object(setup, 'inspect_iso', return_value=b'boot'), \
+                patch.object(setup, 'check_boot_files'), patch.object(setup, 'stage_finish'), \
+                patch.object(setup, 'prepare_disk', lambda path: path.write_bytes(b'disk')), \
+                patch.object(setup, 'prepare_floppy', prepare), patch.object(setup, 'run_setup') as run, \
+                patch.object(setup, 'validate_disk') as validate, patch.object(setup, 'import_folder') as copy, \
+                patch.object(setup, 'complete') as complete:
+            self.assertEqual(install(), 0)
+            validate.assert_called_once_with(disk)
+            self.assertTrue(disk.with_name('state.json').is_file())
+            self.assertFalse(disk.with_name('setup-floppy.img').exists())
+            self.assertEqual(install(), 0)
+            self.assertEqual(validate.call_count, 2)
+            run.assert_called_once()
+            copy.assert_not_called()
+            complete.assert_not_called()
+        self.assertEqual(disk.read_bytes(), b'disk')
+        self.assertEqual(marker.read_bytes(), b'existing installation')
+
     def test_packaged_setup_imports_without_the_checkout_or_python_packages(self):
         scripts = self.root / 'setup'
         scripts.mkdir()

@@ -1,5 +1,5 @@
 {
-  "comment": "Exact image hashes are a fast path. Other image layouts must match a validated English, German or Spanish Windows 98 SE Full install SKU and every original critical file pin of that language. Upgrade, First Edition, other languages and unprofiled SKUs are unsupported. Content compatibility does not establish bootability.",
+  "comment": "Exact image hashes are a fast path. Other image layouts must match a validated English, German, Spanish or Simplified Chinese Windows 98 SE Full install SKU and every original critical file pin of that language. Upgrade, First Edition, other languages and unprofiled SKUs are unsupported. Content compatibility does not establish bootability.",
   "isos": [
     {
       "name": "Windows 98 Second Edition",
@@ -224,6 +224,89 @@
         "EXPLORER.EXE": {
           "size": 180224,
           "sha256": "305f5842941d0bed336638cd60eeda5a72219b5ad23e99e7b08582f73e62f8a7"
+        }
+      }
+    },
+    {
+      "id": "win98se-cn-4.10.2222",
+      "name": "Windows 98 Second Edition (compatible Simplified Chinese Full install content)",
+      "language": "CN",
+      "os_version": "4,10,0,2222",
+      "full_product_types": [
+        "9"
+      ],
+      "upgrade_product_types": [
+        "2"
+      ],
+      "media_evidence": [
+        {
+          "name": "Windows 98 SE Simplified Chinese",
+          "sha256": "2ace6660975ae4973f91f59f218106d64dc0368c58ae4bc59913aad22131e0a2",
+          "product_type": "9",
+          "critical_files_match": true,
+          "el_torito_descriptor": true
+        }
+      ],
+      "files": {
+        "USER.EXE": {
+          "size": 659975,
+          "sha256": "f60fb67ef0bc261946884002d3ea6b2a2b2f40856883ac4dc211f5009b097824"
+        },
+        "DIBENG.DLL": {
+          "size": 202800,
+          "sha256": "b7c0b676cd8c9960da4c53deae8de846d1251e9534ef4e4b2f05c988306dd2bd"
+        },
+        "KERNEL32.DLL": {
+          "size": 475136,
+          "sha256": "d4b6036155623d804c678c977afbebde3346051b74c74c0924bd826b13bce2d1"
+        },
+        "LOCALE.NLS": {
+          "size": 174996,
+          "sha256": "6b3ad917b262fd4a098ac8830703c6f2d20364253399d4c728a2a91b7550e74d"
+        },
+        "CP_1252.NLS": {
+          "size": 9866,
+          "sha256": "6ac031ebf6b0acb242f1791035614b691ecba93360ebb3ec2bed464379771470"
+        },
+        "MSVCRT.DLL": {
+          "size": 266293,
+          "sha256": "2d5670881a6d13a100e37da297f6eeb876f68b63073a28eb5d650625c60f9bf7"
+        },
+        "UNICODE.NLS": {
+          "size": 34676,
+          "sha256": "3d8d27915d9e0d7d9e5ae9fe31038239818f57a48471a933d4c5fc86d8c3492d"
+        },
+        "USER32.DLL": {
+          "size": 69632,
+          "sha256": "3e8d42f451381ec1fa6f0262fc1cddb5d6072cc991ba06a7c343699c2f92c69f"
+        },
+        "SHELL32.DLL": {
+          "size": 1400832,
+          "sha256": "abe431f84abbda74da9a736595a0e83a2eea1b79c141af314909faa34d884304"
+        },
+        "EXPLORER.EXE": {
+          "size": 180224,
+          "sha256": "260a1d2fc263bf9da8fb1bc38b19ab5c5d678a660839c183971a430f6d02375b"
+        },
+        "CP_866.NLS": {
+          "size": 7496,
+          "sha256": "1308b19b2405fd3d48db528fca343f2215732f5057b6e1f2917b5d29856ec90f"
+        },
+        "CP_936.NLS": {
+          "size": 537858,
+          "sha256": "153b8b98979ef4c7682a159bbffebb99f3e8d81677053406f2c9ab7c64c65457"
+        },
+        "BASE5.CAB": {
+          "size": 698880,
+          "sha256": "22280f475ee2eb3b51e31dced18d6e0ae94c0d2e2b8e7dd417c091ff2e26046e"
+        },
+        "BASE6.CAB": {
+          "size": 1511099,
+          "sha256": "e636da238138c136e72593f2d55fa2e11190f3879e925161baff918791c22649"
+        },
+        "CATALOG4.CAB": {
+          "size": 296160,
+          "sha256": "f9f68e8f5683347d21c2af5b65597337d72a537fb28a2f55afbceb2feddfd62c"
         }
       }
     }

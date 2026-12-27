@@ -2,6 +2,7 @@
 #include "x86_app.h"
 #include "win98_font_width.h"
 #include "win98_font_query.h"
+#include "win98_simsun.h"
 #include "gdi_truetype.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
@@ -50,6 +51,20 @@ unsigned Application::FontWidthApi(ApiName name,const unsigned*a){
         Win98FontWidth::ExpandAbc(memory,a[3],count);return result;
     }
     int probe=0;Gdi::TEXTMETRICA metrics{};
+    if (system_locale.ansi == 936 && Win98SimSun::lookup && count && first <= last &&
+        a[3] && virtual_memory.Access(a[3], count * 4, true) &&
+        Gdi::GetTextMetricsA(a[0], &metrics) && metrics.tmCharSet != 2) {
+        // The page can encode a whole ideograph in two bytes. Measuring
+        // those as two unrelated bytes gives a zero-width heading in MSHTML.
+        int widths[256];
+        if (!Gdi::GetCharWidth32A(a[0], 0, 255, widths)) return 0;
+        for (U i = 0; i < count; ++i) {
+            const U code = Win98SimSun::Narrow(first + i);
+            const int advance = code <= 255 ? widths[code] : int(Win98SimSun::lookup(code, metrics.tmHeight).size);
+            if (!Store(a[3] + i * 4, &advance, 4)) return 0;
+        }
+        return 1;
+    }
     if(a[3]&&count&&first<=last&&last!=65535&&Gdi::GetTextMetricsA(a[0],&metrics)&&
        metrics.tmCharSet==0&&Gdi::GetCharWidth32A(a[0],0,0,&probe)){
         struct E:Memory{
