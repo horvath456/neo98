@@ -4,9 +4,13 @@
 // (tools/host_volume.h ToGuest and Drive::Folder::spelled);
 // tools/test_host_volume_names.py.
 #include "host_volume.h"
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_set>
+#include <vector>
 
 static unsigned checks = 0, failed = 0;
 #define CHECK(condition)                                                                           \
@@ -88,6 +92,53 @@ int main(int argc, char **argv)
         }
         // Not one of the code page's letters: a filler, no control character.
         CHECK(HostVolume::ToGuest("n\xcc\x8c \xc4\x9b \xf0\x9f\x98\x80 \xff") == "n_ _ _ _");
+    }
+    // Thousands of names with the same first letters, as in sound\\Streams of
+    // Enter the Matrix (5,182 files): the first look gives each an alias of
+    // its own, the ones the search from ~1 gives, and does not take minutes.
+    {
+        const std::string many = scratch + "/many", folder = many + "/Streams";
+        CHECK(!mkdir(many.c_str(), 0755) && !mkdir(folder.c_str(), 0755));
+        constexpr unsigned Files = 4000;
+        std::vector<std::string> names;
+        for (unsigned i = 0; i < Files; ++i)
+        {
+            char name[40];
+            snprintf(name, sizeof name, "%s_speech_%04u.adp", i % 4 ? "dd0x" : "DD0Y", i);
+            names.push_back(name);
+            FILE *file = fopen((folder + "/" + name).c_str(), "w");
+            CHECK(file && !fclose(file));
+        }
+        std::sort(names.begin(), names.end());
+        std::unordered_set<std::string> taken;
+        struct Environment
+        {
+            std::unordered_set<std::string> &taken;
+            bool Taken(const char *candidate) { return taken.count(candidate) != 0; }
+        } environment{taken};
+        const auto start = std::chrono::steady_clock::now();
+        for (const bool writable : {false, true})
+        {
+            taken.clear();
+            HostVolume::Drive volume;
+            CHECK(volume.Open(many.c_str(), writable, "MANY"));
+            Volume::Entry entry;
+            for (const auto &name : names)
+            {
+                char alias[13] = {};
+                CHECK(Win98ShortAlias::Generate(environment, name.c_str(), alias));
+                taken.insert(alias);
+                CHECK(volume.Find(("F:\\Streams\\" + name).c_str(), entry) && !strcmp(entry.alias, alias));
+            }
+            CHECK(volume.Find("F:\\Streams\\DD0X_~10.ADP", entry) && names[1009] == entry.name);
+            Volume::Entry made;
+            // DD0~1000 is the last of the other beginning's names.
+            if (writable)
+                CHECK(!volume.Create("F:\\Streams\\dd0x_speech_new.adp", 128, false, made) && !strcmp(made.alias, "DD0~3002.ADP"));
+        }
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+        printf("%u files with two beginnings: %.1f s\n", Files, took.count());
+        CHECK(took.count() < 30);
     }
     printf("host volume names: %u checks, %u failed\n", checks, failed);
     return failed ? 1 : 0;

@@ -181,6 +181,21 @@ void Application::AccountThreadQuantum(unsigned index, unsigned long long began)
     }
     else t.control_quantum_us = unsigned(elapsed);
 }
+// A thread of this process got the object it waited for. Windows 98 switches
+// to it at once when its priority is higher than the one of the running
+// thread, and programs live on that: Command & Conquer reads the state of its
+// screen and of its sound without a lock, because its timer thread
+// (THREAD_PRIORITY_TIME_CRITICAL) runs to its next wait before the program
+// goes on. The program went on until its turn was over, and the timer thread
+// then drew on a screen that was unlocked meanwhile, or asked a sound buffer
+// that was gone. RunTurn clears the mark, so one that was made while no
+// thread of the process ran means nothing.
+void Application::WakeThread(unsigned index)
+{
+    if (index != current_thread &&
+        threads[index].control_priority.effective > threads[current_thread].control_priority.effective)
+        turn_lost = true;
+}
 void Application::PreemptThreadControl()
 {
     if (state == Failed || state == Exited) return;
@@ -275,6 +290,17 @@ bool Application::StateResume()
     // frames are entered again (Application::ResumeHostCall).
     if (t.host_resume)
         return Service();
+    // A wait for objects that a signal has ended since the load: the thread
+    // was given them, so the call is not made again.
+    const auto wait = t.object_wait;
+    t.object_wait = {};
+    if (wait.done)
+    {
+        t.block = 0;
+        t.deadline = 0;
+        waiting = false;
+        return FinishGate(pending, wait.result);
+    }
     if (strcmp(item.name, "SuspendThread") || Win16Process())
         return Service();
     ThreadControlEnvironment e(*this);

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "../src/x86_app.h"
-#include "system_tree_host.h"
-#include "test_menu_input.h"
+#include <atomic>
+#include <cassert>
 #include <cstdio>
 #include <cstdlib>
-#include <vector>
-#include <cassert>
 #include <cstring>
+#include <vector>
+#define private public
+#include "../src/x86_app.h"
+#undef private
+#include "system_tree_host.h"
+#include "test_menu_input.h"
 static std::vector<unsigned char> load(const char *name)
 {
     FILE *f = fopen(name, "rb");
@@ -91,10 +94,16 @@ int main(int argc, char **argv)
         fwrite(rgb, 1, 3, out);
     }
     fclose(out);
+    // Nothing to do is nothing drawn. The clock of the machine stands here: the
+    // caret blinks every 550 ms, and a blink in between is a picture of its own.
+    X86::Application::PauseMachine(true);
+    idle(*app);
+    User::Render();
     const unsigned before = app->ApiCalls(), frame = User::FrameSerial();
     for (unsigned i = 0; i < 100; ++i)
         assert(app->Pump() == X86::Application::Idle);
     assert(app->ApiCalls() == before && !User::Render() && User::FrameSerial() == frame);
+    X86::Application::PauseMachine(false);
     // The original unsaved-document path enters MessageBox from inside its WndProc.
     // Pump must return while that x86/C++ call chain waits for real dialog input.
     unsigned edit_focus=User::GetFocus();

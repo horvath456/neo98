@@ -23,8 +23,11 @@ MAX_CAB_INDEX = 2 << 20
 MAX_CAB_TOTAL = 256 << 20
 MAX_FILE = 16 << 20
 EXTRACT_TIMEOUT = 30
-MIN_FREE_SPACE = 8 << 30
+# What a copy into the temporary directory leaves free there.
+MIN_FREE_SPACE = 64 << 20
 MANIFEST = Path(__file__).with_name('win98_isos.json')
+# Setup's name in the WIN98 folder: the Spanish CD translates it.
+SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE'}
 SAFE_NAME = re.compile(r'[A-Z0-9_][A-Z0-9_.-]{0,126}\Z')
 
 
@@ -78,7 +81,7 @@ def setup_files(iso: Path) -> dict:
         if _both(pvd, 120, 2) != 1 or _both(pvd, 124, 2) != 1:
             _fail('Multi-volume ISO9660 images are unsupported')
 
-        def record(data):
+        def record(data, root=False):
             if len(data) < 34 or data[0] != len(data):
                 _fail('Malformed ISO9660 directory record')
             n = data[32]
@@ -102,10 +105,12 @@ def setup_files(iso: Path) -> dict:
             if name.endswith(';1'):
                 name = name[:-2]
             if not SAFE_NAME.fullmatch(name) or name in ('.', '..') or '..' in name:
+                if root:  # Only WIN98 is ever looked up there.
+                    return None, (lba, size, flags)
                 _fail(f'Unsafe ISO9660 filename: {raw!r}')
             return name, (lba, size, flags)
 
-        def directory(entry):
+        def directory(entry, root=False):
             lba, size, flags = entry
             if not flags & 2 or size > MAX_DIRECTORY or not size:
                 _fail('Invalid or oversized ISO9660 directory')
@@ -122,7 +127,7 @@ def setup_files(iso: Path) -> dict:
                     continue
                 if length > SECTOR - at % SECTOR or at + length > size:
                     _fail('Truncated ISO9660 directory record')
-                name, item = record(data[at:at + length])
+                name, item = record(data[at:at + length], root)
                 if name is not None:
                     if name in result:
                         _fail(f'Duplicate ISO9660 filename: {name}')
@@ -131,11 +136,11 @@ def setup_files(iso: Path) -> dict:
             return result
 
         _, root = record(pvd[156:156 + pvd[156]])
-        entries = directory(root)
+        entries = directory(root, root=True)
         if 'WIN98' not in entries:
             _fail('ISO has no WIN98 setup directory')
         files = directory(entries['WIN98'])
-        for name in ('SETUP.EXE', 'SMARTDRV.EXE'):
+        for name in (next((n for n in SETUP_PROGRAMS.values() if n in files), 'SETUP.EXE'), 'SMARTDRV.EXE'):
             if name not in files or files[name][2] & 2 or not files[name][1]:
                 _fail(f'WIN98 is missing a normal file {name}')
         return files
@@ -174,7 +179,7 @@ def setup_tree(iso: Path, folder: str) -> dict:
             _fail('Missing or invalid ISO9660 primary volume')
         limit = min(_both(volume, 80, 4) * SECTOR, image_size)
 
-        def entries(lba, size):
+        def entries(lba, size, looking=False):
             if size > MAX_DIRECTORY or not size or lba * SECTOR + size > limit:
                 _fail('Invalid or oversized ISO9660 directory')
             data = _read(image, lba * SECTOR, size)
@@ -199,6 +204,8 @@ def setup_tree(iso: Path, folder: str) -> dict:
                     _fail('Undecodable ISO9660 filename')
                 name = name.split(';', 1)[0]
                 if not JOLIET_NAME.fullmatch(name) or '..' in name:
+                    if looking:  # Only the folder on the way to the tree matters.
+                        continue
                     _fail(f'Unsafe ISO9660 filename: {raw!r}')
                 lba_, size_ = _both(record, 2, 4), _both(record, 10, 4)
                 if lba_ * SECTOR > limit or size_ > limit - lba_ * SECTOR:
@@ -208,7 +215,7 @@ def setup_tree(iso: Path, folder: str) -> dict:
         root = volume[156:156 + 34]
         here = (_both(root, 2, 4), _both(root, 10, 4))
         for part in ('WIN98', folder.upper()):
-            found = next((e for e in entries(*here) if e[0] == part and e[3]), None)
+            found = next((e for e in entries(*here, looking=True) if e[0] == part and e[3]), None)
             if found is None:
                 return {}
             here = found[1:3]
@@ -381,6 +388,15 @@ def _sources(index, filename):
     return matches[0][0], matches[0][1]
 
 
+def _check_cabinet_space(directory, size):
+    required = size + MIN_FREE_SPACE
+    free = shutil.disk_usage(directory).free
+    if free < required:
+        mib = 1 << 20
+        _fail('Not enough free space in the temporary directory for cabinet validation: '
+              f'{(required + mib - 1) // mib} MiB required, {free // mib} MiB available.')
+
+
 def _content_files(iso, files, wanted):
     with Path(iso).open('rb') as image:
         index = _cabinet_index(image, files)
@@ -394,16 +410,14 @@ def _content_files(iso, files, wanted):
             needed.add(name)
             pending.extend(index[name][d] for d in ('previous', 'next') if index[name][d])
         required = sum(files[name][1] for name in needed)
-        # Bundled setup scripts live inside the signed application. Keep
-        # temporary cabinet copies in the user's temporary directory.
-        if shutil.disk_usage(tempfile.gettempdir()).free < required + MIN_FREE_SPACE:
-            _fail('Not enough free space for private cabinet validation')
+        # Bundled setup scripts live inside the signed application. The
+        # copies go where setup keeps its temporary files.
+        _check_cabinet_space(tempfile.gettempdir(), required)
         with tempfile.TemporaryDirectory(prefix='win98-iso-') as tmp:
             target = Path(tmp)
             for name in sorted(needed):
                 lba, size, _ = files[name]
-                if shutil.disk_usage(target).free < size + MIN_FREE_SPACE:
-                    _fail('Not enough free space for private cabinet validation')
+                _check_cabinet_space(target, size)
                 image.seek(lba * SECTOR)
                 with (target / name).open('wb') as out:
                     left = size
@@ -458,6 +472,10 @@ def content_record(iso: Path, *, digest=None) -> dict:
     languages = sorted({p['language'] for p in profiles})
     if language not in languages:
         _fail(f'Unsupported SETUPPP.INF language {language!r}; expected ' + ' or '.join(languages))
+    # setup_files took the name of any language.
+    program = SETUP_PROGRAMS[language]
+    if program not in files or files[program][2] & 2 or not files[program][1]:
+        _fail(f'WIN98 is missing a normal file {program}')
     candidates = [p for p in profiles if p['os_version'] == version and p['language'] == language]
     if not candidates:
         _fail(f'Unsupported SETUPPP.INF OS_VERSION {version!r}; expected Windows 98 SE 4,10,0,2222')

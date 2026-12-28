@@ -58,7 +58,7 @@ unsigned Application::TreeNotify(Tree &tree, unsigned code, unsigned action,
   if (!p)
     return 0;
   Store(p, data, sizeof data);
-  unsigned result = CallWindow(User::Parent(tree.hwnd), 0x4e, data[1], p);
+  unsigned result = NotifyParent(User::Parent(tree.hwnd), 0x4e, data[1], p);
   Free(p);
   return result;
 }

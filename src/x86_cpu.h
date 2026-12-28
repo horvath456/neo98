@@ -271,6 +271,10 @@ class Cpu
     virtual void AttachFrame(void *) {}
     // False for a backend whose processors do not share a place.
     virtual bool SwitchCosts(SwitchCost &) const { return false; }
+    // Did the timer of the time slice tick while the host served the guest?
+    // Such a tick stops nothing; the next look at the turn asks for it. The
+    // answer takes it away.
+    virtual bool LateTick() { return false; }
     virtual unsigned AddTrace(TraceKind, unsigned begin, unsigned end, TraceHook, void *context) = 0;
 
     // Saved states (src/x86_state.h). A state

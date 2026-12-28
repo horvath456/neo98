@@ -334,7 +334,7 @@ void Application::DinputEvent(unsigned i, unsigned offset, unsigned value, unsig
     if (const unsigned event = Read32(i + 0x30); (event & 0xff000000u) == 0x8e000000u)
     {
         const unsigned object = (event & 0xffffffu) - 1;
-        if (object < KernelObjectSlots) events[object].signaled = true;
+        if (object < KernelObjectSlots) SignalEvent(object);
     }
     const unsigned head = Read32(i + 0x10), table = Read32(i + 0x3c);
     if (!head || !table || offset >= Read32(i + 0x38)) return;

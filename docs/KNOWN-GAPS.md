@@ -89,6 +89,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | The sheet a 16-bit program gets from COMMCTRL, and the MS-DOS program pages, do not send `PSN_QUERYINITIALFOCUS` when a page becomes the current one | `src/x86_property_sheet.cpp` (`FocusPage`) | COMCTL32 sends it (PROPERTY-SHEET-KEYS.md); the 16-bit COMMCTRL does not | none found | 3 |
 | DDEML: `XTYP_ADVSTART` is refused, so there are no advise links | `src/x86_dde.cpp` (`DdeClientTransaction`) | the server sends the item at every change | none found | 3 |
 | `DdeConnectList` finds the servers of the process alone; `DdeConnect` finds those of other processes and servers without DDEML too | `src/x86_dde.cpp` | both ask every window | none found | 3 |
+| KernelEx (4.5.2 and before) stays off: its DLL is refused at the start of MPREXE.EXE, as KernelEx refuses itself in the safe mode, its functions are not there, and its own check after the installation says that it "has not been properly installed" (`PatchesOriginalKernel`; `tools/test_kernelex_host.py`) | `src/x86_modules.cpp` | KernelEx searches the code of Microsoft's KERNEL32.DLL for instruction patterns, takes KERNEL32's internal tables and functions from them and changes KERNEL32 through a VxD; Neo98's KERNEL32 has neither that code nor those tables | programs for Windows 2000 and later that need KernelEx | 2 |
 
 ## Behaviour the pages name
 

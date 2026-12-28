@@ -112,6 +112,15 @@ int main(int argc, char **argv)
             return 0;
         }))
         return session.forwarded ? 0 : 1;
+    {
+        // The refresh rate of Windows (tools/host_refresh.h). The pictures
+        // reach the screen with its page flips, whatever the rate.
+        const unsigned monitor = HostRefresh::MonitorOr(int((output->Refresh() + 500) / 1000));
+        X86::Application::SetRefreshRate(HostRefresh::Guest(options.refresh, monitor));
+        if (options.refresh != HostRefresh::Usual)
+            fprintf(stderr, "NEO98 KMS refresh choice=%s guest=%u monitor=%u\n", HostRefresh::Text(options.refresh).c_str(),
+                    X86::Application::RefreshHertz(), monitor);
+    }
     User::ShowPointer(true);
     // A full-screen program the GPU draws: its picture goes to the screen as
     // it is. The guest reads it back only when it looks at the bytes
@@ -138,7 +147,7 @@ int main(int argc, char **argv)
     struct DirectEnd { decltype(leave_direct) &leave; ~DirectEnd() { leave(); } } direct_end{leave_direct};
 #endif
 
-    const bool german = HostKeymap::German();
+    const unsigned language = HostKeymap::Language();
     unsigned modifiers = 0, buttons = 0;
     bool numlock = true, running = true;
     double pointer_x = 0, pointer_y = 0;
@@ -168,9 +177,9 @@ int main(int argc, char **argv)
         // Ctrl+Alt+Backspace ends NEO98, there is no window to close.
         if (down && usage == 0x2a && (modifiers & 0x11) && (modifiers & 0x44)) { running = false; return; }
         unsigned usb = modifiers;
-        if (german && (modifiers & 64)) usb |= 1;
+        if (language != 0x409 && (modifiers & 64)) usb |= 1;
         session.app->KeyboardModifiers(usb);
-        const auto key = UsbKeys::Map(usage, german, numlock);
+        const auto key = UsbKeys::Map(usage, language, numlock);
         if (key.vk) session.app->RawKey(key.vk, 0, down, key.scan, key.extended);
     };
     sink.move = [&](double dx, double dy) {
@@ -322,7 +331,7 @@ int main(int argc, char **argv)
 #endif
         const bool idle = session.app->Pump(8) == X86::Application::Idle;
         render(false);
-        if (!script.Pump(*session.app, shot)) running = false;
+        if (!script.Pump(*session.app, language, shot)) running = false;
         unsigned flags = 0, code = 0;
         if (session_end.requested || X86::Application::SessionCommitted(flags, code)) running = false;
         if (options.seconds && std::chrono::steady_clock::now() - start >= std::chrono::seconds(options.seconds)) { expired = true; break; }

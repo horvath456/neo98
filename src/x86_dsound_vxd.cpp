@@ -346,7 +346,7 @@ void Application::FreeDsoundVxd()
 void Application::DsoundVxdSetEvent(unsigned handle)
 {
     const unsigned object = (handle & 0xffffffu) - 1;
-    if ((handle & 0xff000000u) == 0x8e000000u && object < KernelObjectSlots) events[object].signaled = true;
+    if ((handle & 0xff000000u) == 0x8e000000u && object < KernelObjectSlots) SignalEvent(object);
 }
 
 // The position notifications of a source between the place the last pass

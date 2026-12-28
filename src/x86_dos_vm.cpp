@@ -757,7 +757,7 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
     // language of its layout handle; DOSBox's names for them.
     {
         static const struct { unsigned language; const char *layout; } layouts[] = {
-            {0x407, "gr"}, {0x409, "us"}, {0x809, "uk"}, {0x40c, "fr"}, {0x80c, "be"}, {0x410, "it"}, {0x40a, "sp"},
+            {0x407, "gr"}, {0x409, "us"}, {0x809, "uk"}, {0x40c, "fr"}, {0x80c, "be"}, {0x410, "it"}, {0x40a, "sp"}, {0x80a, "la"},
             {0x413, "nl"}, {0x807, "sg"}, {0x41d, "sv"}, {0x414, "no"}, {0x406, "dk"}, {0x40b, "su"}, {0x816, "po"},
             {0x416, "br"}, {0x405, "cz"}, {0x415, "pl"}, {0x40e, "hu"}, {0x419, "ru"}};
         const unsigned language = keyboard_layout_state.entries[0].layout & 0xffff;

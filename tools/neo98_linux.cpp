@@ -338,6 +338,10 @@ int main(int argc, char **argv)
     }
     LinuxGtk::persistent_settings = preferences.Enabled();
     const bool restore_seamless_after_fullscreen = options.seamless && options.fullscreen;
+    // The safe mode has the desktop of 640 by 480 in a window or in full
+    // screen; the seamless view comes back with the next start.
+    const bool seamless_after_safe_mode = options.safe_mode && options.seamless;
+    if (options.safe_mode) options.desktop_width = 640, options.desktop_height = 480;
     if (options.fullscreen || options.desktop_width)
         options.seamless = false;
 #ifndef NEO98_WITH_VULKAN
@@ -633,7 +637,7 @@ int main(int argc, char **argv)
     });
     LinuxHost::native_input = [&](const std::string &action,const std::string &value) { return seamless.Input(action,value); };
     User::ShowPointer(true);
-    const bool german = HostKeymap::German();
+    const unsigned language = HostKeymap::Language();
     HostMenu::State menu;
     LinuxScroll::Wheel host_wheel;
     LinuxHost::scroll_input = [&](bool trackpad, double up, double right, bool first, bool momentum) {
@@ -655,6 +659,27 @@ int main(int argc, char **argv)
         HostMenu::Perform(options.program_action.empty() ? "open" : "open-normal", options.open_host.c_str());
     menu.scale = options.scale;
     menu.fullscreen = options.fullscreen;
+    menu.refresh = options.refresh;
+    // The refresh rate of Windows and of the window (tools/host_refresh.h).
+    // The monitor is asked once a second: the window can move to another one.
+    std::chrono::microseconds present_interval{};
+    auto refresh_asked = std::chrono::steady_clock::now();
+    auto follow_monitor = [&](bool say) {
+        refresh_asked = std::chrono::steady_clock::now();
+        SDL_DisplayMode mode{};
+        const int display = SDL_GetWindowDisplayIndex(window.get());
+        if (SDL_GetCurrentDisplayMode(display < 0 ? 0 : display, &mode)) mode.refresh_rate = 0;
+        menu.monitor_refresh = HostRefresh::MonitorOr(mode.refresh_rate);
+        const unsigned guest = HostRefresh::Guest(menu.refresh, menu.monitor_refresh), before = X86::Application::RefreshHertz();
+        X86::Application::SetRefreshRate(guest);
+        const unsigned shown = HostRefresh::Shown(guest, menu.monitor_refresh);
+        present_interval = HostRefresh::Interval(shown);
+        if (!say && guest == before) return;
+        printf("NEO98 HOST refresh choice=%s guest=%u shown=%u monitor=%u\n", HostRefresh::Text(menu.refresh).c_str(), guest, shown,
+               menu.monitor_refresh);
+        fflush(stdout);
+    };
+    follow_monitor(menu.refresh != HostRefresh::Usual);
 #ifdef NEO98_WITH_HOST_MEDIA
     // Media Center 98's full screen: the window too, unless it already is;
     // back afterwards. NEO98_MEDIA_HOST_FULLSCREEN=0 (tests) leaves it.
@@ -724,6 +749,7 @@ int main(int argc, char **argv)
     HostMenu::Update(menu);
     hardware.media_changed=[&](char letter,const std::string &path) {
         if(path.empty())roots.erase(letter);else roots[letter]=path;
+        if(!path.empty()&&Volume::Type(letter)==Volume::Cdrom)session.discs[letter]=path;else session.discs.erase(letter);
         session.RefreshDos(&roots);
     };
     session.RefreshDos(&roots);
@@ -830,7 +856,7 @@ int main(int argc, char **argv)
             session.Stop();
         }
     } stop_session{session};
-    bool running = true, reboot = false, expired = false, exitwindows_reboot = false, dos_mode_next = false, dos_mode_end = false;
+    bool running = true, reboot = false, safe_mode_next = false, expired = false, exitwindows_reboot = false, dos_mode_next = false, dos_mode_end = false;
     std::string state_restart;
     unsigned buttons = 0;
     int texture_width = 0, texture_height = 0;
@@ -1347,7 +1373,7 @@ int main(int argc, char **argv)
                    Sound::Shared().RenderedFrames(), Sound::Shared().AudibleFrames(), cpu / 100, cpu % 100);
             fflush(stdout);
         }
-        hardware.Pump(*session.app,preferences.Game().empty());
+        hardware.Pump(*session.app,preferences.Game().empty()&&!options.safe_mode);
 #ifdef NEO98_WITH_HOST_MEDIA
         compositor.Dispatch();
         media_embeds = !compositor.Socket().empty() && compositor.Clients() > 0 && !LinuxGtk::wayland_canvas && !seamless_enabled;
@@ -1560,10 +1586,10 @@ int main(int argc, char **argv)
                                (mods & KMOD_LALT ? 4 : 0) | (mods & KMOD_LGUI ? 8 : 0) |
                                (mods & KMOD_RCTRL ? 16 : 0) | (mods & KMOD_RSHIFT ? 32 : 0) |
                                (mods & KMOD_RALT ? 64 : 0) | (mods & KMOD_RGUI ? 128 : 0);
-                if (german && (mods & KMOD_RALT))
+                if (language != 0x409 && (mods & KMOD_RALT))
                     usb |= 1;
                 if (!machine_paused) session.app->KeyboardModifiers(usb);
-                auto key = UsbKeys::Map(event.key.keysym.scancode, german, mods & KMOD_NUM);
+                auto key = UsbKeys::Map(event.key.keysym.scancode, language, mods & KMOD_NUM);
                 // Keys during a pause reach nobody; one held when it began is
                 // released when it ends (pause_machine).
                 if (key.vk && !machine_paused)
@@ -1681,6 +1707,7 @@ int main(int argc, char **argv)
             else if (request.action == Action::Reboot)
             {
                 reboot = true;
+                safe_mode_next = request.value;
                 running = false;
             }
             else if (request.action == Action::Pause)
@@ -1778,6 +1805,7 @@ int main(int argc, char **argv)
                 if (make.program.empty()) map_host_file(path, make.program, true);
                 if (!guest_path) make.program_file = path;
                 make.source.scale = menu.scale;
+                make.source.refresh = menu.refresh;
                 make.source.seamless = menu.seamless;
                 make.source.online = menu.online;
                 make.source.net_listen = menu.net_listen;
@@ -1828,6 +1856,11 @@ int main(int argc, char **argv)
                     set_seamless(false);
                 menu.scale = request.value;
                 resize_after_frame = true;
+            }
+            else if (request.action == Action::RefreshRate)
+            {
+                menu.refresh = unsigned(request.value);
+                follow_monitor(true);
             }
             else if (request.action == Action::Seamless)
             {
@@ -1974,12 +2007,14 @@ int main(int argc, char **argv)
             }
             else if (request.action == Action::ChooseDriveD)
             {
+                // A read-only D: stays read-only with another folder.
+                const bool writable = !(Volume::Mounted('D') && Volume::Type('D') == Volume::Fixed && !Volume::Writable('D'));
                 auto drive = std::make_unique<HostVolume::Drive>();
-                if (drive->Open(request.path.c_str(), true, "HOST"))
+                if (drive->Open(request.path.c_str(), writable, "HOST"))
                 {
                     CdAudio::Stop('D');
                     CdAudio::Insert('D', nullptr);
-                    Volume::Mount('D', drive.get(), Volume::Fixed, true);
+                    Volume::Mount('D', drive.get(), Volume::Fixed, writable);
                     clipboard_drives.push_back(std::move(drive));
                     roots['D'] = request.path;
                     menu.drive_d = added_drive_d = request.path;
@@ -1988,6 +2023,7 @@ int main(int argc, char **argv)
                         menu.cdrom.clear();
                         menu.cdrom_letter = 0;
                         changed_cdroms['D'].clear();
+                        session.discs.erase('D');
                     }
                     session.app->ChangeMedium('D');
                     session.RefreshDos(&roots);
@@ -2020,6 +2056,8 @@ int main(int argc, char **argv)
                     menu.cdrom_letter = letter;
                     changed_cdroms[letter] = request.path;
                     session.app->ChangeMedium(letter);
+                    session.discs[letter] = request.path;
+                    session.RefreshDos(&roots);
                 }
                 else if (image->Open(request.path.c_str(), error))
                 {
@@ -2034,6 +2072,8 @@ int main(int argc, char **argv)
                     menu.cdrom_letter = letter;
                     changed_cdroms[letter] = request.path;
                     session.app->ChangeMedium(letter);
+                    session.discs[letter] = request.path;
+                    session.RefreshDos(&roots);
                 }
                 else
                     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "CD-ROM", error.c_str(), window.get());
@@ -2048,6 +2088,8 @@ int main(int argc, char **argv)
                 cd.reset();
                 roots.erase(letter);
                 changed_cdroms[letter].clear();
+                session.discs.erase(letter);
+                session.RefreshDos(&roots);
                 menu.cdrom.clear();
                 menu.cdrom_letter = 0;
             }
@@ -2224,6 +2266,7 @@ int main(int argc, char **argv)
                 frame_pump_ms = frame_render_ms = frame_menu_ms = 0;
             }
         }
+        if (std::chrono::steady_clock::now() - refresh_asked >= std::chrono::seconds(1)) follow_monitor(false);
         bool native_view = menu.seamless && !menu.fullscreen && !program_view;
         if (LinuxGtk::wayland_canvas) {
             int sw = 0, sh = 0, depth = 0; User::ScreenMode(sw,sh,depth);
@@ -2253,7 +2296,7 @@ int main(int argc, char **argv)
         if (seamless_enabled)
         {
             const auto now = std::chrono::steady_clock::now();
-            if (now - last_present >= std::chrono::milliseconds(16))
+            if (now - last_present >= present_interval)
             {
                 seamless.Present(window.get(), menu, pixels, texture_dirty || display_dirty);
                 last_present = now;
@@ -2302,7 +2345,7 @@ int main(int argc, char **argv)
         const bool video_new = false;
 #endif
         const auto now = std::chrono::steady_clock::now();
-        if ((texture_dirty || display_dirty) && (uncapped || video_new || now - last_present >= std::chrono::milliseconds(16)))
+        if ((texture_dirty || display_dirty) && (uncapped || video_new || now - last_present >= present_interval))
         {
             bool gpu_shown = false;
 #ifdef NEO98_WITH_VULKAN
@@ -2432,7 +2475,7 @@ int main(int argc, char **argv)
     if (menu.paused || auto_paused)
         pause_machine(false);
     auto saved_view = menu;
-    saved_view.seamless |= fullscreen_from_seamless;
+    saved_view.seamless |= fullscreen_from_seamless || seamless_after_safe_mode;
     preferences.Save(saved_view);
     seamless.Close();
     if (getenv("NEO98_PRESENT_STATS"))
@@ -2478,6 +2521,8 @@ int main(int argc, char **argv)
             if ((!strcmp(argv[i], "--load-state") || !strcmp(argv[i], "--open-host") ||
                  !strcmp(argv[i], "--activate-program") || !strcmp(argv[i], "--quit-program")) && i + 1 < argc)
             { ++i; continue; }
+            // Only the menu's "Restart in safe mode" starts in it again.
+            if (!strcmp(argv[i], "--safe-mode")) continue;
             if ((!strcmp(argv[i], "--drive") || !strcmp(argv[i], "--drive-readonly")) && i + 1 < argc &&
                 !added_drive_d.empty() && (argv[i + 1][0] == 'D' || argv[i + 1][0] == 'd') &&
                 argv[i + 1][1] == '=')
@@ -2499,7 +2544,7 @@ int main(int argc, char **argv)
         }
         if (!added_drive_d.empty())
         {
-            arguments.emplace_back("--drive");
+            arguments.emplace_back(Volume::Writable('D') ? "--drive" : "--drive-readonly");
             arguments.emplace_back("D=" + added_drive_d);
         }
         for (const auto &medium : changed_cdroms)
@@ -2508,7 +2553,8 @@ int main(int argc, char **argv)
                 arguments.emplace_back("--cdrom");
                 arguments.emplace_back(std::string(1, medium.first) + "=" + medium.second);
             }
-        arguments.emplace_back(menu.seamless ? "--seamless" : "--no-seamless");
+        if (safe_mode_next) arguments.emplace_back("--safe-mode");
+        arguments.emplace_back(menu.seamless || seamless_after_safe_mode ? "--seamless" : "--no-seamless");
         arguments.emplace_back(menu.fullscreen ? "--fullscreen" : "--no-fullscreen");
         arguments.emplace_back(menu.online ? "--online" : "--offline");
         arguments.emplace_back(menu.wifi ? "--wifi" : "--no-wifi");
@@ -2522,12 +2568,13 @@ int main(int argc, char **argv)
         arguments.emplace_back(menu.wheel_focus ? "--wheel-focus" : "--wheel-pointer");
         arguments.emplace_back("--scale");
         arguments.emplace_back(std::to_string(menu.scale));
+        arguments.insert(arguments.end(), {"--refresh-rate", HostRefresh::Text(menu.refresh)});
         if (!state_restart.empty()) { arguments.emplace_back("--load-state"); arguments.push_back(state_restart); }
         std::vector<char *> again;
         for (auto &argument : arguments)
             again.push_back(argument.data());
         again.push_back(nullptr);
-        printf("NEO98 HOST restart reason=%s\n", state_restart.empty() ? (getenv("NEO98_LINUX_STATE_ERROR") ? "state not loaded" : exitwindows_reboot ? "exitwindows" : dos_mode_end ? "ms-dos mode" : updates.Restart() ? "update" : "menu") : "load state");
+        printf("NEO98 HOST restart reason=%s\n", state_restart.empty() ? (getenv("NEO98_LINUX_STATE_ERROR") ? "state not loaded" : exitwindows_reboot ? "exitwindows" : dos_mode_end ? "ms-dos mode" : updates.Restart() ? "update" : safe_mode_next ? "safe mode" : "menu") : "load state");
         fflush(stdout);
         // The new image starts from the drive and the registry's journal:
         // what Windows wrote goes there first, as on macOS. exec runs no

@@ -167,6 +167,27 @@ struct State
     unsigned vs_booleans[IntegerConstants] = {}, ps_booleans[IntegerConstants] = {};
 };
 
+// What a texture stage computes for the colour or for the alpha. An operation
+// that takes the texture while none is set hands on the value so far, in the
+// first stage the diffuse one: Direct3D's own RGB device does so with every
+// operation it knows, and Black & White closes its frame with a quad that
+// only stays invisible that way (tools/test_d3d_no_texture_host.py).
+struct StageOperation
+{
+    unsigned op, arg1, arg2;                // D3DTOP_, D3DTA_
+    StageOperation(const State &state, unsigned stage, bool alpha, bool textured)
+    {
+        const unsigned *s = state.stage[stage] + (alpha ? 4 : 1);   // D3DTSS_ALPHAOP, D3DTSS_COLOROP
+        op = s[0], arg1 = s[1], arg2 = s[2];
+        if (textured || state.pixel_shader.tokens || op <= 1) return;
+        const bool first = (arg1 & 15) == 2 && op != 3;             // D3DTA_TEXTURE, but SELECTARG2
+        const bool second = (arg2 & 15) == 2 && op != 2;            // and SELECTARG1
+        // BLENDTEXTUREALPHA and BLENDTEXTUREALPHAPM, BUMPENVMAP and BUMPENVMAPLUMINANCE.
+        const bool inherent = op == 13 || op == 15 || op == 22 || op == 23;
+        if (first || second || inherent) op = 2, arg1 = 1;          // SELECTARG1 of D3DTA_CURRENT
+    }
+};
+
 // The vertex layout an FVF describes. Position is XYZRHW here, sixteen bytes
 // at offset zero; the other elements follow in the order the FVF defines.
 struct VertexLayout

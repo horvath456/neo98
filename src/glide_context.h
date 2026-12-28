@@ -33,6 +33,8 @@ class Host
     // Waits for the next vertical blank.
     virtual void Pace() = 0;
     virtual unsigned long long Microseconds() = 0;
+    // One picture of the monitor.
+    virtual unsigned long long RefreshMicroseconds() = 0;
     // Stops the program with a diagnosis; nothing is done in its place.
     virtual void Fail(const char *message) = 0;
     // A line of NEO98_TRACE_GLIDE.

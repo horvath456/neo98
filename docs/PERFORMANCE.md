@@ -13,7 +13,8 @@ points of the machine (an `idle=` step: no thread of any process runnable for
 300 ms):
 
 - **wall**: from the input to the moment the machine went quiet, the quiet
-  interval not counted. The host composes the screen at 60 frames a second,
+  interval not counted. The host composes the screen at 60 frames a second
+  (the refresh rate of a machine nobody changed, docs/DISPLAY-MODE.md),
   so the grain is about 16 ms.
 - **processor**: the processor time of the host process, all its threads,
   over the same interval (`/proc/PID/task/*/schedstat`). It includes the

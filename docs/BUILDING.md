@@ -56,10 +56,14 @@ Windows programs run on FEX by default. `NEO98_CPU=unicorn` switches to the
 Unicorn backend, which is slower but handy for comparing behavior. 16-bit
 programs always use Unicorn.
 
-The keys type what the layout of your keyboard says: Neo98 takes German or
-US English from your desktop session, or from the system's keyboard
-settings, and `NEO98_KEYMAP=DE` or `NEO98_KEYMAP=US` chooses one of the two
-yourself. [KEYBOARD-MAP.md](KEYBOARD-MAP.md) explains the details.
+The keys type what the layout of your keyboard says: Neo98 takes German, US
+English, Spanish or Latin American from your desktop session, or from the
+system's keyboard settings, and `NEO98_KEYMAP=DE`, `US`, `ES` or `LA` chooses
+one yourself. [KEYBOARD-MAP.md](KEYBOARD-MAP.md) explains the details.
+
+The menu bar and the setup assistant on the Mac are in Spanish when Spanish is the first language of
+the Mac, else in English. `NEO98_LANGUAGE=en` or `es` chooses one yourself.
+The texts are in `tools/host_text_mac.h`.
 
 Programs that write to drive C: really change it. When you experiment, point
 `--drive-c` at a copy.
@@ -221,6 +225,12 @@ GitHub release: `Neo98.dmg`, the Neo98 source archive, the source archives
 of the GPL components in the app (Unicorn, DOSBox Pure and the FreeDOS boot
 sector) and `SHA256SUMS`. The GitHub workflow in `.github/workflows` does
 the same when a `v*` tag is pushed.
+
+The Mac app names the oldest macOS it starts on by its own files
+(`tools/mac_app.py`, `app_minimum`): the libraries of Homebrew are made for
+the macOS of the machine that builds it, so an app you build yourself needs
+your macOS or a newer one. A release is only built if that is the version in
+`README.md` (`tools/test_mac_app_minimum_host.py`).
 
 The workflow sets `NEO98_RELEASE_VERSION` to the tag. With it the packages
 know their version and update themselves ([UPDATES.md](UPDATES.md)), and the

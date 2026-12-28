@@ -28,6 +28,9 @@ bool Application::CbtCreate(unsigned hwnd,unsigned create)
     unsigned p=Allocate(sizeof info);
     if(!p){Fail("CBT creation buffer allocation failed");return false;}
     Store(p,&info,sizeof info);
+    // Nobody finds the window in the list of its parent meanwhile, with the
+    // place and size it had before the hook changed them.
+    User::HoldLink(hwnd);
     const bool veto=CbtEvent(3,hwnd,p);
     if(state!=Failed)Read(p,&info,sizeof info);
     Free(p);
@@ -48,7 +51,7 @@ bool Application::CbtCreate(unsigned hwnd,unsigned create)
     }
     // USER forces child-only windows to HWND_BOTTOM.
     User::OrderWindow(hwnd,(User::Style(hwnd)&0xc0000000)==0x40000000?1:info.after,false);
-    return true;
+    return User::LinkHeld(hwnd);
 }
 struct Application::CbtDestroyEnvironment final:Win98CbtHooks::DestroyEnvironment {
     Application &app;bool silent;
@@ -128,7 +131,7 @@ unsigned Application::CbtDestroyWindow(unsigned hwnd,bool creation_failure)
         if(child&&!(User::ExtendedStyle(hwnd)&4)){
             const unsigned parent=User::Parent(hwnd);
             if(parent&&parent!=User::GetDesktopWindow()){
-                CallWindow(parent,0x210,2|((User::ControlID(hwnd)&65535)<<16),hwnd);
+                NotifyParent(parent,0x210,2|((User::ControlID(hwnd)&65535)<<16),hwnd);
                 if(!User::IsWindow(hwnd))return 1;
             }
         }

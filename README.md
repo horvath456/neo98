@@ -38,8 +38,8 @@ The project is young. Plenty of programs already work, some don't yet. If you ru
 
 You need:
 
-- A Mac with Apple Silicon (M1 or newer) and macOS 13 or later, or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
-- A Windows 98 Second Edition CD image in English or German. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
+- A Mac with Apple Silicon (M1 or newer) and macOS 15 or later, or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
+- A Windows 98 Second Edition CD image in English, German or Spanish. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
 - The product key that came with your copy of Windows
 - About 2 GB of free disk space
 
@@ -91,11 +91,15 @@ Setup works the same way as on the Mac: choose your CD image, type in your produ
 
 **Full screen.** **View → Fullscreen** (Control-Command-F) fills the whole screen, up to the camera housing of a MacBook. The menu bar and the Dock stay hidden there, so the top and the bottom of the Windows desktop can be clicked; Control-Shift-M shows the menu bar and hides it again.
 
+**Refresh rate.** Windows runs at 60 Hz, as games of the time expect. If your monitor shows more, **View → Refresh rate** lets games use it. Set it back to 60 for a game that then runs too fast.
+
 **Game machines.** When you open a game from Finder, Neo98 asks whether to run it normally or in a game machine. A game machine has its own window and keeps the game's files, settings and saves apart from your other programs. **Machine → Save state** (Shift-Command-S) freezes the game exactly where it is, and you can continue from there later.
 
 **The mouse.** Some games capture the mouse pointer. Press Control-Option to get it back.
 
 **On Linux** the commands are in the menu bar of the Neo98 window. Drive D: and CDs are in the **Drives** menu, and **Machine → Release mouse** gets the mouse back. Ctrl+Shift+M opens the machine menu, Ctrl+Shift+S switches seamless mode and F11 fullscreen.
+
+**If Windows no longer starts properly,** for example because of a program that starts with it, choose **Machine → Restart in safe mode**. As in Windows 98 it leaves out the programs that start by themselves and the network, so you can remove the cause; the next restart is a normal one. [docs/SAFE-MODE.md](docs/SAFE-MODE.md) has the details.
 
 **Updates.** Neo98 asks GitHub once a day whether there is a new version, downloads it and installs it the next time you start Neo98. **Check for updates…** in the Neo98 menu (on Linux in the **Help** menu) does it right away, and **Install updates automatically** below it turns it off. Nothing about you or your computer is sent. A new version sometimes cannot load saved states of game machines from the old one; Neo98 asks you first when that would happen to yours. [docs/UPDATES.md](docs/UPDATES.md) has the details.
 
@@ -121,7 +125,7 @@ Not every program runs yet, and some run with glitches. If you find one, please 
 
 Some limits you should know about:
 
-- Only the English and the German Windows 98 Second Edition CD can be installed for now. The German one is new and has seen little testing.
+- Only the English, the German and the Spanish Windows 98 Second Edition CD can be installed for now. The German and the Spanish one are new and have seen little testing.
 - Saving a game's state doesn't work in every situation yet.
 - The Linux version is newer than the Mac version and has seen fewer programs so far.
 - [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md) lists what Windows 98 SE does and Neo98 does not do yet, one line each.

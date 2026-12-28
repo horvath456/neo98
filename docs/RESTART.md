@@ -5,6 +5,8 @@ program that asks for it) ends the session: every program hears
 `WM_QUERYENDSESSION` and `WM_ENDSESSION`, USER plays the "SystemExit"
 sound, and then the machine starts again. The menu's Restart of the hosts is
 the reset button: no session ends, the machine just starts again.
+"Restart in safe mode" below it is the same into the safe mode
+([SAFE-MODE.md](SAFE-MODE.md)).
 
 The hosts start Windows again by starting themselves again with the command
 line they were started with (`execv`/`execvp`), so nothing of the old

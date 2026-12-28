@@ -9,7 +9,17 @@ namespace X86
 {
 void Application::LoadDesktopWallpaper()
 {
+    if (User::SafeMode()) LoadSafeModeText();
     if (!User::SystemSettings().wallpaper_checked) SetDesktopWallpaper(nullptr, 0xffffffffu);
+}
+// String 521 of USER.EXE, in the language of the drive.
+void Application::LoadSafeModeText()
+{
+    static bool loaded = false;
+    if (loaded) return;
+    loaded = true;
+    char text[64];
+    if (Win16SystemString("C:\\WINDOWS\\SYSTEM\\USER.EXE", 521, text, sizeof text)) User::SetSafeModeText(text);
 }
 // USER reads HKCU\Control Panel\Desktop. The profile fallback is
 // needed before the user's hive has been loaded during session startup.

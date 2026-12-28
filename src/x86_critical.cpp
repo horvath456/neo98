@@ -310,6 +310,9 @@ void Application::WakeCritical(unsigned id)
     // Counter changes already happened in the original fast paths. Transfer ownership once.
     p->data.owner = next;
     p->data.recursion = 1;
+    for (unsigned i = 0; i < ThreadCapacity; ++i)
+        if (threads[i].id == next && threads[i].fiber && !threads[i].done)
+            WakeThread(i);
 }
 
 void Application::FreeCritical()

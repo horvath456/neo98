@@ -49,6 +49,10 @@ def cmake_arguments():
             '-DBUILD_FEXCONFIG=OFF', '-DBUILD_FEX_LINUX_TESTS=OFF', '-DBUILD_STEAM_SUPPORT=OFF',
             '-DENABLE_FEX_ALLOCATOR=OFF', '-DENABLE_JEMALLOC_GLIBC_ALLOC=OFF', '-DENABLE_ASSERTIONS=OFF',
             '-DENABLE_VIXL_DISASSEMBLER=OFF', '-DENABLE_VIXL_SIMULATOR=OFF', '-DENABLE_CCACHE=OFF',
+            # FEX prefers installed packages. Use the pinned trees instead:
+            # LIBRARIES needs the bundled archives and compile_flags uses their headers.
+            '-DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON', '-DCMAKE_DISABLE_FIND_PACKAGE_xxhash=ON',
+            '-DCMAKE_DISABLE_FIND_PACKAGE_range-v3=ON', '-DCMAKE_DISABLE_FIND_PACKAGE_unordered_dense=ON',
             # Tuned for every Apple silicon Mac, not only the one that builds.
             '-DTUNE_CPU=apple-m1',
             # Plain objects, not LTO bitcode: every runner links FEXCore, and

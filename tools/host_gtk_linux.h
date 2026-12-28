@@ -5,6 +5,7 @@
 #include <clocale>
 #include <tuple>
 #include "host_menu.h"
+#include "host_refresh.h"
 #include "../src/neo98_oem_logo.h"
 #include <SDL.h>
 #include <SDL_syswm.h>
@@ -275,6 +276,9 @@ inline void Activate(const std::string &action)
                 "machine menu.\nCtrl+Shift+S toggles seamless mode.\nF11 toggles fullscreen.").c_str());
     else
         HostMenu::Perform(action.c_str(), nullptr);
+    // GTK has turned the check mark of the item over by itself; a choice that
+    // changes nothing (the scale or the rate that is set) gets it back.
+    menu_updated = false;
 }
 inline GtkWidget *Item(GtkWidget *menu, const char *label, const std::string &action, bool check = false)
 {
@@ -341,7 +345,8 @@ inline void DescribeItems(GtkWidget *menu, const std::string &path)
     g_list_free(children);
     fflush(stdout);
 }
-inline GtkWidget *menu_bar = nullptr;
+inline GtkWidget *menu_bar = nullptr, *refresh_menu = nullptr;
+inline std::pair<unsigned, unsigned> refresh_shown; // the choice and the rate of the monitor the submenu was built for
 inline GtkWidget *MenuBar()
 {
     menu_updated = false;
@@ -363,6 +368,7 @@ inline GtkWidget *MenuBar()
     Item(menu, "Pause when _focus is lost", "pause-unfocused", true);
     Item(menu, "_Settings…", "preferences");
     Item(menu, "_Restart", "reboot");
+    Item(menu, "Restart in safe _mode", "reboot-safe");
     Item(menu, "Send Ctrl+Alt+Delete", "ctrl-alt-delete");
     Item(menu, "_Release mouse", "mouse-release");
     Item(menu, "Mouse wheel follows _focus", "wheel-focus", true);
@@ -383,6 +389,8 @@ inline GtkWidget *MenuBar()
     Item(menu, "_Fullscreen", "fullscreen", true);
     Item(menu, "Scale _1×", "scale1", true);
     Item(menu, "Scale _2×", "scale2", true);
+    refresh_menu = Submenu(menu, "_Refresh rate");
+    refresh_shown = {~0u, 0};
     menu = Submenu(bar, "_Drives");
     Item(menu, "Folder as drive _D:…", "drive-d");
     Item(menu, "Mount _CD-ROM image…", "cdrom");
@@ -416,6 +424,22 @@ inline void Check(const char *name, bool value)
         updating = previous;
     }
 }
+// View > Refresh rate: the rates the monitor can show, and the chosen one.
+inline void UpdateRefresh(unsigned choice, unsigned monitor)
+{
+    if (!refresh_menu || refresh_shown == std::pair(choice, monitor))
+        return;
+    refresh_shown = {choice, monitor};
+    GList *children = gtk_container_get_children(GTK_CONTAINER(refresh_menu));
+    for (GList *at = children; at; at = at->next) gtk_widget_destroy(GTK_WIDGET(at->data));
+    g_list_free(children);
+    for (const auto &rate : HostRefresh::Menu(choice, monitor))
+    {
+        const std::string action = "refresh-" + HostRefresh::Text(rate.choice);
+        gtk_widget_show(Item(refresh_menu, rate.label.c_str(), action, true));
+        Check(action.c_str(), rate.choice == choice);
+    }
+}
 inline void Update(const HostMenu::State &state)
 {
     // GTK setters can queue layout and draw work even when called from a
@@ -425,7 +449,7 @@ inline void Update(const HostMenu::State &state)
         return std::tie(s.dos_program, s.states, s.states_last, s.states_blocked, s.paused,
                         s.pause_unfocused, s.online, s.net_listen, s.seamless, s.seamless_taskbar,
                         s.seamless_windows, s.seamless_icons, s.seamless_dock, s.wheel_focus,
-                        s.fullscreen, s.scale, s.guest_windows, s.update, s.update_automatic, s.update_busy);
+                        s.fullscreen, s.scale, s.refresh, s.monitor_refresh, s.guest_windows, s.update, s.update_automatic, s.update_busy);
     };
     const bool changed = !menu_updated || controls(current) != controls(state);
     const bool windows_changed = current.guest_windows != state.guest_windows;
@@ -462,6 +486,7 @@ inline void Update(const HostMenu::State &state)
     Check("fullscreen", state.fullscreen);
     Check("scale1", state.scale == 1);
     Check("scale2", state.scale == 2);
+    UpdateRefresh(state.refresh, state.monitor_refresh);
     if (auto found = checks.find("update"); found != checks.end())
     {
         gtk_menu_item_set_label(GTK_MENU_ITEM(found->second), state.update.c_str());

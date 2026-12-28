@@ -2,7 +2,9 @@
  * A flip chain flipped as fast as the program can, with DDFLIP_NOVSYNC, the
  * way Expendable flips without looking at the caps. Writes what it measured
  * to C:\FLIPPACE.TXT: the dwCaps2 of the driver, the frames, the
- * milliseconds they took and whether DirectDraw took DDFLIP_NOVSYNC. */
+ * milliseconds they took, whether DirectDraw took DDFLIP_NOVSYNC, the
+ * frequency DirectDraw names for the monitor, and the milliseconds of as
+ * many vertical blanks (WaitForVerticalBlank). */
 #define COBJMACROS
 #include <windows.h>
 #include <ddraw.h>
@@ -23,7 +25,7 @@ void mainCRTStartup(void)
     IDirectDrawSurface *front = NULL;
     DDSURFACEDESC d = {0};
     DDCAPS caps = {0};
-    char text[96];
+    char text[128];
     DWORD written = 0;
     c.lpfnWndProc = DefWindowProcA;
     c.lpszClassName = "FlipPace";
@@ -64,11 +66,19 @@ void mainCRTStartup(void)
     for (unsigned i = 0; i < Frames; ++i)
         if (IDirectDrawSurface_Flip(front, NULL, flags)) ExitProcess(7);
     const DWORD elapsed = GetTickCount() - start;
+    DWORD hertz = 0, blanks = 0;
+    if (IDirectDraw_GetMonitorFrequency(dd, &hertz)) hertz = 0;
+    IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL);
+    const DWORD first = GetTickCount();
+    for (unsigned i = 0; i < Frames; ++i)
+        if (IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKEND, NULL) ||
+            IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL)) ExitProcess(9);
+    blanks = GetTickCount() - first;
     IDirectDrawSurface_Release(front);
     IDirectDraw_RestoreDisplayMode(dd);
     IDirectDraw_Release(dd);
-    wsprintfA(text, "caps2=%08lx frames=%u ms=%lu novsync=%u\r\n", caps.dwCaps2, (unsigned)Frames, elapsed,
-              (unsigned)((flags & DDFLIP_NOVSYNC) != 0));
+    wsprintfA(text, "caps2=%08lx frames=%u ms=%lu novsync=%u hz=%lu blanks=%lu\r\n", caps.dwCaps2, (unsigned)Frames, elapsed,
+              (unsigned)((flags & DDFLIP_NOVSYNC) != 0), hertz, blanks);
     HANDLE file = CreateFileA("C:\\FLIPPACE.TXT", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) ExitProcess(8);
     WriteFile(file, text, lstrlenA(text), &written, NULL);

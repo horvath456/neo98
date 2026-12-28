@@ -100,6 +100,12 @@ void Application::LogonAtStart()
     ProfileString("boot", "shell", "", shell, sizeof shell, "SYSTEM.INI");
     if (char *space = strchr(shell, ' ')) *space = 0;
     if (!shell[0] || !SameText(PathLeaf(shell), PathLeaf(program_name))) return;
+    // The safe mode has no network, and nobody logs on to it.
+    if (User::SafeMode())
+    {
+        if (log) log("LOGON none at the start of the shell: safe mode");
+        return;
+    }
     // Windows asks for a logon at its start once a network client is
     // installed (a provider under NetworkProvider\Order: Microsoft Family
     // Logon, which Setup of Windows 98 installs, or Client for Microsoft

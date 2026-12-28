@@ -189,6 +189,7 @@ class GlideHost final : public Glide::Host
     }
     void Pace() override { app.PaceFrame(); }
     unsigned long long Microseconds() override { return Application::Now(); }
+    unsigned long long RefreshMicroseconds() override { return Application::RefreshMicroseconds(); }
     void Fail(const char *message) override { app.Fail(message); }
     void Trace(const char *line) override { if (app.log) app.log(line); }
 

@@ -9,7 +9,9 @@
  * CSplitterWnd does, which sends the frame a WM_SIZE. The pane writes what
  * the frame's list holds in WM_NCCREATE and in WM_CREATE, and whether it was
  * sized before its WM_CREATE. Then a second pane, one that refuses its
- * WM_NCCREATE, and a window of the top level. Every line goes into
+ * WM_NCCREATE, and a window of the top level. Then a pane and a window of the
+ * top level with a WH_CBT hook, which writes the same at HCBT_CREATEWND and
+ * gives the second one another place and size. Every line goes into
  * C:\NCLINK.TXT.
  */
 #include <windows.h>
@@ -85,6 +87,25 @@ static LRESULT CALLBACK top_proc(HWND window, UINT message, WPARAM wp, LPARAM lp
         put("top.%s=%d", message == WM_CREATE ? "create" : "nccreate", threads_windows());
     return DefWindowProcA(window, message, wp, lp);
 }
+static LRESULT CALLBACK hook(int code, WPARAM wp, LPARAM lp)
+{
+    if (code == HCBT_CREATEWND)
+    {
+        CREATESTRUCTA *create = ((CBT_CREATEWNDA *)lp)->lpcs;
+        int n = 0;
+        if (create->hwndParent == frame)
+        {
+            EnumChildWindows(frame, count, (LPARAM)&n);
+            put("hook.top=%s,children=%d", who(GetTopWindow(frame), (HWND)wp), n);
+        }
+        else
+        {
+            put("top.hook=%d,found=%d", threads_windows(), FindWindowA("LinkTop", "hooked") != 0);
+            create->x = 21, create->y = 32, create->cx = 43, create->cy = 54;
+        }
+    }
+    return CallNextHookEx(0, code, wp, lp);
+}
 static HWND pane(const char *name)
 {
     HWND window = CreateWindowExA(0, "LinkPane", name, WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, frame, 0, GetModuleHandleA(0), 0);
@@ -121,6 +142,18 @@ void mainCRTStartup(void)
     pane("three");
     put("top.before=%d", threads_windows());
     CreateWindowExA(0, "LinkTop", "", WS_POPUP, 0, 0, 10, 10, 0, 0, GetModuleHandleA(0), 0);
+    refuse = 0;
+    {
+        HHOOK cbt = SetWindowsHookExA(WH_CBT, hook, 0, GetCurrentThreadId());
+        HWND window;
+        RECT r;
+        pane("four");
+        window = CreateWindowExA(0, "LinkTop", "hooked", WS_POPUP, 0, 0, 10, 10, 0, 0, GetModuleHandleA(0), 0);
+        GetWindowRect(window, &r);
+        put("top.after=%d,found=%d,rect=%d,%d,%d,%d", threads_windows(), FindWindowA("LinkTop", "hooked") == window,
+            (int)r.left, (int)r.top, (int)r.right, (int)r.bottom);
+        UnhookWindowsHookEx(cbt);
+    }
     put("done");
     CloseHandle(out);
     ExitProcess(0);

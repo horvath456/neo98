@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // KERNEL32 (SBCS sort keys) and (character removal).
 // Weights, expansions, character types and accent mappings come from the
-// original code-page tables. Compression and East Asian weight classes need
-// their own provider; they must not silently use the SBCS implementation.
+// original code-page tables. East Asian weight classes need their own
+// provider; they must not silently use the SBCS implementation.
 #pragma once
 #include <stdlib.h>
+#include "win98_compare_string_general.h"
 namespace Win98LcMapSort {
 using U = unsigned;
 template<class E> U Remove(E &e,U descriptor,U flags,U source,U length,U destination,U capacity)
@@ -36,7 +37,12 @@ template<class E> U Sort(E &e,U descriptor,U flags,U source,U length,U destinati
     auto ordinary=[&](U w){primary[np++]=(w>>8)&255;primary[np++]=w&255;
         accent[na++]=(w>>16)&255;cases[nc++]=(w>>24)&mask;};
     for(U i=0;i<length;++i) {
-        const U w=e.Weight(descriptor,e.Read8(source+i)),kind=(w>>8)&255;
+        const U c=e.Read8(source+i);
+        U w=e.Weight(descriptor,c);
+        // Two letters sorted as one (traditional Spanish "ch"), as in CompareStringA.
+        if((w>>30)&&i+1<length)
+            if(const U pair=Win98CompareString::Compressed(e,descriptor,c,e.Read8(source+i+1),0,0)){w=pair;++i;}
+        const U kind=(w>>8)&255;
         if(kind==1){if(na)accent[na-1]+=w>>16;else accent[na++]=(w>>16)&255;}
         else if(kind==2){ordinary(e.Weight(descriptor,e.Expansion(descriptor,w&255,0)));
             ordinary(e.Weight(descriptor,e.Expansion(descriptor,w&255,1)));}

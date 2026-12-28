@@ -10,6 +10,7 @@
 #include "../src/arm64_machine.h"
 #undef private
 #include "../src/usb_keys.h"
+#include "../src/win98_keyboard_layouts.h"
 #include "../sdk/lib/neo98_touch_abi.h"
 #include "crash_report_files.h"
 #include "guest_screen_scale.h"
@@ -153,7 +154,7 @@ static bool screenshot(const char *path,X86::Application *app)
     return fclose(file) == 0;
 }
 // SDL scancodes use USB HID usage numbers, so the shared usage table applies.
-// With the German layout the right Option key is AltGr. A PC keyboard sends
+// With every layout but US English the right Option key is AltGr. A PC keyboard sends
 // CONTROL with it for such a layout, so the key state holds CONTROL and ALT
 // and KEYBOARD.DRV translates with the AltGr state (Q gives @, E the euro).
 static unsigned modifier_mask(bool altgr)
@@ -171,7 +172,7 @@ static unsigned modifier_mask(bool altgr)
     if (altgr && (m & KMOD_RALT)) mask |= 1;
     return mask;
 }
-static unsigned character_for(const SDL_Keysym &k)
+static unsigned character_for(const SDL_Keysym &k, unsigned vk)
 {
     if (k.sym == SDLK_RETURN || k.sym == SDLK_KP_ENTER) return 13;
     if (k.sym == SDLK_BACKSPACE) return 8;
@@ -183,10 +184,10 @@ static unsigned character_for(const SDL_Keysym &k)
     const bool shift = (k.mod & KMOD_SHIFT) != 0, caps = (k.mod & KMOD_CAPS) != 0;
     if (c >= 'a' && c <= 'z') { if (shift != caps) c -= 32; return c; }
     if (shift) {
-        static const char *from = "1234567890-=[];'\\,./`", *to_us = "!@#$%^&*()_+{}:\"|<>?~",
-                          *to_de = "!\"§$%&/()=?`{}:'|;:_~";
-        const char *to = HostKeymap::German() ? to_de : to_us;
-        if (const char *p = strchr(from, (int)c)) return (unsigned char)to[p - from];
+        // By the key: the layout of the host may be another one (NEO98_KEYMAP).
+        const auto &shifted = Win98KeyboardTranslate::FindLayout(HostKeymap::Language())->state[2];
+        const int at = Win98KeyboardTranslate::Find(shifted.keys, shifted.count, vk);
+        if (at >= 0) return shifted.chars[at];
     }
     return c;
 }
@@ -587,7 +588,7 @@ static bool ClipboardImage(void *, unsigned char **dib, unsigned *bytes)
 // machine: a hard disk it is given while it runs goes below a write layer
 // there, like the ones it starts with.
 static std::string swap_layers_folder;
-static bool SwapMedium(X86::Application &app, char letter, const std::string &path, bool cdrom, bool announce = true)
+static bool SwapMedium(X86::Application &app, char letter, const std::string &path, bool cdrom, bool readonly = false)
 {
     const unsigned index = unsigned(letter - 'A');
     if (index >= 26 || letter == 'C') return false;
@@ -608,8 +609,9 @@ static bool SwapMedium(X86::Application &app, char letter, const std::string &pa
         CdAudio::Insert(letter, image);
     } else if (!path.empty()) {
         const bool layered = !cdrom && !swap_layers_folder.empty();
+        const bool writable = !cdrom && !layered && !readonly;
         drive = new HostVolume::Drive;
-        if (!drive->Open(path.c_str(), !cdrom && !layered, HostVolume::LeafLabel(path.c_str()).c_str())) {
+        if (!drive->Open(path.c_str(), writable, HostVolume::LeafLabel(path.c_str()).c_str())) {
             printf("NEO98 HOST drive %c: cannot open %s\n", letter, path.c_str());
             delete drive;
             return false;
@@ -625,7 +627,7 @@ static bool SwapMedium(X86::Application &app, char letter, const std::string &pa
             HostVolume::Layer(letter) = layer;
             Volume::Mount(letter, layer, Volume::Fixed, true);
             CdAudio::Insert(letter, nullptr);
-            app.ChangeMedium(letter, announce);
+            app.ChangeMedium(letter);
             delete live_drives[index];
             delete live_images[index];
             live_drives[index] = nullptr;
@@ -637,13 +639,13 @@ static bool SwapMedium(X86::Application &app, char letter, const std::string &pa
             fflush(stdout);
             return true;
         }
-        Volume::Mount(letter, drive, cdrom ? Volume::Cdrom : Volume::Fixed, !cdrom);
+        Volume::Mount(letter, drive, cdrom ? Volume::Cdrom : Volume::Fixed, writable);
         CdAudio::Insert(letter, nullptr);
     } else {
         Volume::Mount(letter, nullptr, cdrom ? Volume::Cdrom : Volume::Fixed, false);
         CdAudio::Insert(letter, nullptr);
     }
-    app.ChangeMedium(letter, announce);
+    app.ChangeMedium(letter);
     // The store no longer knows the old provider.
     delete live_drives[index];
     delete live_images[index];
@@ -1253,8 +1255,8 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     // YES); only the options of this host pass, anything else is left out.
     static const char *const with_value[] = {"--exe", "--command", "--scale", "--drive", "--drive-readonly", "--drive-below", "--cdrom",
                                              "--drive-c", "--registry", "--clock", "--crash-report-dir", "--printer-output",
-                                             "--native-module", "--seed-manifest", "--desktop", "--directory", "--net-listen"};
-    static const char *const flags[] = {"--fullscreen", "--seamless", "--seamless-no-taskbar", "--seamless-taskbar", "--seamless-layer", "--seamless-icons", "--seamless-no-dock", "--offline", "--wifi", "--no-microphone", "--pause-unfocused", "--quiet", "--pacing", "--ram-drive",
+                                             "--native-module", "--seed-manifest", "--desktop", "--refresh-rate", "--directory", "--net-listen"};
+    static const char *const flags[] = {"--fullscreen", "--seamless", "--seamless-no-taskbar", "--seamless-taskbar", "--seamless-layer", "--seamless-icons", "--seamless-no-dock", "--offline", "--wifi", "--no-microphone", "--pause-unfocused", "--quiet", "--pacing", "--ram-drive", "--safe-mode",
                                         "--no-registry-file", "--host-clock"};
     for (size_t i = 0; i < given.size(); ++i) {
         // The machine of a game machine is its own folder; --machine beside
@@ -1297,6 +1299,7 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
                                   "--crash-report-dir", HostSettings::LogDirectory() + "/crash-reports",
                                   "--printer-output", game ? HostSettings::MachinePrintDirectory(game_machine_folder) : HostSettings::PrintDirectory(machine)};
     if (settings.fullscreen) line.push_back("--fullscreen");
+    if (settings.refresh != HostRefresh::Usual) line.insert(line.end(), {"--refresh-rate", HostRefresh::Text(settings.refresh)});
     // A desktop size of its own and the seamless view exclude each other:
     // the seamless desktop has the size of the Mac's screen.
     if (!settings.desktop.empty()) { line.push_back("--desktop"); line.push_back(settings.desktop); }
@@ -1695,7 +1698,7 @@ int main(int real_argc, char **real_argv)
     if (HostSettings::AppMode(real_argc, real_argv)) {
         if (real_argc > 1 && (!strcmp(real_argv[1], "--help") || !strcmp(real_argv[1], "-h"))) {
             printf("Neo98: without arguments, starts the machine from %s.\n"
-                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --fullscreen --offline --net-listen ADDRESS\n"
+                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --refresh-rate HZ|monitor --fullscreen --offline --net-listen ADDRESS\n"
                    "          --drive X=FOLDER --cdrom PATH --registry FILE --clock FILE --host-clock\n"
                    "Game machines: --game-machine NAME|FOLDER, --game-machine-create PROGRAM [--game-machine-name NAME]\n"
                    "          [--game-machine-arguments TEXT], --game-machine-list, --game-machine-delete NAME,\n"
@@ -1836,7 +1839,7 @@ int main(int real_argc, char **real_argv)
     }
     if (argc < 3) {
         fprintf(stderr, "usage: neo98-host EXE FONT [DLL...] [--native-module NAME]... [--seed-manifest FILE]... "
-                        "[--command LINE] [--scale N] [--desktop WxH] [--quiet] [--crash-report-dir DIR] "
+                        "[--command LINE] [--scale N] [--desktop WxH] [--refresh-rate HZ|monitor] [--quiet] [--crash-report-dir DIR] "
                         "[--drive-c DIR] [--drive X=DIR]... [--drive-readonly X=DIR]... [--cdrom DIR] [--ram-drive] [--pacing] "
                         "[--printer-output DIR] [--fullscreen] [--offline] [--net-listen ADDRESS] [--seamless] [--seamless-taskbar] [--seamless-layer] [--seamless-icons] [--seamless-no-dock]\n");
         return 2;
@@ -1850,7 +1853,10 @@ int main(int real_argc, char **real_argv)
     if (const char *on = getenv("NEO98_POINTER_TRACE"); on && *on && strcmp(on, "0")) pointer_trace = true;
     std::vector<const char *> native_modules, manifests;
     int scale = 1;
-    bool fullscreen = false, offline = false, wifi = false, microphone = true;
+    unsigned refresh = HostRefresh::Usual; // --refresh-rate, tools/host_refresh.h
+    // --safe-mode: this start alone is the safe mode of Windows 98, without
+    // the programs of the start and without a network, in 640 by 480.
+    bool fullscreen = false, offline = false, wifi = false, microphone = true, safe_mode = false;
     std::string net_listen = "127.0.0.1";
     // The seamless view : wanted by the menu or the command
     // line, with or without the taskbar.
@@ -1987,10 +1993,18 @@ int main(int real_argc, char **real_argv)
             dos_drives.push_back({'C', SystemTreeHost::MountedRoot(), true, drive_root});
         else if (drive_root)
             dos_drives.push_back({'C', drive_root, false, nullptr});
-        for (unsigned i = 3; i < 26; ++i)
-            if (layered(char('A' + i))) continue;
-            else if (!dos_directories[i].empty() && Volume::Exists(char('A' + i)) && Volume::Type(char('A' + i)) != Volume::Cdrom)
-                dos_drives.push_back({char('A' + i), dos_directories[i].c_str(), false});
+        for (unsigned i = 3; i < 26; ++i) {
+            const char letter = char('A' + i);
+            if (layered(letter) || !Volume::Mounted(letter)) continue;
+            if (Volume::Type(letter) == Volume::Cdrom) {
+                // The menu uses the mount point of an image; --cdrom can
+                // also name the ISO itself, and a disc of the Mac's own
+                // drive comes from HostDevices.
+                const auto &path = host_sources[i].empty() ? dos_directories[i] : host_sources[i];
+                if (HostVolume::DosCdrom(path)) dos_drives.push_back({letter, path.c_str(), false, nullptr, nullptr, true});
+            } else if (!dos_directories[i].empty())
+                dos_drives.push_back({letter, dos_directories[i].c_str(), false});
+        }
         HostDosVm::Install(logger, dos_drives.data(), (unsigned)dos_drives.size(), !gateway_port);
     };
     refresh_dos_drives();
@@ -2025,6 +2039,13 @@ int main(int real_argc, char **real_argv)
             }
             continue;
         }
+        if (!strcmp(argv[i], "--refresh-rate")) {
+            if (++i == argc || !HostRefresh::Parse(argv[i], refresh)) {
+                fprintf(stderr, "--refresh-rate %u to %u, or monitor\n", HostRefresh::Usual, HostRefresh::Highest);
+                return 2;
+            }
+            continue;
+        }
         if (!strcmp(argv[i], "--fullscreen")) { fullscreen = true; continue; }
         if (!strcmp(argv[i], "--seamless")) { seamless = true; continue; }
         if (!strcmp(argv[i], "--seamless-no-taskbar")) { seamless_taskbar = false; continue; }
@@ -2040,6 +2061,7 @@ int main(int real_argc, char **real_argv)
             net_listen = argv[i]; continue;
         }
         if (!strcmp(argv[i], "--offline")) { offline = true; continue; }
+        if (!strcmp(argv[i], "--safe-mode")) { safe_mode = true; continue; }
         if (!strcmp(argv[i], "--wifi")) { wifi = true; continue; }
         // Machine > Microphone in Windows off.
         if (!strcmp(argv[i], "--no-microphone")) { microphone = false; continue; }
@@ -2222,7 +2244,9 @@ int main(int real_argc, char **real_argv)
     if (!net.ConfigureListen(net_listen)) {
         fprintf(stderr, "Invalid listen address for the guest network.\n"); return 2;
     }
-    NetHost::Install(&net);
+    // The safe mode starts without the drivers of the network.
+    NetHost::Install(safe_mode ? nullptr : &net);
+    if (safe_mode) User::SetSafeMode();
     // --offline starts with the cable pulled; the menu Network plugs it in
     // and pulls it while the machine runs.
     if (offline) net.SetOnline(false);
@@ -2311,6 +2335,10 @@ int main(int real_argc, char **real_argv)
     // usable area: the display driver takes it in place of the registry's
     // size when the first process starts it.
     bool seamless_display = false;
+    // The safe mode has the desktop of 640 by 480; the size and the seamless
+    // view of the settings come back with the next start.
+    const bool seamless_after_safe_mode = safe_mode && seamless;
+    if (safe_mode) desktop_w = 640, desktop_h = 480;
     if (desktop_w) {
         seamless = false;
         X86::Application::SetHostDisplay(desktop_w, desktop_h, false);
@@ -2343,6 +2371,34 @@ int main(int real_argc, char **real_argv)
     // NEO98_WHEEL_FOCUS=1 is --wheel-focus for a test.
     if (const char *wanted = getenv("NEO98_WHEEL_FOCUS"); wanted && *wanted == '1') wheel_focus = true;
     User::SetWheelToPointer(!wheel_focus);
+    // The refresh rate of Windows and of the window (tools/host_refresh.h).
+    // The monitor is asked once a second: the window can move to another one.
+    // `present_interval` is how long a picture of the window stands,
+    // `guest_slice` how long the guest runs before the window is served: 16
+    // and 12 ms at 60 Hz.
+    std::chrono::microseconds present_interval{}, guest_slice{};
+    auto refresh_asked = std::chrono::steady_clock::now();
+    auto follow_monitor = [&](bool say) {
+        refresh_asked = std::chrono::steady_clock::now();
+        SDL_DisplayMode mode{};
+        const int display = SDL_GetWindowDisplayIndex(window);
+        if (SDL_GetCurrentDisplayMode(display < 0 ? 0 : display, &mode)) mode.refresh_rate = 0;
+        const unsigned monitor = HostRefresh::MonitorOr(mode.refresh_rate);
+        const unsigned guest = HostRefresh::Guest(refresh, monitor), before = X86::Application::RefreshHertz();
+        X86::Application::SetRefreshRate(guest);
+        const unsigned shown = HostRefresh::Shown(guest, monitor);
+        present_interval = HostRefresh::Interval(shown);
+        guest_slice = present_interval * 3 / 4;
+        if (menu_state.refresh != refresh || menu_state.monitor_refresh != monitor) {
+            menu_state.refresh = refresh;
+            menu_state.monitor_refresh = monitor;
+            HostMenu::Update(menu_state);
+        }
+        if (!say && guest == before) return;
+        printf("NEO98 HOST refresh choice=%s guest=%u shown=%u monitor=%u\n", HostRefresh::Text(refresh).c_str(), guest, shown, monitor);
+        fflush(stdout);
+    };
+    follow_monitor(refresh != HostRefresh::Usual);
     if (HostMenu::Install()) {
         HostSeamless::WatchScroll();
         menu_state.scale = scale;
@@ -2396,7 +2452,8 @@ int main(int real_argc, char **real_argv)
     User::ShowPointer(true);
     // The map follows the keyboard of the Mac: its current input source
     // (tools/host_keymap_machine.h), after the registry and SDL's video.
-    const bool german = HostKeymap::Machine().German();
+    const auto &keymap = HostKeymap::Machine();
+    const unsigned language = keymap.Language();
     // The guest clock starts at the Mac's local time, as Win98 starts from the
     // battery clock; see StartGuestClock.
     {
@@ -2421,7 +2478,7 @@ int main(int real_argc, char **real_argv)
     });
     {
     a = new X86::Application(logger);
-    a->ConfigureKeyboardLayout(german?"DE":"US");
+    a->ConfigureKeyboardLayout(keymap.map);
     // NEO98_TRACE_CALLS_FROM=N logs every API call of the first program from its call N on.
     if (const char *from = getenv("NEO98_TRACE_CALLS_FROM")) { a->trace_calls = true; a->trace_from = (unsigned)strtoul(from, nullptr, 10); }
     for (auto *name : native_modules)
@@ -3085,6 +3142,7 @@ int main(int real_argc, char **real_argv)
     // (DDHELP) do not count, as in LiveChildren.
     auto game_goes_on = [&]() { return !game_machine_folder.empty() && X86::Application::LiveChildren() != 0; };
     const char *reboot_reason = "reboot";
+    bool safe_mode_next = false;
     unsigned shots = 0, held_vk[256] = {}, held_scan[256] = {};
     int last_mouse_x = -1, last_mouse_y = -1;
     unsigned last_mouse_buttons = 0;
@@ -3198,7 +3256,7 @@ int main(int real_argc, char **real_argv)
     // Windows key alone (the Start menu).
     bool command_chord = false;
     auto guest_modifiers = [&]() {
-        unsigned mask = modifier_mask(german);
+        unsigned mask = modifier_mask(language != 0x409);
         if (!(mask & (8u | 128u))) command_chord = false;
         if (command_chord) mask &= ~(8u | 128u);
         return mask;
@@ -3227,7 +3285,8 @@ int main(int real_argc, char **real_argv)
         // Computer had the icon of a document (the drive's ID list carried
         // 21h for 23h).
         const char letter = FreeLetter();
-        if (!letter || !SwapMedium(*a, letter, directory, false) || !GuestPathOf(path, guest)) return false;
+        if (!letter || !SwapMedium(*a, letter, directory, false, settings.drives_readonly) || !GuestPathOf(path, guest))
+            return false;
         dos_directories[letter - 'A'] = directory;
         refresh_dos_drives();
         if (letter == 'D') {
@@ -3335,7 +3394,8 @@ int main(int real_argc, char **real_argv)
         if (!app_mode) return;
         settings.scale = scale;
         settings.fullscreen = fullscreen;
-        settings.seamless = seamless;
+        settings.refresh = refresh;
+        settings.seamless = seamless || seamless_after_safe_mode;
         settings.seamless_taskbar = seamless_taskbar;
         settings.seamless_windows = seamless_windows;
         settings.seamless_icons = seamless_icons;
@@ -3579,6 +3639,7 @@ int main(int real_argc, char **real_argv)
         if (app_mode) make.source = settings;
         make.source.scale = scale;
         make.source.fullscreen = fullscreen;
+        make.source.refresh = refresh;
         make.source.seamless = seamless;
         make.source.seamless_windows = seamless_windows;
         make.source.online = menu_state.online;
@@ -4347,7 +4408,12 @@ int main(int real_argc, char **real_argv)
         HostMenu::Request request;
         while (HostMenu::Next(request)) {
             switch (request.action) {
-            case HostMenu::Action::Reboot: reboot = true; running = false; break;
+            case HostMenu::Action::Reboot:
+                reboot = true;
+                safe_mode_next = request.value != 0;
+                if (safe_mode_next) reboot_reason = "safe mode";
+                running = false;
+                break;
             case HostMenu::Action::Report: request_report("host-request"); break;
             case HostMenu::Action::Quit: running = false; break;
             case HostMenu::Action::Update: updates.Chosen(); break;
@@ -4374,6 +4440,12 @@ int main(int real_argc, char **real_argv)
                 HostSetup::ShowPreferences(info);
                 break;
             }
+            case HostMenu::Action::RefreshRate:
+                refresh = unsigned(request.value);
+                follow_monitor(true);
+                SetOption("--refresh-rate", HostRefresh::Text(refresh));
+                remember();
+                break;
             case HostMenu::Action::Scale: {
                 scale = request.value == 2 ? 2 : 1;
                 seamless_off("scale chosen");
@@ -4677,6 +4749,7 @@ int main(int real_argc, char **real_argv)
                 RemoveOption("--cdrom");
                 DetachAttached("ejected");
                 menu_state.cdrom.clear();
+                refresh_dos_drives();
                 HostMenu::Update(menu_state);
                 cdrom_source.clear();
                 remember();
@@ -4719,7 +4792,9 @@ int main(int real_argc, char **real_argv)
                     break;
                 }
                 const bool cd_on_d = menu_state.cdrom_letter == 'D';
-                if (!SwapMedium(*a, 'D', request.path, false)) break;
+                const bool readonly = swap_layers_folder.empty() &&
+                    (settings.drives_readonly || (Volume::Exists('D') && Volume::Type('D') == Volume::Fixed && !Volume::Writable('D')));
+                if (!SwapMedium(*a, 'D', request.path, false, readonly)) break;
                 dos_directories['D' - 'A'] = request.path;
                 if (cd_on_d) {
                     const char moved = FreeLetter();
@@ -4731,7 +4806,7 @@ int main(int real_argc, char **real_argv)
                 }
                 RemoveOption("--drive", "D");
                 RemoveOption("--drive-readonly", "D");
-                host_arguments.push_back("--drive");
+                host_arguments.push_back(readonly ? "--drive-readonly" : "--drive");
                 host_arguments.push_back("D=" + request.path);
                 menu_state.drive_d = request.path;
                 drive_d_session = false;
@@ -4986,7 +5061,7 @@ int main(int real_argc, char **real_argv)
     // (Sound::Mixer::Beat).
     while (running) {
         Sound::Shared().Beat();
-        hardware.Pump(*a,game_machine_folder.empty());
+        hardware.Pump(*a,game_machine_folder.empty()&&!safe_mode);
 #ifdef NEO98_WITH_HOST_MEDIA
         media.Pump();
         // Kodi's window is recorded while the guest shows it somewhere.
@@ -4997,7 +5072,7 @@ int main(int real_argc, char **real_argv)
         // A paused machine is not run at all : Pump is the
         // only way into the Windows threads and the ARM64 processors. The
         // window, the menu and the script below go on.
-        const auto slice_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(12);
+        const auto slice_end = std::chrono::steady_clock::now() + guest_slice;
         if (!machine_paused) {
             pacing.BeginRun();
             while (std::chrono::steady_clock::now() < slice_end) {
@@ -5792,7 +5867,7 @@ int main(int real_argc, char **real_argv)
                     unsigned scan = 0;
                     bool extended = false;
                     for (unsigned usage = 1; usage < 128; ++usage) {
-                        const auto mapped = UsbKeys::Map(usage, german, true);
+                        const auto mapped = UsbKeys::Map(usage, language, true);
                         if (mapped.vk == unsigned(s.x)) { scan = mapped.scan; extended = mapped.extended; break; }
                     }
                     switch (s.x) {
@@ -5814,7 +5889,7 @@ int main(int real_argc, char **real_argv)
                         unsigned scan = 0;
                         bool extended = false;
                         for (unsigned usage = 1; usage < 128; ++usage) {
-                            const auto mapped = UsbKeys::Map(usage, german, true);
+                            const auto mapped = UsbKeys::Map(usage, language, true);
                             if (mapped.vk == vk) { scan = mapped.scan; extended = mapped.extended; break; }
                         }
                         if (modifiers & 1) a->RawKey(0xa0, 0, true, 0x2a, false);
@@ -6245,10 +6320,10 @@ int main(int real_argc, char **real_argv)
                 if (ev.type == SDL_KEYDOWN) {
                     if (ev.key.repeat && !held_vk[usage]) break;
                     if (!held_vk[usage]) {
-                        const auto key = UsbKeys::Map(usage, german, (SDL_GetModState() & KMOD_NUM) != 0);
+                        const auto key = UsbKeys::Map(usage, language, (SDL_GetModState() & KMOD_NUM) != 0);
                         held_vk[usage] = key.vk; held_scan[usage] = key.scan; held_extended[usage] = key.extended;
                     }
-                    if (held_vk[usage]) a->RawKey(held_vk[usage], character_for(ev.key.keysym), true, held_scan[usage], held_extended[usage]);
+                    if (held_vk[usage]) a->RawKey(held_vk[usage], character_for(ev.key.keysym, held_vk[usage]), true, held_scan[usage], held_extended[usage]);
                 } else {
                     if (held_vk[usage]) a->RawKey(held_vk[usage], 0, false, held_scan[usage], held_extended[usage]);
                     held_vk[usage] = 0;
@@ -6330,7 +6405,8 @@ int main(int real_argc, char **real_argv)
         }
         hang_now = stalled;
         hang_ms_now = stalled ? stalled_ms : 0;
-        if (now - last_present >= std::chrono::milliseconds(16) ||
+        if (now - refresh_asked >= std::chrono::seconds(1)) follow_monitor(false);
+        if (now - last_present >= present_interval ||
             a->Status()==X86::Application::Exited || a->Status()==X86::Application::Failed) {
             last_present = now;
             int frame_w = 800, frame_h = 600;
@@ -6928,7 +7004,7 @@ int main(int real_argc, char **real_argv)
         Files::System().Flush();
         Registry::Flush();
         if (report_on_reboot && !state_reboot && !update_reboot) printf("NEO98 HOST reboot report=%s\n", path);
-        else printf("NEO98 HOST restart reason=%s\n", reboot_reason);
+        printf("NEO98 HOST restart reason=%s\n", reboot_reason);
         fflush(stdout);
         X86::Application::SetCrashHook(nullptr, nullptr);
         SDL_DestroyTexture(texture);
@@ -6939,6 +7015,9 @@ int main(int real_argc, char **real_argv)
         // The command line the host was started with, plus what the menu
         // changed: scale, full screen, CD-ROM, D:.
         std::vector<char *> arguments;
+        // Only the menu's "Restart in safe mode" starts in it.
+        RemoveFlag("--safe-mode");
+        if (safe_mode_next) host_arguments.push_back("--safe-mode");
         for (auto &argument : host_arguments) arguments.push_back(argument.data());
         arguments.push_back(nullptr);
         if (host_input_once) setenv("NEO98_HOST_INPUT", host_input_remaining.c_str(), 1);

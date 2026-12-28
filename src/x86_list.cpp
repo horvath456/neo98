@@ -123,7 +123,7 @@ unsigned Application::ListNotify(List &list, unsigned code, unsigned index, unsi
     if (!p)
         return 0;
     Store(p, data, sizeof data);
-    unsigned result = CallWindow(User::Parent(list.hwnd), 0x4e, data[1], p);
+    unsigned result = NotifyParent(User::Parent(list.hwnd), 0x4e, data[1], p);
     Free(p);
     return result;
 }
@@ -160,7 +160,7 @@ void Application::ListText(List &list, unsigned index, unsigned column, char *ou
         unsigned version = list.version;
         Store(p, data, sizeof data);
         Write32(p + 52, 0);
-        CallWindow(User::Parent(list.hwnd), 0x4e, data[1], p);
+        NotifyParent(User::Parent(list.hwnd), 0x4e, data[1], p);
         if (!list.hwnd)
         {
             Free(p);
@@ -1013,7 +1013,7 @@ unsigned Application::ListMessage(unsigned hwnd, unsigned message, unsigned wp, 
             if (block)
             {
                 Store(block, data, sizeof data);
-                CallWindow(User::Parent(list->hwnd), 0x4e, data[1], block);
+                NotifyParent(User::Parent(list->hwnd), 0x4e, data[1], block);
                 Free(block);
             }
             if (!list->hwnd)

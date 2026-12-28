@@ -1603,7 +1603,7 @@ unsigned Application::DragListNotify(unsigned list, unsigned code)
                     Win16Word(base + i * 2, fields[i] & 0xffff);
                 lparam = block->selector << 16;
             }
-    const unsigned answer = CallWindow(parent, DragListMessage(), User::ControlID(list), lparam);
+    const unsigned answer = NotifyParent(parent, DragListMessage(), User::ControlID(list), lparam);
     if (handle)
         Win16GlobalFree(handle);
     Free(info);

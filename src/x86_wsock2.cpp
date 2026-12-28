@@ -417,7 +417,7 @@ struct Wsock2
     {
         if ((ring0 & 0xff000000u) != 0x8e000000u) return;
         const U object = (ring0 & 0xffffffu) - 1;
-        if (object < Application::KernelObjectSlots) Application::events[object].signaled = true;
+        if (object < Application::KernelObjectSlots) Application::SignalEvent(object);
     }
     static void ResetEvent(U ring0)
     {

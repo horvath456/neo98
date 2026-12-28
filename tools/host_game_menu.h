@@ -87,7 +87,7 @@ bool AskName(const std::string &program, const std::string &suggested, std::stri
 // go with it, and the question says so (DeleteQuestion is its text).
 // Without a screen the answer is yes.
 bool ConfirmDelete(const std::string &name, unsigned states = 0);
-std::string DeleteQuestion(unsigned states);
+std::string DeleteQuestion(unsigned states, bool translated = false);
 // Shows the folder in the Finder (nothing without a screen).
 void Reveal(const std::string &path);
 // The picture of an.icns as the icon of this application in the Dock: a

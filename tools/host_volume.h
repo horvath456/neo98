@@ -67,8 +67,47 @@ inline std::string Upper(const std::string &text)
 }
 inline bool Same(const std::string &a, const std::string &b)
 {
-    return a.size() == b.size() && Upper(a) == Upper(b);
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i] != b[i] && Win98ShortAlias::NameFold((unsigned char)a[i]) != Win98ShortAlias::NameFold((unsigned char)b[i]))
+            return false;
+    return true;
 }
+// The 8.3 aliases of one directory, one after the other. All names with the
+// same first letters share their candidates, and those before the last one
+// issued stay taken, so the search goes on there: sound\\Streams of Enter the
+// Matrix has 5,182 files and no more than a few dozen beginnings, and with
+// every search from ~1, each candidate compared with every entry, the first
+// look into the folder took hours. The aliases are those of
+// Win98ShortAlias::Generate.
+class AliasTails
+{
+    std::unordered_map<std::string, U> next;
+
+  public:
+    // `taken` is asked with a candidate in capitals.
+    template <class T> bool Generate(const std::string &name, T &&taken, char (&out)[13])
+    {
+        out[0] = 0;
+        if (Win98ShortAlias::Short(name.c_str()))
+            return false;
+        for (U first = 1; first < 1000000; first *= 10)
+        {
+            // Tails of one length leave the same letters of the name.
+            Win98ShortAlias::Candidate(name.c_str(), first, out);
+            U &tail = next.emplace(out, first).first->second;
+            while (tail < first * 10)
+            {
+                Win98ShortAlias::Candidate(name.c_str(), tail++, out);
+                if (!taken(out))
+                    return true;
+            }
+        }
+        out[0] = 0;
+        return false;
+    }
+};
 // A guest file name is a string of single bytes in the ANSI code page; a macOS
 // directory wants UTF-8 and refuses a name that is not. Every byte above 127
 // therefore travels as the two-byte UTF-8 form of the code point with the same
@@ -702,29 +741,50 @@ class Drive final : public Volume::Backend
         }
         return true;
     }
-    // Whether the directory `relative` of this drive has an entry that
-    // answers to `candidate`. An entry the layer `above` has a record for
-    // does not count: the layer's own record stands for it, or it is a
-    // tombstone and the entry is gone.
-    bool Names(const std::string &relative, const char *candidate, const Folder &above)
+    // Adds the names and aliases of the directory `relative` of this drive.
+    // An entry the layer `above` has a record for does not count: the
+    // layer's own record stands for it, or it is a tombstone and the entry
+    // is gone.
+    void Names(const std::string &relative, const Folder &above, std::unordered_set<std::string> &out)
     {
         Place place;
         if (!Locate(("C:\\" + relative).c_str(), place) || (!relative.empty() && (!place.record || place.record->tombstone)))
-            return false;
+            return;
         Folder *folder = Enter(place.relative, place.host);
         if (!folder)
-            return false;
+            return;
+        std::unordered_set<std::string> replaced;
+        for (const auto &record : above.records)
+            replaced.insert(Upper(record.name));
         for (const auto &other : folder->records)
         {
-            if (other.tombstone || !(Same(other.name, candidate) || Same(other.alias, candidate)))
+            const std::string name = Upper(other.name);
+            if (other.tombstone || replaced.count(name))
                 continue;
-            bool replaced = false;
-            for (const auto &record : above.records)
-                replaced = replaced || Same(record.name, other.name);
-            if (!replaced)
-                return true;
+            out.insert(name);
+            if (!other.alias.empty())
+                out.insert(Upper(other.alias));
         }
-        return false;
+    }
+    // What the directory answers to already, in capitals, `record` itself
+    // left out: a new alias stays clear of it.
+    std::unordered_set<std::string> Taken(Folder &folder, const Record *record)
+    {
+        std::unordered_set<std::string> out;
+        // A tombstone is no entry: the alias of a removed file is free.
+        for (const auto &other : folder.records)
+            if (&other != record && !other.tombstone)
+            {
+                out.insert(Upper(other.name));
+                if (!other.alias.empty())
+                    out.insert(Upper(other.alias));
+            }
+        // The same directory of the tree below: a name there must not
+        // answer to an alias issued here. The entry of the same name
+        // is this one (a file copied up keeps its alias).
+        if (below && Shows(folder.relative))
+            below->Names(folder.relative, folder, out);
+        return out;
     }
     U serial = 0;
     std::unordered_map<std::string, Folder> folders;
@@ -1081,31 +1141,32 @@ class Drive final : public Volume::Backend
             closedir(directory);
             std::sort(present.begin(), present.end());
         }
-        for (auto it = folder.records.begin(); it != folder.records.end();)
+        std::unordered_set<std::string> here;
+        for (const auto &entry : present)
+            here.insert(Upper(entry.first));
+        const auto gone = std::remove_if(folder.records.begin(), folder.records.end(), [&](const Record &record) {
+            return !record.tombstone && !record.pin && !here.count(Upper(record.name));
+        });
+        if (gone != folder.records.end())
         {
-            bool alive = it->tombstone || it->pin;
-            for (const auto &entry : present)
-                alive = alive || Same(entry.first, it->name);
-            if (alive)
-                ++it;
-            else
-            {
-                it = folder.records.erase(it);
-                folder.dirty = true;
-            }
+            folder.records.erase(gone, folder.records.end());
+            folder.dirty = true;
         }
+        // The records of each name in capitals, but no pins.
+        std::unordered_map<std::string, std::vector<size_t>> named;
+        for (size_t i = 0; i < folder.records.size(); ++i)
+            if (!folder.records[i].pin)
+                named[Upper(folder.records[i].name)].push_back(i);
         // Two names of the disk may be one for the guest (an umlaut in both
         // spellings): the one this runtime writes itself is the entry.
         std::unordered_set<std::string> exact;
         for (const auto &[name, disk] : present)
         {
-            bool known = false;
-            for (auto &record : folder.records)
+            const std::string key_name = Upper(name);
+            auto &records = named[key_name];
+            for (const size_t i : records)
             {
-                if (record.pin || !Same(record.name, name))
-                    continue;
-                known = true;
-                const std::string key_name = Upper(name);
+                Record &record = folder.records[i];
                 if (disk == ToHost(record.name))
                 {
                     exact.insert(key_name);
@@ -1133,14 +1194,15 @@ class Drive final : public Volume::Backend
                     folder.dirty = true;
                 }
             }
-            if (known)
+            if (!records.empty())
                 continue;
+            records.push_back(folder.records.size());
             Record record;
             record.name = name;
             if (disk == ToHost(name))
-                exact.insert(Upper(name));
+                exact.insert(key_name);
             else
-                folder.spelled.emplace(Upper(name), disk);
+                folder.spelled.emplace(key_name, disk);
             struct stat child;
             if (!stat((host + "/" + disk).c_str(), &child))
             {
@@ -1161,12 +1223,21 @@ class Drive final : public Volume::Backend
                 folder.dirty = true;
             }
         auto &stored = folders.emplace(key, std::move(folder)).first->second;
+        std::unordered_set<std::string> taken;
+        bool collected = false;
+        AliasTails tails;
         for (auto &record : stored.records)
-            if (record.alias.empty() && !record.tombstone)
+            if (record.alias.empty() && !record.tombstone && !Win98ShortAlias::Short(record.name.c_str()))
             {
-                Alias(stored, record, "");
-                if (!record.alias.empty())
-                    stored.dirty = record.generated = true;
+                if (!collected)
+                    taken = Taken(stored, nullptr);
+                collected = true;
+                char alias[13];
+                if (!tails.Generate(record.name, [&](const char *candidate) { return taken.count(candidate) != 0; }, alias))
+                    continue;
+                taken.insert(alias);
+                record.alias = alias;
+                stored.dirty = record.generated = true;
             }
         if (stored.dirty && writable)
             Save(stored);
@@ -1251,34 +1322,20 @@ class Drive final : public Volume::Backend
     // Win98 tree answers to the name it had there.
     void Alias(Folder &folder, Record &record, const char *preferred)
     {
-        struct Environment
-        {
-            Folder &folder;
-            Record &record;
-            Drive *below, *self;
-            bool Taken(const char *candidate)
-            {
-                // A tombstone is no entry: the alias of a removed file is free.
-                for (const auto &other : folder.records)
-                    if (&other != &record && !other.tombstone && (Same(other.name, candidate) || Same(other.alias, candidate)))
-                        return true;
-                // The same directory of the tree below: a name there must not
-                // answer to an alias issued here. The entry of the same name
-                // is this one (a file copied up keeps its alias).
-                return below && self->Shows(folder.relative) && below->Names(folder.relative, candidate, folder);
-            }
-        } environment{folder, record, below, this};
-        char alias[13] = {};
-        if (preferred && *preferred && !environment.Taken(preferred) &&
-            !Win98ShortAlias::Short(record.name.c_str()))
+        record.alias.clear();
+        // A name that is a short name already needs none.
+        if (Win98ShortAlias::Short(record.name.c_str()))
+            return;
+        const auto taken = Taken(folder, &record);
+        if (preferred && *preferred && !taken.count(Upper(preferred)))
         {
             record.alias = preferred;
             return;
         }
-        if (Win98ShortAlias::Generate(environment, record.name.c_str(), alias))
+        char alias[13];
+        AliasTails tails;
+        if (tails.Generate(record.name, [&](const char *candidate) { return taken.count(candidate) != 0; }, alias))
             record.alias = alias;
-        else
-            record.alias.clear();
     }
     // Makes sure every directory above `absolute` exists here. The guest may
     // write into a directory that so far only the read-only Win98 tree below
@@ -2076,6 +2133,7 @@ class Layered final : public Volume::Backend
             if (!open[i] && !view.items[i].alias.empty())
                 view.index.emplace(Upper(view.items[i].alias), unsigned(i));
         std::vector<size_t> pins;
+        AliasTails tails;
         for (const size_t i : unsettled)
         {
             Item &item = view.items[i];
@@ -2086,13 +2144,8 @@ class Layered final : public Volume::Backend
                     pins.push_back(i);
                 continue;
             }
-            struct Environment
-            {
-                View &view;
-                bool Taken(const char *candidate) { return view.index.count(Upper(candidate)) != 0; }
-            } environment{view};
-            char alias[13] = {};
-            if (Win98ShortAlias::Generate(environment, item.name.c_str(), alias))
+            char alias[13];
+            if (tails.Generate(item.name, [&](const char *candidate) { return view.index.count(candidate) != 0; }, alias))
             {
                 item.alias = alias;
                 view.index.emplace(Upper(item.alias), unsigned(i));
@@ -2626,5 +2679,14 @@ inline bool Mount(const Options &options, const char *default_root = nullptr)
                       writable);
     }
     return true;
+}
+// Whether a DOS session can open this CD-ROM itself: a folder or an ISO
+// image. The tracks of a CUE sheet are only for the Windows side.
+inline bool DosCdrom(const std::string &source)
+{
+    struct stat info;
+    if (source.empty() || stat(source.c_str(), &info)) return false;
+    if (S_ISDIR(info.st_mode)) return true;
+    return S_ISREG(info.st_mode) && source.size() > 4 && !strcasecmp(source.c_str() + source.size() - 4, ".iso");
 }
 } // namespace HostVolume

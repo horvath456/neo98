@@ -1475,12 +1475,14 @@ class MetalBackend final : public Gpu::Backend
         for (unsigned s = 0; s < Stages; ++s)
         {
             const unsigned *ts = state.stage[s];
-            fu.color_op[s] = ts[TSS::ColorOp];
-            fu.alpha_op[s] = ts[TSS::AlphaOp];
-            fu.color_arg1[s] = ts[TSS::ColorArg1];
-            fu.color_arg2[s] = ts[TSS::ColorArg2];
-            fu.alpha_arg1[s] = ts[TSS::AlphaArg1];
-            fu.alpha_arg2[s] = ts[TSS::AlphaArg2];
+            const Gpu::StageOperation color(state, s, false, bound_texture[s] != nil);
+            const Gpu::StageOperation alpha(state, s, true, bound_texture[s] != nil);
+            fu.color_op[s] = color.op;
+            fu.alpha_op[s] = alpha.op;
+            fu.color_arg1[s] = color.arg1;
+            fu.color_arg2[s] = color.arg2;
+            fu.alpha_arg1[s] = alpha.arg1;
+            fu.alpha_arg2[s] = alpha.arg2;
             fu.textured[s] = bound_texture[s] ? (cube[s] ? 2 : volume[s] ? 3 : 1) : 0;
             fu.signed_texels[s] = bound_texture[s] ? bumped[s] : 0;
             float m[4];

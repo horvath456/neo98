@@ -626,5 +626,17 @@ bool Application::Win16PrintToFileName(char *name, unsigned capacity)
     Win16GlobalFree(handle);
     return result && name[0];
 }
+// A string of a 16-bit system file of the drive.
+bool Application::Win16SystemString(const char *path, unsigned id, char *out, unsigned capacity)
+{
+    char full[260];
+    unsigned char *bytes = nullptr;
+    unsigned length = 0;
+    if (files.FullPath(path, full) || Win16ReadFile(full, bytes, length))
+        return false;
+    const bool found = NeString(bytes, length, id, out, capacity);
+    delete[] bytes;
+    return found;
+}
 } // namespace X86
 

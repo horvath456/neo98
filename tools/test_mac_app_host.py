@@ -11,7 +11,7 @@ an environment that holds nothing but HOME and the test switches (no PATH):
    Finder opens them (the open= step of NEO98_HOST_INPUT and File >
    Open program): a program on C:, a program and a document in a folder
    outside the drives (the folder becomes the next free drive), a DOS program,
-   an ISO image (CD-ROM). Scale, network cable and D: changed in the menu are
+   an ISO image (CD-ROM). Scale, refresh rate, network cable and D: changed in the menu are
    in settings.ini afterwards and hold over a restart. Quitting while a DOS
    program runs ends with exit code 0.
 2. A copy of the bundle tools/mac_app.py builds runs inside a sandbox that
@@ -168,7 +168,7 @@ def main():
 
     base = {'HOME': str(Path.home()), 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy',
             'NEO98_SETTINGS_DIR': str(settings_dir), 'NEO98_LOG_DIR': str(logs), 'TMPDIR': str(out / 'tmp'),
-            'NEO98_HOST_INPUT_ONCE': '1', 'NEO98_HOST_SCREEN': '2560x1600'}
+            'NEO98_HOST_INPUT_ONCE': '1', 'NEO98_HOST_SCREEN': '2560x1600', 'NEO98_HOST_REFRESH': '144'}
 
     # --- 1. The host without a command line -------------------------------
     steps = [
@@ -178,7 +178,7 @@ def main():
         f'1:open={outside / "Lies mich.txt"}', '0:wait=|Lies mich - Notepad',
         f'1:menu=open-program={edit}', '0:wait=|EDIT',
         f'1:open={iso}', '2:idle=1000',
-        '1:menu=scale-2', '1:menu=network-online', f'1:menu=drive-d={drive_d}', '2:menu=report',
+        '1:menu=scale-2', '1:menu=refresh-120', '1:menu=network-online', f'1:menu=drive-d={drive_d}', '2:menu=report',
         '1:menu=reboot',
         '0:wait=Shell_TrayWnd', '1:idle=1500', '1:menu=describe',
         # Quit while a DOS program runs.
@@ -215,10 +215,11 @@ def main():
     check('ISO goes into the CD-ROM drive', f'NEO98 HOST open {iso} -> CD-ROM' in log
           and re.search(r'^NEO98 HOST medium [D-Z]: cdrom ', log, re.M))
     stored = dict(line.split(' = ', 1) for line in settings.read_text().splitlines() if ' = ' in line)
-    check('settings.ini keeps scale, cable, CD-ROM and D:',
-          stored.get('scale') == '2' and stored.get('online') == '0' and stored.get('cdrom') == str(iso)
+    check('settings.ini keeps scale, refresh rate, cable, CD-ROM and D:',
+          stored.get('scale') == '2' and stored.get('display.refresh') == '120' and stored.get('online') == '0' and stored.get('cdrom') == str(iso)
           and stored.get('drive.D') == str(drive_d) and stored.get('machine') == str(machine))
     after = log.split('NEO98 HOST reboot report=', 1)[-1]
+    check('restart keeps the refresh rate', 'NEO98 HOST refresh choice=120 guest=120 shown=120 monitor=144' in after)
     check('restart keeps D:, the disc, the scale and the pulled cable',
           f'NEO98 HOST drive D: fixed {drive_d}' in after and re.search(r'NEO98 HOST drive [E-Z]: cdrom ', after)
           and 'Scale 2x [scale-2] cmd+2 (enabled)' in after and 'disconnected' in after)
@@ -234,6 +235,9 @@ def main():
     info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
     declared = {ext for kind in info['CFBundleDocumentTypes'] for ext in kind['CFBundleTypeExtensions']}
     check('Info.plist names the eight extensions', declared == EXTENSIONS)
+    newest = max(version for path in app.rglob('*') if path.is_file() and not path.is_symlink()
+                 and (version := mac_app.minimum_macos(path)))
+    check('Info.plist names the macOS the files were made for', info['LSMinimumSystemVersion'] == f'{newest[0]}.0')
     check('exe opener, iso viewer',
           any('exe' in k['CFBundleTypeExtensions'] and k['CFBundleTypeRole'] == 'Shell' for k in info['CFBundleDocumentTypes'])
           and any('iso' in k['CFBundleTypeExtensions'] and k['CFBundleTypeRole'] == 'Viewer'

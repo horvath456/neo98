@@ -7,7 +7,8 @@ macOS spells an umlaut as the letter and a combining mark in what the Finder
 and many archives write. In a drive C: copied off a PC on a Mac the folder
 Startmen\u00fc became "Startmenu" with a control character, and the Start menu
 showed Programs empty. The quotes, dashes and the euro sign of code page 1252
-became an underscore no file answered to
+became an underscore no file answered to. A folder with thousands of names
+that begin alike gets its 8.3 aliases at once
 (tools/test_host_volume_names.cpp).
 
     build/analysis-venv/bin/python tools/test_host_volume_names.py

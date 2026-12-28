@@ -134,13 +134,13 @@ struct Application::ToolbarMemory {
  void Unpress(unsigned t,unsigned command){unsigned i=Win98Toolbar::CommandIndex(*this,t,command);if(i!=~0u){unsigned b=Read32(t+0x30)+28*i;Win98Toolbar::SetState(*this,t,b,Read8(b+8)&~2u,i);}}
  void ChangeStyle(unsigned,unsigned){app.last_error=50;}
  void Reflow(unsigned){app.AutosizeToolbar(owner);}
- void Command(unsigned parent,unsigned command,unsigned h){app.CallWindow(parent,0x111,command,h);}
+ void Command(unsigned parent,unsigned command,unsigned h){app.NotifyParent(parent,0x111,command,h);}
  unsigned ButtonNotify(unsigned t,unsigned command,unsigned code){Scratch note(*this,60);Win98ToolbarInput::Zero(*this,note.address,60);Write32(note.address+12,command);return Notify(t,code,note.address);}
  unsigned Parent(unsigned hwnd){return User::Parent(hwnd);}
  void ClientRect(unsigned hwnd,unsigned p){Gdi::RECT r={};User::GetClientRect(hwnd,&r);app.Store(p,&r,sizeof r);}
  // A 16-bit parent hears the toolbar's notifications as WM_COMMAND, the way
  // the toolbar of the 16-bit COMMCTRL sends them (src/win16_shell.cpp).
- unsigned Notify(unsigned t,unsigned code,unsigned note){Write32(note,Read32(t));Write32(note+4,User::ControlID(Read32(t)));Write32(note+8,code);if(unsigned parent=Read32(t+4)){unsigned answer=0;if(app.Win16ToolbarNotify(Read32(t),parent,code,note,answer))return answer;return app.CallWindow(parent,0x4e,Read32(note+4),note);}return 0;}
+ unsigned Notify(unsigned t,unsigned code,unsigned note){Write32(note,Read32(t));Write32(note+4,User::ControlID(Read32(t)));Write32(note+8,code);if(unsigned parent=Read32(t+4)){unsigned answer=0;if(app.Win16ToolbarNotify(Read32(t),parent,code,note,answer))return answer;return app.NotifyParent(parent,0x4e,Read32(note+4),note);}return 0;}
 };
 // Native single-line FNT measurement provider. Original Width/Cache/SetSize
 // remain the common geometry kernels; full COMCTL DrawText wrapping is absent.
@@ -250,7 +250,7 @@ unsigned Application::ToolbarMessage(unsigned hwnd,unsigned message,unsigned wp,
   // default FNT selection is above; tooltip creation remains deferred.
   Write32(object,hwnd);Write32(object+4,Read32(lp+12));Write32(object+8,Read32(lp+32));Write32(object+0x18,Read32(lp+44));
   if(unsigned parent=Read32(object+4)){
-   ++t->active;unsigned unicode=CallWindow(parent,0x55,hwnd,3)==2;Write32(object+0x10,unicode);e.Write16(object+0x20,CallWindow(parent,0x129,0,0));--t->active;
+   ++t->active;unsigned unicode=NotifyParent(parent,0x55,hwnd,3)==2;Write32(object+0x10,unicode);e.Write16(object+0x20,NotifyParent(parent,0x129,0,0));--t->active;
   }
   const unsigned unset_offsets[]={0xccu,0xd0u,0xd4u};
   const unsigned color_offsets[]={0xbcu,0xc0u,0xd8u};
@@ -302,7 +302,7 @@ unsigned Application::ToolbarMessage(unsigned hwnd,unsigned message,unsigned wp,
  // on, as COMCTL32's does. File Manager draws the drive box on its toolbar,
  // an owner-drawn combo box, and hears its CBN_SELCHANGE that way.
  if(message==0x111||message==0x2b||message==0x2c||message==0x2e||message==0x2f){
-  if(unsigned parent=Read32(t->object+4)){++t->active;unsigned answer=CallWindow(parent,message,wp,lp);--t->active;if(t->destroy_pending&&!t->active)ReleaseToolbar(*t);return answer;}
+  if(unsigned parent=Read32(t->object+4)){++t->active;unsigned answer=NotifyParent(parent,message,wp,lp);--t->active;if(t->destroy_pending&&!t->active)ReleaseToolbar(*t);return answer;}
   return 0;
  }
  if(message==1||message==2)return 0;

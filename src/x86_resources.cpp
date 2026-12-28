@@ -184,12 +184,7 @@ unsigned Application::ResourceApi(ApiName name, const unsigned *a)
         const unsigned language = extended ? a[3] & 65535 : 0;
         Pe32::Image::ResourceEntry data;
         unsigned error = 0;
-        bool found = pe->FindResource(type, id, language, data, &error);
-        // Native fallback policy for LANG_NEUTRAL: English, then first available language.
-        if (!found && !language && error == 1815)
-            found = pe->FindResource(type, id, 0x409, data, &error) ||
-                    pe->FindResource(type, id, ~0u, data, &error);
-        if (!found)
+        if (!pe->LocalResource(type, id, language, data, &error))
         {
             last_error = error;
             return 0;

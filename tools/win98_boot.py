@@ -8,7 +8,6 @@ See docs/FREEDOS-BOOT.md for provenance and the two-boot protocol.
 from pathlib import Path
 import hashlib
 import os
-import shutil
 import subprocess
 import tempfile
 
@@ -16,14 +15,8 @@ import win98_iso
 
 BOOT_DIRECTORY = Path(__file__).resolve().parent / 'freedos_boot'
 BOOT_SHA256 = '16fc322080d3363e920edd677824d3f5c0d880620decd78d0fba7ed6b1ccfcf2'
-MIN_FREE = 8 * 1024**3
 BOOT_FILES = ('WINBOOT.SYS', 'COMMAND.COM', 'HIMEM.SYS', 'OAKCDROM.SYS',
               'MSCDEX.EXE', 'FDISK.EXE')
-
-
-def _space(path):
-    if shutil.disk_usage(path).free < MIN_FREE:
-        raise RuntimeError('FreeDOS bootstrap requires at least 8 GiB free space')
 
 
 def boot_sector():
@@ -79,7 +72,6 @@ def extract_boot_files(iso):
         data = win98_iso._read(image, lba * win98_iso.SECTOR, size)
     info = win98_iso._cabinet(data, size, 'BASE5.CAB')
     with tempfile.TemporaryDirectory(prefix='neo98-boot-cab-') as directory:
-        _space(directory)
         cabinet = Path(directory) / 'BASE5.CAB'
         _private_write(cabinet, data)
         result = {}
@@ -103,14 +95,13 @@ def extract_boot_files(iso):
 
 
 def prepare_bootstrap(iso, disk, floppy, answer, scratch, *, cache_dir=None,
-                      partition_offset=1048576):
+                      partition_offset=1048576, program='SETUP.EXE'):
     """Stage two boots on an existing private FAT32 disk and fresh helper floppy.
 
     Caller creates NEO98 directory (stage_finish), authenticates ISO, and runs
     QEMU once with floppy, then without it after SYS_OK and a clean reboot.
     """
     scratch = Path(scratch)
-    _space(scratch)
     originals = extract_boot_files(iso)
     # cache_dir is retained in the API; the tiny GPL boot sector is bundled,
     # so this path performs no downloads and writes nothing to the app bundle.
@@ -169,16 +160,16 @@ PATH=C:\;C:\NEO98;D:\WIN98
 ECHO NEO98_MSDOS_BOOT>COM1
 C:\NEO98\MSCDEX.EXE /D:OEMCD001 /L:D
 IF ERRORLEVEL 1 GOTO CDFAIL
-IF NOT EXIST D:\WIN98\SETUP.EXE GOTO CDFAIL
+IF NOT EXIST D:\WIN98\<SETUP> GOTO CDFAIL
 ECHO NEO98_CD_OK>COM1
 REM Setup must own subsequent boots, including after its first restart.
 DEL C:\AUTOEXEC.BAT
 ECHO NEO98_SETUP_START>COM1
-D:\WIN98\SETUP.EXE C:\NEO98\MSBATCH.INF /IS /IE /IM
+D:\WIN98\<SETUP> C:\NEO98\MSBATCH.INF /IS /IE /IM
 ECHO NEO98_SETUP_RETURNED>COM1
 GOTO END
 :CDFAIL
 ECHO NEO98_CD_FAIL>COM1
 :END
-'''), '::/Neo98/INSTALL.BAT', scratch)
+'''.replace('<SETUP>', program)), '::/Neo98/INSTALL.BAT', scratch)
     _copy(volume, answer, '::/Neo98/MSBATCH.INF', scratch)

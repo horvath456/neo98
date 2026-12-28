@@ -63,6 +63,40 @@ def require_commands():
         raise RuntimeError("Missing " + ", ".join(missing) + ". Install: " + install)
 
 
+# The disk image and the folder copied from it take about 600 MB; the rest is
+# for what Windows writes while it installs.
+INSTALL_SPACE = 2 << 30
+
+
+def check_space(work, folder):
+    """Refuse an installation that would run out of space on its way."""
+    for path in (work, folder):
+        path = Path(path).absolute()
+        while not path.exists():
+            path = path.parent
+        free = shutil.disk_usage(path).free
+        if free < INSTALL_SPACE:
+            raise RuntimeError(f"Not enough free disk space to install Windows 98: {INSTALL_SPACE >> 20} MiB "
+                               f"required, {free >> 20} MiB available.")
+
+
+def use_work_for_temporary_files(work_root):
+    """Keep temporary files on the disk of the installation.
+
+    /tmp is a RAM disk on Fedora, Arch and others: too small for an ISO out of
+    an archive, and full with hundreds of GB free on the disk. TMPDIR still
+    chooses another place.
+    """
+    if os.environ.get("TMPDIR"):
+        return None
+    directory = work_root / "temporary"
+    # A setup that was killed leaves its copy of the ISO.
+    shutil.rmtree(directory, ignore_errors=True)
+    directory.mkdir(parents=True, mode=0o700)
+    tempfile.tempdir = str(directory)
+    return directory
+
+
 def check_boot_files(boot_image, scratch_root=None):
     with tempfile.TemporaryDirectory(dir=scratch_root or BUILD) as temp:
         floppy = Path(temp) / "boot.img"
@@ -171,11 +205,11 @@ def prepare_disk(path):
     run("mformat", "-i", f"{path}@@{PARTITION_OFFSET}", "-F", "-v", "NEO98", "::")
 
 
-# What depends on the language of the CD: the locale and keyboard of the
+# What depends on the language of the CD: the name of Setup, the locale and keyboard of the
 # answer file, and the words Setup's pages are recognized by on the screen.
 # The words are lower case and plain ASCII, as the English OCR model reads them.
 LANGUAGES = {
-    "EN": {"locale": "L0409", "keyboard": "KEYBOARD_00000409",
+    "EN": {"setup": win98_iso.SETUP_PROGRAMS["EN"], "locale": "L0409", "keyboard": "KEYBOARD_00000409",
            "key_rejected": r"product key you entered is invalid|you entered is invalid|"
                            r"without a valid product key|piracy hotline|ru-legit",
            "dialogs": (("user information", ("ret",), "user information confirmed"),
@@ -183,13 +217,22 @@ LANGUAGES = {
                        ("windows product key", ("ret",), "product key confirmed"),
                        ("windows 98 saved all information", ("ret",), "start wizard finished"),
                        ("automatically adjust clock", ("ret",), "date and time confirmed"))},
-    "DE": {"locale": "L0407", "keyboard": "KEYBOARD_00000407",
+    "DE": {"setup": win98_iso.SETUP_PROGRAMS["DE"], "locale": "L0407", "keyboard": "KEYBOARD_00000407",
            "key_rejected": r"product key ist ung|eingegebene product key|ohne g.ltigen product key|ru-legit",
            "dialogs": (("benutzerangaben", ("ret",), "user information confirmed"),
                        ("lizenzvertrag", ("tab", "space", "ret"), "license accepted"),
                        ("windows product id", ("ret",), "product key confirmed"),
                        ("informationen wurden gespeichert", ("ret",), "start wizard finished"),
                        ("uhr automatisch auf sommer", ("ret",), "date and time confirmed"))},
+    # The locale and keyboard the CD has as its defaults (Default_Locale of
+    # LOCALE.INF, Default_Keyboard of MULTILNG.INF): Mexico, Latin American.
+    "ES": {"setup": win98_iso.SETUP_PROGRAMS["ES"], "locale": "L080A", "keyboard": "KEYBOARD_0000080A",
+           "key_rejected": r"clave del producto escrita no|sin una clave del producto|antipirater",
+           "dialogs": (("n del usuario", ("ret",), "user information confirmed"),
+                       ("contrato de licencia", ("tab", "space", "ret"), "license accepted"),
+                       ("clave del producto windows", ("ret",), "product key confirmed"),
+                       ("98 ha guardado toda la", ("ret",), "start wizard finished"),
+                       ("el horario de verano", ("ret",), "date and time confirmed"))},
 }
 # The language of the CD being installed; _setup_iso sets it from the ISO.
 language = "EN"
@@ -291,7 +334,7 @@ IF ERRORLEVEL 1 GOTO SYSFAIL
 ECHO NEO98_SYS_OK>COM1
 D:\\WIN98\\SMARTDRV.EXE 8192
 ECHO NEO98_SETUP_START>COM1
-D:\\WIN98\\SETUP.EXE A:\\MSBATCH.INF /IS /IE /IM
+D:\\WIN98\\<SETUP> A:\\MSBATCH.INF /IS /IE /IM
 ECHO NEO98_SETUP_RETURNED>COM1
 GOTO END
 :CDFAIL
@@ -303,7 +346,7 @@ GOTO END
 :MBRFAIL
 ECHO NEO98_MBR_FAIL>COM1
 :END
-'''), "::AUTOEXEC.BAT", scratch)
+'''.replace("<SETUP>", LANGUAGES[language]["setup"])), "::AUTOEXEC.BAT", scratch)
     fat_copy(floppy, answer_file(product_key), "::MSBATCH.INF", scratch)
 
 
@@ -977,6 +1020,7 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
         # The assistant has no --reset; an unfinished attempt starts over.
         shutil.rmtree(work)
     product_key = read_product_key(product_key)
+    check_space(work, folder)
     work.mkdir(parents=True, mode=0o700)
     floppy = work / "setup-floppy.img"
     try:
@@ -988,7 +1032,8 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
                 import win98_boot
                 win98_boot.prepare_bootstrap(iso, disk, floppy, answer_file(product_key), scratch,
                                              cache_dir=work_root / "boot-cache",
-                                             partition_offset=PARTITION_OFFSET)
+                                             partition_offset=PARTITION_OFFSET,
+                                             program=LANGUAGES[language]["setup"])
             else:
                 prepare_floppy(floppy, boot_image, product_key, scratch)
         del product_key
@@ -1119,7 +1164,9 @@ def main(argv=None):
     folder = Path(args.target) if args.target else win98_c.FOLDER
     work_root = Path(args.work) if args.work else BUILD / "setup-win98"
     was_ready = win98_c.ready(folder)
+    temporary, previous = None, tempfile.tempdir
     try:
+        temporary = use_work_for_temporary_files(work_root)
         return setup(args.iso, args.timeout, args.reset, folder, work_root, key, args.user,
                      keep_install=args.keep_install or not args.user, preview=args.preview)
     except KeyMissing as error:
@@ -1155,6 +1202,10 @@ def main(argv=None):
             message += '; ' + '; '.join(log_errors)
         print("setup: cancelled" if cancelled else f"setup: ERROR: {message}", flush=True)
         return 2 if cancelled else 1
+    finally:
+        if temporary:
+            tempfile.tempdir = previous
+            shutil.rmtree(temporary, ignore_errors=True)
 
 
 if __name__ == "__main__":

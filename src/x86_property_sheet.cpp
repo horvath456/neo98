@@ -146,7 +146,7 @@ struct Application::PropertySheetEnvironment {
  // or a resource of the header's instance, as "Properties for %s" with
  // PSH_PROPTITLE (string 1042h of COMCTL32).
  bool SetCaption(){unsigned s=f->state,caption=Read(s+24),wide=caption;
-  if(caption<65536){wide=f->scratch+512;LoadString(Read(s+16),caption,wide,128,0x409);}
+  if(caption<65536){wide=f->scratch+512;LoadString(Read(s+16),caption,wide,128,0);}
   unsigned narrow=Narrow(wide);if(wide>=65536&&!narrow)return false;
   unsigned text=narrow;
   if(Read(s+8)&1){unsigned format=f->scratch+1024;app.Store(format,ResourceBytes(OriginalPropertySheetAssets::CaptionFormat),ResourceSize(OriginalPropertySheetAssets::CaptionFormat));
@@ -203,7 +203,7 @@ struct Application::PropertySheetEnvironment {
   if(!LocalSize(page-24)||!SyncAnsi(page))return 0;unsigned flags=Read(page+4),data=0,size=0,resource=0;
   if(flags&0x8000){app.last_error=50;return 0;}
   if(flags&1){data=Read(page+12);while(size<65536&&app.virtual_memory.Access(data,size+1,false)){unsigned next=((data+size)&~4095u)+4096-data;if(next>65536)next=65536;if(!app.virtual_memory.Access(data,next,false))break;size=next;}}
-  else{resource=FindDialog(Read(page+8),Read(page+12),0x409);if(resource){unsigned a[]={Read(page+8),resource};size=app.ResourceApi("SizeofResource",a);data=LoadResource(a[0],resource);}}
+  else{resource=FindDialog(Read(page+8),Read(page+12),0);if(resource){unsigned a[]={Read(page+8),resource};size=app.ResourceApi("SizeofResource",a);data=LoadResource(a[0],resource);}}
   if(!data||!size||size>65536)return 0;unsigned char*bytes=new unsigned char[size];if(!bytes)return 0;
   unsigned staging=Allocate(size);if(!staging){delete[]bytes;return 0;}Copy(staging,data,size);unsigned saved=0;Win98PropertySheet::PageStyle(*this,staging,saved);app.Read(staging,bytes,size);
   unsigned shadow=Read(page-4),parameter=shadow?shadow:((Read(page+4)&0x200)?page-8:page);
@@ -247,7 +247,7 @@ unsigned Application::PropertySheetEnvironment::ContinueAdd(PropertyWork*w,bool 
  if(!w->value[0]||w->value[1]>=99||!LocalSize(w->value[0]-24))return 0;
  w->value[2]=Read(w->value[0]-8);Write(Read(s+0x24)+w->value[1]*4,w->value[2]);f->children[w->value[1]]=0;Write(s+0x1c,w->value[1]+1);
  w->value[3]=Allocate(0x1c8);w->value[4]=Allocate(32);
- if(!w->value[3]||!w->value[4]||!Win98PropertySheet::PageInfo(*this,w->value[2],w->value[3],0x409,7))goto failed;
+ if(!w->value[3]||!w->value[4]||!Win98PropertySheet::PageInfo(*this,w->value[2],w->value[3],0,7))goto failed;
  {
  auto*d=app.FindDialog(f->hwnd);Gdi::RECT rect={0,0,int(Read(w->value[3])),int(Read(w->value[3]+4))};if(d)Win98Dialog::MapRect(&rect,d->xunit,d->yunit);
  Write(w->value[2]-16,rect.right);Write(w->value[2]-12,rect.bottom);
@@ -348,7 +348,7 @@ unsigned Application::PropertySheetEnvironment::ContinuePageWindow(PropertyWork*
   unsigned flags=Read(page+4),data=0,size=0,resource=0;
   if(flags&0x8000){app.last_error=50;return 0;}
   if(flags&1){data=Read(page+12);while(size<65536&&app.virtual_memory.Access(data,size+1,false)){unsigned next=((data+size)&~4095u)+4096-data;if(next>65536)next=65536;if(!app.virtual_memory.Access(data,next,false))break;size=next;}}
-  else{resource=FindDialog(Read(page+8),Read(page+12),0x409);if(resource){unsigned a[]={Read(page+8),resource};size=app.ResourceApi("SizeofResource",a);data=LoadResource(a[0],resource);}}
+  else{resource=FindDialog(Read(page+8),Read(page+12),0);if(resource){unsigned a[]={Read(page+8),resource};size=app.ResourceApi("SizeofResource",a);data=LoadResource(a[0],resource);}}
   if(!data||!size||size>65536)return 0;
   w->size=size;w->bytes=new unsigned char[size];unsigned staging=Allocate(size);if(!staging)return 0;w->value[2]=staging;
   Copy(staging,data,size);unsigned saved=0;Win98PropertySheet::PageStyle(*this,staging,saved);app.Read(staging,w->bytes,size);
@@ -621,7 +621,7 @@ unsigned Application::ContinuePropertyInit(PropertyWork*w,bool resumed){
  start={w->value[3],w->value[4]};
  if(resumed){if(w->phase==1)goto removed;if(w->phase==2){if(!e.Alive())return true;goto sized;}if(w->phase==3)goto activated;if(w->phase==4)goto eager_done;}
  for(;i<Read32(s+0x1c)&&e.Alive();){page=Read32(Read32(s+0x24)+4*i);
-   if(!Win98PropertySheet::PageInfo(e,page,info,0x409,7)){e.Phase(w,1);e.RemovePage(i);
+   if(!Win98PropertySheet::PageInfo(e,page,info,0,7)){e.Phase(w,1);e.RemovePage(i);
  removed:
  continue;}
    if(Read32(info+8)){fail("PropertySheet tab icons need the native tab image-list renderer");break;}

@@ -433,7 +433,7 @@ unsigned Application::DefaultSetCursor(unsigned hwnd, unsigned wparam, unsigned 
 {
     const unsigned hit = lparam & 0xffff;
     if ((User::Style(hwnd) & 0x40000000) && User::Parent(hwnd))
-        if (CallWindow(User::Parent(hwnd), 0x20, wparam, lparam)) return 1;
+        if (NotifyParent(User::Parent(hwnd), 0x20, wparam, lparam)) return 1;
     if (!User::IsWindow(hwnd)) return 1;
     // HTERROR, the hit code of a disabled window: a left press looks for a
     // visible, enabled window of the same queue that the window owns, from

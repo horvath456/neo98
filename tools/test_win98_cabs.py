@@ -41,7 +41,7 @@ def main():
     for name, data in tour.items():
         (source / 'TOUR' / name).parent.mkdir(parents=True, exist_ok=True)
         (source / 'TOUR' / name).write_bytes(data)
-    (out / 'cd' / 'README.TXT').write_text('not part of WIN98\n')
+    (out / 'cd' / 'READ ME.TXT').write_text('not part of WIN98\n')
     iso = out / 'win98.iso'
     if sys.platform == 'darwin':
         subprocess.run(['/usr/bin/hdiutil', 'makehybrid', '-iso', '-joliet', '-o', str(iso), str(out / 'cd')],

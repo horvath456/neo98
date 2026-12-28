@@ -18,6 +18,7 @@
 #include "host_comm.h"
 #include "host_net.h"
 #include "printer_port_host.h"
+#include "host_refresh.h"
 #include "host_single.h"
 #ifdef NEO98_WITH_DOSBOX
 #include "host_dos_vm.h"
@@ -48,9 +49,14 @@ struct Options
     // drive (X86::Application::AddNativeModule), as on macOS.
     std::vector<std::string> native_modules;
     unsigned seconds = 0, scale = 1, desktop_width = 0, desktop_height = 0;
+    // --refresh-rate N|monitor, tools/host_refresh.h.
+    unsigned refresh = HostRefresh::Usual;
     bool quiet = true, offline = false, fullscreen = false, help = false, wifi = false, microphone = true;
     bool seamless = false, seamless_taskbar = false, seamless_windows = true, seamless_icons = false, seamless_dock = true;
     bool pause_unfocused = false, wheel_focus = false;
+    // --safe-mode: this start alone is the safe mode of Windows 98, without
+    // the programs of the start and without a network, in 640 by 480.
+    bool safe_mode = false;
 };
 inline bool Parse(int argc, char **argv, Options &out)
 {
@@ -66,6 +72,7 @@ inline bool Parse(int argc, char **argv, Options &out)
         else if (option == "--verbose") out.quiet = false;
         else if (option == "--offline") out.offline = true;
         else if (option == "--online") out.offline = false;
+        else if (option == "--safe-mode") out.safe_mode = true;
         else if (option == "--wifi") out.wifi = true;
         else if (option == "--no-wifi") out.wifi = false;
         else if (option == "--microphone") out.microphone = true;
@@ -121,6 +128,12 @@ inline bool Parse(int argc, char **argv, Options &out)
                 else out.seconds = number;
             }
         }
+        else if (option == "--refresh-rate")
+        {
+            const char *value = next();
+            if (!value || !HostRefresh::Parse(value, out.refresh))
+            { fprintf(stderr, "--refresh-rate %u to %u, or monitor\n", HostRefresh::Usual, HostRefresh::Highest); return false; }
+        }
         else if (option == "--desktop")
         {
             const char *value = next(); if (!value) return false;
@@ -161,6 +174,7 @@ inline void Help(bool window)
            "  --no-microphone       Disable the Windows microphone\n"
            "  --net-listen ADDRESS   127.0.0.1, any or an IPv4 address for game servers\n"
            "  --desktop WIDTHxHEIGHT  Guest desktop size\n"
+           "  --refresh-rate N      Refresh rate of Windows, 60 (the default) to 240, or monitor\n"
            "  --screenshot FILE    Save the screen as PNG\n"
            "  --verbose             Log API calls\n", window ? "neo98-host" : "neo98-cli");
     if (window) puts("  --seamless             Show guest windows on the Linux desktop\n"
@@ -201,6 +215,8 @@ class Session
     std::unique_ptr<X86::Application> app;
     bool forwarded = false;
 #ifdef NEO98_WITH_DOSBOX
+    // The disc in each CD-ROM drive: the folder or the image file.
+    std::map<char, std::string> discs;
     void RefreshDos(const std::map<char, std::string> *roots = nullptr)
     {
         std::vector<HostDosVm::Drive> dos;
@@ -224,6 +240,9 @@ class Session
         else for (unsigned i = 0; i < mounted.count; ++i)
             if (!mounted.extra[i].cdrom)
                 add(mounted.extra[i].letter, mounted.extra[i].directory, mounted.extra[i].readonly);
+        for (const auto &disc : discs)
+            if (Volume::Mounted(disc.first) && Volume::Type(disc.first) == Volume::Cdrom && HostVolume::DosCdrom(disc.second))
+                dos.push_back({disc.first, disc.second.c_str(), false, nullptr, nullptr, true});
         HostDosVm::Install(Log, dos.data(), unsigned(dos.size()));
     }
 #endif
@@ -326,11 +345,17 @@ class Session
             fprintf(status_stream, "NEO98 HOST OEMLOGO.BMP shows the NEO98 icon\n");
         fflush(status_stream);
 #ifdef NEO98_WITH_DOSBOX
+        for (unsigned i = 0; i < drives.count; ++i)
+            if (drives.extra[i].cdrom && drives.extra[i].directory) discs[drives.extra[i].letter] = drives.extra[i].directory;
         RefreshDos();
 #endif
         if (!network.ConfigureListen(options.net_listen))
         { fprintf(stderr, "Invalid guest-network listen address.\n"); return false; }
-        network.SetOnline(!options.offline); NetHost::Install(&network); serial.Install();
+        network.SetOnline(!options.offline);
+        // The safe mode starts without the drivers of the network.
+        NetHost::Install(options.safe_mode ? nullptr : &network);
+        if (options.safe_mode) User::SetSafeMode();
+        serial.Install();
         printer = std::make_unique<PrinterPortHost::Directory>(options.printer); PrinterPort::Install(printer.get());
         // With its milliseconds: a clock set in Windows is kept as its
         // distance to this one (tools/clock_file.h), and whole seconds here

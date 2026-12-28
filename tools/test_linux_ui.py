@@ -71,7 +71,7 @@ def main():
     finally: finish(process,stream)
 
     settings = out / 'settings.ini'; settings.unlink(missing_ok=True)
-    steps = f'4:menu=fullscreen;5:menu=fullscreen;6:menu=seamless-windows;7:menu=wheel-focus;8:menu=network-listen;9:menu=quit'
+    steps = f'4:menu=fullscreen;5:menu=fullscreen;6:menu=seamless-windows;7:menu=wheel-focus;8:menu=network-listen;8.5:menu=refresh-120;9:menu=quit'
     process,stream = launch('seamless',steps,'--exe',r'C:\WINDOWS\NOTEPAD.EXE','--seamless',settings=settings)
     try:
         native = wait(lambda: next((w for w in x.windows(process.pid) if 'Notepad' in w['title']),None))
@@ -98,7 +98,7 @@ def main():
         assert (out / 'seamless.png').read_bytes()!=(out / 'seamless-typed.png').read_bytes()
         process.wait(timeout=20); assert process.returncode==0
         text=settings.read_text()
-        for value in ('seamless = 1','seamless.windows = 0','fullscreen = 0','wheel.focus = 1','net.listen = any'):
+        for value in ('seamless = 1','seamless.windows = 0','fullscreen = 0','wheel.focus = 1','net.listen = any','display.refresh = 120'):
             assert value in text,(value,text)
         log=(out / 'seamless.log').read_text()
         assert 'NEO98 seamless=0' in log and 'NEO98 seamless=1' in log
@@ -111,7 +111,9 @@ def main():
         process.wait(timeout=10);assert process.returncode==0
         assert 'NEO98 network listen=any' in (out/'settings-reload.log').read_text()
         assert 'net.listen = 127.0.0.1' in settings.read_text()
-        reports['settings_reload']={'seamless_layer':True,'network_listen':True}
+        assert 'NEO98 HOST refresh choice=120 guest=120 ' in (out/'settings-reload.log').read_text()
+        assert 'display.refresh = 120' in settings.read_text()
+        reports['settings_reload']={'seamless_layer':True,'network_listen':True,'refresh_rate':True}
     finally: finish(process,stream)
     process,stream=launch('native-minimize','10:menu=quit','--exe',r'C:\WINDOWS\NOTEPAD.EXE','--seamless')
     try:

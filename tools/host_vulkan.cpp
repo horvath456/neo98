@@ -620,12 +620,13 @@ class Vulkan final : public Gpu::Backend
             {
                 ++fixed[0];
                 const auto *s = state.stage[i];
-                fixed[1 + i * 4] = s[1]; fixed[2 + i * 4] = s[4];
+                const Gpu::StageOperation color(state, i, false, textured[i]), alpha(state, i, true, textured[i]);
+                fixed[1 + i * 4] = color.op; fixed[2 + i * 4] = alpha.op;
                 fixed[3 + i * 4] = textured[i] ? (bound[i].slices > 0 ? 3 : bound[i].faces ? 2 : 1) : 0;
                 if (textured[i] && bound[i].color_key && state.render[41]) fixed[3 + i * 4] |= 256;
                 fixed[4 + i * 4] = (s[24] & 256) ? s[24] & 255 : 0;
-                fixed[33 + i * 4] = s[2]; fixed[34 + i * 4] = s[3];
-                fixed[35 + i * 4] = s[5]; fixed[36 + i * 4] = s[6];
+                fixed[33 + i * 4] = color.arg1; fixed[34 + i * 4] = color.arg2;
+                fixed[35 + i * 4] = alpha.arg1; fixed[36 + i * 4] = alpha.arg2;
             }
             fixed[65] = state.render[15]; fixed[66] = state.render[25];
             fixed[67] = state.render[29]; fixed[68] = state.render[28]; fixed[69] = state.render[35];
@@ -958,8 +959,9 @@ class Vulkan final : public Gpu::Backend
                 return VK_NULL_HANDLE;
             volumes[i] = {images[i].sampler, volume_texture->image.view,
                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            u.stages[i][0] = s[1];
-            u.stages[i][1] = s[4];
+            const Gpu::StageOperation color(state, i, false, textured[i]), alpha(state, i, true, textured[i]);
+            u.stages[i][0] = color.op;
+            u.stages[i][1] = alpha.op;
             u.stages[i][2] = textured[i] ? (volume ? 3 : bound[i].faces ? 2 : 1) : 0;
             // A bump map: du and dv are signed (512); Q8W8V8U8: all four
             // channels are (1024).
@@ -968,10 +970,10 @@ class Vulkan final : public Gpu::Backend
             if (textured[i] && bound[i].color_key && state.render[41])
                 u.stages[i][2] |= 256;
             u.stages[i][3] = (s[24] & 256) ? s[24] & 255 : 0;
-            u.args[i][0] = s[2];
-            u.args[i][1] = s[3];
-            u.args[i][2] = s[5];
-            u.args[i][3] = s[6];
+            u.args[i][0] = color.arg1;
+            u.args[i][1] = color.arg2;
+            u.args[i][2] = alpha.arg1;
+            u.args[i][3] = alpha.arg2;
             for (unsigned j = 0; j < 4; ++j)
                 u.bumps[i][j] = Fixed::Float(s[7 + j]);
             u.luminance[i][0] = Fixed::Float(s[22]);
@@ -1683,7 +1685,10 @@ class Vulkan final : public Gpu::Backend
             texture_stages = 0;
             while (texture_stages < 8 && state.stage[texture_stages][1] > 1) ++texture_stages;
         }
-        for (unsigned stage = 0; stage < texture_stages; ++stage)
+        // Vertices that come transformed carry their texture coordinates as
+        // they are, whatever matrix the stage still has set (the Touhou games
+        // draw their sprites so, right after a scene of their own).
+        for (unsigned stage = 0; stage < texture_stages && (!f.transformed || f.clip_space); ++stage)
             if (state.stage[stage][24] & 255)
                 for (unsigned i = 0; i < 16; ++i)
                     if (state.texture[stage][i] != (i % 5 == 0 ? 1.0f : 0.0f))

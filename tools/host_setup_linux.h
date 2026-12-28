@@ -102,7 +102,9 @@ inline bool FirstRun(int argc, char **argv)
     gtk_entry_set_text(GTK_ENTRY(target), destination.c_str());
     gtk_box_pack_start(GTK_BOX(box), gtk_label_new("Destination folder for an import or new installation"), FALSE, FALSE, 4);
     gtk_box_pack_start(GTK_BOX(box), target, FALSE, FALSE, 4);
-    GtkWidget *key = gtk_entry_new(); gtk_entry_set_visibility(GTK_ENTRY(key), FALSE);
+    // Readable, as on the Mac and in Windows Setup: 25 characters typed from
+    // a sticker need to be compared with it.
+    GtkWidget *key = gtk_entry_new();
     gtk_entry_set_max_length(GTK_ENTRY(key), 64);
     gtk_entry_set_placeholder_text(GTK_ENTRY(key), "Windows 98 product key, required only for ISO installation");
     gtk_box_pack_start(GTK_BOX(box), key, FALSE, FALSE, 8);

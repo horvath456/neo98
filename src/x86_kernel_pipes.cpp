@@ -303,11 +303,13 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             if (h && SameText(h->name, "WSOCK2")) return app.Wsock2VxdControl(a);
             if (h && SameText(h->name, "VDHCP")) return app.VdhcpVxdControl(a);
             if (h && SameText(h->name, "VIP")) return app.VipVxdControl(a);
+            if (h && SameText(h->name, "NDPHLPR.VXD")) return app.NdphlprVxdControl(a);
             if (h && SameText(h->name, "DINPUT.VXD")) return app.DinputVxdControl(a);
             if (h && SameText(h->name, "DSOUND.VXD")) return app.DsoundVxdControl(a);
             if (h && SameText(h->name, "QUARTZ.VXD")) return app.QuartzVxdControl(a);
             if (h && SameText(h->name, "DRWATSON.VXD")) return app.DrWatsonVxdControl(a);
             if (h && SameText(h->name, "ENABLE")) return app.EnableVxdControl(a);
+            if (h && SameText(h->name, "SHRINK33")) return app.ShrinkerVxdControl(a);
             // The kernel's own lists (processes, VxDs) are not handed out.
             if (h && SameText(h->name, "MSISYS.VXD")) return 50;
             if (h && SameText(h->name, "HWINFOD.VXD"))
@@ -452,6 +454,15 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
             return handle;
         }
+        // \\.\NDPHLPR.VXD, which the .NET Framework puts into the system
+        // folder and its runtime opens at its start (src/x86_ndphlpr.cpp).
+        if (SameText(path, "NDPHLPR.VXD") && NdphlprVxdOpen())
+        {
+            const unsigned handle = a[5] & 0x00800000u ? S::AddGlobal(S::Device, "NDPHLPR.VXD") : ps.Add(S::Device, 0, "NDPHLPR.VXD", false);
+            if (!handle) { last_error = 4; return ~0u; }
+            ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
+            return handle;
+        }
         // \\.\DINPUT.VXD, opened by DINPUT.DLL 4.06 when it
         // loads; the native provider serves the mouse (src/x86_dinput_vxd.cpp).
         if (SameText(path, "DINPUT.VXD"))
@@ -549,6 +560,14 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             char slot[Win98Mailslot::NameCapacity];
             if (Win98Mailslot::ParseName(ReadString(a[0]), slot)) { last_error = 123; return ~0u; }
             const unsigned handle = ps.Add(S::Client, 0, slot, false);
+            if (!handle) { last_error = 4; return ~0u; }
+            return handle;
+        }
+        // The VxD of a program packed with Shrinker 3.3, under the name of the
+        // temporary file it was written into (src/x86_shrinker_vxd.cpp).
+        if (ShrinkerVxdOpen(path))
+        {
+            const unsigned handle = ps.Add(S::Device, 0, "SHRINK33", false);
             if (!handle) { last_error = 4; return ~0u; }
             return handle;
         }

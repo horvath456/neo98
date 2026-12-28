@@ -10,6 +10,11 @@ frame gets a WM_SIZE and sizes the children it finds. Neo98 linked the window
 first, so the frame sized the splitter before it had any columns, and Nero
 BackItUp ended with a page fault at every start.
 
+The HCBT_CREATEWND hook runs before WM_NCCREATE, so nobody finds the window
+then either. Neo98 had it in the list during the hook, and another program
+that looked for the window at that moment read the place and size it had
+before the hook changed them.
+
 tools/nc_create_link_fixture.c does the same and writes what it finds.
 
     build/analysis-venv/bin/python tools/test_nc_create_link_host.py [--no-build]
@@ -46,6 +51,14 @@ three=0,children=2,top=first
 top.before=1
 top.nccreate=1
 top.create=2
+hook.top=first,children=2
+nccreate.top=first,children=2,parent=1,sized=0
+create.top=first,children=3,parent=1,sized=0
+four=1,children=3,top=first
+top.hook=2,found=0
+top.nccreate=2
+top.create=3
+top.after=3,found=1,rect=21,32,64,86
 done
 '''
 

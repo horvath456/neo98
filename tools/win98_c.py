@@ -135,6 +135,11 @@ def start_menu_class(folder: Path | None = None) -> str:
     return "#32768" if kernel_version(folder) < (4, 10) else "BaseBar"
 
 
+# The accessories folder as the profiles name it, and its name on the Spanish CD.
+ACCESSORIES = ["PROGRA~1", "ACCESS~1"]
+ACCESSORIES_ES = ["ARCHIVOS DE PROGRAMA", "ACCESORIOS"]
+
+
 def path(guest: str, folder: Path | None = None) -> Path | None:
     """The host path of one entry of the folder, or None when it is missing.
 
@@ -142,9 +147,17 @@ def path(guest: str, folder: Path | None = None) -> Path | None:
     the alias the sidecar records, so the answer does not depend on the host
     file system telling cases apart.
     """
+    names = list(parts(guest))
+    found = _path(names, folder)
+    if found is None and [name.upper() for name in names[:2]] == ACCESSORIES:
+        found = _path(ACCESSORIES_ES + names[2:], folder)
+    return found
+
+
+def _path(names: list[str], folder: Path | None) -> Path | None:
     folder = FOLDER if folder is None else Path(folder)
     current = folder
-    for part in parts(guest):
+    for part in names:
         try:
             names = os.listdir(current)
         except OSError:

@@ -2,6 +2,8 @@
 // tools/host_keymap.h: the names of layouts, the system's files and the order
 // in which the host decides its keyboard map. tools/test_host_keymap.py.
 #include "host_keymap.h"
+#include "../src/usb_keys.h"
+#include "../src/win98_keyboard_layouts.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -26,6 +28,27 @@ static void Write(const std::string &path, const char *text)
     fclose(file);
 }
 
+// What a physical key types: usb_keys.h, then the layout's table. A dead key
+// waits for `next`.
+static unsigned Types(unsigned language, unsigned usage, unsigned modifiers = 0, unsigned next = 0)
+{
+    using namespace Win98KeyboardTranslate;
+    Pending pending;
+    unsigned char state[256] = {}, out[2] = {};
+    if (modifiers & ModifierShift) state[0x10] = 0x80;
+    if (modifiers & ModifierControl) state[0x11] = 0x80;
+    if (modifiers & ModifierAlt) state[0x12] = 0x80;
+    auto key = UsbKeys::Map(usage, language, true);
+    int count = ToAscii(*FindLayout(language), pending, key.vk, key.scan, state, 0, out);
+    if (count < 0 && next)
+    {
+        const unsigned char plain[256] = {};
+        key = UsbKeys::Map(next, language, true);
+        count = ToAscii(*FindLayout(language), pending, key.vk, key.scan, plain, 0, out);
+    }
+    return count == 1 ? out[0] : 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) { fprintf(stderr, "usage: test-host-keymap FOLDER\n"); return 2; }
@@ -37,6 +60,30 @@ int main(int argc, char **argv)
 
     Check(Is(FromXkb("de"), "DE") && Is(FromXkb("at"), "DE") && Is(FromXkb("at,us"), "DE"), "German and Austrian XKB");
     Check(Is(FromXkb("us"), "US") && Is(FromXkb("us,de"), "US"), "US XKB, the first layout counts");
+    Check(Is(Named("es"), "ES") && Is(Named("LA"), "LA") && Is(FromXkb("es"), "ES") && Is(FromXkb("latam,us"), "LA"),
+          "Spanish and Latin American names");
+    Check(Is(FromXkb("es", "dvorak"), nullptr) && Is(FromConsole("es"), "ES") && Is(FromConsole("la-latin1"), "LA"),
+          "Spanish and Latin American console keymaps");
+    Check(Is(FromWindows("0000040A"), "ES") && Is(FromWindows("0000080a"), "LA") &&
+          !strcmp(WindowsId("ES"), "0000040A") && !strcmp(WindowsId("LA"), "0000080A"), "Spanish Windows names");
+    Check(Is(FromKeys('y', '\'', 0xf1, 0xbf), "LA") && Is(FromKeys('y', '\'', 0xf1, 0xa1), "ES") &&
+          Is(FromKeys('y', '\'', 0xf1, '='), nullptr), "the keys of a Spanish session");
+    {
+        using namespace Win98KeyboardTranslate;
+        const unsigned altgr = ModifierControl | ModifierAlt;
+        for (const unsigned language : {0x40au, 0x80au})
+        {
+            Check(Types(language, 0x33) == 0xf1 && Types(language, 0x33, ModifierShift) == 0xd1, "n tilde");
+            Check(Types(language, 0x1c) == 'y' && Types(language, 0x1d) == 'z', "Y and Z stay");
+            Check(Types(language, 0x2d) == '\'' && Types(language, 0x2d, ModifierShift) == '?', "the key right of 0");
+        }
+        Check(Types(0x80a, 0x2e) == 0xbf && Types(0x80a, 0x2f, 0, 0x04) == 0xe1 &&
+              Types(0x80a, 0x2f, ModifierShift, 0x18) == 0xfc && Types(0x80a, 0x14, altgr) == '@', "KBDLA");
+        Check(Types(0x40a, 0x2e) == 0xa1 && Types(0x40a, 0x34, 0, 0x04) == 0xe1 &&
+              Types(0x40a, 0x34, ModifierShift, 0x18) == 0xfc && Types(0x40a, 0x1f, altgr) == '@' &&
+              Types(0x40a, 0x31) == 0xe7, "KBDSP");
+        Check(Types(0x407, 0x1c) == 'z' && Types(0x407, 0x33) == 0xf6 && Types(0x409, 0x33) == ';', "KBDGR and KBDUS");
+    }
     Check(Is(FromXkb("de", "nodeadkeys"), "DE") && Is(FromXkb("us", "intl"), "US"), "dead-key variants keep the layout");
     Check(Is(FromXkb("de", "neo"), nullptr) && Is(FromXkb("us", "dvorak"), nullptr), "other variants are none");
     Check(Is(FromXkb("ch"), nullptr) && Is(FromXkb("fr"), nullptr) && Is(FromXkb(""), nullptr), "other layouts are none");
@@ -49,8 +96,8 @@ int main(int argc, char **argv)
     Check(Is(FromWindows("00010407"), nullptr) && Is(FromWindows("0000040C"), nullptr), "other Windows layouts");
     Check(!strcmp(WindowsId("DE"), "00000407") && !strcmp(WindowsId("US"), "00000409"), "Windows names of the maps");
 
-    Check(Is(FromKeys('z', 0xdf, 0xf6), "DE") && Is(FromKeys('y', '-', ';'), "US"), "the keys of a session");
-    Check(Is(FromKeys('z', '\'', 0xf6), nullptr) && Is(FromKeys('y', ')', 'm'), nullptr), "Swiss and French keys");
+    Check(Is(FromKeys('z', 0xdf, 0xf6, 0xb4), "DE") && Is(FromKeys('y', '-', ';', '='), "US"), "the keys of a session");
+    Check(Is(FromKeys('z', '\'', 0xf6, '^'), nullptr) && Is(FromKeys('y', ')', 'm', '='), nullptr), "Swiss and French keys");
 
     Check(Field("A=1\nXKBLAYOUT=\"at\"\nXKBVARIANT=\"\"\n", "XKBLAYOUT") == "at", "a quoted field");
     Check(Field("KEYMAP=de-latin1\n", "KEYMAP") == "de-latin1" && Field("XKBLAYOUTS=x\n", "XKBLAYOUT").empty(), "a plain field");
@@ -84,8 +131,9 @@ int main(int argc, char **argv)
     c = Decide(nullptr, nullptr, "", nullptr, "/etc/default/keyboard fr", nullptr, "Preload 0000040c");
     Check(!strcmp(c.map, "US") && !strcmp(c.source, "default") && c.detail == "/etc/default/keyboard fr; Preload 0000040c",
           "US English at last");
-    Check(Decide(nullptr, "DE", "", nullptr, "", nullptr, "").German() && !Decide(nullptr, "US", "", nullptr, "", nullptr, "").German(),
-          "German()");
+    Check(Decide(nullptr, "DE", "", nullptr, "", nullptr, "").Language() == 0x407 &&
+          Decide(nullptr, "LA", "", nullptr, "", nullptr, "").Language() == 0x80a,
+          "Language()");
 
     if (failures) { printf("HOST KEYMAP FAIL %u\n", failures); return 1; }
     printf("HOST KEYMAP PASS\n");

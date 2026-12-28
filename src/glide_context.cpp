@@ -932,7 +932,7 @@ unsigned Context::Call(unsigned ordinal, const unsigned *a, Host &host)
 {
     // A picture drawn straight into the front buffer reaches the screen at
     // the refresh rate, as the monitor would read it.
-    if (front_dirty && open && host.Microseconds() - last_present > 16000)
+    if (front_dirty && open && host.Microseconds() - last_present > host.RefreshMicroseconds() * 24 / 25)
     {
         EndBatch();
         PresentFront(host);
@@ -1009,17 +1009,17 @@ unsigned Context::Call(unsigned ordinal, const unsigned *a, Host &host)
     {
         // The status register: FIFO space in bits 0 to 5 and 12 to 27, the
         // vertical retrace in bit 6, the busy bits 7 to 9 clear.
-        const unsigned long long period = 1000000ull / 60, phase = host.Microseconds() % period;
+        const unsigned long long period = host.RefreshMicroseconds(), phase = host.Microseconds() % period;
         return 0x3fu | 0x0ffff000u | (phase < 1000 ? 0x40u : 0u);
     }
     case grSstVRetraceOn:
     {
-        const unsigned long long period = 1000000ull / 60, phase = host.Microseconds() % period;
+        const unsigned long long period = host.RefreshMicroseconds(), phase = host.Microseconds() % period;
         return phase < 1000 ? 1 : 0;
     }
     case grSstVideoLine:
     {
-        const unsigned long long period = 1000000ull / 60, phase = host.Microseconds() % period;
+        const unsigned long long period = host.RefreshMicroseconds(), phase = host.Microseconds() % period;
         return unsigned(phase * unsigned(height + 45) / period);
     }
     case grSstPerfStats:

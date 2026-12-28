@@ -759,6 +759,18 @@ unsigned Application::ModuleProcedure(unsigned index, const char *name, unsigned
     }
     return ModuleProcedure(target, dot, 0, recursion + 1, importing);
 }
+// KernelEx extends KERNEL32.DLL by changing it: it searches the code of
+// Microsoft's KERNEL32 for instruction patterns, takes the addresses of the
+// internal tables and functions from them, and reads through a null pointer
+// where the module table is not found. KERNEL32 is Neo98's own here and has
+// neither that code nor those tables, so KernelEx stays off, the way its
+// entry point refuses in the safe mode; MPREXE.EXE, which loads it at the
+// start, goes on.
+static bool PatchesOriginalKernel(const Pe32::Image &image, const char *path)
+{
+    Pe32::Image::Symbol symbol;
+    return Same(Leaf(path), "KERNELEX.DLL") && image.FindExport("kexGetKEXVersion", 0, symbol);
+}
 bool Application::InitializeModule(unsigned index)
 {
     auto &m = modules[index];
@@ -800,7 +812,7 @@ bool Application::InitializeModule(unsigned index)
         // sees the second call. An MSVC built DLL relies on that: its
         // DllMainCRTStartup has already torn the CRT down, and a detach would
         // re-enter the freed critical sections.
-        success = Call(m.pe->Entry(), args, 3);
+        success = PatchesOriginalKernel(*m.pe, m.path) ? 0 : Call(m.pe->Entry(), args, 3);
     }
     m.initializing = false;
     if (!success || state == Failed || state == Exited)

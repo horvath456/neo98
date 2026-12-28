@@ -3,6 +3,7 @@
 // served by the host between guest pumps.
 #pragma once
 #include "host_menu.h"
+#include "host_refresh.h"
 #include "host_gtk_linux.h"
 #include <SDL.h>
 #include <deque>
@@ -40,6 +41,7 @@ inline bool Perform(const char *name, const char *path)
     Request request;
     if (action == "pause") request.action = Action::Pause;
     else if (action == "reboot") request.action = Action::Reboot;
+    else if (action == "reboot-safe") { request.action = Action::Reboot; request.value = 1; }
     else if (action == "report") request.action = Action::Report;
     else if (action == "preferences") request.action = Action::Preferences;
     else if (action == "open-ask") { request.action = Action::Preferences; request.value = 1; }
@@ -60,6 +62,12 @@ inline bool Perform(const char *name, const char *path)
     else if (action == "eject") request.action = Action::EjectCdrom;
     else if (action == "fullscreen") request.action = Action::Fullscreen;
     else if (action == "scale1" || action == "scale2") { request.action = Action::Scale; request.value = action == "scale2" ? 2 : 1; }
+    else if (action.compare(0, 8, "refresh-") == 0)
+    {
+        unsigned choice = 0;
+        if (!HostRefresh::Parse(action.c_str() + 8, choice)) return false;
+        request.action = Action::RefreshRate; request.value = int(choice);
+    }
     else if (action == "network-listen") { request.action = Action::NetworkListen; request.value = linux_state.net_listen.compare(0, 4, "127.") == 0; }
     else if (action == "network") { request.action = Action::Network; request.value = !linux_state.online; }
     else if (action == "network-wifi") { request.action = Action::Wifi; request.value = !linux_state.wifi; }
@@ -89,12 +97,12 @@ inline bool Perform(const char *name, const char *path)
 inline std::string Describe()
 {
     return "File/open\nFile/quit\nEdit/cut\nEdit/copy\nEdit/paste\n"
-           "Machine/pause\nMachine/pause-unfocused\nMachine/reboot\nMachine/report\nMachine/ctrl-alt-delete\n"
+           "Machine/pause\nMachine/pause-unfocused\nMachine/reboot\nMachine/reboot-safe\nMachine/report\nMachine/ctrl-alt-delete\n"
            "Machine/state-save\nMachine/state-load\nMachine/states\n"
            "File/dos-settings\n"
            "Machine/mouse-release\nMachine/wheel-focus\nMachine/microphone\nView/seamless\nView/seamless-taskbar\n"
            "View/seamless-windows\nView/seamless-icons\nView/seamless-dock\nView/fullscreen\n"
-           "View/scale1\nView/scale2\nDrives/drive-d\nDrives/cdrom\nDrives/eject\n"
+           "View/scale1\nView/scale2\nView/refresh-60\nView/refresh-monitor\nDrives/drive-d\nDrives/cdrom\nDrives/eject\n"
            "Drives/com1\nDrives/com2\nDrives/com3\nDrives/com4\nNetwork/network\nNetwork/network-listen\nNetwork/network-wifi\n"
            "Window/minimize\nWindow/start-menu\nWindow/window\nHelp/about\n";
 }

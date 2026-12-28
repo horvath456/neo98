@@ -3386,9 +3386,14 @@ bool Application::AddSliceHook()
     budget_slices = counted;
     return Check(error);
 }
-// Sets the budget for the rest of the slice before a run. While the frame of an
-// exception handler is open, Slice has to see every block, so the
-// budget is one block; that costs what the block hook cost, and only then.
+// While the frame of an exception handler is open, Slice has to see every
+// block, so the budget is one block; that costs what the block hook cost, and
+// only then.
+bool Application::SliceEveryBlock()
+{
+    return ExceptionState().handler_frames && ExceptionState().abandon_from == ~0u;
+}
+// Sets the budget for the rest of the slice before a run.
 void Application::ArmSlice()
 {
     if (!budget_slices)
@@ -3397,7 +3402,7 @@ void Application::ArmSlice()
     // letting a long arithmetic block repeat 50,000 times before yielding.
     constexpr unsigned check_blocks = 256;
     const unsigned remaining = SliceBlocks - slice_blocks;
-    slice_armed = ExceptionState().handler_frames && ExceptionState().abandon_from == ~0u ? 1 : (remaining > check_blocks ? check_blocks : remaining);
+    slice_armed = SliceEveryBlock() ? 1 : (remaining > check_blocks ? check_blocks : remaining);
     cpu->Budget((int)slice_armed - 1);
 }
 // Unicorn calls this before a translated block: before each one as a block
@@ -3454,7 +3459,11 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
         }
     }
     a.slice_blocks += a.slice_armed;
-    bool late = a.turn_start && TurnNow() - a.turn_start >= TurnMicroseconds;
+    // The native engine asks here for each tick of its timer and before each
+    // call of the guest (TurnOver). A tick that came while a call was served
+    // counts at the next one.
+    const bool tick = cpu.LateTick() || address < Gates || address >= Gates + GateRegionBytes;
+    bool late = a.turn_start && a.TurnOver(tick);
     // The time it takes to bring this guest to the addresses it runs at is
     // not time of its turn. On Linux x64 the guests share the 32-bit
     // addresses of the host, and the first run of a turn after another
@@ -3474,11 +3483,13 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
             const unsigned long long now = TurnNow(), spent = cost.microseconds - a.turn_switches;
             a.turn_start += spent < now - a.turn_start ? spent : now - a.turn_start;
             a.turn_switches = cost.microseconds;
-            late = now - a.turn_start >= TurnMicroseconds;
+            late = a.TurnOver(tick);
         }
     }
     if (a.slice_blocks >= SliceBlocks || late)
     {
+        if (late && tick && !a.Arm64Process())
+            a.budget = 0; // the turn ends here (Step)
         a.slice_stop = true;
         cpu.Stop();
     }
@@ -3536,6 +3547,17 @@ bool Application::direct_gates = [] {
     const char *value = getenv("NEO98_DIRECT_GATES");
     return !value || strcmp(value, "0") != 0;
 }();
+// Has the turn of the thread used up its time? Asked at a tick of the timer or
+// at a call of the guest.
+bool Application::TurnOver(bool tick)
+{
+    const unsigned long long spent = TurnNow() - turn_start;
+    if (spent < TurnMicroseconds)
+        return false;
+    // 16-bit code and ARM64 code leave the engine at each call, which starts
+    // the timer anew.
+    return tick || Win16Code() || Arm64Process() || spent >= TurnMicroseconds + TickMicroseconds;
+}
 // What Run and Step do after a stop at a gate, done inside the engine: Service
 // the call, then the start of the next Step. Where that start would not go
 // straight back into the guest, the engine stops, and Run and Step take over
@@ -3562,17 +3584,21 @@ void Application::DirectGate(unsigned address)
     }
     // Step, up to the Run of the engine. A sleep the call left behind is
     // slept there, outside the engine.
-    if (!budget || Register(Reg::Eip) == 0 || threads[current_thread].sleep_after_call ||
+    const bool late = TurnOver(true), used_up = slice_stop || (late && TurnOver(false));
+    if ((used_up && !budget) || turn_lost || Register(Reg::Eip) == 0 || threads[current_thread].sleep_after_call ||
         (state_point_wanted && !depth))
     {
         cpu->Stop();
         return;
     }
-    const bool free_call = !slice_stop && TurnNow() - turn_start < TurnMicroseconds;
     slice_stop = false;
-    if (!free_call) --budget;
     slice_blocks = 0;
-    ArmSlice();
+    if (used_up) --budget;
+    // Once the time of the turn is over, the blocks up to the next look at the
+    // clock (Slice) count on across the call. Counted anew from each call, they
+    // would never be used up in a program that calls often, and only a call
+    // could end its turn.
+    if (!late || used_up || SliceEveryBlock()) ArmSlice();
 }
 
 // USER callbacks belong to the process runtime, regardless of its image
@@ -3612,7 +3638,7 @@ void Application::BindUserProviders()
         // fiber. Queue those notifications for normal Application dispatch;
         // never enter or suspend an x86 callback on the host caller's stack.
         auto*fiber=app.threads[app.current_thread].fiber;
-        if(fiber&&fiber->Active())app.CallWindow(parent,0x111,command,control);
+        if(fiber&&fiber->Active())app.NotifyParent(parent,0x111,command,control);
         else User::PostMessage(parent,0x111,command,control);
     });
     User::SetEditWordBreak(this,[](void*p,unsigned procedure,const char*text,unsigned current,unsigned length,unsigned code){
@@ -4608,7 +4634,7 @@ void Application::Suspend(State reason)
     // A polling thread may never enter a message wait. Publish its screen
     // writes at the display cadence even if another window still owes a
     // WM_PAINT: that window must not hold back completed video frames.
-    const bool animation=reason==Running&&(User::Dirty() || (vga && vga->active))&&Now()-root->last_compose>=16667ull;
+    const bool animation=reason==Running&&(User::Dirty() || (vga && vga->active))&&Now()-root->last_compose>=ComposeMicroseconds();
     // Composition makes no guest callbacks and needs no guest thread or
     // critical-section exception. An open paint does not stall presentation:
     // drawing already reaches framebuffer memory, so even a long WM_PAINT
@@ -4666,8 +4692,8 @@ void Application::Suspend(State reason)
 // program runs as one piece: Super Collapse's paint thread still had its back
 // buffer selected into a memory DC when the drawing thread, woken by
 // LeaveCriticalSection, tried to select it and got NULL. A call now
-// costs a unit only after TurnMicroseconds of the turn; a used-up slice of
-// blocks always does. The turn stays short of the Win98 quantum because the
+// costs a unit only long after TurnMicroseconds of the turn (TurnOver); a
+// used-up slice of blocks always does. The turn stays short of the Win98 quantum because the
 // host composes a frame between pumps.
 bool Application::Step()
 {
@@ -4685,13 +4711,16 @@ bool Application::Step()
                 return false;
         }
     }
-    const bool free_call = budget && !slice_stop && TurnNow() - turn_start < TurnMicroseconds;
+    const bool used_up = slice_stop || TurnOver(false);
     slice_stop = false;
-    if (!budget)
+    if ((used_up && !budget) || turn_lost)
+    {
+        turn_lost = false;
         Suspend(Running);
+    }
     if (state == Failed || state == Exited || threads[current_thread].done)
         return false;
-    if (!free_call) --budget;
+    if (used_up) --budget;
     pending = 0;
     const unsigned eip = Register(Reg::Eip);
     // uc_emu_start stops as soon as it reaches its "until" address, and that
@@ -4905,7 +4934,7 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     t.block = 0;
     t.deadline = 0;
     budget = remaining > 8 ? 8 : remaining;
-    turn_start = TurnNow(); slice_stop = false;
+    turn_start = TurnNow(); slice_stop = turn_lost = false;
     {
         SwitchCost cost;
         turn_switches = cpu->SwitchCosts(cost) ? cost.microseconds : 0;
@@ -5024,7 +5053,7 @@ bool Application::ComposeDue()
     if (ComposeQuiet()) return true;
     Application *root = this;
     while (root->parent_process) root = root->parent_process;
-    return Now() - root->last_compose >= 16667ull;
+    return Now() - root->last_compose >= ComposeMicroseconds();
 }
 void Application::ComposeIfQuiet()
 {
@@ -5032,7 +5061,7 @@ void Application::ComposeIfQuiet()
     while (root->parent_process) root = root->parent_process;
     const bool quiet = ComposeQuiet();
     const auto now = Now();
-    if (!quiet && now - root->last_compose < 16667ull) return;
+    if (!quiet && now - root->last_compose < ComposeMicroseconds()) return;
     if (log && trace_calls && api_calls >= trace_from)
     {
         unsigned first = 0;
@@ -5781,15 +5810,13 @@ unsigned Application::GuestPortInput(Cpu &, unsigned port, unsigned size, void *
     }
     if (a.vga && port >= 0x3b0 && port <= 0x3df)
     {
-        const unsigned long long period = 1000000ull / RefreshHertz;
-        const unsigned retrace = a.Now() % period < RetraceMicroseconds ? 9 : 0;
+        const unsigned retrace = a.Now() % RefreshMicroseconds() < RetraceMicroseconds ? 9 : 0;
         unsigned value = 0;
         for (unsigned i = 0; i < size && i < 4; ++i) value |= a.vga->Input(port + i, retrace) << (i * 8);
         return value;
     }
     if (port != 0x3da) return open_bus;
-    const unsigned long long period = 1000000ull / RefreshHertz, phase = a.Now() % period;
-    return phase < RetraceMicroseconds ? 0x09u : 0x00u;
+    return a.Now() % RefreshMicroseconds() < RetraceMicroseconds ? 0x09u : 0x00u;
 }
 // Every OUT of the guest. VGA registers and counter 2 of the 8253 listen over
 // 42h and 43h and port B over 61h. A wider access writes the bytes in
@@ -6162,6 +6189,17 @@ unsigned Application::SendDispatch(unsigned hwnd, unsigned message, unsigned wp,
     GiveTail(tail);
     return CallWindow(hwnd, message, wp, lp);
 }
+// A notification of a child to its parent. The parent may belong to another
+// thread; its procedure then runs there, at that thread's next message read,
+// as for any sent message. Hover! creates the window of DISPDIB in a second
+// thread as a child of its MFC view; run in the creating thread, MFC found no
+// CWnd for the view (its handle maps are per thread) and used a null pointer.
+unsigned Application::NotifyParent(unsigned parent, unsigned message, unsigned wp, unsigned lp)
+{
+    if (User::WindowThread(parent) && User::WindowThread(parent) != ThreadId())
+        return Send(parent, message, wp, lp);
+    return CallWindow(parent, message, wp, lp);
+}
 
 unsigned Application::ParseMenu(const unsigned char *data, unsigned length, unsigned &position,
                                 unsigned level,bool extended)
@@ -6282,9 +6320,7 @@ unsigned Application::LoadNamedMenu(const char *name, unsigned module)
     key.length = n;
     Pe32::Image::ResourceEntry entry;
     unsigned error = 0;
-    bool found = source->FindResource(type, key, 0, entry, &error);
-    if (!found && error == 1815)
-        found = source->FindResource(type, key, 0x409, entry, &error) || source->FindResource(type, key, ~0u, entry, &error);
+    const bool found = source->UserResource(type, key, entry, &error);
     if (!found || entry.size < 4 || entry.size > 1024 * 1024)
     {
         last_error = found ? 1812 : (error ? error : 1814);
@@ -6383,7 +6419,7 @@ unsigned Application::ContinueCreateWindow(bool resumed)
     auto call = [&](unsigned n, unsigned target, unsigned message, unsigned wp, unsigned lp) {
         phase(n);
         GiveTail(TailRecord);
-        return CallWindow(target, message, wp, lp);
+        return target == hwnd ? CallWindow(target, message, wp, lp) : NotifyParent(target, message, wp, lp);
     };
     auto finish = [&](unsigned result) { PopHostFrame(); return result; };
     auto failed = [&]() {
@@ -6713,13 +6749,13 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
             for (const unsigned code : codes)
                 if (User::IsWindow(hwnd))
                     if (const unsigned parent = User::Parent(hwnd))
-                        CallWindow(parent, 0x111, (a[9] & 65535u) | code, hwnd);
+                        NotifyParent(parent, 0x111, (a[9] & 65535u) | code, hwnd);
         }
         InitializeCreatedWindowState(hwnd);
         if (!User::IsWindow(hwnd)) return 0;
         if ((User::Style(hwnd) & 0xc0000000u) == 0x40000000u && !(User::ExtendedStyle(hwnd) & 4u))
             if (const unsigned parent = User::Parent(hwnd); parent && parent != User::GetDesktopWindow())
-                CallWindow(parent, 0x210, 1u | ((a[9] & 65535u) << 16), hwnd);
+                NotifyParent(parent, 0x210, 1u | ((a[9] & 65535u) << 16), hwnd);
         if (User::IsWindow(hwnd)) FinishCreatedWindow(hwnd, show, show_command);
         return User::IsWindow(hwnd) ? hwnd : 0;
     }
@@ -6790,7 +6826,7 @@ unsigned Application::CreateWindow(const unsigned *a, bool mdi_structure)
     if ((style & 0xc0000000) == 0x40000000 && !(User::ExtendedStyle(hwnd) & 4))
         if (const unsigned parent = User::Parent(hwnd); parent && parent != User::GetDesktopWindow())
         {
-            CallWindow(parent, 0x210, 1 | ((a[9] & 65535) << 16), hwnd);
+            NotifyParent(parent, 0x210, 1 | ((a[9] & 65535) << 16), hwnd);
             if (!User::IsWindow(hwnd)) return 0;
         }
     FinishCreatedWindow(hwnd, show, show_command);
@@ -8692,13 +8728,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
                 ResourceModule mapped;
                 Pe32::Image::ResourceKey type, id;
                 Pe32::Image::ResourceEntry entry;
-                unsigned error = 0;
                 type.id = 6;
                 id.id = (a[1] & 65535) / 16 + 1;
-                if (ResolveResourceModule(a[0], mapped) &&
-                    (mapped.pe->FindResource(type, id, 0, entry, &error) ||
-                     mapped.pe->FindResource(type, id, 0x409, entry, &error) ||
-                     mapped.pe->FindResource(type, id, ~0u, entry, &error)))
+                if (ResolveResourceModule(a[0], mapped) && mapped.pe->LocalResource(type, id, 0, entry))
                 {
                     const unsigned address = mapped.Address(entry.data);
                     if (address && entry.size && virtual_memory.Access(address, entry.size, false))

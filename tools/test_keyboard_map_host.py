@@ -9,6 +9,7 @@ of L, and Return. With German and Austrian the program gets z, sharp s and o
 umlaut, Windows names the layout 00000407 and HKCU\\Keyboard Layout\\Preload\\1
 says the same; with US English y, minus and semicolon and 00000409. The
 drive is setup's English installation, whose registry says 00000409.
+With Spanish and Latin American y, apostrophe and n tilde.
 NEO98_KEYMAP=US still overrides a German session. docs/KEYBOARD-MAP.md.
 
     xvfb-run -a python3 tools/test_keyboard_map_host.py
@@ -27,7 +28,10 @@ from test_support import skip
 RIGHT_OF_T, RIGHT_OF_ZERO, RIGHT_OF_L, RETURN = 29, 20, 47, 36
 GERMAN = dict(layout='00000407', preload='00000407', sharp='00db', chars='7adff6')
 ENGLISH = dict(layout='00000409', preload='00000409', sharp='ffff', chars='792d3b')
-CASES = (('de', None, GERMAN, 'session'), ('at', None, GERMAN, 'session'),
+SPANISH = dict(layout='0000040a', preload='0000040A', sharp='ffff', chars='7927f1')
+LATIN_AMERICAN = dict(layout='0000080a', preload='0000080A', sharp='ffff', chars='7927f1')
+CASES = (('es', None, SPANISH, 'session'), ('latam', None, LATIN_AMERICAN, 'session'),
+         ('de', None, GERMAN, 'session'), ('at', None, GERMAN, 'session'),
          ('us', None, ENGLISH, 'session'), ('de', 'US', ENGLISH, 'NEO98_KEYMAP'))
 
 
@@ -105,7 +109,7 @@ def main():
                 line = (drive / 'KEYMAP.TXT').read_text().strip()
             text = (folder / 'host.log').read_text(errors='replace')
             got = dict(part.split('=', 1) for part in line.split())
-            mapped = 'DE' if expected is GERMAN else 'US'
+            mapped = {'00000407': 'DE', '0000040A': 'ES', '0000080A': 'LA'}.get(expected['preload'], 'US')
             announced = f'NEO98 HOST keyboard map {mapped} from {source}'
             okay = got == expected and announced in text
             results[name] = {'report': line, 'announced': announced in text, 'pass': okay}

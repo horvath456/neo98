@@ -1696,7 +1696,7 @@ class Machine
         while (!rest.empty() && rest[0] == '/') rest.erase(0, 1);
         for (unsigned i = 0; i < drive_count; ++i)
         {
-            if ((drives[i].letter & 0x5f) != letter) continue;
+            if ((drives[i].letter & 0x5f) != letter || drives[i].cdrom) continue;
             for (const char *base : {drives[i].overlay_directory, drives[i].directory})
             {
                 if (!base[0]) continue;
@@ -2548,9 +2548,12 @@ void Install(Logger log, const Drive *drives, unsigned count, bool allow_network
         for (unsigned i = 0; i < count && configured_drive_count < Neo98DbpState::DriveCapacity; ++i)
         {
             if ((!drives[i].directory && !drives[i].volume) || !drives[i].letter) continue;
+            if (drives[i].cdrom && (!drives[i].directory || strlen(drives[i].directory) >= sizeof configured_drives[0].directory))
+                continue;
             auto &d = configured_drives[configured_drive_count++];
             d = Neo98DbpDrive();
             d.letter = drives[i].letter;
+            d.cdrom = drives[i].cdrom;
             if (const unsigned index = unsigned((d.letter & 0x5f) - 'A'); drives[i].volume && index < 26)
             {
                 // A machine that runs keeps the pointer to this record; the
@@ -2578,6 +2581,12 @@ void Install(Logger log, const Drive *drives, unsigned count, bool allow_network
             d.memory_overlay = drives[i].memory_overlay;
             if (Volume::Backend *volume = drives[i].volume ? drives[i].volume : Volume::Mounted(char(d.letter & 0x5f)))
             {
+                // A plain folder drive opens the directory directly in DOS.
+                // Keep writes off a read-only host folder, even after a remount.
+                const char letter = char(d.letter & 0x5f);
+                if (!drives[i].volume && !drives[i].overlay && letter >= 'D' &&
+                    Volume::Type(letter) != Volume::Cdrom && !Volume::Writable(letter))
+                    d.memory_overlay = true;
                 snprintf(d.label, sizeof d.label, "%s", volume->Label() ? volume->Label() : "");
                 d.serial = volume->Serial();
             }

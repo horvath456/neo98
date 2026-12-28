@@ -145,7 +145,7 @@ def main():
     check('scale 2 doubles the window', ('2', '0', '1600', '1200') in views)
     check('full screen on and off', any(v[1] == '1' for v in views) and views[-1] == ('1', '0', '800', '600'))
     restarts = re.findall(r'^NEO98 HOST restart reason=(.*)$', log, re.M)
-    check('no restart for the media', restarts == [])
+    check('no restart for the media, only the one from the menu', restarts == ['reboot'])
     drives = re.findall(r'^NEO98 HOST (?:drive|medium) ([A-Z]): (cdrom|fixed|readonly) (.*)$', log, re.M)
     check('folder as CD-ROM D:', ('D', 'cdrom', str(cd)) in drives)
     attach = re.search(r'^NEO98 HOST hdiutil attach (.*) -> (.*)$', log, re.M)

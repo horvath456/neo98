@@ -321,6 +321,55 @@ GAME_SERVICE = {
 }
 
 
+# --- The oldest macOS -------------------------------------------------------
+
+def minimum_macos(path):
+    """The oldest macOS a Mach-O file names, as (major, minor, patch): the
+    minos of LC_BUILD_VERSION or the version of LC_VERSION_MIN_MACOSX, of a
+    universal file the newest among its parts. None for any other file."""
+    data = Path(path).read_bytes()
+    if data[:4] == b'\xca\xfe\xba\xbe':
+        count = struct.unpack_from('>I', data, 4)[0]
+        starts = [struct.unpack_from('>I', data, 8 + 20 * index + 8)[0] for index in range(count)]
+    else:
+        starts = [0]
+    found = []
+    for start in starts:
+        if data[start:start + 4] != b'\xcf\xfa\xed\xfe':
+            continue
+        commands, at = struct.unpack_from('<I', data, start + 16)[0], start + 32
+        for _ in range(commands):
+            command, size, first, second = struct.unpack_from('<4I', data, at)
+            # LC_BUILD_VERSION names the platform first, 1 for macOS.
+            value = second if command == 0x32 and first == 1 else first if command == 0x24 else None
+            if value is not None:
+                found.append((value >> 16, value >> 8 & 255, value & 255))
+            at += size
+    return max(found, default=None)
+
+
+def app_minimum(folder):
+    """The oldest macOS an app may name, such as '15.0': the major version of
+    the newest its files name. The libraries are those of the machine that
+    builds the app, so its macOS decides, and the app said 13 while they were
+    made for 15. The version behind the point does not count: tesseract is
+    stamped with that of the build machine (15.8.2). macOS starts such a file
+    all the same; it compares only what the app names."""
+    versions = [version for path in Path(folder).rglob('*') if path.is_file() and not path.is_symlink()
+                and (version := minimum_macos(path))]
+    if not versions:
+        raise RuntimeError(f'{folder}: no program of macOS')
+    return f'{max(versions)[0]}.0'
+
+
+def documented_minimum():
+    """The macOS the README asks for, such as '15.0'."""
+    match = re.search(r'\bmacOS (\d+) or later\b', (ROOT / 'README.md').read_text())
+    if not match:
+        raise RuntimeError('README.md no longer says "macOS N or later"')
+    return f'{match[1]}.0'
+
+
 def published_version():
     """The version the release workflow builds, from NEO98_RELEASE_VERSION
     (v0.2.0 or 0.2.0); empty for every other build."""
@@ -351,12 +400,12 @@ def release_version():
     return tag[1:]
 
 
-def info_plist(version, revision):
+def info_plist(version, revision, minimum):
     return {
         'CFBundleName': 'Neo98', 'CFBundleDisplayName': 'Neo98', 'CFBundleIdentifier': IDENTIFIER,
         'CFBundleExecutable': 'Neo98', 'CFBundlePackageType': 'APPL', 'CFBundleInfoDictionaryVersion': '6.0',
         'CFBundleShortVersionString': version, 'CFBundleVersion': revision, 'CFBundleIconFile': 'Neo98',
-        'CFBundleDevelopmentRegion': 'en', 'LSMinimumSystemVersion': '13.0',
+        'CFBundleDevelopmentRegion': 'en', 'LSMinimumSystemVersion': minimum,
         'LSApplicationCategoryType': 'public.app-category.utilities', 'NSHighResolutionCapable': True,
         'NSCameraUsageDescription': 'Neo98 shares the camera with Windows 98 when requested.',
         'NSMicrophoneUsageDescription': 'Neo98 shares the microphone with Windows 98 when a program records audio.',
@@ -501,8 +550,13 @@ def build_app(build=True, target=APP):
     for name in (('MEDIACTR.EXE', 'MEDIACTR.LNK', 'service.neo98')
                  if with_host_media() else ()):
         (shutil.copytree if name == 'service.neo98' else shutil.copy2)(ROOT / 'build/host-media' / name, resources / name)
+    # A build of one's own names the macOS it needs; a release needs the one
+    # the README names.
+    minimum = app_minimum(contents)
+    if published_version() and minimum != documented_minimum():
+        raise RuntimeError(f'The app needs macOS {minimum}, README.md says {documented_minimum()}')
     with (contents / 'Info.plist').open('wb') as output:
-        plistlib.dump(info_plist(release_version(), commit), output)
+        plistlib.dump(info_plist(release_version(), commit, minimum), output)
     (contents / 'PkgInfo').write_bytes(b'APPL????')
     for library in sorted(frameworks.iterdir()):
         subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, str(library)], check=True, capture_output=True)

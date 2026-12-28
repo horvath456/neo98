@@ -11,6 +11,7 @@
 // machine = /path/to/Neo98 the machine folder
 // scale = 1 View > Scale
 // fullscreen = 0 View > Fullscreen
+// display.refresh = 60 View > Refresh rate; a rate in Hz, or monitor (tools/host_refresh.h)
 // online = 1 Network > Internet connected
 // net.listen = 127.0.0.1 Network > Allow LAN connections; any opens all interfaces
 // net.wifi = 0 Network > Wi-Fi in Windows
@@ -41,6 +42,7 @@
 // NEO98_SETTINGS_DIR and NEO98_LOG_DIR name other places than
 // ~/Library/Application Support/Neo98 and ~/Library/Logs/Neo98 (tests).
 #pragma once
+#include "host_refresh.h"
 #include "legacy_data.h"
 #include <cerrno>
 #include <climits>
@@ -62,6 +64,7 @@ struct Settings
     std::string machine;
     int scale = 1;
     bool fullscreen = false, online = true;
+    unsigned refresh = HostRefresh::Usual;
     std::string net_listen = "127.0.0.1";
     int gateway_port = 0;   // absent: normal networking; negative: invalid setting
     bool wifi = false;
@@ -249,6 +252,8 @@ inline bool Load(Settings &settings)
             settings.desktop = value;
         else if (name == "fullscreen")
             settings.fullscreen = atoi(value.c_str()) != 0;
+        else if (name == "display.refresh")
+            HostRefresh::Parse(value.c_str(), settings.refresh);
         else if (name == "seamless")
             settings.seamless = atoi(value.c_str()) != 0;
         else if (name == "seamless.taskbar")
@@ -326,6 +331,7 @@ inline bool Save(const Settings &settings)
     fprintf(file, "scale = %d\n", settings.scale);
     if (!settings.desktop.empty()) fprintf(file, "desktop = %s\n", settings.desktop.c_str());
     fprintf(file, "fullscreen = %d\n", settings.fullscreen ? 1 : 0);
+    if (settings.refresh != HostRefresh::Usual) fprintf(file, "display.refresh = %s\n", HostRefresh::Text(settings.refresh).c_str());
     fprintf(file, "seamless = %d\n", settings.seamless ? 1 : 0);
     fprintf(file, "seamless.taskbar = %d\n", settings.seamless_taskbar ? 1 : 0);
     fprintf(file, "seamless.windows = %d\n", settings.seamless_windows ? 1 : 0);

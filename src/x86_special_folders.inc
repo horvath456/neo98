@@ -23,7 +23,15 @@ struct Application::SpecialFolderEnvironment:ShellRegistryEnvironment {
  void PersonalChanged(){} // Original private Personal text cache has no separate native counterpart.
  void Windows(char*out){strcpy(out,"C:\\WINDOWS");} // Same configured directory as native GetWindowsDirectoryA.
  bool LongNames(const char*){return true;} // Native RAM volume accepts long component names.
- void DefaultName(U i,bool lfn,char*out){strcpy(out,lfn?Win98SpecialFolders::Table[i].long_name:Win98SpecialFolders::Table[i].short_name);}
+ // The name in the language of this Windows, from SHELL32.DLL itself.
+ void DefaultName(U i,bool lfn,char*out){
+  const U module=app.FindModule("SHELL32.DLL"),string=Win98SpecialFolders::Table[i].string;
+  if(string&&module<Application::ModuleCapacity&&app.modules[module].pe){
+   Scratch local(*this,260);const U args[]={app.modules[module].handle,string+(lfn?0:1),local.address,260};
+   if(app.Api("LoadStringA",args)){for(U n=0;n<260;++n)out[n]=char(Read8(local.address+n));out[259]=0;return;}
+  }
+  strcpy(out,lfn?Win98SpecialFolders::Table[i].long_name:Win98SpecialFolders::Table[i].short_name);
+ }
  void CombineDefault(char*out,const char*leaf){while(*leaf=='\\')++leaf;U n=strlen(out);if(n+strlen(leaf)+2>260){Limit();return;}if(n&&out[n-1]!='\\')strcat(out,"\\");strcat(out,leaf);}
  bool Canonicalize(char*out){if(!okay)return false;char full[260];if(!out[0]||out[0]=='\\'||app.files.FullPath(out,full)){Limit();return false;}strcpy(out,full);return true;} // Native local LFN provider; no network/8.3 drive probing.
  U Attributes(const char*p){U node=0;if(!okay||app.files.store.Lookup(p,node))return ~0u;auto*n=app.files.store.Get(node);return n?n->attributes:~0u;}

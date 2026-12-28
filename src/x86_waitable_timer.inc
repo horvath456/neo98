@@ -26,7 +26,7 @@ void Application::TickWaitableTimers(){
         if(e.absolute&&!utc)utc=CurrentFileTime();
         auto clock=e.absolute?utc:now;
         if(clock<e.due){armed=true;absolute|=e.absolute;if(!e.absolute&&e.due<next)next=e.due;continue;}
-        e.signaled=true;
+        SignalEvent(i);
         if(e.period){const auto period=(unsigned long long)e.period*(e.absolute?10000:1000);e.due+=((clock-e.due)/period+1)*period;
             armed=true;absolute|=e.absolute;if(!e.absolute&&e.due<next)next=e.due;}
         else e.active=false;

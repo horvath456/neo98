@@ -6,6 +6,7 @@
 #include "win98_selector_table.h"
 #include "pe32.h"
 #include "registry.h"
+#include <atomic>
 #include <new>
 #include "files.h"
 #include "user.h"
@@ -143,7 +144,7 @@ class Application final : private Pe32::AddressSpace
     static void KeepGuestClock();
     static ClockStorage *guest_clock_storage;
     static bool guest_clock_frozen;
-    bool ConfigureKeyboardLayout(const char *map); // Installed physical provider: DE or US, before Start.
+    bool ConfigureKeyboardLayout(const char *map); // Installed physical provider: DE, US, ES or LA, before Start.
     // VkKeyScan of the installed layout: shift state (1 SHIFT, 2 CTRL, 4 ALT)
     // over the virtual key, FFFFh when the layout has no key for it.
     unsigned KeyScan(unsigned character);
@@ -588,7 +589,23 @@ private:
     bool VgaScanout();
     static unsigned GuestPortInput(Cpu &, unsigned port, unsigned size, void *context);
     static void GuestPortOutput(Cpu &, unsigned port, unsigned size, unsigned value, void *context);
-    static constexpr unsigned RefreshHertz = 60, RetraceMicroseconds = 1200;
+    // The refresh rate of the guest's display, docs/DISPLAY-MODE.md. 60 unless
+    // the person chose another: the menu of Moorhuhn and the demo of
+    // Expendable count pictures instead of time and run faster with it.
+    static constexpr unsigned UsualRefresh = 60, HighestRefresh = 240;
+    static inline std::atomic<unsigned> refresh_hertz{UsualRefresh};
+    static unsigned RefreshHertz() { return refresh_hertz; }
+    static void SetRefreshRate(unsigned hertz)
+    {
+        refresh_hertz = hertz < UsualRefresh ? UsualRefresh : hertz > HighestRefresh ? HighestRefresh : hertz;
+    }
+    static unsigned long long RefreshMicroseconds() { return 1000000ull / refresh_hertz; }
+    // The time the beam takes on its way back up, the same at every rate: a
+    // thread that waited for its begin and then waits for its end must wake
+    // within it, or it waits for the one after.
+    static constexpr unsigned RetraceMicroseconds = 1200;
+    // How long the host's picture of the screen stands at least.
+    static unsigned long long ComposeMicroseconds() { return RefreshMicroseconds() + 1; }
     // What GetWindowThreadProcessId answers for the desktop window (src/x86_windows.cpp).
     static constexpr unsigned DesktopOwnerThread = 0xfffe0001u, DesktopOwnerProcess = 0xfffe0000u;
     unsigned NtServiceCall(unsigned service, unsigned arguments);
@@ -912,6 +929,7 @@ private:
     unsigned slice_armed = 1;
     bool AddSliceHook();
     void ArmSlice();
+    bool SliceEveryBlock();
     static void Slice(Cpu &, unsigned address, void *context);
     bool Dispatch();
     // The gate of an import on the positive list carries its own return
@@ -936,6 +954,17 @@ private:
     bool direct_break = false;
     // Win98 gives a running thread a quantum (Step); see there.
     static constexpr unsigned long long TurnMicroseconds = 4000;
+    // Where the turn ends must not depend on what the thread does. It ends at
+    // the first look at the clock after its time, in the middle of whatever
+    // runs, as the timer interrupt of Win98 ends it (Slice): a tick of the
+    // timer of the native engine, or a count of blocks. The next call used to
+    // end it, and any call once the slices of the turn were used up: a thread
+    // that does its long work without calls and calls only while it holds a
+    // lock lost the processor there and nowhere else, and whoever wanted the
+    // lock stood still. The runtime of .NET does this when it collects
+    // garbage. Without such a look for this long a call ends the turn after all.
+    static constexpr unsigned long long TickMicroseconds = 4000;
+    bool TurnOver(bool tick);
     // The measuring mode of the import census (tools/probe_application.cpp
     // --census). A call of an export the port does not
     // implement then writes a line and returns the answer of an unimplemented
@@ -1666,8 +1695,15 @@ private:
     unsigned DrWatsonVxdControl(const unsigned *);
     void DrWatsonRelease();
     bool DrWatsonFault(unsigned code, const unsigned *context, unsigned exception_record, const char *text);
+    // src/x86_ndphlpr.cpp: \\.\NDPHLPR.VXD, the VxD of the .NET Framework.
+    bool NdphlprVxdOpen();
+    unsigned NdphlprVxdControl(const unsigned *);
     // The EXCEPTION_RECORD of the fault FaultBox shows, for Dr. Watson.
     unsigned fault_exception_record = 0;
+    // src/x86_shrinker_vxd.cpp: the VxD of programs packed with Shrinker 3.3.
+    bool ShrinkerVxdOpen(const char *name);
+    unsigned ShrinkerVxdControl(const unsigned *);
+    unsigned ShrinkerUnpack(const char *path, unsigned block, unsigned base);
     // src/x86_memory.cpp: \\.\QUARTZ.VXD, DirectShow's ring buffers.
     struct QuartzRing { unsigned base = 0, pages = 0; void *host = nullptr; };
     QuartzRing quartz_rings[8];
@@ -3177,6 +3213,7 @@ private:
     int EditWordBreak(unsigned procedure, const char *, unsigned current, unsigned length, unsigned code);
     int Win16WordBreakCallback(unsigned procedure, const char *, unsigned current, unsigned length, unsigned code);
     unsigned CallWindow(unsigned, unsigned, unsigned = 0, unsigned = 0);
+    unsigned NotifyParent(unsigned, unsigned, unsigned, unsigned);
     unsigned CallWindowProcedure(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned tail);
     unsigned LoadMenu(unsigned id, unsigned module = 0, bool shared = true);
     // A menu resource named by a string, as LoadMenuA and a dialog template
@@ -3244,6 +3281,8 @@ private:
     static void ForgetSessionNls(unsigned heap);
     unsigned DefaultLocaleApi(ApiName);
     unsigned UserDefaultLocale();
+    struct UserLocaleEnvironment;
+    void PreferResourceLanguages();
     unsigned NlsApi(unsigned ordinal, const unsigned *args);
     struct CharacterTypeEnvironment;
     unsigned StringTypeApi(const unsigned *args);
@@ -3558,6 +3597,15 @@ private:
     unsigned QueueStatusApi(ApiName,const unsigned *);
     bool MultiwaitReady(unsigned);
     unsigned AcquireWaitObject(unsigned,unsigned);
+    bool WaitObjectReady(unsigned key, unsigned tid);
+    // The threads that stand in a wait for objects, a bit for each slot. A
+    // bit may stay behind; Thread::object_wait has the last word.
+    unsigned object_waiters[(ThreadCapacity + 31) / 32] = {};
+    static unsigned object_wait_order;
+    bool WaitEndsFor(unsigned thread, unsigned key, unsigned &index);
+    void EndObjectWait(unsigned thread, unsigned index);
+    static void SatisfyWaits(unsigned kind, unsigned object);
+    static void SignalEvent(unsigned object);
     bool TimerMessage(User::Message &, unsigned hwnd, unsigned minimum, unsigned maximum, bool remove);
     struct ShellThreadEnvironment;
     struct ShellOsEnvironment;
@@ -3594,10 +3642,13 @@ private:
     unsigned SendCrossThread(unsigned,unsigned,unsigned,unsigned,unsigned timeout=0,unsigned flags=0,bool *completed=nullptr);
     // SendNotifyMessage to a window of another thread: queued, no wait.
     unsigned SendNotify(unsigned hwnd,unsigned message,unsigned wp,unsigned lp);
+    bool CopyMessageString(Application&receiver,unsigned string,unsigned&block);
     unsigned SentMessageApi(ApiName,const unsigned *);
     void FreeSentMessages();
     unsigned ThreadApi(ApiName, const unsigned *);
     unsigned KernelAsyncApi(ApiName, const unsigned *);
+    unsigned ThreadContext(unsigned index, unsigned context, unsigned flags, bool set);
+    void ContinueContext(unsigned context);
     bool EnqueueApc(unsigned,unsigned,const unsigned *,unsigned,unsigned);
     bool DeliverApcs();
     unsigned KeyboardLayoutApi(ApiName, const unsigned *);
@@ -4036,7 +4087,13 @@ private:
         bool crt_legacy = false;
         bool waiting = false, done = false, alertable = false;
         struct Apc {unsigned procedure=0,args[3]{},count=0,io=0;} apcs[64];
-        unsigned apc_count=0,pulse_handle=0,execution_state=0x80000000;
+        unsigned apc_count=0,execution_state=0x80000000;
+        // The wait for objects the thread stands in, for the signal that ends
+        // it (Application::SatisfyWaits, src/x86_multiwait.cpp).
+        // kind: 1 a wait for the object of `handle`, 2 one for the objects of
+        // `multiwait`; order: when it began; done: a signal has ended it, with
+        // the answer `result`, which the thread has not seen yet.
+        struct ObjectWait {unsigned kind=0,handle=0,order=0,result=0;bool done=false;} object_wait;
         struct Multiwait {unsigned objects[64]={},count=0,mask=0,flags=0;bool all=false,message=false;} multiwait;
         unsigned block = 0, wait_handle = 0;
         // Set while the thread waits for the lock of the screen (block 17,
@@ -4119,6 +4176,16 @@ private:
         // frames (Application::PaceFrame, Application::Step).
         unsigned long long sleep_after_call = 0;
     } threads[ThreadCapacity];
+    // Around the loop of a call that waits for objects (src/x86_multiwait.cpp).
+    struct ObjectWaitScope
+    {
+        Application &app;
+        const unsigned thread;
+        const Thread::ObjectWait outer;
+        explicit ObjectWaitScope(Application &);
+        ~ObjectWaitScope();
+        void Stand(unsigned kind, unsigned handle);
+    };
     ExceptionTask &ExceptionState() { return threads[current_thread].exceptions; }
     unsigned current_thread = 0, next_thread_id = 2, threads_created = 1, scheduler_cursor = 0;
     unsigned control_scan_period = 48;
@@ -4127,6 +4194,10 @@ private:
     // The turn of the running thread: when it began and whether the
     // last run ended because the slice of blocks was used up.
     unsigned long long turn_start = 0; bool slice_stop = false;
+    // The running thread gave an object to one of its process that has a
+    // higher priority: its turn ends before its next instruction (Step).
+    bool turn_lost = false;
+    void WakeThread(unsigned index);
     // What the changes of processor had cost when the turn began, or when
     // Slice last took their time out of it (see there).
     unsigned long long turn_switches = 0;
@@ -4771,6 +4842,8 @@ private:
     bool SetDesktopWallpaper(const char *, unsigned);
     unsigned PaintDesktop(unsigned);
     void LoadDesktopWallpaper();
+    void LoadSafeModeText();
+    bool Win16SystemString(const char *path, unsigned id, char *out, unsigned capacity);
     unsigned ProfileString(const char*,const char*,const char*,char*,unsigned,const char* = nullptr);
     unsigned cursor_count = 0;
     unsigned cursor = 0;

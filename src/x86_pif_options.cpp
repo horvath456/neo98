@@ -92,7 +92,7 @@ const Value HostLimits[] = {{"", "Automatic"}, {"0.2", "20%"}, {"0.3", "30%"}, {
                             {"0.6", "60%"}, {"0.7", "70%"}, {"0.8", "80%"}, {"0.9", "90%"}};
 const Value Layouts[] = {{"", "Same as Windows"}, {"us", "United States"}, {"uk", "United Kingdom"}, {"gr", "German"},
                          {"sg", "Swiss German"}, {"sf", "Swiss French"}, {"fr", "French"}, {"be", "Belgian"}, {"it", "Italian"},
-                         {"sp", "Spanish"}, {"po", "Portuguese"}, {"br", "Brazilian"}, {"nl", "Dutch"}, {"dk", "Danish"},
+                         {"sp", "Spanish"}, {"la", "Latin American"}, {"po", "Portuguese"}, {"br", "Brazilian"}, {"nl", "Dutch"}, {"dk", "Danish"},
                          {"no", "Norwegian"}, {"sv", "Swedish"}, {"su", "Finnish"}, {"is161", "Icelandic"}, {"pl", "Polish"},
                          {"cz243", "Czech"}, {"sk", "Slovak"}, {"hu", "Hungarian"}, {"hr", "Croatian"}, {"si", "Slovenian"},
                          {"ru", "Russian"}, {"gk", "Greek"}, {"tr", "Turkish"}};

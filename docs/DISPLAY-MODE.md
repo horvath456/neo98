@@ -6,6 +6,47 @@ does it on its Settings page. Neo98 has one display adapter of its own
 `framebuf.drv` as its driver (`Class\Display\0000\DEFAULT`, "drv"), and its
 modes are those of `src/win98_display_modes.h`.
 
+## The refresh rate
+
+The display of Neo98 has 60 pictures a second. A game that draws as fast as
+it can waits for the next picture at its flip, as on a card of the time, and
+two of them need that: the menu of Moorhuhn moves by the picture and raced
+at several hundred a second, and the menu of Expendable counts a thousand
+pictures until its demo begins, which was over after one second. So 60 stays
+the rate of a machine nobody changed.
+
+**View > Refresh rate** gives Windows another one: 75, 85, 100, 120 or
+144 Hz, as far as the monitor goes, or the monitor's own. It works at once
+and is kept in `settings.ini` as `display.refresh`, a rate from 60 to 240 or
+`monitor`; `--refresh-rate` takes the same for one start. A game machine is
+made with the rate of the machine it comes from and keeps its own, so a game
+that counts pictures can stay at 60 beside one that does not.
+
+What the rate changes in Windows (`RefreshHertz`, `src/x86_app.h`):
+
+- a flip, a whole-frame `Unlock` and DCI wait for the next picture of that
+  rate (`PaceFrame`, `src/x86_ddraw_driver.cpp`), and so do Glide's buffer
+  swaps;
+- `WaitForVerticalBlank`, the scan line, the retrace bit of port 3DAh and
+  Glide's `grSstVRetraceOn` follow the same raster; the retrace takes
+  1.2 ms at every rate, so that a program which waits for its begin and then
+  for its end wakes in time for both;
+- `GetMonitorFrequency` and the display mode of Direct3D 8 and 9 name it.
+
+The list of display modes names no rates, as before: a program that asks for
+60 Hz or for the chosen rate gets the mode, and the rate stays the person's.
+
+The window shows as many pictures as Windows makes, and never more than the
+monitor can. On a monitor of 60 Hz a machine of 120 Hz therefore runs at
+120, and every second picture is seen. `monitor` follows the window to
+another monitor; a monitor of 59.94 Hz is one of 60, and one below 60 leaves
+Windows at 60. `neo98-kms` takes the rate of the screen it drives.
+
+`tools/test_ddraw_flip_pace_host.py` measures flips and vertical blanks at
+60 and 120 Hz, `tools/test_refresh_rate.py` the choice, the menu's rates and
+the setting, `tools/test_refresh_rate_host.py` the menu and the restart.
+`NEO98_HOST_REFRESH=N` names the rate of the monitor for a test.
+
 ## The flags of ChangeDisplaySettings
 
 USER takes the flags of `ChangeDisplaySettingsA` (USER.620) and of

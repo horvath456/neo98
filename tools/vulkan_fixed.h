@@ -278,7 +278,10 @@ inline Vertex Convert(const unsigned char *p, const Gpu::VertexLayout &f, const 
     for (unsigned stage = 0; stage < texture_stages; ++stage)
     {
         unsigned index = s.stage[stage][11];
-        Vec t = {{0, 0, 0, 1}};
+        // The value after the last coordinate a vertex carries counts as one:
+        // a matrix moves u and v by its third row.
+        static constexpr Vec Rest[4] = {{{0, 1, 0, 0}}, {{0, 0, 1, 0}}, {{0, 0, 0, 1}}, {{0, 0, 0, 0}}};
+        Vec t = Rest[1];
         if (!f.transformed && (index >> 16) == 1)
             t = normal;
         else if (!f.transformed && (index >> 16) == 2)
@@ -289,7 +292,13 @@ inline Vertex Convert(const unsigned char *p, const Gpu::VertexLayout &f, const 
             t = Add(e, Mul(normal, -2 * Dot(e, normal)));
         }
         else if (f.texture[index & 7] >= 0)
-            memcpy(t.v, p + f.texture[index & 7], std::min(f.texture_size[index & 7], 4u) * 4);
+        {
+            const unsigned carried = std::clamp(f.texture_size[index & 7], 1u, 4u);
+            t = Rest[carried - 1];
+            memcpy(t.v, p + f.texture[index & 7], carried * 4);
+        }
+        if (!f.transformed && index >> 16)
+            t[3] = 1;   // a generated one has three
         if ((s.stage[stage][24] & 255) && (texture_transforms & (1u << stage)))
             t = Transform(t, s.texture[stage]);
         o.tex[stage] = t;

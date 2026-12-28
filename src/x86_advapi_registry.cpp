@@ -63,7 +63,7 @@ void Application::SignalRegistryNotification(unsigned handle)
 {
     auto *h = FindKernelHandle(handle);
     if (h && h->kind == 1)
-        events[h->object].signaled = true;
+        SignalEvent(h->object);
 }
 void Application::FreeRegistryNotifications()
 {

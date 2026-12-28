@@ -241,6 +241,7 @@ struct DirectThreadState
     DirectRunRecord *runs = nullptr;
     stack_t previous_stack = {};
     bool stack_installed = false, timer_created = false, dispatcher_on = false;
+    volatile sig_atomic_t late_tick = 0; // DirectCpu::LateTick
     ~DirectThreadState() { Cleanup(); }
     void Cleanup()
     {
@@ -281,6 +282,7 @@ struct DirectThreadState
         sigevent event = {};
         event.sigev_notify = SIGEV_THREAD_ID;
         event.sigev_signo = int(Arena().signal_number);
+        event.sigev_value.sival_ptr = const_cast<sig_atomic_t *>(&late_tick);
         event._sigev_un._tid = tid;
         if (timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &timer))
             return false;
@@ -418,7 +420,14 @@ extern "C" int neo98_direct_handle_signal(int signal, siginfo_t *info, void *opa
         return 1;
     }
     if (direct_arena && signal == int(direct_arena->signal_number))
+    {
+        // It may have come at the end of another handler, where FS is loaded
+        // and its base is not there yet (direct_bridge.S). The storage of the
+        // thread is out of reach then; the timer names the flag itself.
+        if (info->si_code == SI_TIMER && info->si_value.sival_ptr)
+            *static_cast<volatile sig_atomic_t *>(info->si_value.sival_ptr) = 1;
         return 0;
+    }
     if (direct_arena)
     {
         const auto &before = direct_arena->previous[signal];
@@ -1187,6 +1196,13 @@ class DirectCpu final : public NativeCpu
         instruction_traces.push_back({begin, hook, context});
         return CpuError::Ok;
     }
+    bool LateTick() override
+    {
+        auto &tick = DirectThread().late_tick;
+        const bool late = tick != 0;
+        tick = 0;
+        return late;
+    }
     bool SwitchCosts(SwitchCost &out) const override
     {
         std::lock_guard<std::recursive_mutex> lock(Arena().mutex);
@@ -1486,6 +1502,8 @@ class DirectCpu final : public NativeCpu
                 service_gate = true;
                 continue;
             }
+            if (bridge.trap == 17 && AlignmentCheck())
+                continue;
             if (bridge.trap != 14)
             {
                 if (SegmentInstruction() || PortInstruction() || ClockInstruction() || CpuidInstruction() ||

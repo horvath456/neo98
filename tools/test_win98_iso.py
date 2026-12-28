@@ -83,7 +83,7 @@ def metadata(version='4,10,0,2222', language='EN', product='1'):
 class IsoValidationTests(unittest.TestCase):
     def setUp(self):
         if shutil.disk_usage(tempfile.gettempdir()).free < w.MIN_FREE_SPACE + (1 << 20):
-            self.skipTest('8 GiB free-space floor')
+            self.skipTest('no free space in the temporary directory')
         self.tmp = tempfile.TemporaryDirectory(prefix='test-win98-iso-')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -237,19 +237,41 @@ class IsoValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(w.CompatibilityError, 'normal file SETUP.EXE'):
             w.setup_files(self.iso)
 
+    def test_translated_setup_name(self):
+        self.iso.write_bytes(iso_bytes([('INSTALAR.EXE', b'setup'), ('SMARTDRV.EXE', b'smartdrv')]))
+        self.assertIn('INSTALAR.EXE', w.setup_files(self.iso))
+
+    def test_setup_name_of_another_language(self):
+        self.make()
+        self.iso.write_bytes(self.iso.read_bytes().replace(b'SETUP.EXE;1', b'OTHER.EXE;1'))
+        with patch.object(w, 'SETUP_PROGRAMS', {'EN': 'SETUP.EXE', 'ES': 'OTHER.EXE'}):
+            with self.assertRaisesRegex(w.CompatibilityError, 'normal file SETUP.EXE'):
+                self.validate()
+
+    def test_other_names_in_the_root_do_not_matter(self):
+        self.make()
+        data = bytearray(self.iso.read_bytes())
+        other = record('READ ME.TXT;1', 21, 0)
+        at = 20 * w.SECTOR + data[20 * w.SECTOR]
+        data[at:at + len(other)] = other
+        self.iso.write_bytes(data)
+        self.assertIn('SETUP.EXE', w.setup_files(self.iso))
+
     def test_low_disk_fails_before_copy(self):
         self.make()
         usage = shutil.disk_usage(self.root)._replace(free=w.MIN_FREE_SPACE)
         with patch.object(w.shutil, 'disk_usage', return_value=usage):
-            with self.assertRaisesRegex(w.CompatibilityError, 'free space'):
+            with self.assertRaisesRegex(w.CompatibilityError,
+                                        r'temporary directory.*65 MiB required.*64 MiB available'):
                 self.validate()
 
     def test_free_space_rechecked_before_copy(self):
         self.make()
         usage = shutil.disk_usage(self.root)
         with patch.object(w.shutil, 'disk_usage',
-                          side_effect=[usage, usage._replace(free=w.MIN_FREE_SPACE)]):
-            with self.assertRaisesRegex(w.CompatibilityError, 'free space'):
+                          side_effect=[usage, usage._replace(free=w.MIN_FREE_SPACE - 1)]):
+            with self.assertRaisesRegex(w.CompatibilityError,
+                                        r'temporary directory.*65 MiB required.*63 MiB available'):
                 self.validate()
 
     def test_truncated_cabinet_data(self):

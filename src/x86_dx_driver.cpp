@@ -951,7 +951,7 @@ unsigned Application::DxGetInfo(unsigned address, unsigned bytes)
     info.width = unsigned(width);
     info.height = unsigned(height);
     info.pitch = unsigned(Win98DisplayModes::Stride(width, depth));
-    info.refresh = RefreshHertz;
+    info.refresh = RefreshHertz();
     DisplayFormat(depth, info.format);
     info.modeSerial = User::ScreenModeSerial();
     info.modeCount = User::ScreenModeCount();
@@ -977,7 +977,7 @@ unsigned Application::DxGetMode(unsigned index, unsigned address, unsigned bytes
     mode.width = unsigned(width);
     mode.height = unsigned(height);
     mode.bits = unsigned(depth);
-    mode.refresh = RefreshHertz;
+    mode.refresh = RefreshHertz();
     DisplayFormat(depth, mode.format);
     mode.pitch = unsigned(Win98DisplayModes::Stride(width, depth));
     return Store(address, &mode, sizeof mode) ? DdOk : DdInvalidParams;
@@ -1039,7 +1039,7 @@ unsigned Application::DxSetExclusive(unsigned window, bool enter)
 // DDWAITVB_BLOCKBEGIN 1, _BLOCKBEGINEVENT 2, _BLOCKEND 4; zero only asks.
 unsigned Application::DxWaitForVerticalBlank(unsigned flags, unsigned in_blank_address)
 {
-    const unsigned long long period = 1000000ull / RefreshHertz;
+    const unsigned long long period = RefreshMicroseconds();
     const unsigned long long now = Now(), phase = now % period;
     const bool in_blank = phase < RetraceMicroseconds;
     if (flags & 2) return DdUnsupported;
@@ -1047,7 +1047,7 @@ unsigned Application::DxWaitForVerticalBlank(unsigned flags, unsigned in_blank_a
     unsigned long long deadline = 0;
     if (flags & 4)
     {
-        deadline = now - phase + (in_blank ? RetraceMicroseconds : period + RetraceMicroseconds);
+        deadline = now - phase + (in_blank ? 0 : period) + RetraceMicroseconds;
         blank_after = false;
     }
     else if (flags & 1)
@@ -1071,7 +1071,7 @@ unsigned Application::DxGetScanLine(unsigned address)
     if (!address || !virtual_memory.Access(address, 4, true)) return DdInvalidParams;
     int width = 0, height = 0, depth = 0;
     User::ScreenMode(width, height, depth);
-    const unsigned long long period = 1000000ull / RefreshHertz, phase = Now() % period;
+    const unsigned long long period = RefreshMicroseconds(), phase = Now() % period;
     // The retrace comes first in a period, then the lines of the picture.
     unsigned line = 0;
     if (phase >= RetraceMicroseconds)

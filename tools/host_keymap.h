@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Which keyboard map a machine runs with. The runtime translates keys with
-// the tables of two layouts of Windows 98: German (KBDGR.KBD, 00000407) and
-// US English (KBDUS.KBD, 00000409), src/win98_keyboard_layouts.h. The host
+// the tables of four layouts of Windows 98: German (KBDGR.KBD, 00000407), US
+// English (KBDUS.KBD, 00000409), Spanish (KBDSP.KBD, 0000040A) and Latin
+// American (KBDLA.KBD, 0000080A), src/win98_keyboard_layouts.h. The host
 // turns the physical key into a Windows key by the same layout
 // (src/usb_keys.h), so a key types what its cap shows when the map is the
 // layout of the keyboard in front of the host. This header decides the map
@@ -10,6 +11,7 @@
 #pragma once
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -29,13 +31,15 @@ inline std::string Trim(const std::string &text)
     return text.substr(first, last - first);
 }
 
-// The map a person names (NEO98_KEYMAP): DE or US, in either case.
+// The map a person names (NEO98_KEYMAP): DE, US, ES or LA, in either case.
 inline const char *Named(const char *name)
 {
     if (!name) return nullptr;
     const std::string text = Lower(Trim(name));
     if (text == "de") return "DE";
     if (text == "us") return "US";
+    if (text == "es") return "ES";
+    if (text == "la") return "LA";
     return nullptr;
 }
 
@@ -54,18 +58,22 @@ inline const char *FromXkb(const std::string &layouts, const std::string &varian
     if (!plain) return nullptr;
     if (layout == "de" || layout == "at") return "DE";
     if (layout == "us") return "US";
+    if (layout == "es") return "ES";
+    if (layout == "latam") return "LA";
     return nullptr;
 }
 
 // A keymap of the Linux console (KEYMAP= of /etc/vconsole.conf): "de",
-// "de-latin1-nodeadkeys", "at-nodeadkeys" are German, "us" is US English;
-// "de_CH-latin1" is Swiss and none of the two.
+// "de-latin1-nodeadkeys", "at-nodeadkeys" are German, "us" is US English,
+// "es" Spanish, "la-latin1" Latin American; "de_CH-latin1" is Swiss and none of them.
 inline const char *FromConsole(const std::string &keymap)
 {
     const std::string name = Lower(Trim(keymap));
     const std::string base = name.substr(0, name.find('-'));
     if (base == "de" || base == "at") return "DE";
     if (base == "us") return "US";
+    if (base == "es") return "ES";
+    if (base == "la") return "LA";
     return nullptr;
 }
 
@@ -75,18 +83,34 @@ inline const char *FromWindows(const std::string &id)
     const std::string name = Lower(Trim(id));
     if (name == "00000407") return "DE";
     if (name == "00000409") return "US";
+    if (name == "0000040a") return "ES";
+    if (name == "0000080a") return "LA";
     return nullptr;
 }
 
-inline const char *WindowsId(const char *map) { return map && !strcmp(map, "DE") ? "00000407" : "00000409"; }
+inline const char *WindowsId(const char *map)
+{
+    if (map && !strcmp(map, "DE")) return "00000407";
+    if (map && !strcmp(map, "ES")) return "0000040A";
+    if (map && !strcmp(map, "LA")) return "0000080A";
+    return "00000409";
+}
 
-// What the layout of the session puts on three keys without a modifier, as
-// characters: the key right of T, right of 0 and right of L. German gives
-// z, sharp s and o umlaut, US English y, minus and semicolon.
-inline const char *FromKeys(unsigned right_of_t, unsigned right_of_zero, unsigned right_of_l)
+// What the layout of the session puts on four keys without a modifier, as
+// characters: the key right of T, right of 0, right of L and left of
+// Backspace. German gives z, sharp s and o umlaut, US English y, minus and
+// semicolon. Both Spanish layouts give y, apostrophe and n tilde; the fourth
+// key is an inverted question mark in Latin America and an inverted
+// exclamation mark in Spain.
+inline const char *FromKeys(unsigned right_of_t, unsigned right_of_zero, unsigned right_of_l, unsigned left_of_backspace)
 {
     if (right_of_t == 'z' && right_of_zero == 0xdf && right_of_l == 0xf6) return "DE";
     if (right_of_t == 'y' && right_of_zero == '-' && right_of_l == ';') return "US";
+    if (right_of_t == 'y' && right_of_zero == '\'' && right_of_l == 0xf1)
+    {
+        if (left_of_backspace == 0xbf) return "LA";
+        if (left_of_backspace == 0xa1) return "ES";
+    }
     return nullptr;
 }
 
@@ -185,13 +209,13 @@ struct Choice
     const char *map = "US";
     const char *source = "default";
     std::string detail;
-    bool German() const { return !strcmp(map, "DE"); }
+    unsigned Language() const { return unsigned(strtoul(WindowsId(map), nullptr, 16)); }
 };
 
 // In this order: the map a person named (NEO98_KEYMAP), the layout of the
 // session the host has its window in, the keyboard configured for the
 // system, the layout installed in Windows, US English. A source that names
-// a layout neither table has (French, Swiss, Dvorak) gives way to the next.
+// a layout no table has (French, Swiss, Dvorak) gives way to the next.
 inline Choice Decide(const char *named, const char *session, const std::string &session_detail, const char *system,
                      const std::string &system_detail, const char *windows, const std::string &windows_detail)
 {

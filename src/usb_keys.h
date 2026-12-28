@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 // New USB boot-keyboard adapter: USB usages to Win32 virtual keys and PC set-1
-// scan codes. This table is native host code. DE and US layouts.
+// scan codes. This table is native host code. The layout is the language of
+// its Windows layout: 0407, 0409, 040A or 080A.
 namespace UsbKeys
 {
 struct Key
@@ -9,7 +10,7 @@ struct Key
     unsigned vk = 0, scan = 0;
     bool extended = false;
 };
-inline Key Map(unsigned usage, bool german, bool numlock)
+inline Key Map(unsigned usage, unsigned language, bool numlock)
 {
     if (usage >= 4 && usage <= 0x1d)
     {
@@ -17,7 +18,7 @@ inline Key Map(unsigned usage, bool german, bool numlock)
                                               0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13,
                                               0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c};
         unsigned vk = 'A' + usage - 4;
-        if (german)
+        if (language == 0x407)
         {
             if (vk == 'Y')
                 vk = 'Z';
@@ -45,11 +46,12 @@ inline Key Map(unsigned usage, bool german, bool numlock)
     {
         static const unsigned char us[] = {0xbd, 0xbb, 0xdb, 0xdd, 0xdc, 0xdc,
                                            0xba, 0xde, 0xc0, 0xbc, 0xbe, 0xbf};
+        // KBDGR, KBDSP and KBDLA put the same virtual keys here.
         static const unsigned char de[] = {0xdb, 0xdd, 0xba, 0xbb, 0xbf, 0xbf,
                                            0xc0, 0xde, 0xdc, 0xbc, 0xbe, 0xbd};
         static const unsigned char scan[] = {0x0c, 0x0d, 0x1a, 0x1b, 0x2b, 0x2b,
                                              0x27, 0x28, 0x29, 0x33, 0x34, 0x35};
-        return {(german ? de : us)[usage - 0x2d], scan[usage - 0x2d], false};
+        return {(language == 0x407 || language == 0x40a || language == 0x80a ? de : us)[usage - 0x2d], scan[usage - 0x2d], false};
     }
     switch (usage)
     {

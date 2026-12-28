@@ -40,6 +40,9 @@ struct Drive
     // 8.3 names. `directory` and `overlay` then only say where the
     // files lie on this Mac.
     Volume::Backend *volume = nullptr;
+    // Each core opens its own read-only CD-ROM from the directory or ISO
+    // file, independent of the lifetime of the Windows volume provider.
+    bool cdrom = false;
 };
 // Registers the provider with src/dos_vm.h. `logger` takes the lines of the
 // core's log; null prints them to stderr. The drives are copied for future

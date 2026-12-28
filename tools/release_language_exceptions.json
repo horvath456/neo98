@@ -255,8 +255,8 @@
     "e6a9840b6dca4a917e73a5607a976500ddd53bf28421e4669b5a3116cd57e98d": "English object-lifetime comment."
   },
   "src/x86_keyboard_layout.cpp": {
-    "e74b1cfcfa21bf1f406741ac87a1ff27f8b20c63fec429d004a3316541f8e9b0": "Guest GetKeyNameText localization for the selected German keyboard layout, not host UI.",
-    "ec55f9be376674be35f628a044a924005e4fe081f44f6a4f950bb4abfa386bb9": "Guest GetKeyNameText localization for the selected German keyboard layout, not host UI."
+    "6e169db54763c4e0240717db53596336b8c22c84fb60eaaf719308156e0199e6": "Guest GetKeyNameText localization for the selected German keyboard layout, not host UI.",
+    "f4b896ea2bce9d9527b13baa95529176ca40df8715d756731576842cd7e0b651": "Guest GetKeyNameText localization for the selected German keyboard layout, not host UI."
   },
   "src/x86_gdi.cpp": {
     "67e1af0a67c635aff4d08921b89e6933c3f3a2c3f5718ea2d68cb61b88e062bb": "English object-lifetime comment."

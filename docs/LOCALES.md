@@ -98,6 +98,12 @@ KERNEL32 looks for them at the record's start plus eight bytes per pair,
 among the weights, where no letters stand, so none ever matches and
 "dzs" sorts as "dz" and "s"; Neo98 looks where KERNEL32 looks.
 
+The locale of the system can be one with an order of its own too: Spanish
+sorts "n with tilde" as a letter after "n". `LCMapStringA` with
+`LCMAP_SORTKEY` takes the same record (`src/win98_sort_order.h`) for the
+locales of code page 1252, so its keys sort as `CompareStringA` does; the keys
+of the pairs follow from that record and were not measured in Windows 98 SE.
+
 ## Code pages
 
 `EnumSystemCodePagesA` takes the code pages out of the registry too: the
@@ -222,6 +228,28 @@ For German (Austrian), with a currency symbol `US$` set before:
 | currency, decimal, thousands | `US$` (the user's), `,`, `.`: "-US$ 1.234.567,89" |
 | time format | `HH:mm:ss` |
 
+## The language of a resource
+
+A program can carry its texts, menus and dialogs in several languages. Which
+of them it gets was measured in a Spanish Windows 98 SE (Latin America,
+080Ah) with files of twenty sets of languages; the rules are in
+`src/win98_resource_language.h`.
+
+`FindResource` takes, in this order: a neutral entry, the language of the
+system, its primary language, the user's language and its primary language,
+English (0409h), the first entry of the file. Strings, version resources,
+message tables and the pages of property sheets go this way.
+`FindResourceEx` with a language takes that one, its primary language or a
+neutral entry, and finds nothing otherwise.
+
+Menus and dialogs that USER loads itself take a neutral entry, the language
+of the system, the last entry with its primary language, English, the last
+entry of the file. A program in English and in the Spanish of Spain shows
+its menus in Spanish and its strings in English on a Latin American Windows.
+
+`SetThreadLocale` changes nothing here; Windows 98 does not have it (error
+120).
+
 ## Not the same in Neo98
 
 - A value written into the registry by a program is answered at once (see
@@ -242,6 +270,13 @@ of Windows: each way of asking over all locales in one process and in a new
 process per locale, the locales of a sort order of their own validated in
 both orders and compared in, Swedish and its neighbours, another process
 holding locales, and `GetCPInfoExA` for a set of code pages.
+
+`tools/test_sort_order_native.py` compares strings in Spanish, French and
+Danish with the CP_1252.NLS of drive C: and checks that their sort keys give
+the same order.
+
+`tools/test_resource_language_native.py` compares the choice of a
+resource's language with the answers of that Spanish Windows 98 SE.
 
 `tools/test_compare_locale_host.py` runs `tools/compare_locale_fixture.c`,
 84 comparisons in locales of an order of their own and of code pages 1250,

@@ -852,7 +852,7 @@ bool Application::HalRefreshInfo()
                                           H::DDSCAPS_FRONTBUFFER | H::DDSCAPS_OFFSCREENPLAIN |
                                           H::DDSCAPS_PRIMARYSURFACE | H::DDSCAPS_TEXTURE | H::DDSCAPS_ZBUFFER |
                                           H::DDSCAPS_MIPMAP | H::DDSCAPS_VIDEOMEMORY | H::DDSCAPS_LOCALVIDMEM);
-    Write32(i + H::Info::MonitorFrequency, RefreshHertz);
+    Write32(i + H::Info::MonitorFrequency, RefreshHertz());
     Write32(i + H::Info::GetDriverInfo, h.driver_info_gate);
     unsigned mode_index = 0;
     for (unsigned m = 0; m < h.mode_count; ++m)
@@ -2365,7 +2365,7 @@ unsigned Application::HalWaitForVerticalBlank(unsigned data)
 {
     namespace D = H::Data;
     const unsigned flags = Read32(data + D::VBlankFlags);
-    const unsigned long long period = 1000000ull / RefreshHertz;
+    const unsigned long long period = RefreshMicroseconds();
     const unsigned long long now = Now(), phase = now % period;
     const bool in_blank = phase < RetraceMicroseconds;
     Write32(data + D::VBlankInVB, in_blank ? 1 : 0);
@@ -2384,7 +2384,7 @@ unsigned Application::HalWaitForVerticalBlank(unsigned data)
         bool blank_after = in_blank;
         if (flags & H::Data::WaitVbBlockEnd)
         {
-            deadline = now - phase + (in_blank ? RetraceMicroseconds : period + RetraceMicroseconds);
+            deadline = now - phase + (in_blank ? 0 : period) + RetraceMicroseconds;
             blank_after = false;
         }
         else if (flags & H::Data::WaitVbBlockBegin)
@@ -3351,7 +3351,8 @@ void Application::HalSetRenderState(HalContext &c, unsigned state, unsigned valu
     {
         // The blend operation survives an empty binding. Device3 can send
         // TEXTUREMAPBLEND before its first TextureMap stage command (Re-Volt).
-        // Suppress an unbound legacy stage only while drawing below.
+        // What a stage without its texture draws is the backend's to decide
+        // (Gpu::StageOperation).
         unsigned color = 1, alpha = 1;
         {
             switch (c.state.render[H::RS::TextureMapBlend])
@@ -3400,21 +3401,6 @@ void Application::HalSetStageState(HalContext &c, unsigned stage, unsigned state
         HalSetStageState(c, stage, H::TSS::AddressU, value);
         HalSetStageState(c, stage, H::TSS::AddressV, value);
     }
-}
-
-// Original Device3/RGB draws diffuse colour while a legacy texture is
-// unbound, but binding it again restores the blend operation. Keep that
-// draw-time suppression out of the persistent state and state-block marks.
-static void DrawLegacyTexture(Gpu::Backend &backend, const Gpu::Draw &draw, Gpu::State &state)
-{
-    auto &stage = state.stage[0];
-    const unsigned color = stage[H::TSS::ColorOp];
-    const bool unbound = !state.pixel_shader.tokens &&
-        state.render[H::RS::TextureMapBlend] && !stage[H::TSS::TextureMap] &&
-        (stage[H::TSS::ColorArg1] & 15) == 2 && color != 3;
-    if (unbound) stage[H::TSS::ColorOp] = 1;
-    backend.Draw(draw, state);
-    stage[H::TSS::ColorOp] = color;
 }
 
 // D3DHAL_DP2STATESET: dwOperation, dwParam (the block handle), sbType. A
@@ -3592,7 +3578,7 @@ unsigned Application::HalDrawPrimitives2(unsigned data)
                      c.state.render[H::RS::Lighting]);
             log(text);
         }
-        DrawLegacyTexture(*gpu_backend, d, c.state);
+        gpu_backend->Draw(d, c.state);
         return true;
     };
     // The DirectX 8 draws: vertices out of stream 0 (a buffer, or the
@@ -3755,7 +3741,7 @@ unsigned Application::HalDrawPrimitives2(unsigned data)
                      type, primitives, c.vertex_shader, stride, vertices, indexed ? 1 : 0, c.streams[0].handle, c.index_handle);
             log(text);
         }
-        DrawLegacyTexture(*gpu_backend, d, c.state);
+        gpu_backend->Draw(d, c.state);
         return true;
     };
     unsigned at = 0;
@@ -3902,7 +3888,7 @@ unsigned Application::HalDrawPrimitives2(unsigned data)
                 d.vertices = cmd + at;
                 d.vertex_count = vertices;
                 HalBindTextures(c);
-                DrawLegacyTexture(*gpu_backend, d, c.state);
+                gpu_backend->Draw(d, c.state);
             }
             at += vertices * stride;
             at = (at + 3) & ~3u;

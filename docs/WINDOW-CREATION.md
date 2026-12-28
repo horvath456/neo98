@@ -161,7 +161,15 @@ frame there, the frame gets a `WM_SIZE` and lays out the children it finds.
 Neo98 linked the window before the message; the frame sized the splitter
 before it had any columns, and Nero BackItUp ended with a page fault at every
 start. `User::BeginNcCreate` takes the window out of the list now and
-`User::EndNcCreate` puts it in. Test: `tools/test_nc_create_link_host.py`.
+`User::EndNcCreate` puts it in.
+
+The `HCBT_CREATEWND` hook runs before `WM_NCCREATE`, so the window is not in
+the list then either. Neo98 had it there during the hook: a program that
+polled `FindWindow` for the window of another one could find it before the
+hook had changed its place and size, and read the old ones.
+`Application::CbtCreate` keeps it out for as long as the hook runs
+(`User::HoldLink`, `User::LinkHeld`). Test:
+`tools/test_nc_create_link_host.py`.
 
 ## How deep window procedures stand in each other
 

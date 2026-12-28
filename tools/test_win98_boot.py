@@ -62,11 +62,6 @@ class BootTests(unittest.TestCase):
         self.assertEqual(str(caught.exception), 'FreeDOS bootstrap command timed out: mcopy')
         self.assertTrue(caught.exception.__suppress_context__)
 
-    def test_disk_floor(self):
-        with patch.object(boot.shutil, 'disk_usage', return_value=shutil._ntuple_diskusage(20, 13, 7)):
-            with self.assertRaisesRegex(RuntimeError, '8 GiB'):
-                boot._space('.')
-
     def test_staging_protocol_and_private_answer(self):
         # Stub only media extraction and mtools; check the actual generated files.
         copied = {}
@@ -74,7 +69,7 @@ class BootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with patch.object(boot, 'extract_boot_files', return_value=originals), \
-                 patch.object(boot, '_run'), patch.object(boot, '_space'), \
+                 patch.object(boot, '_run'), \
                  patch.object(boot, '_copy', side_effect=lambda volume, data, dest, scratch: copied.__setitem__((str(volume), dest), data)):
                 boot.prepare_bootstrap(root / 'source.iso', root / 'disk', root / 'floppy',
                                        b'PRIVATE ANSWER TEST', root)

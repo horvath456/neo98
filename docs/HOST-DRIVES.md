@@ -110,3 +110,15 @@ dashes of the code page.
 `tools/test_host_volume_outside.py` makes and renames files in a folder
 beside the provider and then has Windows write a file there: the files made
 beside it are found afterwards.
+
+## The drives of an MS-DOS session
+
+An MS-DOS session has the drives Windows has: drive C:, the folders of the
+host, and the CD-ROMs, a folder or an ISO image, which it finds through
+MSCDEX. A folder mounted read-only is read-only there as well. A session
+sees the drives there are when it starts; a CD put in later is there for the
+next one. The tracks of a CUE sheet are for Windows alone
+(`HostVolume::DosCdrom`).
+
+Tests: `tools/test_dos_cdrom_host.py` (a batch file reads and writes every
+kind of drive), `tools/test_dos_drive_refresh.py`.

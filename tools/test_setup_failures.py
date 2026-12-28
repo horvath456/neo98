@@ -105,6 +105,30 @@ class SetupFailuresTest(unittest.TestCase):
              patch.object(setup, 'send_keys'), contextlib.redirect_stdout(io.StringIO()):
             setup.handle_setup_dialog(None, None, {})
 
+    def test_spanish_pages_are_recognised(self):
+        # The texts of SETUPX.DLL and TIMEDATE.CPL of the Spanish Windows 98
+        # SE; the OCR model for English reads the accented letters differently.
+        pages = {'Informaci\u00f3n del usuario': 'user information confirmed',
+                 'Informacion del usuario': 'user information confirmed',
+                 'Contrato de licencia': 'license accepted',
+                 'Clave del producto Windows': 'product key confirmed',
+                 'Windows 98 ha guardado toda la informaci\u00f3n.': 'start wizard finished',
+                 'Cambiar la hora autom\u00e1ticamente seg\u00fan el horario de verano': 'date and time confirmed'}
+        with patch.object(setup, 'language', 'ES'):
+            for text, label in pages.items():
+                with self.subTest(text=text):
+                    output = io.StringIO()
+                    with patch.object(setup, 'screen_text', return_value=text.lower()), \
+                         patch.object(setup, 'send_keys') as keys, contextlib.redirect_stdout(output):
+                        setup.handle_setup_dialog(None, None, {})
+                    keys.assert_called_once()
+                    self.assertEqual(output.getvalue().strip(), 'setup: ' + label)
+            for text in ('La Clave del producto escrita no es v\u00e1lida.',
+                         'No puede completar la instalaci\u00f3n sin una\nClave del producto v\u00e1lida.'):
+                with self.subTest(text=text), patch.object(setup, 'screen_text', return_value=text.lower()), \
+                     self.assertRaises(setup.KeyRejected):
+                    setup.handle_setup_dialog(None, None, {})
+
     def test_german_pages_are_recognised(self):
         # The texts as the German Windows 98 SE shows them on these pages.
         pages = {'Benutzerangaben': 'user information confirmed',
@@ -121,6 +145,48 @@ class SetupFailuresTest(unittest.TestCase):
                         setup.handle_setup_dialog(None, None, {})
                     keys.assert_called_once()
                     self.assertEqual(output.getvalue().strip(), 'setup: ' + label)
+
+    def run_setup(self, root, body, environment):
+        with patch.dict(os.environ, environment), \
+             patch.object(setup, 'setup', side_effect=body), \
+             patch.object(setup.win98_c, 'ready', return_value=False), \
+             patch.object(signal, 'signal'), patch.object(setup, 'preserve_failure_logs', return_value={}), \
+             contextlib.redirect_stdout(io.StringIO()):
+            return setup.main(['--user', '--target', str(root / 'target'), '--work', str(root / 'work')])
+
+    def test_temporary_files_are_on_the_installation_disk(self):
+        # /tmp may be a RAM disk with a few GB (issue #40).
+        before = tempfile.tempdir
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stale = root / 'work/temporary/of a killed setup'
+            stale.mkdir(parents=True)
+            seen = []
+
+            def body(*arguments, **options):
+                self.assertFalse(stale.exists())
+                seen.append(tempfile.gettempdir())
+                Path(tempfile.gettempdir(), 'copy').write_text('ISO')
+                return 0
+            with patch.dict(os.environ):
+                os.environ.pop('TMPDIR', None)
+                self.assertEqual(self.run_setup(root, body, {}), 0)
+            self.assertEqual(seen, [str(root / 'work/temporary')])
+            self.assertFalse((root / 'work/temporary').exists())
+            self.assertEqual(self.run_setup(root, lambda *a, **k: seen.append(tempfile.tempdir) or 0,
+                                            {'TMPDIR': temporary}), 0)
+            self.assertEqual(seen[1:], [before])
+        self.assertEqual(tempfile.tempdir, before)
+
+    def test_space_for_the_installation(self):
+        usage = setup.shutil.disk_usage('/')
+        with tempfile.TemporaryDirectory() as temporary:
+            missing = Path(temporary) / 'not/there/yet'
+            with patch.object(setup.shutil, 'disk_usage', return_value=usage._replace(free=2 << 30)):
+                setup.check_space(missing, missing)
+            with patch.object(setup.shutil, 'disk_usage', return_value=usage._replace(free=(2 << 30) - 1)):
+                with self.assertRaisesRegex(RuntimeError, '2048 MiB required, 2047 MiB available'):
+                    setup.check_space(missing, missing)
 
 
 if __name__ == '__main__':

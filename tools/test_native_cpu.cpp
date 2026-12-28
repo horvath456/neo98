@@ -5,7 +5,9 @@
 #include "../src/linux_shared_memory.h"
 #include <cassert>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <thread>
@@ -51,6 +53,22 @@ static void Interrupt(Cpu &cpu, unsigned number, void *context)
 static void TimeSlice(Cpu &cpu, unsigned, void *context)
 {
     ++*static_cast<unsigned *>(context); cpu.Stop();
+}
+// The timer of the time slice may tick at the end of another handler, where FS
+// is loaded and its base is not there yet (tools/direct_bridge.S): its handler
+// reaches nothing of the thread's own storage then.
+static void TickWithoutStorage()
+{
+    volatile sig_atomic_t late = 0;
+    siginfo_t info = {};
+    info.si_signo = SIGRTMIN + 6; info.si_code = SI_TIMER; info.si_value.sival_ptr = const_cast<sig_atomic_t *>(&late);
+    const long pid = getpid(), tid = syscall(SYS_gettid), signal = info.si_signo;
+    unsigned long storage; long result = SYS_rt_tgsigqueueinfo;
+    asm volatile("rdfsbase %0" : "=r"(storage));
+    register siginfo_t *value asm("r10") = &info;
+    asm volatile("wrfsbase %2\n\tsyscall\n\twrfsbase %1"
+                 : "+a"(result) : "r"(storage), "r"(0ul), "D"(pid), "S"(tid), "d"(signal), "r"(value) : "rcx", "r11", "memory");
+    assert(result == 0 && late == 1);
 }
 static unsigned PortIn(Cpu &, unsigned port, unsigned size, void *context)
 { assert(port == 0x12 && size == 2); ++*static_cast<unsigned *>(context); return 0xbeef; }
@@ -222,6 +240,35 @@ static void ThreeDNow()
     floats(Data + 0x70, -0.75f, 4.5f);
     floats(Data + 0x78, 4.0f, 0.5f);
 }
+// The test for a 486 turns the flag AC over and may leave it set. Windows 98
+// runs with the alignment check off (AM of CR0), Linux with it on: an access
+// at an odd address goes on here as there, and the flag stands until then,
+// also where the stack itself is not aligned.
+static void AlignmentFlag(unsigned stack)
+{
+    Cpu *made = nullptr; okay(CreateCpu(CpuBackend::Native, made)); std::unique_ptr<Cpu> owned(made); Cpu &cpu = *made;
+    for (unsigned address : {Code, Data, Stack}) okay(cpu.Map(address, 4096, Prot::All));
+    Seen seen; okay(cpu.SetFaultHook(Fault, &seen)); okay(cpu.SetInterruptHook(Interrupt, &seen));
+    const unsigned char bytes[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    okay(cpu.Write(Data, bytes, sizeof bytes));
+    const unsigned char code[] = {
+        0x9c, 0x58,                                     // pushfd; pop eax
+        0x0d, 0x00, 0x00, 0x04, 0x00,                   // or eax, 40000h
+        0x50, 0x9d, 0x9c, 0x5a,                         // push eax; popfd; pushfd; pop edx
+        0x50, 0x9d,                                     // push eax; popfd
+        0x8b, 0x1d, 0x01, 0x00, 0x02, 0x00,             // mov ebx, [Data + 1]
+        0x66, 0xa1, 0x03, 0x00, 0x02, 0x00,             // mov ax, [Data + 3]
+        0xa3, 0x05, 0x00, 0x02, 0x00};                  // mov [Data + 5], eax
+    okay(cpu.Write(Code, code, sizeof code)); okay(cpu.Set(Reg::Esp, stack));
+    okay(cpu.Run(Code, Code + sizeof code, 0));
+    unsigned value;
+    okay(cpu.Get(Reg::Edx, value)); assert(value & 0x40000);
+    okay(cpu.Get(Reg::Ebx, value)); assert(value == 0x05040302);
+    okay(cpu.Get(Reg::Eax, value)); assert((value & 0xffff) == 0x0504);
+    unsigned stored = 0; okay(cpu.Read(Data + 5, &stored, 3)); assert(stored == (value & 0xffffff));
+    okay(cpu.Get(Reg::Esp, value)); assert(value == stack);
+    assert(!seen.faults && !seen.interrupts);
+}
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--host-clock"))
@@ -375,6 +422,14 @@ int main(int argc, char **argv)
     okay(cpu->Write(sp, &back, 4)); okay(cpu->Set(Reg::Esp, sp)); okay(cpu->Run(Code, back));
     unsigned short msw = 0; okay(cpu->Read(Data + 4, &msw, 2)); unsigned cr0 = 0; okay(cpu->Get(Reg::Cr0, cr0));
     assert(msw == (cr0 & 0xffff));
+    // The thread pool of .NET stores the address of the descriptor table on
+    // its stack: push eax; sgdt [esp-2]; pop eax; ret. Zero is a free place there.
+    const unsigned char sgdt[] = {0x50, 0x0f, 0x01, 0x44, 0x24, 0xfe, 0x58, 0xc3};
+    okay(cpu->Write(Code, sgdt, sizeof sgdt)); okay(cpu->Set(Reg::Eax, 0));
+    okay(cpu->Write(sp, &back, 4)); okay(cpu->Set(Reg::Esp, sp)); okay(cpu->Run(Code, back));
+    okay(cpu->Get(Reg::Eax, got)); assert(got != 0);
+    okay(cpu->Get(Reg::Esp, got)); assert(got == sp + 4);
+    if (const char *mode = getenv("NEO98_NATIVE_MODE"); mode && !strcmp(mode, "direct")) TickWithoutStorage();
     okay(cpu->Set(Reg::Eax, 98));
     // An instruction watch uses hardware breakpoints while the loop runs natively.
     const unsigned watched = Code + 0x300;
@@ -612,5 +667,7 @@ int main(int argc, char **argv)
     ProcessMappings();
     GateMappings();
     ThreeDNow();
-    puts("NATIVE CPU PASS: hardware execution, TEB, page faults, gates, contexts, interrupts, stop, shared pages, 3DNow!");
+    AlignmentFlag(Stack + 4000);
+    AlignmentFlag(Stack + 4001);
+    puts("NATIVE CPU PASS: hardware execution, TEB, page faults, gates, contexts, interrupts, stop, shared pages, 3DNow!, alignment flag");
 }

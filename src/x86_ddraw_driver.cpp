@@ -171,7 +171,7 @@ void Application::PaceFrame()
     // Benchmark opt-in. Normal runs retain the display clock because some
     // games advance animations once per frame rather than by elapsed time.
     if (getenv("NEO98_UNCAPPED")) return;
-    const unsigned long long period = 1000000ull / RefreshHertz, now = Now();
+    const unsigned long long period = RefreshMicroseconds(), now = Now();
     if (getenv("NEO98_TRACE_PACING"))
         fprintf(stderr, "PACE now=%llu previous=%llu presents=%u thread=%u\n", now, dci_frame_time,
                 hal_presents, current_thread);
