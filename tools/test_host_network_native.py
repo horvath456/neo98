@@ -38,7 +38,7 @@ for name in ('host_ethernet', 'host_modem', 'host_gateway'):
     if build.returncode:
         print(build.stdout + build.stderr)
     build.check_returncode()
-    run = subprocess.run([str(binary)], env=env, capture_output=True, text=True, timeout=180)
+    run = subprocess.run([str(binary)], cwd=OUT, env=env, capture_output=True, text=True, timeout=180)
     (OUT / f'{name}-run.log').write_text(run.stdout + run.stderr)
     if run.returncode:
         print(run.stdout + run.stderr)

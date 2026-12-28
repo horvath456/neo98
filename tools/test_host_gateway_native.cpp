@@ -14,8 +14,31 @@ static void Ready(HostNet::PosixSockets &sockets, int id, unsigned bit)
     }
 }
 
+static void SettingsRoundTrip()
+{
+    char folder[] = "gateway-settings-XXXXXX";
+    assert(mkdtemp(folder));
+    HostSettings::FileOverride() = std::string(folder) + "/settings.ini";
+    HostSettings::Settings settings;
+    assert(HostSettings::Save(settings));
+    assert(HostSettings::Load(settings) && settings.gateway_port == 0);
+    settings.gateway_port = 65535;
+    assert(HostSettings::Save(settings));
+    assert(HostSettings::Load(settings) && settings.gateway_port == 65535);
+    // An identical duplicate is invalid too, even after a settings save.
+    FILE *file = fopen(HostSettings::File().c_str(), "a");
+    assert(file);
+    fputs("net.gateway_port = 65535\n", file);
+    assert(fclose(file) == 0);
+    assert(HostSettings::Load(settings) && settings.gateway_port < 0);
+    assert(remove(HostSettings::File().c_str()) == 0);
+    assert(rmdir(folder) == 0);
+    HostSettings::FileOverride().clear();
+}
+
 int main()
 {
+    SettingsRoundTrip();
     assert(HostSettings::GatewayPort("1") == 1);
     assert(HostSettings::GatewayPort("65535") == 65535);
     for (const char *bad : {"", "0", "+1", "-1", "65536", "123x", "1234567890"})
@@ -74,6 +97,16 @@ int main()
     assert(guest.Receive(client, &byte, 1, 0, nullptr, nullptr) == 1 && byte == 'y');
     server.Close(peer);
     server.Close(listener);
+    Ready(guest, client, NetHost::Readable | NetHost::HungUp);
+    assert(guest.Receive(client, &byte, 1, 0, nullptr, nullptr) == 0);
     guest.Close(client);
+
+    // Losing the service must not authorize the next socket or retain a
+    // previous connection when the provider reuses a descriptor slot.
+    const int next = guest.Open(true);
+    assert(next >= 0 && !guest.Online());
+    assert(guest.Send(next, "x", 1, 0) == -NetHost::Access);
+    assert(guest.Connect(next, loopback, port == 65535 ? 1 : port + 1) == -NetHost::Access);
+    guest.Close(next);
     puts("HOST GATEWAY PASS");
 }
