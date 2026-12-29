@@ -51,6 +51,12 @@ MILESTONES = {
     "NEO98_CD_OK": "installation CD found",
     "NEO98_SYS_OK": "C: made bootable",
     "NEO98_SETUP_START": "Windows Setup started",
+    "NEO98_WIZARD_STARTED": "Windows Setup helper started",
+    "NEO98_NAME_OK": "user information confirmed",
+    "NEO98_LICENSE_OK": "license accepted",
+    "NEO98_KEY_OK": "product key confirmed",
+    "NEO98_WIZARD_OK": "start wizard finished",
+    "NEO98_CLOCK_OK": "date and time confirmed",
     "NEO98_SETUP_COMPLETE": "Windows reached the first desktop",
 }
 
@@ -59,7 +65,7 @@ def require_commands():
     use_toolkit()
     missing = [name for name in TOOLS if not shutil.which(name)]
     if missing:
-        install = "sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux") else BREW_LINE
+        install = "sudo apt install qemu-system-x86 mtools cabextract" if sys.platform.startswith("linux") else BREW_LINE
         raise RuntimeError("Missing " + ", ".join(missing) + ". Install: " + install)
 
 
@@ -205,34 +211,11 @@ def prepare_disk(path):
     run("mformat", "-i", f"{path}@@{PARTITION_OFFSET}", "-F", "-v", "NEO98", "::")
 
 
-# What depends on the language of the CD: the name of Setup, the locale and keyboard of the
-# answer file, and the words Setup's pages are recognized by on the screen.
-# The words are lower case and plain ASCII, as the English OCR model reads them.
+# The defaults selected by each CD's LOCALE.INF and MULTILNG.INF.
 LANGUAGES = {
-    "EN": {"setup": win98_iso.SETUP_PROGRAMS["EN"], "locale": "L0409", "keyboard": "KEYBOARD_00000409",
-           "key_rejected": r"product key you entered is invalid|you entered is invalid|"
-                           r"without a valid product key|piracy hotline|ru-legit",
-           "dialogs": (("user information", ("ret",), "user information confirmed"),
-                       ("license agreement", ("tab", "space", "ret"), "license accepted"),
-                       ("windows product key", ("ret",), "product key confirmed"),
-                       ("windows 98 saved all information", ("ret",), "start wizard finished"),
-                       ("automatically adjust clock", ("ret",), "date and time confirmed"))},
-    "DE": {"setup": win98_iso.SETUP_PROGRAMS["DE"], "locale": "L0407", "keyboard": "KEYBOARD_00000407",
-           "key_rejected": r"product key ist ung|eingegebene product key|ohne g.ltigen product key|ru-legit",
-           "dialogs": (("benutzerangaben", ("ret",), "user information confirmed"),
-                       ("lizenzvertrag", ("tab", "space", "ret"), "license accepted"),
-                       ("windows product id", ("ret",), "product key confirmed"),
-                       ("informationen wurden gespeichert", ("ret",), "start wizard finished"),
-                       ("uhr automatisch auf sommer", ("ret",), "date and time confirmed"))},
-    # The locale and keyboard the CD has as its defaults (Default_Locale of
-    # LOCALE.INF, Default_Keyboard of MULTILNG.INF): Mexico, Latin American.
-    "ES": {"setup": win98_iso.SETUP_PROGRAMS["ES"], "locale": "L080A", "keyboard": "KEYBOARD_0000080A",
-           "key_rejected": r"clave del producto escrita no|sin una clave del producto|antipirater",
-           "dialogs": (("n del usuario", ("ret",), "user information confirmed"),
-                       ("contrato de licencia", ("tab", "space", "ret"), "license accepted"),
-                       ("clave del producto windows", ("ret",), "product key confirmed"),
-                       ("98 ha guardado toda la", ("ret",), "start wizard finished"),
-                       ("el horario de verano", ("ret",), "date and time confirmed"))},
+    "EN": {"setup": win98_iso.SETUP_PROGRAMS["EN"], "locale": "L0409", "keyboard": "KEYBOARD_00000409"},
+    "DE": {"setup": win98_iso.SETUP_PROGRAMS["DE"], "locale": "L0407", "keyboard": "KEYBOARD_00000407"},
+    "ES": {"setup": win98_iso.SETUP_PROGRAMS["ES"], "locale": "L080A", "keyboard": "KEYBOARD_0000080A"},
 }
 # The language of the CD being installed; _setup_iso sets it from the ISO.
 language = "EN"
@@ -296,6 +279,7 @@ AddReg=NEO98.RunOnce
 
 [NEO98.RunOnce]
 HKLM,"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce","NEO98Finish",,"C:\\COMMAND.COM /C C:\\NEO98\\FINISH.BAT"
+HKLM,"Software\\Microsoft\\Windows\\CurrentVersion\\RunServicesOnce","NEO98Wizard",,"C:\\NEO98\\WIZARD.EXE"
 ''')
 
 
@@ -353,6 +337,13 @@ ECHO NEO98_MBR_FAIL>COM1
 def stage_finish(disk, scratch):
     volume = f"{disk}@@{PARTITION_OFFSET}"
     run("mmd", "-i", volume, "::NEO98")
+    helper = Path(__file__).with_name("WIZARD.EXE")
+    if not helper.is_file():
+        # A checkout builds on demand. The apps carry the compiled helper.
+        import build_setup_helper
+        helper = scratch / "WIZARD.EXE"
+        build_setup_helper.build(helper)
+    run("mcopy", "-i", volume, str(helper), "::/NEO98/WIZARD.EXE")
     fat_copy(volume, dos_text('''
 @ECHO OFF
 IF EXIST C:\\NEO98\\MSBATCH.INF DEL C:\\NEO98\\MSBATCH.INF
@@ -411,84 +402,16 @@ def capture_screen(monitor, screen):
         return False
 
 
-class OCRProcesses:
-    """Serialize child creation with cancellation so no OCR child escapes close."""
-    def __init__(self):
-        import threading
-        self.lock = threading.Lock()
-        self.cancelled = False
-        self.process = None
-
-    def read(self, screen, options):
-        with self.lock:
-            if self.cancelled:
-                return ""
-            process = subprocess.Popen(("tesseract", str(screen), "stdout", *options),
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            self.process = process
-        try:
-            stdout, _ = process.communicate(timeout=5)
-            return stdout.lower()
-        finally:
-            # communicate's timeout does not kill or reap the child itself.
-            if process.poll() is None:
-                process.kill()
-            process.communicate(timeout=1)
-            with self.lock:
-                self.process = None
-
-    def cancel(self):
-        with self.lock:
-            self.cancelled = True
-            if self.process is not None and self.process.poll() is None:
-                # OCR has no state to flush. Kill immediately, then let its
-                # worker reap it before deleting the private input image.
-                self.process.kill()
-
-
-def screen_text(monitor, screen, ocr_processes=None):
-    if isinstance(monitor, SetupPreview):
-        return monitor.text()
-    # OCR runs on a private copy. It never connects to QEMU from the worker.
-    try:
-        if monitor is not None:
-            capture_screen(monitor, screen)
-        if not screen.is_file():
-            return ""
-        reads = []
-        ocr_processes = ocr_processes or OCRProcesses()
-        for options in ((), ("--psm", "6")):
-            reads.append(ocr_processes.read(screen, options))
-        return "\n".join(reads)
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    finally:
-        screen.unlink(missing_ok=True)
-
-
 class SetupPreview:
-    """One monitor owner; one bounded OCR job; one atomically replaced PNG."""
+    """Publish a PNG for the assistant without driving the guest from the screen."""
     def __init__(self, monitor, work, preview):
-        from concurrent.futures import ThreadPoolExecutor
         self.monitor = monitor
         self.screen = work / "live-screen.ppm"
-        self.ocr = work / "ocr-screen.ppm"
         self.preview = Path(preview) if preview is not None else None
         self.pending = self.preview.with_name(self.preview.name + ".tmp") if self.preview else None
-        self.ocr_processes = OCRProcesses()
-        self.executor = ThreadPoolExecutor(max_workers=1)
-        self.future = None
-        self.next_ocr = 0
-        self.discard_ocr = False
-
-    def __str__(self):
-        return str(self.monitor)
-
-    def unlink(self, **kwargs):
-        return self.monitor.unlink(**kwargs)
 
     def frame(self):
-        if not capture_screen(self.monitor, self.screen) or self.preview is None:
+        if self.preview is None or not capture_screen(self.monitor, self.screen):
             return
         try:
             # QEMU writes binary PPM. PNG is readable by both AppKit and GTK.
@@ -517,38 +440,10 @@ class SetupPreview:
             # Losing the preview must not interrupt the guest installation.
             pass
 
-    def text(self):
-        if self.future is not None:
-            if not self.future.done():
-                return ""
-            result = self.future.result()
-            self.future = None
-            if self.discard_ocr:
-                self.discard_ocr = False
-                return ""
-            return result
-        if time.monotonic() >= self.next_ocr and self.screen.is_file():
-            self.ocr.touch(mode=0o600)
-            shutil.copyfile(self.screen, self.ocr)
-            self.future = self.executor.submit(screen_text, None, self.ocr, self.ocr_processes)
-            self.next_ocr = time.monotonic() + 10
-        return ""
-
     def reset(self):
-        # Never use an OCR result from the previous guest boot.
-        self.discard_ocr = self.future is not None
-        self.next_ocr = 0
-        ocr = self.ocr if self.future is None or self.future.done() else None
-        for path in (self.screen, ocr, self.preview, self.pending):
+        for path in (self.screen, self.preview, self.pending):
             if path is not None:
                 path.unlink(missing_ok=True)
-
-    def close(self):
-        self.ocr_processes.cancel()
-        try:
-            self.executor.shutdown(wait=True, cancel_futures=True)
-        finally:
-            self.reset()
 
 
 def run_setup(iso, disk, floppy, work, timeout, resume=False, preview=None, bootstrap=False):
@@ -556,18 +451,7 @@ def run_setup(iso, disk, floppy, work, timeout, resume=False, preview=None, boot
     try:
         return _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap)
     finally:
-        live.close()
-
-
-def send_keys(monitor, *keys):
-    with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(5)
-        connection.connect(str(monitor))
-        monitor_reply(connection)
-        for key in keys:
-            connection.sendall(f"sendkey {key}\n".encode())
-            monitor_reply(connection)
-            time.sleep(0.25)
+        live.reset()
 
 
 class KeyRejected(RuntimeError):
@@ -575,46 +459,16 @@ class KeyRejected(RuntimeError):
     again, and the installation starts over."""
 
 
-# Windows Setup's message box for a key it refuses. OCR reads it with the odd
-# slip, so any of these pieces is enough.
-def handle_setup_dialog(monitor, screen, handled):
-    visible = screen_text(monitor, screen)
-    if re.search(LANGUAGES[language]["key_rejected"], " ".join(visible.split())):
-        raise KeyRejected("Windows Setup did not accept the product key. "
-                          "Check it and click Install again.")
-    dialogs = LANGUAGES[language]["dialogs"]
-    for title, keys, label in dialogs:
-        if title not in visible:
-            continue
-        if title in handled:
-            last, attempts = handled[title]
-            if time.monotonic() - last < 20:
-                return
-            if keys != ("ret",) or attempts >= 6:
-                raise RuntimeError(f"Windows Setup remained on the {title} page")
-            print("setup: retrying " + label, flush=True)
-            send_keys(monitor, *keys)
-            handled[title] = (time.monotonic(), attempts + 1)
-            return
-        send_keys(monitor, *keys)
-        handled[title] = (time.monotonic(), 1)
-        print("setup: " + label, flush=True)
-        return
-
-
 def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
     serial = work / "serial.log"
     qemu_log = work / "qemu.log"
-    monitor = live
-    screen = work / "last-screen.ppm"
+    monitor = live.monitor
     started = time.monotonic()
     next_report = 60
     seen = (set(MILESTONES) - {"NEO98_SETUP_COMPLETE"}) if resume else set()
-    next_screen_check = 10
     completed_at = None
     for boot in range(8):
         live.reset()
-        handled_dialogs = {}
         if time.monotonic() - started >= timeout:
             raise RuntimeError(f"Windows Setup timed out after {timeout}s; see {serial}")
         # QEMU can stop delivering interrupts after a Win98 soft reboot.
@@ -633,6 +487,12 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                     if event in MILESTONES and event not in seen:
                         print("setup: " + MILESTONES[event], flush=True)
                         seen.add(event)
+                    if event == "NEO98_KEY_REJECTED":
+                        raise KeyRejected("Windows Setup did not accept the product key. "
+                                          "Check it and click Install again.")
+                    if event == "NEO98_WIZARD_FAIL":
+                        raise RuntimeError("Windows Setup could not advance past a wizard page. "
+                                           f"See {serial} for the last completed step.")
                     if event.endswith("_FAIL") or event == "NEO98_SETUP_RETURNED":
                         raise RuntimeError(f"Guest stopped at {event}; see {qemu_log}")
 
@@ -648,9 +508,6 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         break
                     live.frame()
                     elapsed = time.monotonic() - started
-                    if "NEO98_SETUP_START" in seen and elapsed >= next_screen_check:
-                        handle_setup_dialog(monitor, screen, handled_dialogs)
-                        next_screen_check = elapsed + 0.5
                     if elapsed >= next_report and "NEO98_SETUP_START" in seen:
                         allocated = disk.stat().st_blocks * SECTOR // (1024 * 1024)
                         print(f"setup: {int(elapsed // 60)} min elapsed, {allocated} MiB written to disk",
@@ -670,8 +527,6 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                     raise RuntimeError(f"Windows Setup timed out after {timeout}s; see {serial}")
             finally:
                 interrupted = sys.exc_info()[0] is not None
-                if interrupted:
-                    live.ocr_processes.cancel()
                 if process.poll() is None:
                     process.terminate()
                 try:
@@ -679,7 +534,6 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         process.wait(timeout=2 if interrupted else 15)
                     except KeyboardInterrupt:
                         # Cancellation can also arrive during an ordinary exit.
-                        live.ocr_processes.cancel()
                         try:
                             process.wait(timeout=2)
                         except subprocess.TimeoutExpired:
@@ -1047,7 +901,7 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
         floppy.unlink(missing_ok=True)
 
 
-# Where Homebrew puts QEMU, mtools, cabextract and tesseract. The assistant of
+# Where Homebrew puts QEMU, mtools and cabextract. The assistant of
 # the app starts us without the PATH of a login shell.
 TOOL_DIRECTORIES = ("/opt/homebrew/bin", "/usr/local/bin")
 
@@ -1064,10 +918,10 @@ def use_toolkit():
     if kit is None:
         return
     os.environ["PATH"] = os.pathsep.join([str(kit / "bin"), os.environ.get("PATH", "")])
-    if (kit / "share/tessdata").is_dir():
-        os.environ["TESSDATA_PREFIX"] = str(kit / "share/tessdata")
-TOOLS = ("qemu-system-i386", "mformat", "mcopy", "mdel", "mmd", "mdir", "cabextract", "tesseract")
-BREW_LINE = "brew install qemu mtools cabextract tesseract"
+
+
+TOOLS = ("qemu-system-i386", "mformat", "mcopy", "mdel", "mmd", "mdir", "cabextract")
+BREW_LINE = "brew install qemu mtools cabextract"
 
 
 def preserve_failure_logs(work):

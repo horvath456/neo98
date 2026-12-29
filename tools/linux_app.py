@@ -22,8 +22,7 @@ neo98_bundle=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export NEO98_APP_MODE=1
 export NEO98_DOSBOX_CORE="$neo98_bundle/usr/lib/neo98/libdosbox-pure.so"
 export NEO98_SETUP_SCRIPT="$neo98_bundle/usr/share/neo98/setup/tools/linux_setup.py"
-# The setup toolkit (tools/setup_toolkit.py): QEMU, mtools, cabextract,
-# tesseract and Python, so installing from an ISO needs nothing installed.
+# The setup toolkit supplies QEMU, mtools, cabextract and Python.
 if [ -d "$neo98_bundle/usr/lib/neo98/toolkit/bin" ]; then
     export NEO98_TOOLKIT="$neo98_bundle/usr/lib/neo98/toolkit"
     export PATH="$NEO98_TOOLKIT/bin:$NEO98_TOOLKIT/python/bin:$PATH"
@@ -151,6 +150,7 @@ def appimage(appdir, out=ROOT / 'build/Neo98-x86_64.AppImage'):
 
 
 def package(no_build=False, *, release=False, image=False):
+    import build_setup_helper
     if release:
         os.environ['NEO98_WITH_HOST_MEDIA'] = '0'
     if not native_x64(): raise RuntimeError('The Linux package requires Linux x86_64.')
@@ -207,6 +207,7 @@ def package(no_build=False, *, release=False, image=False):
         raise RuntimeError('libshaderc.so.1 is missing: install libshaderc-dev or run python3 tools/build_shaderc.py')
 
     for name in SETUP_FILES: shutil.copy2(ROOT / 'tools' / name, scripts / name)
+    build_setup_helper.build(scripts / 'WIZARD.EXE')
     shutil.copytree(ROOT / 'tools/freedos_boot', scripts / 'freedos_boot')
     for name in ('NEO98HW.EXE', 'NEO98CAP.DRV', 'NEO98FF.DLL', 'CAMERA.EXE', 'CAMERA.LNK'):
         shutil.copy2(ROOT / 'build/host-devices' / name, staging / 'usr/share/neo98' / name)
@@ -241,7 +242,7 @@ def package(no_build=False, *, release=False, image=False):
         'Wayland sessions use XWayland by default.\n'
         'The legacy native Wayland output requires SDL_VIDEODRIVER=wayland.\n'
         'Everything else is in this package: SDL 2, and for installing Windows from your ISO\n'
-        'QEMU, mtools, cabextract, tesseract and Python (usr/lib/neo98/toolkit).\n'
+        'QEMU, mtools, cabextract and Python (usr/lib/neo98/toolkit).\n'
         'Binaries require the glibc version used by the build machine; the release is\n'
         'built on Ubuntu 22.04 (glibc 2.35).\n')
     shutil.copy2(ROOT / 'COPYING', staging / 'COPYING')

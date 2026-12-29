@@ -68,7 +68,7 @@ class MinimumTest(unittest.TestCase):
         self.put('MacOS/Neo98', macho((14, 0, 0)))
         self.put('Resources/python', macho((11, 0, 0)))
         self.assertEqual(mac_app.app_minimum(self.root), '14.0')
-        self.put('Resources/toolkit/tesseract', macho((15, 8, 2)))
+        self.put('Resources/toolkit/bin/qemu-system-i386', macho((15, 8, 2)))
         self.assertEqual(mac_app.app_minimum(self.root), '15.0')
         self.assertEqual(mac_app.info_plist('1.0', 'x', '15.0')['LSMinimumSystemVersion'], '15.0')
 

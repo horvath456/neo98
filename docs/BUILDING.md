@@ -33,13 +33,23 @@ The app has its setup assistant. When you work from the command line, the
 same installation runs with:
 
 ```sh
-brew install qemu mtools cabextract tesseract
+brew install qemu mtools cabextract
 python3 neo98.py setup --iso '/path/to/Windows 98 Second Edition.iso'
 ```
 
 Setup asks for the product key without showing it, installs Windows in the
 background and puts drive C: in `build/win98-c`. To use a Windows folder
 somewhere else, set `NEO98_WIN98_ROOT` to it.
+
+Neo98 supplies the answers in `MSBATCH.INF`. Windows 98 still displays a few
+wizard pages after it restarts. A small Win32 program (`tools/setup_helper.c`)
+runs on the temporary installation disk, identifies those pages by their
+control IDs and clicks the enabled buttons. It reports progress over COM1.
+The screen preview is optional. Neo98 excludes the helper and answer file
+when it copies the installation into the machine folder.
+
+When running from a checkout, Setup builds `WIZARD.EXE` with the LLVM tools
+listed above. The macOS and Linux packages include the compiled helper.
 
 ## Running from the command line
 
@@ -163,7 +173,7 @@ On Ubuntu:
 ```sh
 sudo apt install git make clang-18 llvm-18 lld-18 libsdl2-dev libgtk-3-dev \
     cmake python3-venv pkg-config zlib1g-dev xwayland \
-    qemu-system-x86 mtools cabextract tesseract-ocr
+    qemu-system-x86 mtools cabextract
 export NEO98_LLVM_BIN=/usr/lib/llvm-18/bin
 python3 neo98.py setup --iso '/path/to/Windows 98 Second Edition.iso'
 python3 neo98.py run --gpu none
@@ -241,12 +251,12 @@ hand twice, with the versions 0.0.1 and 0.0.2: it signs and notarizes both
 and publishes nothing.
 
 Releases carry a setup toolkit, built by `python3 tools/setup_toolkit.py`:
-QEMU (only `qemu-system-i386`), mtools, cabextract, Tesseract and Python,
+QEMU (only `qemu-system-i386`), mtools, cabextract and Python,
 with every library they need. With it a downloaded release installs Windows
 from an ISO without Homebrew, apt or the Xcode tools. Building the toolkit
-needs `ninja`, `pkg-config`, GLib, pixman and Tesseract (macOS: `brew install
-ninja pkg-config glib pixman tesseract`; Ubuntu: `sudo apt install ninja-build
-pkg-config libglib2.0-dev libpixman-1-dev tesseract-ocr patchelf`).
+needs `ninja`, `pkg-config`, GLib and pixman (macOS: `brew install
+ninja pkg-config glib pixman`; Ubuntu: `sudo apt install ninja-build
+pkg-config libglib2.0-dev libpixman-1-dev patchelf`).
 
 For a Linux release, run `python3 tools/make_release_assets.py --no-sources`,
 or `python3 tools/linux_app.py --release` for the package alone. Both release

@@ -66,6 +66,31 @@ class BootstrapSequence(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'NEO98_SYS_FAIL'):
             self.sequence([['NEO98_DOS_BOOT', 'NEO98_SYS_FAIL']], bootstrap=True)
 
+    def test_wizard_reports_progress_across_reboots(self):
+        events = [
+            ['NEO98_DOS_BOOT', 'NEO98_SETUP_START'],
+            ['NEO98_WIZARD_STARTED', 'NEO98_NAME_OK', 'NEO98_LICENSE_OK',
+             'NEO98_KEY_OK', 'NEO98_WIZARD_OK'],
+            ['NEO98_WIZARD_STARTED', 'NEO98_CLOCK_OK', 'NEO98_SETUP_COMPLETE'],
+        ]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.sequence(events, bootstrap=False)
+        lines = output.getvalue().splitlines()
+        for label in ('user information confirmed', 'license accepted', 'product key confirmed',
+                      'start wizard finished', 'date and time confirmed'):
+            self.assertEqual(lines.count('setup: ' + label), 1)
+
+    def test_wizard_rejected_key_is_retryable(self):
+        with self.assertRaises(setup.KeyRejected):
+            self.sequence([['NEO98_DOS_BOOT', 'NEO98_SETUP_START'],
+                           ['NEO98_WIZARD_STARTED', 'NEO98_KEY_REJECTED']], bootstrap=False)
+
+    def test_stalled_wizard_points_to_last_completed_step(self):
+        with self.assertRaisesRegex(RuntimeError, 'wizard page.*serial.log'):
+            self.sequence([['NEO98_DOS_BOOT', 'NEO98_SETUP_START'],
+                           ['NEO98_WIZARD_STARTED', 'NEO98_KEY_OK', 'NEO98_WIZARD_FAIL']], bootstrap=False)
+
 
 class BootSelection(unittest.TestCase):
     def setUp(self):
@@ -104,6 +129,7 @@ class BootSelection(unittest.TestCase):
         self.assertEqual(helper.call_args.kwargs['partition_offset'], setup.PARTITION_OFFSET)
         self.assertEqual(helper.call_args.kwargs['cache_dir'], self.root / 'work/boot-cache')
         self.assertIn(b'[BatchSetup]', helper.call_args.args[3])
+        self.assertIn(br'\RunServicesOnce","NEO98Wizard",,"C:\NEO98\WIZARD.EXE"', helper.call_args.args[3])
 
     def test_bootable_source_keeps_its_original_dos_floppy(self):
         result, helper, native, run, check = self.install({'return_value': b'original boot floppy'})

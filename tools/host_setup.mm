@@ -27,10 +27,10 @@ bool Headless()
     const char *driver = getenv("SDL_VIDEODRIVER");
     return driver && !strcmp(driver, "dummy");
 }
-const char *const Tools[] = {"qemu-system-i386", "mformat", "mcopy", "mdel", "mmd", "mdir", "cabextract", "tesseract"};
-const char *const BrewLine = "brew install qemu mtools cabextract tesseract";
+const char *const Tools[] = {"qemu-system-i386", "mformat", "mcopy", "mdel", "mmd", "mdir", "cabextract"};
+const char *const BrewLine = "brew install qemu mtools cabextract";
 // The setup toolkit of a release (tools/setup_toolkit.py): QEMU, mtools,
-// cabextract, tesseract and Python inside the bundle, so setup needs nothing
+// cabextract and Python inside the bundle, so setup needs nothing
 // installed. Empty in a checkout without build/setup-toolkit.
 std::string Toolkit()
 {

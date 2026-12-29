@@ -21,7 +21,7 @@ namespace HostSetup
 // contains TEXT), existing=PATH (Use existing folder), quit. Each
 // step prints an `NEO98 WIZARD...` line; the key is never printed.
 // NEO98_SETUP_TOOL_DIRS replaces /opt/homebrew/bin:/usr/local/bin for the
-// search of QEMU, mtools, cabextract and tesseract.
+// search of QEMU, mtools and cabextract.
 bool RunAssistant(HostSettings::Settings &settings);
 // The files the Finder asked the app to open while the assistant showed (a
 // double click on a program before a machine exists). The host starts them

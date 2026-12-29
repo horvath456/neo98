@@ -91,14 +91,14 @@ def main():
     lines = wizard(log)
     check('assistant appears without a machine folder', any(line.startswith('shown settings=') for line in lines))
     check('missing tools are named with the brew line',
-          sum(line.startswith('tools missing: qemu-system-i386 mformat mcopy mdel mmd mdir cabextract tesseract; '
-                              'brew install qemu mtools cabextract tesseract') for line in lines) >= 3)
+          sum(line.startswith('tools missing: qemu-system-i386 mformat mcopy mdel mmd mdir cabextract; '
+                              'brew install qemu mtools cabextract') for line in lines) >= 3)
     check('Install refused without the tools', 'install refused: tools' in lines)
     check('nothing created, nothing started',
           not target.exists() and not (settings / 'settings.ini').exists() and 'NEO98 HOST drive C:' not in log
           and code == 0 and lines[-1] == 'quit')
     tools_here = all(any(Path(d, tool).exists() for d in ('/opt/homebrew/bin', '/usr/local/bin'))
-                     for tool in ('qemu-system-i386', 'mformat', 'cabextract', 'tesseract'))
+                     for tool in ('qemu-system-i386', 'mformat', 'cabextract'))
     if tools_here:
         steps = [f'iso={dummy_iso}', f'folder={target}', 'key=ABCDE-12345', 'install', 'quit']
         code, log = run_host([str(binary)], environment(settings, NEO98_HOST_WIZARD=';'.join(steps)),

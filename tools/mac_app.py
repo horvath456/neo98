@@ -21,7 +21,7 @@ Mac without this checkout, without Homebrew and without Python:
     Contents/Resources/setup/tools/ the Python files of the setup assistant
                                        (tools/setup_win98.py and what it imports;
                                        standard library only, run by the toolkit's Python)
-    Contents/Resources/toolkit/ QEMU, mtools, cabextract, tesseract and Python for setup
+    Contents/Resources/toolkit/ QEMU, mtools, cabextract and Python for setup
                                        (tools/setup_toolkit.py)
     Contents/Resources/Neo98.icns the icon, drawn by this file
     Contents/Resources/release.json only in the packages of the release workflow: this app updates itself
@@ -352,9 +352,7 @@ def app_minimum(folder):
     """The oldest macOS an app may name, such as '15.0': the major version of
     the newest its files name. The libraries are those of the machine that
     builds the app, so its macOS decides, and the app said 13 while they were
-    made for 15. The version behind the point does not count: tesseract is
-    stamped with that of the build machine (15.8.2). macOS starts such a file
-    all the same; it compares only what the app names."""
+    made for 15. macOS compares the major version named by the app."""
     versions = [version for path in Path(folder).rglob('*') if path.is_file() and not path.is_symlink()
                 and (version := minimum_macos(path))]
     if not versions:
@@ -491,6 +489,7 @@ def seal(app):
 def build_app(build=True, target=APP):
     from native_app import build_host, with_host_media
     from build_dosbox_pure import core_dylib
+    import build_setup_helper
     binary = build_host() if build else BUILD / 'native-app/neo98-host'
     if not binary.is_file():
         raise RuntimeError(f'{binary} is missing; run python3 neo98.py build first')
@@ -532,6 +531,7 @@ def build_app(build=True, target=APP):
         shutil.copyfile(ROOT / 'tools' / name, resources / 'setup/tools' / name)
     for name in SETUP_DIRECTORIES:
         shutil.copytree(ROOT / 'tools' / name, resources / 'setup/tools' / name)
+    build_setup_helper.build(resources / 'setup/tools/WIZARD.EXE')
     # The setup toolkit (tools/setup_toolkit.py): what installing Windows from
     # the user's ISO needs, so the app needs no Homebrew and no Xcode tools.
     toolkit = ROOT / 'build/setup-toolkit'

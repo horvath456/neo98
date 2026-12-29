@@ -91,10 +91,14 @@ class BootTests(unittest.TestCase):
         iso = Path(os.environ['NEO98_BOOT_TEST_ISO']).resolve()
         with tempfile.TemporaryDirectory(prefix='neo98-boot-smoke-') as directory:
             work = Path(directory)
-            boot._space(work)
+            setup.check_space(work, work / 'C')
             disk, floppy = work / 'disk.img', work / 'boot.img'
             setup.prepare_disk(disk)
             setup.stage_finish(disk, work)
+            volume = f'{disk}@@{setup.PARTITION_OFFSET}'
+            helper = work / 'staged.exe'
+            boot._run('mcopy', '-i', volume, '::/NEO98/WIZARD.EXE', str(helper))
+            self.assertTrue(helper.read_bytes().startswith(b'MZ'))
             boot.prepare_bootstrap(iso, disk, floppy, b'[Setup]\r\nExpress=1\r\n', work)
             for stage in range(2):
                 serial, monitor = work / f'{stage}.log', work / f'{stage}.sock'
@@ -106,7 +110,6 @@ class BootTests(unittest.TestCase):
                 try:
                     deadline = time.monotonic() + 180
                     while time.monotonic() < deadline:
-                        boot._space(work)
                         text = serial.read_text(errors='replace') if serial.exists() else ''
                         self.assertNotIn('_FAIL', text)
                         self.assertNotIn('NEO98_SETUP_RETURNED', text)

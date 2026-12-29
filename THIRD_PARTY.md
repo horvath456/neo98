@@ -49,11 +49,9 @@ linked into Neo98 and keep their own licenses (copies in `toolkit/licenses`).
 | [QEMU](https://www.qemu.org) `qemu-system-i386`, with [SeaBIOS](https://www.seabios.org) and the VGA BIOS | Running Windows 98 Setup once | GPL-2.0; BIOS images LGPL-3.0 and LGPL-2.1 |
 | [mtools](https://www.gnu.org/software/mtools/) | Writing the FAT disk and boot floppy of Setup | GPL-3.0-or-later |
 | [cabextract](https://www.cabextract.org.uk) with libmspack | Unpacking boot files from the CAB archives on your CD | GPL-3.0-or-later, libmspack LGPL-2.1 |
-| [Tesseract](https://github.com/tesseract-ocr/tesseract) with [Leptonica](https://github.com/DanBloomberg/leptonica) and the English model | Reading Setup's dialogs to answer them | Apache-2.0, Leptonica BSD-2-Clause |
 | [Python](https://www.python.org) ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)) | Running the setup assistant | PSF-2.0 |
 
-The libraries these programs need (GLib, pixman, and on Linux the libraries
-of Tesseract) are copied from the build machine with their licenses.
+The libraries these programs need (GLib and pixman) are copied from the build machine with their licenses.
 
 ## AppImage
 

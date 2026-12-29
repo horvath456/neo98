@@ -463,6 +463,8 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"unidad C: preparada para arrancar",
         @"Windows Setup started" :
             @"instalador de Windows iniciado",
+        @"Windows Setup helper started" :
+            @"asistente de instalación de Windows iniciado",
         @"Windows reached the first desktop" :
             @"Windows llegó al primer escritorio",
         @"guest reboot; restarting QEMU" :

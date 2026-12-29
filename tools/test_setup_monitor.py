@@ -40,15 +40,16 @@ def main():
         thread=threading.Thread(target=serve,daemon=True);thread.start()
         setup_win98.capture_screen(monitor,screen)
         assert screen.exists() and screen.stat().st_size>1000
-        setup_win98.send_keys(monitor,'tab','ret');thread.join(5)
+        setup_win98.capture_screen(monitor,screen)
+        thread.join(5)
         assert not thread.is_alive() and not errors,errors
-        assert commands==[f'screendump "{screen}"','sendkey tab','sendkey ret'],commands
+        assert commands==[f'screendump "{screen}"'] * 2,commands
     left,right=socket.socketpair();right.close()
     try:
         try:setup_win98.monitor_reply(left)
         except ConnectionError:pass
         else:raise AssertionError('Truncated monitor reply was accepted')
     finally:left.close()
-    print('SETUP MONITOR PASS: fragmented greeting, command echoes, screenshots, keys and early disconnect')
+    print('SETUP MONITOR PASS: fragmented greeting, command echoes, screenshots and early disconnect')
 
 if __name__=='__main__':main()
