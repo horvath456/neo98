@@ -119,7 +119,10 @@ asks for it, `NEO98_GPU=none` does without a GPU.
   holds nothing else (`tools/gles_shaders.h`): a small GPU has no cheap branches.
 - Draws in a row with the same state go to the GPU as one. Vertices that come
   transformed go there as the program wrote them.
-- A picture comes back into the memory of Windows only when somebody reads it.
+- A picture comes back into the memory of Windows only when somebody reads it,
+  and of it only the part that was drawn on. The VideoCore IV copies large parts
+  into memory the processor reads through its cache first
+  (`tools/gles_shared_picture.h`): 4 ms instead of 32 for 800 x 600 pixels.
   A program that clears its whole picture or depth buffer does not wait for the
   old one (`Gpu::Backend::Discard`).
 
@@ -136,8 +139,20 @@ at the end, and `NEO98_GLES_TEXTURE_MB` is the memory
 for textures. On x64 the renderer is in `neo98-kms`; `NEO98_WITH_GLES=1` builds it
 into the window host as well.
 
-So far it ran on the GPU of a PC and on Mesa's software driver, not on a
-Raspberry Pi.
+It runs on the GPU of a Zero 2 W, on that of a PC and on Mesa's software driver.
+For the Zero 2 W the pictures of Vulkan come from a PC, as it has none:
+
+```
+NEO98_GLES_RANDOM_SAVE=pictures build/gles-test/random 0 1000    # on the PC
+NEO98_GLES_RANDOM_LOAD=pictures ./random 0 1000                  # on the board
+```
+
+The program for the board is `tools/test_gles_random.cpp` built with
+`NEO98_WITHOUT_VULKAN`. Of 1,000 pictures five differ there by more than three
+percent of their pixels: two along edges, and three because this GPU takes a
+finer mipmap level where a texture lies askew. It places corners on 1/16 of a
+pixel, so edges can be a pixel off elsewhere. `NEO98_GLES_COPY_FROM=1` sends
+small pictures through the copy as well, for a test.
 
 ### Address space
 

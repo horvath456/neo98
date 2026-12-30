@@ -168,6 +168,58 @@ static void TestSignedBytesShader(Gpu::Backend &gpu)
     gpu.Release(texture.bits, texels.size() * 4);
     puts("VULKAN SIGNED BYTES SHADER PASS: ps.1.0, and u, v, w of Q8W8V8U8 signed in ps.1.1");
 }
+// Rectangles of one colour on pictures of many sizes, read back now and then:
+// what comes back has to be exactly what was drawn, and nothing else.
+static void TestAreas(Gpu::Backend &gpu)
+{
+    unsigned seed = 12345;
+    auto below = [&](unsigned n) { seed = seed * 1103515245 + 12345; return (seed >> 16) % n; };
+    static const int sizes[][2] = {{8, 8}, {16, 4}, {17, 5}, {33, 70}, {100, 37}, {250, 180}, {320, 200}, {640, 480}, {641, 401}, {800, 600}, {1024, 768}};
+    static const struct { unsigned bits, r, g, b; } formats[] = {{32, 0xff0000, 0xff00, 0xff}, {16, 0xf800, 0x7e0, 0x1f}, {16, 0x7c00, 0x3e0, 0x1f}, {24, 0xff0000, 0xff00, 0xff}};
+    unsigned bad = 0;
+    for (const auto &size : sizes)
+        for (const auto &f : formats)
+        {
+            const int w = size[0], h = size[1];
+            const unsigned bytes = f.bits / 8;
+            Gpu::Surface s;
+            s.width = w; s.height = h; s.bit_count = f.bits;
+            s.pitch = (w * int(bytes) + 7) & ~3;
+            s.r_mask = f.r; s.g_mask = f.g; s.b_mask = f.b;
+            std::vector<unsigned char> picture(size_t(s.pitch) * size_t(h));
+            for (auto &b : picture) b = (unsigned char)below(256);
+            if (f.bits == 32) for (size_t i = 3; i < picture.size(); i += 4) picture[i] = 0;
+            if (f.r == 0x7c00) for (size_t i = 1; i < picture.size(); i += 2) picture[i] &= 0x7f;
+            s.bits = picture.data();
+            auto expected = picture;
+            Gpu::State state;
+            for (unsigned step = 0; step < 24; ++step)
+            {
+                int rect[] = {int(below(unsigned(w))), int(below(unsigned(h))), 0, 0};
+                rect[2] = rect[0] + 1 + int(below(unsigned(w - rect[0]))); rect[3] = rect[1] + 1 + int(below(unsigned(h - rect[1])));
+                if (step == 9) { rect[0] = rect[1] = 0; rect[2] = w; rect[3] = h; }
+                // Each channel all or nothing: no rounding.
+                const unsigned part = below(8), color = (part & 1 ? 0xff0000 : 0) | (part & 2 ? 0xff00 : 0) | (part & 4 ? 0xff : 0);
+                const unsigned v = (part & 1 ? f.r : 0) | (part & 2 ? f.g : 0) | (part & 4 ? f.b : 0);
+                assert(gpu.Begin(s, nullptr));
+                gpu.Clear(1, 0xff000000 | color, 1, 0, rect, 1, state);
+                gpu.End();
+                for (int y = rect[1]; y < rect[3]; ++y)
+                    for (int x = rect[0]; x < rect[2]; ++x) memcpy(&expected[size_t(y) * size_t(s.pitch) + size_t(x) * bytes], &v, bytes);
+                if (step % 5 != 4 && step != 23) continue;
+                gpu.Sync(s, false);
+                if (picture == expected) continue;
+                size_t at = 0;
+                while (picture[at] == expected[at]) ++at;
+                fprintf(stderr, "AREAS %dx%d %u bits step %u: differs from x %zu y %zu\n", w, h, f.bits, step, at % size_t(s.pitch) / bytes, at / size_t(s.pitch));
+                ++bad;
+                break;
+            }
+            gpu.Release(picture.data(), picture.size());
+        }
+    assert(!bad);
+    puts("VULKAN AREAS PASS: rectangles on 11 sizes and 4 formats come back as drawn");
+}
 static void TestBatches(Gpu::Backend &gpu)
 {
     std::vector<unsigned> pixels(64, 0), other(64, 0);
@@ -723,6 +775,7 @@ int main()
     }
     if (ProgrammableDriver) TestSignedBytesShader(*gpu);
     TestClippedSky(*gpu);
+    TestAreas(*gpu);
     TestBatches(*gpu);
     TestLargerDepth(*gpu);
     TestDepthValues(*gpu);
@@ -818,6 +871,8 @@ int main()
         gpu->Sync(surface, false);
     };
     auto near = [](unsigned a, unsigned b) { return a > b ? a - b <= 1 : b - a <= 1; };
+    // A depth the shader works out from 1/w: a VideoCore IV has 16 good bits.
+    auto near_shader = [&](unsigned a, unsigned b) { return near(a, b) || (!ProgrammableDriver && (a > b ? a - b : b - a) < 0x200); };
     Vertex translucent[] = {{4, 4, 0, 1, 0x80ff0000}, {60, 4, 0, 1, 0x80ff0000}, {4, 60, 0, 1, 0x80ff0000}};
     assert(gpu->Begin(surface, nullptr));
     gpu->Clear(1, 0xff0000ff, 1, 0, nullptr, 0, state);
@@ -1038,7 +1093,7 @@ int main()
     finish();
     gpu->SyncDepth(depth);
     assert(pixels[16 * 64 + 16] == 0xff0000);
-    assert(near(depths[16 * 64 + 16] & 0xffffff, 0x400000));
+    assert(near_shader(depths[16 * 64 + 16] & 0xffffff, 0x400000));
     state = {};
     state.viewport_width = state.viewport_height = 64;
     state.render[22] = 1;
@@ -1128,7 +1183,7 @@ int main()
     gpu->DrawGlide(Gpu::TriangleList, gv, 3, glide);
     finish();
     gpu->SyncDepth(depth);
-    assert(near(depths[16 * 64 + 16] & 0xffffff, 0x100010));
+    assert(near_shader(depths[16 * 64 + 16] & 0xffffff, 0x100010));
     // Glide texels, chroma rejection, alpha test, fog table, blend and color masks.
     texture.fourcc = 0;
     texture.bit_count = 32;

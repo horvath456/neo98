@@ -12,6 +12,7 @@
 #include "../src/gpu_backend.h"
 #include "../src/render_profile.h"
 #include "gles_shaders.h"
+#include "gles_shared_picture.h"
 #include "host_surface_pixels.h"
 #include "vulkan_fixed.h"
 #include "vulkan_texture.h"
@@ -51,8 +52,9 @@ using Shaders::Recipe;
 // Direct3D puts pixel centres on whole numbers, and an edge that goes through
 // one belongs to the pixel right of it or below it. OpenGL leaves that open,
 // so the picture moves by a little less than half a pixel and no edge between
-// whole numbers meets a centre.
-constexpr float PixelCentre = 63.0f / 128;
+// whole numbers meets a centre. A GPU with a coarse grid for its corners (1/16
+// of a pixel on the VideoCore IV) needs one step of that grid.
+float PixelCentre(int subpixel_bits) { return subpixel_bits > 0 && subpixel_bits < 7 ? .5f - 1.0f / float(1 << subpixel_bits) : 63.0f / 128; }
 
 // What a vertex attribute of a program is called.
 enum Where : unsigned char { AtPosition, AtDiffuse, AtSpecular, AtPointSize, AtColor, AtSet, WhereEnd = AtSet + 8 };
@@ -104,6 +106,7 @@ struct Color
     bool bgra = false;     // blue in the lowest byte, as X8R8G8B8 has it
     bool loaded = false;   // the texture holds the picture; else the guest's bytes do
     bool dirty = false;    // newer than the guest's bytes
+    int area[4] = {};      // where it is newer: left, top, right, bottom
     // Drawn with D3DRENDERSTATE_DITHERENABLE. It stays until the whole picture
     // is cleared or replaced: the same picture may be read more than once.
     bool dither = false;
@@ -150,6 +153,7 @@ class Gles final : public Gpu::Backend
         int size = 2048, attributes = 8;
         float points[2] = {1, 1}, max_anisotropy = 1;
     } has;
+    float pixel_centre = PixelCentre(0), grid = 0;   // grid: a step of it, for Shaders::Recipe::round_corners
 
     // The context belongs to the thread that draws. Another one that is
     // current there (a window system's) comes back after every call.
@@ -282,7 +286,7 @@ class Gles final : public Gpu::Backend
         std::vector<unsigned short> indices;
         unsigned count = 0;
     } batch;
-    unsigned long long draw_count = 0, submitted = 0, uploads = 0, readbacks = 0, picture_loads = 0;
+    unsigned long long draw_count = 0, submitted = 0, uploads = 0, readbacks = 0, quick_readbacks = 0, picture_loads = 0;
 
     std::vector<unsigned char> scratch;
     std::vector<unsigned> words;
@@ -423,6 +427,108 @@ class Gles final : public Gpu::Backend
         for (auto &t : textures)
             if (t.second->surface.bits == bits) t.second->current = false;
     }
+    // Something is about to be drawn inside of `r`.
+    static void Mark(Color &c, const int (&r)[4])
+    {
+        for (unsigned i = 0; i < 4; ++i) c.area[i] = !c.dirty ? r[i] : i < 2 ? std::min(c.area[i], r[i]) : std::max(c.area[i], r[i]);
+        c.dirty = true;
+    }
+
+    // Copies for the CPU to read, where that is quicker (gles_shared_picture.h).
+    enum Copying : unsigned { AsItIs, RedFirst, To565, To555, CopyingEnd };
+    bool shares = false;
+    size_t share_from = 16384;   // pixels: a small part is quicker without the copy
+    std::vector<std::unique_ptr<SharedPicture>> shared;
+    GLuint copy_program[CopyingEnd] = {};
+    GLuint CopyProgram(Copying how)
+    {
+        GLuint &program = copy_program[how];
+        if (program) return program;
+        // The same rounding as Decoder::Encode16. Five bits of green go into
+        // the 5-6-5 picture's bits as they lie in a 5-5-5 one.
+        static const char *const last[] = {
+            "gl_FragColor=c;", "gl_FragColor=c.bgra;",
+            "gl_FragColor=vec4(floor((floor(c.rgb*255.0+0.5)*vec3(31.0,63.0,31.0)+127.5)/255.0)/vec3(31.0,63.0,31.0),1.0);",
+            "vec3 v=floor((floor(c.rgb*255.0+0.5)*31.0+127.5)/255.0);float high=floor(v.r*0.5);"
+            "gl_FragColor=vec4(high/31.0,((v.r-high*2.0)*32.0+v.g)/63.0,v.b/31.0,1.0);"};
+        const GLuint vertex = Compile(GL_VERTEX_SHADER, "precision highp float;\nattribute vec2 position;\nvarying vec2 at;\n"
+                                                        "void main(){at=position*0.5+0.5;gl_Position=vec4(position,0.0,1.0);}\n");
+        const GLuint fragment = Compile(GL_FRAGMENT_SHADER, std::string("precision highp float;\nuniform sampler2D s0;\nvarying vec2 at;\n"
+                                                                        "void main(){vec4 c=texture2D(s0,at);") + last[how] + "}\n");
+        if (!vertex || !fragment) return 0;
+        program = glCreateProgram();
+        glAttachShader(program, vertex);
+        glAttachShader(program, fragment);
+        glBindAttribLocation(program, 0, "position");
+        glLinkProgram(program);
+        glDeleteShader(vertex);
+        glDeleteShader(fragment);
+        GLint good = 0;
+        glGetProgramiv(program, GL_LINK_STATUS, &good);
+        if (!good) { glDeleteProgram(program); program = 0; }
+        return program;
+    }
+    SharedPicture *SharedOf(int width, int height, bool narrow)
+    {
+        for (auto &p : shared)
+            if (p->width == width && p->height == height && p->narrow == narrow) { p->used = ++clock; return p.get(); }
+        if (shared.size() >= 2)
+        {
+            const size_t oldest = shared[0]->used < shared[1]->used ? 0 : 1;
+            DropTextureName(shared[oldest]->texture);
+            shared.erase(shared.begin() + long(oldest));
+        }
+        auto made = std::make_unique<SharedPicture>();
+        BindTexture(0, GL_TEXTURE_2D, 0);
+        const bool good = made->Create(display, width, height, narrow);
+        gl.texture[0] = ~0u;
+        if (!good || !FramebufferOf(made->texture, 0))
+        {
+            // No memory for it, or a driver that does not draw on one.
+            if (made->texture) DropTextureName(made->texture);
+            while (glGetError() != GL_NO_ERROR) {}
+            shares = false;
+            return nullptr;
+        }
+        made->used = ++clock;
+        shared.push_back(std::move(made));
+        return shared.back().get();
+    }
+    SharedPicture *CopyToShared(Color &c, const int (&r)[4], Copying how)
+    {
+        if (!shares) return nullptr;
+        SharedPicture *to = SharedOf(c.width, c.height, how >= To565);
+        const GLuint program = to ? CopyProgram(how) : 0;
+        if (!program) return nullptr;
+        Sampler plain;
+        plain.wrap_s = plain.wrap_t = GL_CLAMP_TO_EDGE;
+        plain.mag = plain.min = GL_NEAREST;
+        SetSampler(GL_TEXTURE_2D, c.texture, c.sampler, plain);
+        BindTexture(0, GL_TEXTURE_2D, c.texture);
+        Bind(FramebufferOf(to->texture, 0));
+        for (const Cap cap : {Blending, Culling, DepthTest, StencilTest, DepthBias}) Enable(cap, false);
+        SetColorMask(15);
+        const int whole[4] = {0, 0, c.width, c.height};
+        if (memcmp(gl.viewport, whole, sizeof whole)) { memcpy(gl.viewport, whole, sizeof whole); glViewport(0, 0, c.width, c.height); }
+        const bool part = memcmp(r, whole, sizeof whole) != 0;
+        SetScissor(part, r);
+        // Nothing of the last copy has to be fetched.
+        if (!part) glClear(GL_COLOR_BUFFER_BIT);
+        gl.program = program;
+        glUseProgram(program);
+        static const float corners[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
+        for (unsigned change = gl.arrays ^ 1; change; change &= change - 1)
+        {
+            const unsigned at = unsigned(__builtin_ctz(change));
+            if (at) glDisableVertexAttribArray(at);
+            else glEnableVertexAttribArray(0);
+        }
+        gl.arrays = 1;
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glFinish();
+        return to;
+    }
     // The picture of the GPU goes into the guest's bytes.
     void Download(Color &c)
     {
@@ -432,52 +538,93 @@ class Gles final : public Gpu::Backend
         c.dirty = false;
         ++readbacks;
         StaleTextures(c.surface.bits);
-        const GLuint framebuffer = FramebufferOf(c.texture, &c == target && depth ? depth->texture : 0);
-        if (!framebuffer) return;
-        Bind(framebuffer);
         const Gpu::Surface &s = c.surface;
-        const size_t count = size_t(c.width) * c.height;
-        words.resize(count);
-        glReadPixels(0, 0, c.width, c.height, c.bgra ? GL_BGRA_EXT : GL_RGBA, GL_UNSIGNED_BYTE, words.data());
-        if (Dithers(s, c.dither))
-        {
-            HostSurfacePixels::FromBgraDithered(s, words.data(), true);
-            KeepFull(c, words.data());
-            return;
-        }
-        for (auto &f : full_pictures)
-            if (f.bits == s.bits) f.bits = nullptr;
+        const bool dithered = Dithers(s, c.dither);
+        const int whole[4] = {0, 0, c.width, c.height};
+        int r[4];
+        memcpy(r, dithered ? whole : c.area, sizeof r);
+        const int width = r[2] - r[0], height = r[3] - r[1];
+        if (width <= 0 || height <= 0) return;
         const unsigned stride = (s.bit_count + 7) / 8;
+        const bool five_six_five = s.b_mask == 0x1f && !s.a_mask && s.r_mask == 0xf800 && s.g_mask == 0x7e0;
+        const bool five_five_five = s.b_mask == 0x1f && !s.a_mask && s.r_mask == 0x7c00 && s.g_mask == 0x3e0;
+        const bool narrow = !dithered && stride == 2 && (five_six_five || five_five_five);
+        const size_t count = size_t(width) * size_t(height);
+        Gpu::Surface part = s;
+        part.bits += size_t(r[1]) * size_t(s.pitch) + size_t(r[0]) * stride;
+        part.width = width; part.height = height;
+        const SharedPicture *from = count < share_from ? nullptr
+                                                       : CopyToShared(c, r, narrow ? five_six_five ? To565 : To555 : c.bgra ? AsItIs : RedFirst);
+        const unsigned char *in = nullptr;
+        size_t pitch = size_t(width) * 4;
+        struct Reading { const SharedPicture *from; ~Reading() { if (from) from->EndRead(); } } reading{from};
+        if (from)
+        {
+            ++quick_readbacks;
+            pitch = size_t(from->pitch);
+            in = from->BeginRead() + size_t(r[1]) * pitch + size_t(r[0]) * (from->narrow ? 2 : 4);
+            if (narrow)
+            {
+                for (int y = 0; y < height; ++y) memcpy(part.bits + size_t(y) * size_t(s.pitch), in + size_t(y) * pitch, size_t(width) * 2);
+                ForgetFull(s.bits);
+                return;
+            }
+        }
+        else
+        {
+            const GLuint framebuffer = FramebufferOf(c.texture, &c == target && depth ? depth->texture : 0);
+            if (!framebuffer) return;
+            Bind(framebuffer);
+            words.resize(count);
+            glReadPixels(r[0], r[1], width, height, c.bgra ? GL_BGRA_EXT : GL_RGBA, GL_UNSIGNED_BYTE, words.data());
+            in = reinterpret_cast<const unsigned char *>(words.data());
+        }
         if (c.bgra)
         {
+            ForgetFull(s.bits);
             // An X8 surface keeps zeros where another one has alpha.
             const unsigned mask = s.a_mask ? ~0u : 0xffffffu;
-            for (int y = 0; y < c.height; ++y)
+            for (int y = 0; y < height; ++y)
             {
-                const unsigned *in = words.data() + size_t(y) * c.width;
-                unsigned char *out = s.bits + size_t(y) * s.pitch;
+                const auto *row = reinterpret_cast<const unsigned *>(in + size_t(y) * pitch);
+                unsigned char *out = part.bits + size_t(y) * size_t(s.pitch);
                 if (stride == 3)
-                    for (int x = 0; x < c.width; ++x) memcpy(out + size_t(x) * 3, in + x, 3);
+                    for (int x = 0; x < width; ++x) memcpy(out + size_t(x) * 3, row + x, 3);
                 else
-                    for (int x = 0; x < c.width; ++x)
+                    for (int x = 0; x < width; ++x)
                     {
-                        const unsigned v = in[x] & mask;
+                        const unsigned v = row[x] & mask;
                         memcpy(out + size_t(x) * 4, &v, 4);
                     }
             }
             return;
         }
+        if (from)
+        {
+            words.resize(count);
+            for (int y = 0; y < height; ++y) memcpy(words.data() + size_t(y) * size_t(width), in + size_t(y) * pitch, size_t(width) * 4);
+        }
+        if (dithered)
+        {
+            HostSurfacePixels::FromBgraDithered(s, words.data(), true);
+            KeepFull(c, words.data());
+            return;
+        }
+        ForgetFull(s.bits);
         const auto *input = reinterpret_cast<const unsigned char *>(words.data());
-        if (stride == 2 && s.b_mask == 0x1f && !s.a_mask && s.r_mask == 0xf800 && s.g_mask == 0x7e0)
-            Decoder::Encode16<6>(input, s);
-        else if (stride == 2 && s.b_mask == 0x1f && !s.a_mask && s.r_mask == 0x7c00 && s.g_mask == 0x3e0)
-            Decoder::Encode16<5>(input, s);
+        if (stride == 2 && five_six_five) Decoder::Encode16<6>(input, part);
+        else if (stride == 2 && five_five_five) Decoder::Encode16<5>(input, part);
         else
         {
             const unsigned mask = s.a_mask ? 0xff00ff00u : 0xff00u;
             for (unsigned &v : words) v = (v & mask) | ((v & 0xff) << 16) | ((v >> 16) & 0xff);
-            HostSurfacePixels::FromBgra(s, words.data());
+            HostSurfacePixels::FromBgra(part, words.data());
         }
+    }
+    void ForgetFull(const unsigned char *bits)
+    {
+        for (auto &f : full_pictures)
+            if (f.bits == bits) f.bits = nullptr;
     }
     // And the guest's bytes into the picture. One colour is a clear.
     void Load(Color &c)
@@ -1298,6 +1445,8 @@ class Gles final : public Gpu::Backend
         if (next.scissored) { next.scissor[0] = left; next.scissor[1] = top; next.scissor[2] = right; next.scissor[3] = bottom; }
         next.z_min = z_min;
         next.z_max = z_max;
+        next.recipe.round_corners = grid != 0;
+        if (grid) Uniform(Shaders::UGrid, grid / float(std::max(viewport[2], 1)), grid / float(std::max(viewport[3], 1)));
         if (depth && render[7])
         {
             next.depth_test = 1;
@@ -1365,7 +1514,8 @@ class Gles final : public Gpu::Backend
     {
         Load(*target);
         if (depth) Load(*depth);
-        target->dirty = true;
+        const int whole[4] = {0, 0, target->width, target->height};
+        Mark(*target, next.scissored ? next.scissor : whole);
     }
 
     // ---- EGL -----------------------------------------------------------
@@ -1417,8 +1567,8 @@ class Gles final : public Gpu::Backend
         // The process ends: the driver may be gone already, and the system
         // takes back what the context holds.
         if (getenv("NEO98_GPU_STATS"))
-            fprintf(stderr, "GLES STATS draws=%llu submitted=%llu programs=%zu texture_uploads=%llu picture_loads=%llu readbacks=%llu\n",
-                    draw_count, submitted, programs.size(), uploads, picture_loads, readbacks);
+            fprintf(stderr, "GLES STATS draws=%llu submitted=%llu programs=%zu texture_uploads=%llu picture_loads=%llu readbacks=%llu quick=%llu\n",
+                    draw_count, submitted, programs.size(), uploads, picture_loads, readbacks, quick_readbacks);
     }
     bool Open(bool software)
     {
@@ -1475,7 +1625,16 @@ class Gles final : public Gpu::Backend
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &has.size);
         glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &has.attributes);
         glGetFloatv(GL_ALIASED_POINT_SIZE_RANGE, has.points);
+        GLint subpixel_bits = 0;
+        glGetIntegerv(GL_SUBPIXEL_BITS, &subpixel_bits);
+        pixel_centre = PixelCentre(subpixel_bits);
+        // Mesa's driver for it cuts towards the middle of the viewport.
+        grid = strstr(renderer, "VC4") ? 1.0f / float(1 << subpixel_bits) : 0;
         if (has.anisotropy) glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &has.max_anisotropy);
+        // Tried on this GPU only. NEO98_GLES_COPY_FROM: how many pixels make
+        // the copy worth it, 1 for a test with small pictures.
+        shares = strstr(renderer, "VC4") && !listed(without, "EGL_EXT_image_dma_buf_import") && SharedPicture::Available(display);
+        if (const char *from = getenv("NEO98_GLES_COPY_FROM")) share_from = strtoul(from, nullptr, 10);
         // The VideoCore IV takes its memory from the 64 to 256 MB the board
         // sets aside for it, and the screen's pictures lie there too.
         const char *budget = getenv("NEO98_GLES_TEXTURE_MB");
@@ -1584,7 +1743,7 @@ class Gles final : public Gpu::Backend
             {
                 if (whole) { target->loaded = true; target->dither = false; }
                 else Load(*target);
-                target->dirty = true;
+                Mark(*target, r);
                 what |= GL_COLOR_BUFFER_BIT;
             }
             if (flags & 6)
@@ -1776,7 +1935,7 @@ class Gles final : public Gpu::Backend
         {
             if (r.fog > 1) r.depth = f.clip_space || !w_depth ? Shaders::DepthZ : Shaders::DepthW;
             if (!f.clip_space)
-                Uniform(Shaders::UScreen, 2 / vw, 2 / vh, (PixelCentre - float(viewport[0])) * 2 / vw - 1, (PixelCentre - float(viewport[1])) * 2 / vh - 1);
+                Uniform(Shaders::UScreen, 2 / vw, 2 / vh, (pixel_centre - float(viewport[0])) * 2 / vw - 1, (pixel_centre - float(viewport[1])) * 2 / vh - 1);
             Item(AtPosition, 4, 0);
             r.diffuse = f.diffuse >= 0;
             if (r.diffuse) Item(AtDiffuse, 0, unsigned(f.diffuse));
@@ -1866,8 +2025,8 @@ class Gles final : public Gpu::Backend
             auto part = [&](unsigned i) { return unsigned(std::clamp(v[i], 0.0f, 1.0f) * 255 + 0.5f); };
             return part(3) << 24 | part(0) << 16 | part(1) << 8 | part(2);
         };
-        // Convert moves by half a pixel, this renderer by PixelCentre.
-        const float back_x = f.clip_space ? 0 : (0.5f - PixelCentre) * 2 / vw, back_y = f.clip_space ? 0 : (0.5f - PixelCentre) * 2 / vh;
+        // Convert moves by half a pixel, this renderer by pixel_centre.
+        const float back_x = f.clip_space ? 0 : (0.5f - pixel_centre) * 2 / vw, back_y = f.clip_space ? 0 : (0.5f - pixel_centre) * 2 / vh;
         for (const auto &v : converted)
         {
             const float position[] = {v.position[0] - v.position[3] * back_x, v.position[1] - v.position[3] * back_y, v.position[2], v.position[3]};
@@ -1959,10 +2118,7 @@ class Gles final : public Gpu::Backend
                     t.lod_bias + (g.scale > 1 ? std::log2(g.scale) : 0));
             next.uniform[Shaders::USize][i * 2] = float(found.width);
             next.uniform[Shaders::USize][i * 2 + 1] = float(found.height);
-            if (!has.derivatives)
-                // Without the level the detail is the nearest one.
-                for (unsigned char *factor : {&unit.rgb_factor, &unit.alpha_factor})
-                    if ((*factor & 7) == 4 || (*factor & 7) == 5) *factor = (*factor & 8) ? 0 : 8;
+            unit.slopes = !has.derivatives && Shaders::WantsLevel(unit);
         }
         if (r.fog_mode == 2)
         {
@@ -2013,7 +2169,47 @@ class Gles final : public Gpu::Backend
         Item(AtColor, 4, offsetof(Gpu::GlideVertex, r));
         Item(AtSet, 3, offsetof(Gpu::GlideVertex, s0));
         Item(AtSet + 1, 3, offsetof(Gpu::GlideVertex, s1));
-        Issue(primitive, reinterpret_cast<const unsigned char *>(vertices), sizeof(Gpu::GlideVertex), 0, count, nullptr, 0, count - 1, 0);
+        if (!r.tmu[0].slopes && !r.tmu[1].slopes)
+        {
+            Issue(primitive, reinterpret_cast<const unsigned char *>(vertices), sizeof(Gpu::GlideVertex), 0, count, nullptr, 0, count - 1, 0);
+            return;
+        }
+        const unsigned stride = sizeof(Gpu::GlideVertex) + sizeof(float[2][4]);
+        packed.resize(size_t(count) * stride);
+        for (unsigned v = 0; v < count; ++v)
+        {
+            float slopes[2][4] = {};
+            for (unsigned i = 0; i < 2 && primitive == Gpu::TriangleList && v - v % 3 + 2 < count; ++i)
+                if (r.tmu[i].slopes) Slopes(vertices + (v - v % 3), v % 3, i, r.tmu[i].divide_early, g.scale, slopes[i]);
+            memcpy(packed.data() + size_t(v) * stride, vertices + v, sizeof(Gpu::GlideVertex));
+            memcpy(packed.data() + size_t(v) * stride + sizeof(Gpu::GlideVertex), slopes, sizeof slopes);
+        }
+        for (unsigned i = 0; i < 2; ++i)
+            if (r.tmu[i].slopes) Item(AtSet + 2 + i, 4, unsigned(sizeof(Gpu::GlideVertex) + i * sizeof(float[4])));
+        Issue(primitive, packed.data(), stride, 0, count, nullptr, 0, count - 1, 0);
+    }
+    // How fast s/q and t/q change to the right and downwards at a corner of a
+    // triangle, times the square of q: that is linear on the screen, so it can
+    // go through a varying. With one q for all it is divided here.
+    static void Slopes(const Gpu::GlideVertex *corners, unsigned at, unsigned unit, bool divided, float scale, float (&out)[4])
+    {
+        struct { float s, t, q; } c[3];
+        for (unsigned i = 0; i < 3; ++i)
+            if (unit) c[i] = {corners[i].s1, corners[i].t1, corners[i].q1};
+            else c[i] = {corners[i].s0, corners[i].t0, corners[i].q0};
+        const float x1 = corners[1].x - corners[0].x, y1 = corners[1].y - corners[0].y;
+        const float x2 = corners[2].x - corners[0].x, y2 = corners[2].y - corners[0].y;
+        const float area = (x1 * y2 - x2 * y1) * scale;
+        if (area == 0) return;
+        auto right = [&](float a, float b, float d) { return ((b - a) * y2 - (d - a) * y1) / area; };
+        auto down = [&](float a, float b, float d) { return ((d - a) * x1 - (b - a) * x2) / area; };
+        const auto &v = c[at];
+        const float by = divided ? 1 / (v.q * v.q) : 1;
+        const float qx = right(c[0].q, c[1].q, c[2].q), qy = down(c[0].q, c[1].q, c[2].q);
+        out[0] = (right(c[0].s, c[1].s, c[2].s) * v.q - v.s * qx) * by;
+        out[1] = (right(c[0].t, c[1].t, c[2].t) * v.q - v.t * qx) * by;
+        out[2] = (down(c[0].s, c[1].s, c[2].s) * v.q - v.s * qy) * by;
+        out[3] = (down(c[0].t, c[1].t, c[2].t) * v.q - v.t * qy) * by;
     }
     void End() override { active = false; }
     void Flush() override

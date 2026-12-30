@@ -37,6 +37,7 @@ struct Tmu
 {
     unsigned char rgb_function, rgb_factor, alpha_function, alpha_factor;
     unsigned char rgb_invert, alpha_invert, textured, mipmapped, divide_early;
+    unsigned char slopes;   // the vertices carry how fast the coordinates change (no GL_OES_standard_derivatives)
 };
 // All bytes, and zeroed as a whole before it is filled in: it is compared and
 // looked up by its bytes.
@@ -49,12 +50,16 @@ struct Recipe
     unsigned char color[4], alpha[4];   // Glide: function, factor, local, other
     Tmu tmu[2];
     unsigned char color_invert, alpha_invert, chroma_key, alpha_mask, fog_mode, fog_flags, depth_mode;
+    unsigned char round_corners;        // the GPU cuts corners off to its grid instead of rounding them (UGrid)
 };
+// The detail and the trilinear factors of Glide need the level of the pixel.
+inline bool WantsLevel(const Tmu &t)
+{ return t.textured && ((t.rgb_factor & 7) == 4 || (t.rgb_factor & 7) == 5 || (t.alpha_factor & 7) == 4 || (t.alpha_factor & 7) == 5); }
 // The uniforms a program may have, four floats each.
 enum Uniform : unsigned
 {
     UScreen, UFactor, UFogColor, UFog, UAlphaReference, UWRange, UBiasLow, UBiasHigh,
-    UBump, ULuminance = UBump + 8, UEnd = ULuminance + 8,
+    UBump, ULuminance = UBump + 8, UGrid = ULuminance + 8, UEnd,
     // Glide's, in places the fixed function ones do not need at the same time.
     UConstant = UFactor, UOther = UBump, UChroma, UScale0, UScale1, UDetail0, UDetail1, USize, UDepth
 };
@@ -68,6 +73,8 @@ namespace Detail
 inline std::string N(unsigned v) { return std::to_string(v); }
 inline std::string BumpName(unsigned i) { return "bump" + N(i); }
 inline std::string LuminanceName(unsigned i) { return "luminance" + N(i); }
+// Half a step of the grid away from the middle, towards which the GPU cuts.
+inline std::string RoundCorners(const Recipe &r) { return r.round_corners ? "gl_Position.xy+=sign(gl_Position.xy)*grid.xy*gl_Position.w;\n" : ""; }
 
 class FixedFunction
 {
@@ -349,6 +356,7 @@ class FixedFunction
             }
             body += "v_t" + N(i) + "=" + value + ";\n";
         }
+        if (r.round_corners) { attributes += "uniform vec4 grid;\n"; body += RoundCorners(r); }
         // Passes that draw the same triangles again must hit the same depth.
         return "precision highp float;\ninvariant gl_Position;\n" + attributes + varyings + "void main(){\n" + body + "}\n";
     }
@@ -393,8 +401,7 @@ class GlidePixels
         }
         return f & 8 ? "(1.0-" + v + ")" : v;
     }
-    static bool WantsLevel(const Tmu &t)
-    { return t.textured && ((t.rgb_factor & 7) == 4 || (t.rgb_factor & 7) == 5 || (t.alpha_factor & 7) == 4 || (t.alpha_factor & 7) == 5); }
+    static bool NeedsDerivatives(const Tmu &t) { return WantsLevel(t) && !t.slopes; }
     std::string Unit(unsigned i, const std::string &above) const
     {
         const Tmu &t = r.tmu[i];
@@ -407,7 +414,13 @@ class GlidePixels
             if (WantsLevel(t))
             {
                 const std::string size = i ? "size.zw" : "size.xy";
-                body += "vec2 dx" + n + "=dFdx(uv" + n + "*" + size + "),dy" + n + "=dFdy(uv" + n + "*" + size + ");\n";
+                if (t.slopes)
+                {
+                    const std::string by = "*" + scale + ".xy*" + size + (t.divide_early ? "" : "/(v_t" + n + ".z*v_t" + n + ".z)");
+                    body += "vec2 dx" + n + "=v_slopes" + n + ".xy" + by + ",dy" + n + "=v_slopes" + n + ".zw" + by + ";\n";
+                }
+                else
+                    body += "vec2 dx" + n + "=dFdx(uv" + n + "*" + size + "),dy" + n + "=dFdy(uv" + n + "*" + size + ");\n";
                 if (t.mipmapped)
                     body += "lod" + n + "=0.5*log2(max(max(dot(dx" + n + ",dx" + n + "),dot(dy" + n + ",dy" + n + ")),1e-12))+" + scale + ".z;\n";
             }
@@ -472,10 +485,13 @@ class GlidePixels
         if (w_depth && r.w_buffer) body += "gl_FragDepthEXT=clamp(wdepth+depth.x,0.0,65535.0)/65535.0;\n";
         std::string varyings = "varying vec4 v_color;\nvarying vec2 v_depth;\n";
         for (unsigned i = 0; i < 2; ++i)
+        {
             if (r.tmu[i].textured) varyings += "varying vec" + N(r.tmu[i].divide_early ? 2 : 3) + " v_t" + N(i) + ";\n";
+            if (r.tmu[i].slopes) varyings += "varying vec4 v_slopes" + N(i) + ";\n";
+        }
         Source out;
         out.fragment = std::string(w_depth && r.w_buffer ? "#extension GL_EXT_frag_depth : require\n" : "") +
-            (WantsLevel(r.tmu[0]) || WantsLevel(r.tmu[1]) ? "#extension GL_OES_standard_derivatives : require\n" : "") +
+            (NeedsDerivatives(r.tmu[0]) || NeedsDerivatives(r.tmu[1]) ? "#extension GL_OES_standard_derivatives : require\n" : "") +
             "precision highp float;\n"
             "uniform vec4 constant,other,chroma,scale0,scale1,detail0,detail1,size,depth,fog_color,alpha_reference;\n"
             "uniform sampler2D s0,s1,fog_table;\n" + varyings +
@@ -490,12 +506,12 @@ class GlidePixels
         if (r.depth_mode)
             z = w_depth ? "clamp(1.0-position.w,0.0,1.0)*2.0-1.0" : "clamp((position.z+depth.x)/65535.0,0.0,1.0)*2.0-1.0";
         out.vertex = "precision highp float;\ninvariant gl_Position;\n"
-                     "attribute vec4 position,color;\nattribute vec3 c0,c1;\nuniform vec4 screen,depth;\n" + varyings +
-                     "void main(){\ngl_Position=vec4(position.xy*screen.xy+screen.zw," + z + ",1.0);\n"
+                     "attribute vec4 position,color,c2,c3;\nattribute vec3 c0,c1;\nuniform vec4 screen,depth,grid;\n" + varyings +
+                     "void main(){\ngl_Position=vec4(position.xy*screen.xy+screen.zw," + z + ",1.0);\n" + RoundCorners(r) +
                      "v_color=color/255.0;v_depth=position.zw;\n" + (r.points ? "gl_PointSize=depth.y;\n" : "");
         for (unsigned i = 0; i < 2; ++i)
             if (r.tmu[i].textured)
-                out.vertex += "v_t" + N(i) + "=c" + N(i) + (r.tmu[i].divide_early ? ".xy/c" + N(i) + ".z" : "") + ";\n";
+                out.vertex += "v_t" + N(i) + "=c" + N(i) + (r.tmu[i].divide_early ? ".xy/c" + N(i) + ".z" : "") + ";\n" + (r.tmu[i].slopes ? "v_slopes" + N(i) + "=c" + N(i + 2) + ";\n" : "");
         out.vertex += "}\n";
         return out;
     }
@@ -510,6 +526,7 @@ inline Source Write(const Recipe &r)
 inline std::string Name(const Recipe &r, unsigned uniform)
 {
     if (uniform == UScreen) return "screen";
+    if (uniform == UGrid) return "grid";
     if (uniform == UFogColor) return "fog_color";
     if (uniform == UAlphaReference) return "alpha_reference";
     if (r.vertices == Glide)

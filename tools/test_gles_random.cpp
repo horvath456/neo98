@@ -4,9 +4,13 @@
 // and for the pixels an edge runs through. `test [first case [count [percent]]]`; with
 // one case alone it says what the difference needs, and leaves the pictures in the
 // folder NEO98_GLES_RANDOM_OUT.
+// For a board without Vulkan, NEO98_GLES_RANDOM_SAVE=FILE on a PC writes the pictures
+// of Vulkan, and NEO98_GLES_RANDOM_LOAD=FILE on the board compares with them.
 #include "../src/gpu_backend.h"
 #include "host_gles.h"
+#ifndef NEO98_WITHOUT_VULKAN
 #include "host_vulkan.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -307,6 +311,7 @@ void RandomGlide(Case &c, Case::One &o, Random &random)
 // triangle black where the viewport cuts it. The GPU's Vulkan and OpenGL ES on
 // either agree, so only its screen coordinates get the whole picture.
 bool software_vulkan = false;
+bool coarse_grid = false;   // the VideoCore IV
 void RandomDraw(Case &c, Random &random)
 {
     c.draws.emplace_back();
@@ -464,6 +469,27 @@ void Save(const std::string &path, const Case &c, const std::vector<unsigned cha
         }
     fclose(f);
 }
+// The pictures of Vulkan in a file, one case after another.
+FILE *kept = nullptr;
+void Keep(unsigned seed, const std::vector<unsigned char> &color, const std::vector<unsigned char> &depth)
+{
+    const unsigned head[] = {seed, unsigned(color.size()), unsigned(depth.size())};
+    if (fwrite(head, sizeof(head), 1, kept) != 1 || fwrite(color.data(), 1, color.size(), kept) != color.size() ||
+        fwrite(depth.data(), 1, depth.size(), kept) != depth.size()) { perror("NEO98_GLES_RANDOM_SAVE"); exit(1); }
+}
+void Take(unsigned seed, std::vector<unsigned char> &color, std::vector<unsigned char> &depth)
+{
+    unsigned head[3];
+    while (fread(head, sizeof(head), 1, kept) == 1)
+    {
+        if (head[0] != seed) { fseek(kept, long(head[1]) + long(head[2]), SEEK_CUR); continue; }
+        if (head[1] != color.size() || head[2] != depth.size()) break;
+        if (fread(color.data(), 1, color.size(), kept) == color.size() && fread(depth.data(), 1, depth.size(), kept) == depth.size()) return;
+        break;
+    }
+    fprintf(stderr, "case %u is not in the file\n", seed);
+    exit(1);
+}
 struct Difference
 {
     unsigned pixels = 0, depths = 0;
@@ -471,10 +497,11 @@ struct Difference
 };
 // Rounding is multiplied by the stages; what an edge runs through belongs to
 // either side.
-Difference Compare(Gpu::Backend &vulkan, Gpu::Backend &gles, Case &c, const std::string &save = {})
+Difference Compare(Gpu::Backend *vulkan, Gpu::Backend &gles, Case &c, const std::string &save = {}, unsigned seed = 0)
 {
-    std::vector<unsigned char> color[2], depth[2];
-    Run(vulkan, c, color[0], depth[0]);
+    std::vector<unsigned char> color[2] = {c.color_bytes, {}}, depth[2] = {c.depth_bytes, {}};
+    if (vulkan) Run(*vulkan, c, color[0], depth[0]);
+    else Take(seed, color[0], depth[0]);
     Run(gles, c, color[1], depth[1]);
     Difference d;
     const unsigned stride = c.color.bit_count / 8, bytes = c.depth.bit_count / 8;
@@ -493,8 +520,8 @@ Difference Compare(Gpu::Backend &vulkan, Gpu::Backend &gles, Case &c, const std:
             memcpy(&a, depth[0].data() + size_t(y) * c.depth.pitch + size_t(x) * bytes, bytes);
             memcpy(&b, depth[1].data() + size_t(y) * c.depth.pitch + size_t(x) * bytes, bytes);
             const unsigned mask = c.depth.z_bits == 16 ? 0xffff : 0xffffff;
-            // OpenGL's pixels are looked at 1/128 off their centre.
-            const int allowed = c.depth.z_bits == 16 ? 40 : 0x2800;
+            // OpenGL's pixels are looked at 1/128 off their centre, on a coarse grid 1/16.
+            const int allowed = (c.depth.z_bits == 16 ? 40 : 0x2800) * (coarse_grid ? 8 : 1);
             d.depths += std::abs(int(a & mask) - int(b & mask)) > allowed || (c.depth.stencil_bits && a >> 24 != b >> 24);
         }
     if (!save.empty())
@@ -512,7 +539,7 @@ Difference Compare(Gpu::Backend &vulkan, Gpu::Backend &gles, Case &c, const std:
 // Takes away what the difference does not need and prints the rest.
 void Reduce(Gpu::Backend &vulkan, Gpu::Backend &gles, Case &c)
 {
-    auto differs = [&] { return Compare(vulkan, gles, c).Part() > .02; };
+    auto differs = [&] { return Compare(&vulkan, gles, c).Part() > .02; };
     for (size_t i = c.draws.size(); i-- > 0 && c.draws.size() > 1;)
     {
         // A draw's vertices are its own memory: moving it keeps them.
@@ -574,25 +601,50 @@ void Reduce(Gpu::Backend &vulkan, Gpu::Backend &gles, Case &c)
 } // namespace
 int main(int argc, char **argv)
 {
-    Gpu::Backend *vulkan = HostVulkan::Install(), *gles = HostGles::Install(true);
-    if (!vulkan || !gles) { puts("SKIP: this needs both renderers"); return 77; }
-    printf("%s\n%s\n", vulkan->Name(), gles->Name());
-    software_vulkan = strstr(vulkan->Name(), "llvmpipe") != nullptr;
+    Gpu::Backend *vulkan = nullptr;
+#ifndef NEO98_WITHOUT_VULKAN
+    vulkan = HostVulkan::Install();
+#endif
     const unsigned first = argc > 1 ? unsigned(atoi(argv[1])) : 0, count = argc > 2 ? unsigned(atoi(argv[2])) : argc > 1 ? 1 : 400;
+    if (const char *path = getenv("NEO98_GLES_RANDOM_SAVE"))
+    {
+        if (!vulkan || strstr(vulkan->Name(), "llvmpipe")) { puts("SKIP: this needs a GPU with Vulkan"); return 77; }
+        if (!(kept = fopen(path, "wb"))) { perror(path); return 1; }
+        std::vector<unsigned char> color, depth;
+        for (unsigned seed = first; seed < first + count; ++seed)
+        {
+            Case c = Make(seed);
+            Run(*vulkan, c, color, depth);
+            Keep(seed, color, depth);
+        }
+        if (fclose(kept)) { perror(path); return 1; }
+        printf("%u pictures of %s\n", count, vulkan->Name());
+        return 0;
+    }
+    if (const char *path = getenv("NEO98_GLES_RANDOM_LOAD"))
+    {
+        if (!(kept = fopen(path, "rb"))) { perror(path); return 1; }
+        vulkan = nullptr;
+    }
+    Gpu::Backend *gles = HostGles::Install(true);
+    if ((!vulkan && !kept) || !gles) { puts("SKIP: this needs both renderers"); return 77; }
+    printf("%s\n%s\n", vulkan ? vulkan->Name() : "Vulkan, from a file", gles->Name());
+    software_vulkan = vulkan && strstr(vulkan->Name(), "llvmpipe") != nullptr;
+    coarse_grid = strstr(gles->Name(), "VC4") != nullptr;
     const double allowed = argc > 3 ? atof(argv[3]) / 100 : .03;
     const char *out = getenv("NEO98_GLES_RANDOM_OUT");
     unsigned bad = 0;
     for (unsigned seed = first; seed < first + count; ++seed)
     {
         Case c = Make(seed);
-        const Difference d = Compare(*vulkan, *gles, c, out && argc == 2 ? std::string(out) + "/" + std::to_string(seed) : std::string());
+        const Difference d = Compare(vulkan, *gles, c, out && argc == 2 ? std::string(out) + "/" + std::to_string(seed) : std::string(), seed);
         if (d.Part() <= allowed) continue;
         ++bad;
         printf("case %u: %u pixels and %u depths differ: %s\n", seed, d.pixels, d.depths, c.text.c_str());
-        if (argc != 2) continue;
+        if (argc != 2 || !vulkan) continue;
         puts(" the difference needs");
         Reduce(*vulkan, *gles, c);
-        Compare(*vulkan, *gles, c, out ? std::string(out) + "/" + std::to_string(seed) + "-reduced" : std::string());
+        Compare(vulkan, *gles, c, out ? std::string(out) + "/" + std::to_string(seed) + "-reduced" : std::string());
     }
     printf("%s: %u of %u random pictures differ between Vulkan and OpenGL ES\n", bad ? "FAIL" : "PASS", bad, count);
     return bad ? 1 : 0;

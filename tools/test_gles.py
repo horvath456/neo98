@@ -11,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 # What the renderer has another way for (tools/host_gles.cpp).
 WITHOUT = ('GL_EXT_texture_format_BGRA8888,GL_APPLE_texture_max_level,GL_EXT_blend_minmax,'
-           'GL_EXT_texture_compression_s3tc,GL_EXT_texture_filter_anisotropic,ES3')
+           'GL_EXT_texture_compression_s3tc,GL_EXT_texture_filter_anisotropic,GL_OES_standard_derivatives,ES3')
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 
 
