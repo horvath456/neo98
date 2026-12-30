@@ -4,7 +4,7 @@ A Raspberry Pi Zero 2 W has a Cortex-A53, 512 MB of memory, a slow card and no
 Vulkan. This page is about Neo98 on such a board: building it on a PC, starting it
 from a text console or without a monitor, and what makes it quick enough there.
 [RASPBERRY-PI.md](RASPBERRY-PI.md) is about the Raspberry Pi 4 and 5, which build
-Neo98 themselves and also have the window and the 3D graphics.
+Neo98 themselves and also have the window and Vulkan.
 
 The package for the board has two programs: `neo98-kms`, which shows Windows on
 the whole screen without X11 or Wayland, and `neo98-cli` for console programs.
@@ -107,6 +107,37 @@ instructions a clock. What helps is to touch less.
 Two things were tried and left out: link-time optimisation of the host
 changed nothing, and a build with a recorded profile saved 6 % of the clocks,
 too little for a profile that has to be renewed with every change.
+
+### 3D graphics
+
+The GPU of a Zero 2 W has OpenGL ES 2.0 and no Vulkan. `tools/host_gles.cpp`
+draws Direct3D, OpenGL, Glide and the 3dfx card of DOS programs with it, without
+a window or a monitor. Neo98 takes it where it finds no Vulkan; `NEO98_GPU=gles`
+asks for it, `NEO98_GPU=none` does without a GPU.
+
+- Each combination of texture stages, fog and tests gets a shader of its own that
+  holds nothing else (`tools/gles_shaders.h`): a small GPU has no cheap branches.
+- Draws in a row with the same state go to the GPU as one. Vertices that come
+  transformed go there as the program wrote them.
+- A picture comes back into the memory of Windows only when somebody reads it.
+  A program that clears its whole picture or depth buffer does not wait for the
+  old one (`Gpu::Backend::Discard`).
+
+Pixel and vertex shaders (Direct3D 8 and 9) and volume textures are not there.
+The runtimes of DirectX 8 and 9 use it as a DirectX 7 driver. The largest texture
+of a Zero 2 W has 2048 x 2048 pixels.
+
+`tools/test_gles.py` runs the pixel tests of the Vulkan renderer on it, and
+`tools/test_gles_random.py` draws random pictures with both and compares them.
+`NEO98_GLES_WITHOUT` takes extensions away (a list with commas), `ES3` stands for
+everything beyond OpenGL ES 2.0, and `NEO98_GLES_DEVICE=software` computes on the
+processor. `NEO98_GLES_DEBUG=1` prints the shaders, `NEO98_GPU_STATS=1` counts
+at the end, and `NEO98_GLES_TEXTURE_MB` is the memory
+for textures. On x64 the renderer is in `neo98-kms`; `NEO98_WITH_GLES=1` builds it
+into the window host as well.
+
+So far it ran on the GPU of a PC and on Mesa's software driver, not on a
+Raspberry Pi.
 
 ### Address space
 

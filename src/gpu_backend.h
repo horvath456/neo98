@@ -367,6 +367,10 @@ class Backend
     // to change them): the picture the GPU holds for them goes into the
     // bytes first, and with will_write the next Begin uploads them again.
     virtual void Sync(const Surface &surface, bool will_write) = 0;
+    // The CPU is about to replace every byte of `surface` (a fill of the whole
+    // of it): as Sync with will_write, but what the GPU holds need not go into
+    // the bytes first.
+    virtual void Discard(const Surface &surface) { Sync(surface, true); }
     // Copy an entire colour buffer without changing the source. OpenGL's
     // PFD_SWAP_COPY uses this to keep its published front separate from back.
     // False leaves both buffers untouched; the caller supplies a CPU copy.

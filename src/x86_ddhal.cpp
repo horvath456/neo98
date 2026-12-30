@@ -2803,8 +2803,18 @@ unsigned Application::HalBlt(unsigned data)
     // The rasterizer's pictures into the bytes: the source is read, the
     // destination partly overwritten.
     if (has_src) HalSync(src.host, false);
-    HalSync(dst.host, true);
-
+    // A fill of the whole destination replaces the picture: a program that
+    // clears its frame or its Z buffer this way does not wait for the old one.
+    const bool replaced = fill && !(flags & (D::BltKeyDest | D::BltKeyDestOverride)) && dst.host &&
+                          clip_count == 1 && clips[0].left <= 0 && clips[0].top <= 0 &&
+                          clips[0].right >= dst.width && clips[0].bottom >= dst.height;
+    if (replaced && gpu_backend)
+    {
+        Gpu::Surface view;
+        view.bits = dst.host;
+        gpu_backend->Discard(view);
+    }
+    else HalSync(dst.host, true);
 
     // The destination bytes of the union of the clip rects.
     Rect touched = clips[0];

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../src/gpu_backend.h"
+#ifdef NEO98_TEST_GLES
+#include "host_gles.h"
+#else
 #include "host_vulkan.h"
+#endif
 #include "vulkan_texture.h"
 #include <algorithm>
 #include <cassert>
@@ -8,6 +12,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+// The same pictures of either renderer (tools/test_gles.py).
+#ifdef NEO98_TEST_GLES
+constexpr bool ProgrammableDriver = false;
+static Gpu::Backend *InstallRenderer() { return HostGles::Install(true); }
+#else
+constexpr bool ProgrammableDriver = true;
+static Gpu::Backend *InstallRenderer() { return HostVulkan::Install(); }
+#endif
 static void Test16(unsigned green_bits)
 {
     // Every packed value, including RGB555's unused high bit and padded rows.
@@ -364,6 +376,12 @@ static void TestResidentReads(Gpu::Backend &gpu)
         gpu.End();
     }
     // The third target evicts the first; the two resident targets stay lazy.
+    // The OpenGL ES renderer keeps four.
+    if (!ProgrammableDriver)
+    {
+        assert(memory[0][0] == 0xa5a5a5a5);
+        gpu.CpuAccess(surfaces[0].bits, false);
+    }
     assert(memory[0][0] == 0x11 && memory[1][0] == 0xa5a5a5a5);
     gpu.CpuAccess(surfaces[1].bits, false);
     assert(memory[1][0] == 0x1100);
@@ -385,6 +403,47 @@ static void TestResidentReads(Gpu::Backend &gpu)
         assert(memory[2][8 * 64 + 8] == (color & 0xffffff));
     }
     for (auto &s : surfaces) gpu.Release(s.bits, 64 * 64 * 4);
+}
+// The CPU fills a whole picture and then a whole depth buffer the GPU drew
+// on: the old one goes, the other one of the two stays.
+static void TestDiscard(Gpu::Backend &gpu)
+{
+    std::vector<unsigned> pixels(64 * 64);
+    std::vector<unsigned short> depths(64 * 64, 0xffff);
+    Gpu::Surface color, depth;
+    color.bits = reinterpret_cast<unsigned char *>(pixels.data());
+    color.width = color.height = 64; color.pitch = 256; color.bit_count = 32;
+    color.r_mask = 0xff0000; color.g_mask = 0xff00; color.b_mask = 0xff; color.handle = 120;
+    depth.bits = reinterpret_cast<unsigned char *>(depths.data());
+    depth.width = depth.height = 64; depth.pitch = 128; depth.bit_count = depth.z_bits = 16;
+    depth.depth = true; depth.handle = 121;
+    struct Vertex { float x, y, z, w; unsigned color; };
+    Gpu::Draw draw; draw.primitive = Gpu::TriangleList; draw.fvf = 0x44;
+    draw.stride = sizeof(Vertex); draw.vertex_count = 3; draw.primitive_count = 1;
+    Gpu::State state; state.viewport_width = state.viewport_height = 64;
+    state.render[7] = state.render[14] = 1; state.render[23] = 4;
+    auto triangle = [&](float size, float z, unsigned value) {
+        const Vertex vertices[] = {{0, 0, z, 1, value}, {size, 0, z, 1, value}, {0, size, z, 1, value}};
+        draw.vertices = reinterpret_cast<const unsigned char *>(vertices);
+        assert(gpu.Begin(color, &depth));
+        gpu.Draw(draw, state);
+        gpu.End();
+    };
+    triangle(64, .25f, 0xffff0000);
+    gpu.Discard(color);
+    std::fill(pixels.begin(), pixels.end(), 0x0000ffu);
+    triangle(128, .5f, 0xff00ff00);
+    gpu.Sync(color, false);
+    assert(pixels[8 * 64 + 8] == 0x0000ff && pixels[56 * 64 + 56] == 0x00ff00);
+    gpu.Discard(depth);
+    std::fill(depths.begin(), depths.end(), (unsigned short)0xffff);
+    triangle(64, .75f, 0xffff0000);
+    gpu.Sync(color, false);
+    gpu.SyncDepth(depth);
+    assert(pixels[8 * 64 + 8] == 0xff0000 && pixels[56 * 64 + 56] == 0x00ff00);
+    assert(std::abs(depths[8 * 64 + 8] - 0xbfff) < 4 && depths[56 * 64 + 56] == 0xffff);
+    gpu.Release(color.bits, 64 * 64 * 4);
+    gpu.Release(depth.bits, 64 * 64 * 2);
 }
 static void TestPrimitiveRanges(Gpu::Backend &gpu)
 {
@@ -656,19 +715,20 @@ int main()
     Test16(5);
     Test16(6);
     TestSignedBytesDecode();
-    auto *gpu = HostVulkan::Install();
+    auto *gpu = InstallRenderer();
     if (!gpu)
     {
-        fprintf(stderr, "No Vulkan device is available for this test.\n");
+        fprintf(stderr, "No device is available for this test.\n");
         return 77;
     }
-    TestSignedBytesShader(*gpu);
+    if (ProgrammableDriver) TestSignedBytesShader(*gpu);
     TestClippedSky(*gpu);
     TestBatches(*gpu);
     TestLargerDepth(*gpu);
     TestDepthValues(*gpu);
     TestPackedClip(*gpu);
     TestResidentReads(*gpu);
+    TestDiscard(*gpu);
     TestPrimitiveRanges(*gpu);
     if (!getenv("NEO98_D3D_DITHER")) TestDither(*gpu);
     std::vector<unsigned> pixels(64 * 64, 0x00ffffff);
@@ -736,7 +796,7 @@ int main()
         for (unsigned x = 16; x < 20; ++x)
             assert(packed[y * 20 + x] == 0xa5);
     }
-    assert(gpu->DriverModel8() && gpu->DriverModel9() && gpu->Glide());
+    assert(gpu->DriverModel8() == ProgrammableDriver && gpu->DriverModel9() == ProgrammableDriver && gpu->Glide());
     Gpu::Surface depth;
     assert(!gpu->Begin(surface, &depth));
     surface.bits = reinterpret_cast<unsigned char *>(pixels.data());

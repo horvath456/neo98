@@ -803,7 +803,15 @@ def build_host(source='neo98_host.cpp', name='neo98-host', replaced=None, saniti
                                      OUT / 'object-cache-fast')
             extra += [str(o) for o in protocol_objects]
             cflags += drm_flags
-            libs += ['-lwayland-server', '-lEGL', '-lGLESv2', '-lgbm', '-ldrm']
+            libs += ['-lwayland-server', '-ldrm']
+        # Not in the x64 window host: Vulkan is on every such PC, and the
+        # package would need libEGL and libgbm to start at all.
+        gles = with_gles(not native_x64())
+        if gles:
+            extra += gles_objects()
+            cflags += ['-DNEO98_WITH_GLES']
+        if host_media or gles:
+            libs += GLES_LIBRARIES
         extra += dos_vm_objects(FAST_FLAGS, OUT / 'object-cache-fast')
         cflags += ['-DNEO98_WITH_DOSBOX']
         return build_fast('neo98_linux.cpp', name, compile_flags=cflags, link_flags=['-lz', *libs], extra_inputs=extra,
@@ -924,7 +932,8 @@ def build_kms_host(*, vulkan=None, host_media=None):
 
     host_media: build host media in (with_host_media), as build_host does.
     vulkan: as build_host, Vulkan unless NEO98_WITH_VULKAN=0; the cross build
-    has no Vulkan, its boards have no GPU for it (docs/LINUX-ARM64.md)."""
+    has no Vulkan, its boards have no GPU for it (docs/LINUX-ARM64.md). They
+    draw with OpenGL ES (with_gles)."""
     if not linux_host():
         raise RuntimeError('neo98-kms is built for Linux')
     os.environ['PATH'] = neo98.tool_environment()['PATH']
@@ -948,7 +957,7 @@ def build_kms_host(*, vulkan=None, host_media=None):
     drm_flags = subprocess.check_output(['pkg-config', '--cflags', 'libdrm', 'libinput', 'libudev', 'glib-2.0'], text=True).split()
     protocols, protocol_objects, _ = wayland_protocols()
     cflags = [*sdl_flags, *drm_flags]
-    libs = [*sdl_libs, '-ldrm', '-linput', '-ludev', '-lwayland-server', '-lEGL', '-lGLESv2', '-lgbm', '-l:libgdk_pixbuf-2.0.so.0', '-lgio-2.0', '-lgobject-2.0', '-lglib-2.0']
+    libs = [*sdl_libs, '-ldrm', '-linput', '-ludev', '-lwayland-server', *GLES_LIBRARIES, '-l:libgdk_pixbuf-2.0.so.0', '-lgio-2.0', '-lgobject-2.0', '-lglib-2.0']
     cache = OUT / 'object-cache-fast'
     if host_media:
         cflags += ['-DNEO98_WITH_HOST_MEDIA']
@@ -962,6 +971,9 @@ def build_kms_host(*, vulkan=None, host_media=None):
         extra += vulkan_objects()
         cflags += ['-DNEO98_WITH_VULKAN']
         libs += ['-lvulkan']
+    if with_gles(True):
+        extra += gles_objects()
+        cflags += ['-DNEO98_WITH_GLES']
     extra += dos_vm_objects(FAST_FLAGS, cache)
     cflags += ['-DNEO98_WITH_DOSBOX']
     return build_fast('neo98_kms.cpp', 'neo98-kms', compile_flags=cflags, link_flags=['-lz', *libs], extra_inputs=extra)
@@ -992,14 +1004,34 @@ def vulkan_objects():
                            neo98.tool_environment(), OUT / 'object-cache-fast')
 
 
+GLES_LIBRARIES = ['-lEGL', '-lGLESv2', '-lgbm']
+
+
+def with_gles(usually):
+    """Whether a Linux host carries the OpenGL ES 2.0 renderer beside Vulkan
+    (tools/host_gpu.h): it draws where the GPU has no Vulkan, or on
+    NEO98_GPU=gles. NEO98_WITH_GLES=0 leaves it out, NEO98_WITH_GLES=1 puts it
+    in."""
+    return linux_host() and os.environ.get('NEO98_WITH_GLES', '1' if usually else '0') == '1'
+
+
+def gles_objects():
+    """Compile the OpenGL ES 2.0 renderer, for GPUs without Vulkan."""
+    from native_build import compile_objects
+    return compile_objects(ROOT, [ROOT / 'tools/host_gles.cpp'], FAST_FLAGS,
+                           neo98.tool_environment(), OUT / 'object-cache-fast')
+
+
 def build_probe(*, vulkan=False):
     """Build the headless native runner used for Linux graphics and app tests."""
     if vulkan:
         if not linux_host():
             raise RuntimeError('The Vulkan probe requires Linux')
+        gles = with_gles(False)
         return build_fast('probe_application.cpp', 'neo98-probe-vulkan',
-                          compile_flags=['-DNEO98_WITH_VULKAN'], link_flags=['-lvulkan'],
-                          extra_inputs=vulkan_objects())
+                          compile_flags=['-DNEO98_WITH_VULKAN', *(['-DNEO98_WITH_GLES'] if gles else [])],
+                          link_flags=['-lvulkan', *(GLES_LIBRARIES if gles else [])],
+                          extra_inputs=[*vulkan_objects(), *(gles_objects() if gles else [])])
     return build_fast('probe_application.cpp', 'neo98-probe')
 
 
