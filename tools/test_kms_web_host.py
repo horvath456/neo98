@@ -58,7 +58,11 @@ class Browser:
 
     def send(self, *values):
         mask = os.urandom(4)
-        self.socket.sendall(bytes([0x82, 0x80 | len(values)]) + mask + bytes(v ^ mask[i % 4] for i, v in enumerate(values)))
+        try:
+            self.socket.sendall(bytes([0x82, 0x80 | len(values)]) + mask + bytes(v ^ mask[i % 4] for i, v in enumerate(values)))
+        except (BrokenPipeError, ConnectionResetError):
+            # The host has closed it, with pictures still on their way here.
+            self.closed = True
 
     def pointer(self, x, y, buttons=0):
         self.send(2, x & 255, x >> 8, y & 255, y >> 8, buttons)
