@@ -18,10 +18,10 @@
 #include <vector>
 // The same pictures of either renderer (tools/test_gles.py).
 #ifdef NEO98_TEST_GLES
-constexpr bool ProgrammableDriver = false;
+constexpr bool SmallGpu = true;   // keeps four targets, and may be coarse
 static Gpu::Backend *InstallRenderer() { return HostGles::Install(true); }
 #else
-constexpr bool ProgrammableDriver = true;
+constexpr bool SmallGpu = false;
 static Gpu::Backend *InstallRenderer() { return HostVulkan::Install(); }
 #endif
 static void Test16(unsigned green_bits)
@@ -501,7 +501,7 @@ static void TestResidentReads(Gpu::Backend &gpu)
     }
     // The third target evicts the first; the two resident targets stay lazy.
     // The OpenGL ES renderer keeps four.
-    if (!ProgrammableDriver)
+    if (SmallGpu)
     {
         assert(memory[0][0] == 0xa5a5a5a5);
         gpu.CpuAccess(surfaces[0].bits, false);
@@ -910,7 +910,7 @@ int main()
         fprintf(stderr, "No device is available for this test.\n");
         return 77;
     }
-    if (ProgrammableDriver) TestSignedBytesShader(*gpu);
+    TestSignedBytesShader(*gpu);
     TestClippedSky(*gpu);
     TestAreas(*gpu);
     TestBatches(*gpu);
@@ -990,7 +990,7 @@ int main()
         for (unsigned x = 16; x < 20; ++x)
             assert(packed[y * 20 + x] == 0xa5);
     }
-    assert(gpu->DriverModel8() == ProgrammableDriver && gpu->DriverModel9() == ProgrammableDriver && gpu->Glide());
+    assert(gpu->DriverModel8() && gpu->DriverModel9() && gpu->Glide());
     Gpu::Surface depth;
     assert(!gpu->Begin(surface, &depth));
     surface.bits = reinterpret_cast<unsigned char *>(pixels.data());
@@ -1013,7 +1013,7 @@ int main()
     };
     auto near = [](unsigned a, unsigned b) { return a > b ? a - b <= 1 : b - a <= 1; };
     // A depth the shader works out from 1/w: a VideoCore IV has 16 good bits.
-    auto near_shader = [&](unsigned a, unsigned b) { return near(a, b) || (!ProgrammableDriver && (a > b ? a - b : b - a) < 0x200); };
+    auto near_shader = [&](unsigned a, unsigned b) { return near(a, b) || (SmallGpu && (a > b ? a - b : b - a) < 0x200); };
     Vertex translucent[] = {{4, 4, 0, 1, 0x80ff0000}, {60, 4, 0, 1, 0x80ff0000}, {4, 60, 0, 1, 0x80ff0000}};
     assert(gpu->Begin(surface, nullptr));
     gpu->Clear(1, 0xff0000ff, 1, 0, nullptr, 0, state);

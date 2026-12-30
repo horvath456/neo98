@@ -57,14 +57,14 @@ using Shaders::Recipe;
 float PixelCentre(int subpixel_bits) { return subpixel_bits > 0 && subpixel_bits < 7 ? .5f - 1.0f / float(1 << subpixel_bits) : 63.0f / 128; }
 
 // What a vertex attribute of a program is called.
-enum Where : unsigned char { AtPosition, AtDiffuse, AtSpecular, AtPointSize, AtColor, AtSet, WhereEnd = AtSet + 8 };
+enum Where : unsigned char { AtPosition, AtDiffuse, AtSpecular, AtPointSize, AtColor, AtSet, WhereEnd = AtSet + 16 };
 
 // Everything a draw needs besides its vertices, zeroed as a whole and compared
 // by its bytes: draws with the same Setup are one draw.
 struct Setup
 {
     Recipe recipe;
-    struct Item { unsigned where, floats /* 0: four bytes of colour */, offset; } items[WhereEnd];
+    struct Item { unsigned char where, floats /* 0: four bytes of colour */; unsigned short offset; } items[WhereEnd];
     unsigned item_count, stride;
     GLuint texture[8];
     unsigned cube;   // bit per stage
@@ -84,6 +84,21 @@ struct Program
     GLuint name = 0;
     GLint uniform[Shaders::UEnd], attribute[WhereEnd];
     float value[Shaders::UEnd][4] = {};
+    // The constants of the vertex and the pixel program, four floats each,
+    // and where the first one of the pixel program is.
+    std::vector<GLint> constant_at;
+    std::vector<float> constants;
+    size_t pixel_constants = 0;
+};
+// A Direct3D program the renderer was given, and what it was made for:
+// `integers` and `booleans` are the constants its loops and conditions read.
+struct Translated
+{
+    std::vector<unsigned> tokens;
+    bool pixel = false, good = false;
+    Shaders::Unit unit;
+    struct Made { int integers[16][4] = {}; unsigned booleans = 0; unsigned number = 0; };
+    std::vector<Made> made;
 };
 
 struct Sampler
@@ -151,7 +166,7 @@ class Gles final : public Gpu::Backend
     {
         bool bgra = false, frag_depth = false, derivatives = false, s3tc = false, max_level = false, minmax = false;
         bool read_depth = false, anisotropy = false, es3 = false;
-        int size = 2048, attributes = 8;
+        int size = 2048, attributes = 8, varyings = 8, vertex_uniforms = 128;
         float points[2] = {1, 1}, max_anisotropy = 1;
     } has;
     float pixel_centre = PixelCentre(0), grid = 0;   // grid: a step of it, for Shaders::Recipe::round_corners
@@ -212,6 +227,10 @@ class Gles final : public Gpu::Backend
     std::unordered_map<TextureKey, std::unique_ptr<Texture>, TextureHash> textures;
     size_t texture_bytes = 0, texture_budget = 0;
     std::unordered_map<std::string, std::unique_ptr<Program>> programs;
+    std::vector<std::unique_ptr<Translated>> translated;
+    std::unordered_map<unsigned long long, Translated *> translated_by_key[2];
+    std::vector<Shaders::Variant> variants = std::vector<Shaders::Variant>(1);   // by the numbers in a recipe; 0 is none
+    std::vector<float> next_constants;           // of the draw being prepared, as Program::constants
     GLuint fog_texture = 0;
     unsigned char fog_table[64] = {};
     bool fog_ready = false;
@@ -283,6 +302,7 @@ class Gles final : public Gpu::Backend
     struct
     {
         Setup setup;
+        std::vector<float> constants;
         std::vector<unsigned char> vertices;
         std::vector<unsigned short> indices;
         unsigned count = 0;
@@ -1240,7 +1260,9 @@ class Gles final : public Gpu::Backend
         Program &p = *slot;
         std::fill(std::begin(p.uniform), std::end(p.uniform), -1);
         std::fill(std::begin(p.attribute), std::end(p.attribute), -1);
-        const Shaders::Source source = Shaders::Write(recipe);
+        const Shaders::Variant *vertex_program = recipe.vertex_program ? &variants[recipe.vertex_program] : nullptr;
+        const Shaders::Variant *pixel_program = recipe.pixel_program ? &variants[recipe.pixel_program] : nullptr;
+        const Shaders::Source source = Shaders::Write(recipe, vertex_program, pixel_program);
         const GLuint vertex = Compile(GL_VERTEX_SHADER, source.vertex), fragment = Compile(GL_FRAGMENT_SHADER, source.fragment);
         if (!vertex || !fragment) return &p;
         const GLuint program = glCreateProgram();
@@ -1265,8 +1287,16 @@ class Gles final : public Gpu::Backend
                 p.uniform[i] = glGetUniformLocation(program, uniform.c_str());
         static const char *const names[] = {"position", "diffuse", "specular", "point_size", "color"};
         for (unsigned i = 0; i < AtSet; ++i) p.attribute[i] = glGetAttribLocation(program, names[i]);
-        for (unsigned i = 0; i < 8; ++i)
-            p.attribute[AtSet + i] = glGetAttribLocation(program, ((recipe.vertices == Shaders::Packed ? "p" : "c") + std::to_string(i)).c_str());
+        const char *const set = recipe.vertices == Shaders::Packed ? "p" : recipe.vertices == Shaders::Programmed ? "v" : "c";
+        for (unsigned i = 0; AtSet + i < WhereEnd; ++i)
+            p.attribute[AtSet + i] = glGetAttribLocation(program, (set + std::to_string(i)).c_str());
+        for (const auto *used : {vertex_program, pixel_program})
+        {
+            if (used == pixel_program) p.pixel_constants = p.constant_at.size();
+            for (size_t i = 0; used && i < used->unit->constants.size(); ++i)
+                p.constant_at.push_back(glGetUniformLocation(program, (Shaders::ConstantsName[used->unit->pixel] + ("[" + std::to_string(i) + "]")).c_str()));
+        }
+        p.constants.assign(p.constant_at.size() * 4, 0);   // as OpenGL starts them
         gl.program = program;
         glUseProgram(program);
         for (int i = 0; i < 8; ++i)
@@ -1274,7 +1304,98 @@ class Gles final : public Gpu::Backend
         if (const GLint at = glGetUniformLocation(program, "fog_table"); at >= 0) glUniform1i(at, 2);
         return &p;
     }
-    bool Apply(const Setup &s)
+    // The program of the guest's `shader`, translated once. The key is the
+    // driver's; the tokens decide.
+    Translated *TranslatedOf(const Gpu::Shader &shader, bool pixel)
+    {
+        auto same = [&](const Translated &t) {
+            return t.pixel == pixel && t.tokens.size() == shader.count && !memcmp(t.tokens.data(), shader.tokens, size_t(shader.count) * 4);
+        };
+        auto &slot = translated_by_key[pixel][shader.key];
+        if (slot && same(*slot)) return slot;
+        if (shader.count < 2 || shader.count > 65536) return nullptr;
+        for (auto &t : translated)
+            if (same(*t)) return slot = t.get();
+        translated.push_back(std::make_unique<Translated>());
+        Translated &t = *(slot = translated.back().get());
+        t.tokens.assign(shader.tokens, shader.tokens + shader.count);
+        t.pixel = pixel;
+        std::string error;
+        t.good = Shaders::Translate(shader.tokens, shader.count, pixel, t.unit, error);
+        if (t.good && !pixel && __builtin_popcount(t.unit.inputs) > has.attributes)
+        {
+            t.good = false;
+            error = "more inputs than the " + std::to_string(has.attributes) + " of this GPU";
+        }
+        if (!t.good) fprintf(stderr, "OpenGL ES: %s program: %s\n", pixel ? "pixel" : "vertex", error.c_str());
+        return &t;
+    }
+    // The number of the program for a recipe, with its constants added to
+    // next_constants; 0 when it cannot be used.
+    unsigned Programmed(const Gpu::Shader &shader, bool pixel, const Gpu::State &state, const Shaders::Unit *&unit)
+    {
+        Translated *t = TranslatedOf(shader, pixel);
+        if (!t || !t->good) return 0;
+        const Shaders::Unit &u = t->unit;
+        unit = &u;
+        const auto &integers = pixel ? state.ps_integers : state.vs_integers;
+        const unsigned *booleans = pixel ? state.ps_booleans : state.vs_booleans;
+        Translated::Made wanted;
+        for (unsigned i = 0; i < 16; ++i)
+        {
+            if (u.integers >> i & 1) memcpy(wanted.integers[i], integers[i], sizeof wanted.integers[i]);
+            if (u.booleans >> i & 1 && booleans[i]) wanted.booleans |= 1u << i;
+        }
+        for (const auto &made : t->made)
+            if (made.booleans == wanted.booleans && !memcmp(made.integers, wanted.integers, sizeof made.integers)) wanted.number = made.number;
+        if (!wanted.number)
+        {
+            if (variants.size() > 0xffff) return 0;
+            Shaders::Variant v;
+            v.unit = &u;
+            for (unsigned i = 0; i < 16; ++i)
+            {
+                const std::string n = std::to_string(i);
+                if (u.booleans >> i & 1) v.numbers += "const int kb_" + n + "=" + (wanted.booleans >> i & 1 ? "1" : "0") + ";\n";
+                if (!(u.integers >> i & 1)) continue;
+                v.numbers += "const ivec4 ki_" + n + "=ivec4(";
+                for (unsigned c = 0; c < 4; ++c) v.numbers += (c ? "," : "") + std::to_string(wanted.integers[i][c]);
+                v.numbers += ");\n";
+            }
+            wanted.number = unsigned(variants.size());
+            variants.push_back(std::move(v));
+            t->made.push_back(wanted);
+        }
+        const float (*const values)[4] = pixel ? state.ps_constants : state.vs_constants;
+        const unsigned most = pixel ? Gpu::State::PixelConstants : Gpu::State::VertexConstants;
+        const size_t at = next_constants.size();
+        next_constants.resize(at + u.constants.size() * 4);
+        float *out = next_constants.data() + at;
+        for (const unsigned n : u.constants)
+        {
+            if (n < most) memcpy(out, values[n], 16);
+            out += 4;
+        }
+        for (const auto &d : u.definitions) memcpy(next_constants.data() + at + d.at * 4, d.value, 16);
+        return wanted.number;
+    }
+    // The constants that changed, in one call for each program.
+    void ApplyConstants(Program &p, const std::vector<float> &wanted)
+    {
+        const size_t count = std::min(p.constant_at.size(), wanted.size() / 4);
+        if (!count || !memcmp(p.constants.data(), wanted.data(), count * 16)) return;
+        for (const bool pixel : {false, true})
+        {
+            size_t first = pixel ? p.pixel_constants : 0, last = pixel ? count : std::min(p.pixel_constants, count);
+            auto same = [&](size_t i) { return !memcmp(&p.constants[i * 4], &wanted[i * 4], 16); };
+            while (first < last && same(first)) ++first;
+            while (first < last && same(last - 1)) --last;
+            if (first == last) continue;
+            memcpy(&p.constants[first * 4], &wanted[first * 4], (last - first) * 16);
+            glUniform4fv(p.constant_at[first], GLsizei(last - first), &wanted[first * 4]);
+        }
+    }
+    bool Apply(const Setup &s, const std::vector<float> &constants)
     {
         const GLuint framebuffer = target ? FramebufferOf(target->texture, depth ? depth->texture : 0) : 0;
         if (!framebuffer) return false;
@@ -1288,6 +1409,7 @@ class Gles final : public Gpu::Backend
                 memcpy(p.value[i], s.uniform[i], sizeof p.value[i]);
                 glUniform4fv(p.uniform[i], 1, s.uniform[i]);
             }
+        ApplyConstants(p, constants);
         for (unsigned i = 0; i < 8; ++i)
             if (s.texture[i]) BindTexture(i, s.cube & (1u << i) ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, s.texture[i]);
         if (memcmp(gl.viewport, s.viewport, sizeof gl.viewport))
@@ -1343,9 +1465,10 @@ class Gles final : public Gpu::Backend
         }
         return true;
     }
-    void Submit(const Setup &s, GLenum mode, const unsigned char *vertices, unsigned first, unsigned count, const unsigned short *indices)
+    void Submit(const Setup &s, const std::vector<float> &constants, GLenum mode, const unsigned char *vertices, unsigned first, unsigned count,
+                const unsigned short *indices)
     {
-        if (!Apply(s)) return;
+        if (!Apply(s, constants)) return;
         const Program &p = *ProgramFor(s.recipe);
         unsigned arrays = 0;
         for (unsigned i = 0; i < s.item_count; ++i)
@@ -1380,7 +1503,7 @@ class Gles final : public Gpu::Backend
     {
         if (!batch.count) return;
         batch.count = 0;   // Submit does not come back here, but its helpers might
-        Submit(batch.setup, GL_TRIANGLES, batch.vertices.data(), 0, unsigned(batch.indices.size()), batch.indices.data());
+        Submit(batch.setup, batch.constants, GL_TRIANGLES, batch.vertices.data(), 0, unsigned(batch.indices.size()), batch.indices.data());
         ForgetBatch();
     }
     template <class Emit> static void ForTriangles(unsigned primitive, unsigned count, Emit &&emit)
@@ -1408,8 +1531,9 @@ class Gles final : public Gpu::Backend
             // A few vertices out of a large buffer: only those.
             const bool sparse = span > count * 4 + 64;
             const unsigned adds = sparse ? count : span;
-            if (batch.count && (batch.count + adds > 65535 || memcmp(&batch.setup, &next, sizeof next))) FlushBatch();
-            if (!batch.count) batch.setup = next;
+            if (batch.count && (batch.count + adds > 65535 || memcmp(&batch.setup, &next, sizeof next) || batch.constants != next_constants))
+                FlushBatch();
+            if (!batch.count) { batch.setup = next; batch.constants = next_constants; }
             const size_t at = batch.vertices.size();
             batch.vertices.resize(at + size_t(adds) * stride);
             if (sparse)
@@ -1432,11 +1556,11 @@ class Gles final : public Gpu::Backend
                 for (const unsigned i : {a, b, b, c, c, a}) wire.push_back((unsigned short)(index(i) - low));
             });
             if (!wire.empty())
-                Submit(next, GL_LINES, vertices + size_t(low) * stride, 0, unsigned(wire.size()), wire.data());
+                Submit(next, next_constants, GL_LINES, vertices + size_t(low) * stride, 0, unsigned(wire.size()), wire.data());
             return;
         }
         static const GLenum modes[] = {GL_POINTS, GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN};
-        Submit(next, triangles && fill_mode == 1 ? GL_POINTS : modes[primitive], vertices, first, count, indices);
+        Submit(next, next_constants, triangles && fill_mode == 1 ? GL_POINTS : modes[primitive], vertices, first, count, indices);
     }
 
     // The D3DRENDERSTATE_ values that are neither the shader's nor the
@@ -1526,7 +1650,7 @@ class Gles final : public Gpu::Backend
     }
     void Uniform(unsigned at, const Fixed::Vec &v) { memcpy(next.uniform[at], v.v, 16); }
     void Item(unsigned where, unsigned floats, unsigned offset)
-    { next.items[next.item_count++] = {where, floats, offset}; }
+    { next.items[next.item_count++] = {(unsigned char)where, (unsigned char)floats, (unsigned short)offset}; }
     // Before anything is drawn on it, the picture has to be there.
     void Prepare()
     {
@@ -1642,6 +1766,8 @@ class Gles final : public Gpu::Backend
         has.es3 = !strncmp(version, "OpenGL ES 3", 11) && !listed(without, "ES3");
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &has.size);
         glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &has.attributes);
+        glGetIntegerv(GL_MAX_VARYING_VECTORS, &has.varyings);
+        glGetIntegerv(GL_MAX_VERTEX_UNIFORM_VECTORS, &has.vertex_uniforms);
         glGetFloatv(GL_ALIASED_POINT_SIZE_RANGE, has.points);
         GLint subpixel_bits = 0;
         glGetIntegerv(GL_SUBPIXEL_BITS, &subpixel_bits);
@@ -1675,10 +1801,15 @@ class Gles final : public Gpu::Backend
     }
     bool CompressedTextures() const override { return true; }
     bool TransformAndLight() const override { return true; }
-    bool DriverModel8() const override { return false; }
-    bool DriverModel9() const override { return false; }
-    bool PixelShaders() const override { return false; }
-    bool VertexShaders() const override { return false; }
+    bool SignedByteTextures() const override { return true; }
+    bool DriverModel8() const override { return !getenv("NEO98_D3D_DX7_DRIVER"); }
+    bool DriverModel9() const override { return DriverModel8() && !getenv("NEO98_D3D_DX8_DRIVER"); }
+    bool PixelShaders() const override { return !getenv("NEO98_D3D_NO_PIXEL_SHADERS"); }
+    bool VertexShaders() const override { return !getenv("NEO98_D3D_NO_VERTEX_SHADERS"); }
+    // Sixteen inputs, eight sets of coordinates beside two colours and the
+    // depth, and room for the 256 constants. The VideoCore IV has half of it.
+    bool ShaderModel2() const override { return has.derivatives && has.attributes >= 16 && has.varyings >= 11 && has.vertex_uniforms >= 270; }
+    bool VolumeTextures() const override { return false; }
     bool Glide() const override { return !getenv("NEO98_NO_GLIDE"); }
 
     bool Begin(const Gpu::Surface &surface, const Gpu::Surface *z) override
@@ -1808,8 +1939,9 @@ class Gles final : public Gpu::Backend
     {
         RenderProfile::Scope profile(RenderProfile::GpuDraw);
         const auto f = Gpu::VertexLayout::Of(draw.fvf);
-        if (!active || failed || !draw.vertices || state.vertex_shader.tokens || state.pixel_shader.tokens || draw.stride < f.stride ||
-            draw.primitive < Gpu::PointList || draw.primitive > Gpu::TriangleFan || draw.vertex_count > 1000000)
+        const bool programmed = state.vertex_shader.tokens != nullptr;
+        if (!active || failed || !draw.vertices || draw.primitive < Gpu::PointList || draw.primitive > Gpu::TriangleFan || draw.vertex_count > 1000000 ||
+            (programmed ? !draw.shader_inputs || draw.stride < 16 || draw.stride > 256 || draw.stride % 16 : draw.stride < f.stride))
             return;
         unsigned count = draw.index_count, low = 0, high = 0;
         if (!draw.indices)
@@ -1844,27 +1976,36 @@ class Gles final : public Gpu::Backend
         Use use(*this);
         const unsigned *render = state.render;
         memset(&next, 0, sizeof next);
+        next_constants.clear();
         Recipe &r = next.recipe;
         const int viewport[4] = {state.viewport_x, state.viewport_y, state.viewport_width ? state.viewport_width : target->width,
                                  state.viewport_height ? state.viewport_height : target->height};
         const float vw = float(viewport[2]), vh = float(viewport[3]);
-        // Which vertices go to the GPU as they are.
+        const Shaders::Unit *vertex_unit = nullptr, *pixel_unit = nullptr;
+        if (programmed && !(r.vertex_program = (unsigned short)Programmed(state.vertex_shader, false, state, vertex_unit))) return;
+        if (state.pixel_shader.tokens && !(r.pixel_program = (unsigned short)Programmed(state.pixel_shader, true, state, pixel_unit))) return;
+        // The stages that matter: those that compute something, or those the
+        // pixel program reads coordinates or a texture of.
         unsigned stages = 0;
-        while (stages < 8 && state.stage[stages][1] > 1) ++stages;
-        const bool flat = render[9] == 1 && draw.primitive != Gpu::PointList;
+        const unsigned read = pixel_unit ? pixel_unit->coordinates | pixel_unit->samplers | pixel_unit->matrices : 0;
+        while (stages < 8 && (pixel_unit ? read >> stages : state.stage[stages][1] > 1)) ++stages;
+        const unsigned with_coordinates = programmed ? 0 : pixel_unit ? pixel_unit->coordinates : (1u << stages) - 1;
+        // Which vertices go to the GPU as they are. OpenGL ES 2 has no flat
+        // shading, and what a vertex program computes is known only there.
+        const bool flat = render[9] == 1 && draw.primitive != Gpu::PointList && !programmed;
         unsigned transforms = 0;
         // Vertices that come transformed carry their texture coordinates as
         // they are, whatever matrix the stage still has set.
         for (unsigned i = 0; i < stages && (!f.transformed || f.clip_space); ++i)
-            if (state.stage[i][24] & 255)
+            if (with_coordinates >> i & 1 && state.stage[i][24] & 255)
                 for (unsigned k = 0; k < 16; ++k)
                     if (state.texture[i][k] != (k % 5 == 0 ? 1.0f : 0.0f)) { transforms |= 1u << i; break; }
         unsigned sets = 0;
         for (unsigned i = 0; i < stages; ++i)
-            if (f.texture[state.stage[i][11] & 7] >= 0) sets |= 1u << (state.stage[i][11] & 7);
-        const bool raw = f.transformed && !flat && !transforms && 4 + __builtin_popcount(sets) <= has.attributes;
+            if (with_coordinates >> i & 1 && f.texture[state.stage[i][11] & 7] >= 0) sets |= 1u << (state.stage[i][11] & 7);
+        const bool raw = !programmed && f.transformed && !flat && !transforms && 4 + __builtin_popcount(sets) <= has.attributes;
         const unsigned char *vertices = draw.vertices + (draw.indices ? size_t(draw.base_vertex) * draw.stride : 0);
-        r.vertices = !raw ? Shaders::Packed : f.clip_space ? Shaders::Clip : Shaders::Screen;
+        r.vertices = programmed ? Shaders::Programmed : !raw ? Shaders::Packed : f.clip_space ? Shaders::Clip : Shaders::Screen;
         r.stages = (unsigned char)stages;
         r.points = draw.primitive == Gpu::PointList || (draw.primitive >= Gpu::TriangleList && render[8] == 1);
         if (render[15] && render[25] >= 1 && render[25] <= 7)
@@ -1883,30 +2024,47 @@ class Gles final : public Gpu::Backend
         r.w_buffer = depth && render[7] == 2 && has.frag_depth;
         if (r.w_buffer)
             Uniform(Shaders::UWRange, state.w_near, 1 / std::max((state.w_far > state.w_near ? state.w_far : state.w_near + 1) - state.w_near, 1e-6f));
-        bool factor = false, second = r.add_specular || r.fog == 1;
+        bool factor = false, second = r.add_specular || r.fog == 1 || (pixel_unit && pixel_unit->colors & 2);
         for (unsigned i = 0; i < stages; ++i)
         {
             const unsigned *s = state.stage[i];
             auto &stage = r.stage[i];
-            const Gpu::StageOperation color(state, i, false, textured[i]), alpha(state, i, true, textured[i]);
-            stage.op = (unsigned char)color.op; stage.arg1 = (unsigned char)color.arg1; stage.arg2 = (unsigned char)color.arg2;
-            stage.alpha_op = (unsigned char)alpha.op; stage.alpha_arg1 = (unsigned char)alpha.arg1; stage.alpha_arg2 = (unsigned char)alpha.arg2;
-            for (const unsigned arg : {color.arg1, color.arg2, alpha.arg1, alpha.arg2})
+            if (pixel_unit)
             {
-                factor |= (arg & 15) == 3;
-                second |= (arg & 15) == 4;
+                if (pixel_unit->matrices >> i & 1)
+                    Uniform(Shaders::UBump + i, Fixed::Float(s[7]), Fixed::Float(s[8]), Fixed::Float(s[9]), Fixed::Float(s[10]));
+                if (pixel_unit->luminance >> i & 1) Uniform(Shaders::ULuminance + i, Fixed::Float(s[22]), Fixed::Float(s[23]));
             }
-            factor |= color.op == 14 || alpha.op == 14;
-            if (color.op == 22 || color.op == 23)
+            else
             {
-                Uniform(Shaders::UBump + i, Fixed::Float(s[7]), Fixed::Float(s[8]), Fixed::Float(s[9]), Fixed::Float(s[10]));
-                if (color.op == 23) Uniform(Shaders::ULuminance + i, Fixed::Float(s[22]), Fixed::Float(s[23]));
+                const Gpu::StageOperation color(state, i, false, textured[i]), alpha(state, i, true, textured[i]);
+                stage.op = (unsigned char)color.op; stage.arg1 = (unsigned char)color.arg1; stage.arg2 = (unsigned char)color.arg2;
+                stage.alpha_op = (unsigned char)alpha.op; stage.alpha_arg1 = (unsigned char)alpha.arg1; stage.alpha_arg2 = (unsigned char)alpha.arg2;
+                for (const unsigned arg : {color.arg1, color.arg2, alpha.arg1, alpha.arg2})
+                {
+                    factor |= (arg & 15) == 3;
+                    second |= (arg & 15) == 4;
+                }
+                factor |= color.op == 14 || alpha.op == 14;
+                if (color.op == 22 || color.op == 23)
+                {
+                    Uniform(Shaders::UBump + i, Fixed::Float(s[7]), Fixed::Float(s[8]), Fixed::Float(s[9]), Fixed::Float(s[10]));
+                    if (color.op == 23) Uniform(Shaders::ULuminance + i, Fixed::Float(s[22]), Fixed::Float(s[23]));
+                }
             }
-            if (!textured[i] || bound[i].slices) continue;
+            const unsigned set = s[11] & 7;
+            if (raw && pixel_unit && pixel_unit->coordinates >> i & 1)
+            {
+                stage.set = (unsigned char)set;
+                stage.size = f.texture[set] >= 0 ? (unsigned char)f.texture_size[set] : 0;
+            }
+            if (!textured[i] || bound[i].slices || (pixel_unit && !(pixel_unit->samplers >> i & 1))) continue;
             const Resolved found = Resolve(i, s, render[41] != 0);
             if (!found.good) return;
             stage.kind = bound[i].faces ? Shaders::Cube : Shaders::Flat;
-            if (bound[i].color_key && render[41]) stage.flags |= Shaders::ColorKey;
+            if (!pixel_unit && bound[i].color_key && render[41]) stage.flags |= Shaders::ColorKey;
+            // Texture::Decode makes them bytes from 0 to 255.
+            if (pixel_unit && bound[i].bump) stage.is_signed = bound[i].SignedBytes() ? 4 : 2;
             if (found.opaque) stage.flags |= Shaders::Opaque;
             if ((s[13] ? s[13] : s[12]) == 4) stage.flags |= Shaders::BorderU;
             if ((s[14] ? s[14] : s[12]) == 4) stage.flags |= Shaders::BorderV;
@@ -1921,7 +2079,7 @@ class Gles final : public Gpu::Backend
                 stage.flags |= Shaders::Biased;
                 next.uniform[i < 4 ? Shaders::UBiasLow : Shaders::UBiasHigh][i & 3] = std::clamp(bias, -16.0f, 16.0f);
             }
-            const unsigned set = s[11] & 7, projected = (s[24] & 256) ? s[24] & 255 : 0;
+            const unsigned projected = (s[24] & 256) ? s[24] & 255 : 0;
             if (stage.kind == Shaders::Flat && projected >= 1 && projected <= 4) stage.divisor = (unsigned char)projected;
             if (!raw) continue;
             stage.set = (unsigned char)set;
@@ -1941,7 +2099,7 @@ class Gles final : public Gpu::Backend
                     same = other == one;
                 }
                 if (same && one == 1) stage.divisor = 0;
-                else if (same) stage.flags |= Shaders::DivideEarly;
+                else if (same && !pixel_unit) stage.flags |= Shaders::DivideEarly;
             }
         }
         if (factor) Uniform(Shaders::UFactor, Fixed::Color(render[60]));
@@ -1949,6 +2107,18 @@ class Gles final : public Gpu::Backend
         Prepare();
         if (render[26]) target->dither = true;
         const bool w_depth = (state.projection[15] == 0 && state.projection[11] != 0) || state.w_far > 1;
+        if (programmed)
+        {
+            if (r.fog > 1) r.depth = Shaders::DepthZ;
+            r.diffuse = 1;
+            r.specular = second;
+            // Half a pixel, as far as pixel_centre goes.
+            Uniform(Shaders::UScreen, 2 * pixel_centre / vw, 2 * pixel_centre / vh, has.points[0], has.points[1]);
+            for (unsigned i = 0; i < 16 && i * 16 < draw.stride; ++i)
+                if (vertex_unit->inputs >> i & 1) Item(AtSet + i, 4, i * 16);
+            Issue(draw.primitive, vertices, draw.stride, draw.first_vertex, count, draw.indices, low, high, render[8]);
+            return;
+        }
         if (raw)
         {
             if (r.fog > 1) r.depth = f.clip_space || !w_depth ? Shaders::DepthZ : Shaders::DepthW;
@@ -1966,12 +2136,15 @@ class Gles final : public Gpu::Backend
             Issue(draw.primitive, vertices, draw.stride, draw.first_vertex, count, draw.indices, low, high, render[8]);
             return;
         }
-        Convert(draw, state, f, count, flat, stages, transforms, second, vw, vh);
+        unsigned coordinates = with_coordinates;
+        for (unsigned i = 0; i < stages && !pixel_unit; ++i)
+            if (r.stage[i].kind == Shaders::NoTexture) coordinates &= ~(1u << i);
+        Convert(draw, state, f, count, flat, stages, coordinates, transforms, second, vw, vh);
     }
     // Vertices the CPU transforms and lights (vulkan_fixed.h), and those whose
     // colour or coordinates it has to change.
     void Convert(const Gpu::Draw &draw, const Gpu::State &state, const Gpu::VertexLayout &f, unsigned count, bool flat, unsigned stages,
-                 unsigned transforms, bool second, float vw, float vh)
+                 unsigned coordinates, unsigned transforms, bool second, float vw, float vh)
     {
         Recipe &r = next.recipe;
         const unsigned *render = state.render;
@@ -2027,9 +2200,9 @@ class Gles final : public Gpu::Backend
         for (unsigned i = 0; i < stages; ++i)
         {
             auto &stage = r.stage[i];
-            if (stage.kind == Shaders::NoTexture) continue;
+            if (!(coordinates >> i & 1)) continue;
             stage.set = r.floats;
-            stage.size = (unsigned char)Shaders::Detail::FixedFunction::Coordinates(stage);
+            stage.size = (unsigned char)(r.pixel_program ? 4 : Shaders::Detail::Direct3DPipeline::Coordinates(stage));
             r.floats += stage.size;
         }
         Item(AtPosition, 4, 0);
@@ -2051,7 +2224,7 @@ class Gles final : public Gpu::Backend
             const unsigned colors[] = {color(v.color), color(v.specular)};
             memcpy(out, position, 16);
             memcpy(out + 16, colors, start - 16);
-            float floats[36];
+            float floats[8 + 8 * 4];
             unsigned n = 0;
             if (r.depth) floats[n++] = v.depth;
             if (r.points) floats[n++] = std::clamp(v.point_size, has.points[0], has.points[1]);
@@ -2059,11 +2232,12 @@ class Gles final : public Gpu::Backend
             for (unsigned i = 0; i < stages; ++i)
             {
                 const auto &stage = r.stage[i];
-                if (stage.kind == Shaders::NoTexture) continue;
+                if (!(coordinates >> i & 1)) continue;
                 const Fixed::Vec &t = v.tex[i];
                 floats[n++] = t[0];
                 floats[n++] = t[1];
-                if (stage.kind == Shaders::Cube) floats[n++] = t[2];
+                if (r.pixel_program) { floats[n++] = t[2]; floats[n++] = t[3]; }
+                else if (stage.kind == Shaders::Cube) floats[n++] = t[2];
                 else if (stage.divisor) floats[n++] = t[stage.divisor - 1u] != 0 ? t[stage.divisor - 1u] : 1;
             }
             memcpy(out + start, floats, n * 4);
@@ -2080,6 +2254,7 @@ class Gles final : public Gpu::Backend
             return;
         Use use(*this);
         memset(&next, 0, sizeof next);
+        next_constants.clear();
         Recipe &r = next.recipe;
         r.vertices = Shaders::Glide;
         r.points = primitive == Gpu::PointList;

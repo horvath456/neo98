@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "vulkan_program.h"
 #include "../src/d3d_shader_msl.h"
+#include "shader_text.h"
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
@@ -94,98 +95,16 @@ Compiler *GetCompiler()
     }();
     return value.get();
 }
-void Replace(std::string &s, const std::string &from, const std::string &to)
-{
-    size_t at = 0;
-    while ((at = s.find(from, at)) != std::string::npos)
-    {
-        s.replace(at, from.size(), to);
-        at += to.size();
-    }
-}
-std::vector<std::string> Arguments(const std::string &text)
-{
-    std::vector<std::string> args;
-    size_t start = 0;
-    int depth = 0;
-    for (size_t i = 0; i < text.size(); ++i)
-    {
-        if (text[i] == '(' || text[i] == '[')
-            ++depth;
-        else if (text[i] == ')' || text[i] == ']')
-            --depth;
-        else if (text[i] == ',' && !depth)
-        {
-            args.push_back(text.substr(start, i - start));
-            start = i + 1;
-        }
-    }
-    args.push_back(text.substr(start));
-    return args;
-}
-std::string Comparison(const std::string &s, unsigned size)
-{
-    int depth = 0;
-    for (size_t i = 0; i < s.size(); ++i)
-    {
-        if (s[i] == '(' || s[i] == '[')
-            ++depth;
-        else if (s[i] == ')' || s[i] == ']')
-            --depth;
-        else if (!depth && (s[i] == '<' || s[i] == '>'))
-        {
-            const bool equal = i + 1 < s.size() && s[i + 1] == '=';
-            const char *op = s[i] == '<' ? (equal ? "lessThanEqual" : "lessThan")
-                                         : (equal ? "greaterThanEqual" : "greaterThan");
-            const std::string type = "vec" + std::to_string(size);
-            return std::string(op) + "(" + type + "(" + s.substr(0, i) + ")," + type + "(" +
-                   s.substr(i + 1 + equal) + "))";
-        }
-    }
-    return s;
-}
-// Adapt only expressions emitted by the checked D3D token parser. Balanced
-// argument parsing preserves nested swizzles, constructors and comparisons.
+using ShaderText::Replace;
+// The calls GLSL writes in another way.
 std::string Calls(const std::string &s)
 {
-    std::string out;
-    for (size_t i = 0; i < s.size();)
-    {
-        const char *call = s.compare(i, 7, "select(") == 0 ? "select"
-                           : s.compare(i, 4, "any(") == 0  ? "any"
-                                                           : nullptr;
-        if (!call)
-        {
-            out += s[i++];
-            continue;
-        }
-        const size_t start = i + strlen(call) + 1;
-        size_t end = start;
-        unsigned depth = 1;
-        for (; end < s.size() && depth; ++end)
-        {
-            if (s[end] == '(')
-                ++depth;
-            else if (s[end] == ')')
-                --depth;
-        }
-        if (depth)
-        {
-            out += s.substr(i);
-            break;
-        }
-        auto args = Arguments(s.substr(start, end - start - 1));
-        for (auto &a : args)
-            a = Calls(a);
-        if (!strcmp(call, "select") && args.size() == 3)
-            out += "mix(" + args[0] + "," + args[1] + "," + Comparison(args[2], 4) + ")";
-        else if (!strcmp(call, "any") && args.size() == 1)
-            out += "any(" + Comparison(args[0], 3) + ")";
-        else
-            out += s.substr(i, end - i);
-        i = end;
-    }
-    return out;
+    return ShaderText::Calls(s, [](const std::string &name, const std::vector<std::string> &args) -> std::string {
+        if (name == "select" && args.size() == 3)
+            return "mix(" + args[0] + "," + args[1] + "," + ShaderText::Comparison(args[2], 4) + ")";
+        if (name == "any" && args.size() == 1) return "any(" + ShaderText::Comparison(args[0], 3) + ")";
+        return "";
+    });
 }
 std::string Body(std::string msl, bool pixel)
 {

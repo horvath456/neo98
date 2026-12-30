@@ -6,14 +6,16 @@
 // tools/shaders/linux_basic.frag and linux_glide.frag decide per pixel is
 // decided here. The formulas are the ones of those files.
 #pragma once
+#include "gles_program.h"
 #include <cstring>
 #include <string>
 namespace HostGles::Shaders
 {
 // Where the vertices come from: Direct3D's screen coordinates (XYZRHW) and
 // OpenGL's clip coordinates as the guest wrote them, vertices the CPU worked
-// out (model space, flat shading, texture matrices), and Glide's.
-enum Vertices : unsigned char { Screen, Clip, Packed, Glide };
+// out (model space, flat shading, texture matrices), a vertex program, and
+// Glide's.
+enum Vertices : unsigned char { Screen, Clip, Packed, Programmed, Glide };
 enum Depth : unsigned char { NoDepth, DepthW, DepthZ, DepthPacked };
 enum TextureKind : unsigned char { NoTexture, Flat, Cube };
 enum StageFlags : unsigned char
@@ -32,6 +34,7 @@ struct Stage
     // Coordinates from the guest's vertices: the set and how many floats it
     // has (0: none). Packed: the first float and how many there are.
     unsigned char set, size;
+    unsigned char is_signed;   // a pixel program reads this many channels of the texture from -1 to 1
 };
 struct Tmu
 {
@@ -51,6 +54,13 @@ struct Recipe
     Tmu tmu[2];
     unsigned char color_invert, alpha_invert, chroma_key, alpha_mask, fog_mode, fog_flags, depth_mode;
     unsigned char round_corners;        // the GPU cuts corners off to its grid instead of rounding them (UGrid)
+    unsigned short vertex_program, pixel_program;   // numbers of the renderer for a Variant each, or 0
+};
+// A Direct3D program with the numbers its loops and conditions need.
+struct Variant
+{
+    const Unit *unit = nullptr;
+    std::string numbers;
 };
 // The detail and the trilinear factors of Glide need the level of the pixel.
 inline bool WantsLevel(const Tmu &t)
@@ -59,7 +69,7 @@ inline bool WantsLevel(const Tmu &t)
 enum Uniform : unsigned
 {
     UScreen, UFactor, UFogColor, UFog, UAlphaReference, UWRange, UBiasLow, UBiasHigh,
-    UBump, ULuminance = UBump + 8, UGrid = ULuminance + 8, UEnd,
+    UBump, ULuminance = UBump + 8, UGrid = ULuminance + 8, UEnd,   // UScreen of a vertex program: half a pixel, the sizes of points
     // Glide's, in places the fixed function ones do not need at the same time.
     UConstant = UFactor, UOther = UBump, UChroma, UScale0, UScale1, UDetail0, UDetail1, USize, UDepth
 };
@@ -76,9 +86,11 @@ inline std::string LuminanceName(unsigned i) { return "luminance" + N(i); }
 // Half a step of the grid away from the middle, towards which the GPU cuts.
 inline std::string RoundCorners(const Recipe &r) { return r.round_corners ? "gl_Position.xy+=sign(gl_Position.xy)*grid.xy*gl_Position.w;\n" : ""; }
 
-class FixedFunction
+// The Direct3D pipeline: its own stages, or programs in their place.
+class Direct3DPipeline
 {
     const Recipe &r;
+    const Variant *const vertex, *const pixel;
     bool diffuse = false, specular = false, factor = false;
 
     std::string Value(unsigned arg, unsigned stage)
@@ -142,16 +154,92 @@ class FixedFunction
         return inside ? v : "clamp(" + v + ",0.0,1.0)";
     }
 
+    // Outside a texture with D3DTADDRESS_BORDER: transparent black. A linear
+    // filter fades to it over the texel around the edge; the sampler itself
+    // repeats the last texel there.
+    static std::string Border(const Stage &s, unsigned i, const std::string &uv, const std::string &value)
+    {
+        std::string out;
+        for (unsigned axis = 0; axis < 2; ++axis)
+            if (s.kind == Flat && (s.flags & (axis ? BorderV : BorderU)))
+            {
+                const std::string c = uv + (axis ? ".y" : ".x");
+                if (s.flags & SoftBorder)
+                    out += value + "*=clamp((0.5-abs(" + c + "-0.5))*" + LuminanceName(i) + (axis ? ".w" : ".z") + "+0.5,0.0,1.0);\n";
+                else out += "if(" + c + "<0.0||" + c + ">=1.0)" + value + "=vec4(0.0);\n";
+            }
+        return out;
+    }
+    static std::string Bias(const Stage &s, unsigned i)
+    { return s.flags & Biased ? std::string(i < 4 ? "bias_low." : "bias_high.") + "xyzw"[i & 3] : ""; }
+    // How the pixel program reads the texture of stage i: the functions its
+    // text calls (gles_program.h).
+    std::string Sampling(unsigned i) const
+    {
+        const Stage &s = r.stage[i];
+        const std::string n = N(i), &text = pixel->unit->body;
+        std::string out;
+        auto function = [&](const char *name, const char *more, const std::string &uv, const std::string &bias, const std::string &last) {
+            if (!Calls(text, name + n)) return;
+            out += std::string("vec4 ") + name + n + "(vec4 c" + more + "){";
+            if (s.kind == NoTexture) { out += "return vec4(0.0,0.0,0.0,1.0);}\n"; return; }
+            std::string by = Bias(s, i);
+            if (!bias.empty()) by = by.empty() ? bias : bias + "+" + by;
+            if (!by.empty()) by = "," + by;
+            if (s.kind == Cube) out += "vec4 v=textureCube(s" + n + "," + (*more ? "vec3(" + uv + ",0.0)" : "c.xyz") + by + ");\n";
+            else out += "vec2 uv=" + uv + ";vec4 v=texture2D(s" + n + ",uv" + by + ");\n" + Border(s, i, "uv", "v");
+            if (s.flags & Opaque) out += "v.a=1.0;\n";
+            if (s.is_signed == 2) out += "v.xy=(v.xy*255.0-128.0)/127.0;\n";
+            if (s.is_signed == 4) out += "v=(v*255.0-128.0)/127.0;\n";
+            out += last + "return v;}\n";
+        };
+        const std::string divisor = s.divisor ? std::string("c.") + "xyzw"[(s.divisor - 1) & 3] : "";
+        const std::string moved = "c.xy+vec2(dot(b.xy," + BumpName(i) + ".xz),dot(b.xy," + BumpName(i) + ".yw))";
+        function("sample", "", "c.xy", "", "");
+        function("project", "", s.divisor ? "c.xy/(" + divisor + "!=0.0?" + divisor + ":1.0)" : "c.xy", "", "");
+        function("biased", "", "c.xy", "c.w", "");
+        function("offset", ",vec4 b", moved, "", "");
+        function("offset_lit", ",vec4 b", moved, "", "v.rgb*=clamp(b.z*" + LuminanceName(i) + ".x+" + LuminanceName(i) + ".y,0.0,1.0);");
+        if (Calls(text, "matrix" + n))
+            out += "vec4 matrix" + n + "(vec4 a,vec4 b){return vec4(a.xy+vec2(dot(b.xy," + BumpName(i) + ".xz),dot(b.xy," + BumpName(i) + ".yw)),a.zw);}\n";
+        return out;
+    }
+    static bool Calls(const std::string &text, const std::string &function) { return text.find(function + "(") != std::string::npos; }
+    bool WantsCoordinates(unsigned i) const { return pixel ? pixel->unit->coordinates >> i & 1 : i < r.stages && r.stage[i].kind != NoTexture; }
+    unsigned Width(unsigned i) const { return pixel ? 4 : Coordinates(r.stage[i]); }
+
   public:
-    explicit FixedFunction(const Recipe &recipe) : r(recipe) {}
+    Direct3DPipeline(const Recipe &recipe, const Variant *vertex_program, const Variant *pixel_program)
+        : r(recipe), vertex(vertex_program), pixel(pixel_program) {}
     static unsigned Coordinates(const Stage &s)
     { return s.kind == Cube || (s.divisor && !(s.flags & DivideEarly)) ? 3 : 2; }
 
     Source Write()
     {
-        std::string body, uniforms, varyings;
+        std::string body, uniforms, varyings, functions;
         bool bump = false, luminance = false;
-        for (unsigned i = 0; i < r.stages; ++i)
+        if (pixel)
+        {
+            const Unit &u = *pixel->unit;
+            for (unsigned i = 0; i < 8; ++i)
+            {
+                const std::string n = N(i);
+                if (WantsCoordinates(i))
+                {
+                    varyings += "varying vec4 v_t" + n + ";\n";
+                    body += "vec4 coords_" + n + "=v_t" + n + ";\n";
+                }
+                if ((u.samplers | u.matrices) >> i & 1) functions += Sampling(i);
+                if (u.samplers >> i & 1 && r.stage[i].kind != NoTexture)
+                    uniforms += std::string("uniform ") + (r.stage[i].kind == Cube ? "samplerCube" : "sampler2D") + " s" + n + ";\n";
+                if (u.matrices >> i & 1) uniforms += "uniform vec4 " + BumpName(i) + ";\n";
+                if (u.luminance >> i & 1 || r.stage[i].flags & SoftBorder) uniforms += "uniform vec4 " + LuminanceName(i) + ";\n";
+            }
+            uniforms += Constants(*pixel) + Helpers(u.body);
+            body += u.locals + u.body;
+            specular = u.colors & 2;
+        }
+        for (unsigned i = 0; !pixel && i < r.stages; ++i)
         {
             const Stage &s = r.stage[i];
             const std::string n = N(i), t = "t" + n;
@@ -171,23 +259,10 @@ class FixedFunction
                         at = "uv" + n;
                     }
                 }
-                std::string bias;
-                if (s.flags & Biased) bias = std::string(",") + (i < 4 ? "bias_low." : "bias_high.") + "xyzw"[i & 3];
-                body += "vec4 " + t + "=" + (s.kind == Cube ? "textureCube" : "texture2D") + "(s" + n + "," + at + bias + ");\n";
-                // Outside a texture with D3DTADDRESS_BORDER: transparent
-                // black. A linear filter fades to it over the texel around the
-                // edge; the sampler itself repeats the last texel there.
-                bool border = false;
-                for (unsigned axis = 0; axis < 2; ++axis)
-                    if (s.kind == Flat && (s.flags & (axis ? BorderV : BorderU)))
-                    {
-                        const std::string c = "uv" + n + (axis ? ".y" : ".x"), size = LuminanceName(i) + (axis ? ".w" : ".z");
-                        if (s.flags & SoftBorder)
-                            body += t + "*=clamp((0.5-abs(" + c + "-0.5))*" + size + "+0.5,0.0,1.0);\n";
-                        else body += "if(" + c + "<0.0||" + c + ">1.0)" + t + "=vec4(0.0);\n";
-                        border |= (s.flags & SoftBorder) != 0;
-                    }
-                if (border && s.op != 23) uniforms += "uniform vec4 " + LuminanceName(i) + ";\n";
+                const std::string bias = Bias(s, i);
+                body += "vec4 " + t + "=" + (s.kind == Cube ? "textureCube" : "texture2D") + "(s" + n + "," + at + (bias.empty() ? "" : "," + bias) + ");\n";
+                body += Border(s, i, "uv" + n, t);
+                if (s.kind == Flat && s.flags & SoftBorder && s.op != 23) uniforms += "uniform vec4 " + LuminanceName(i) + ";\n";
                 if (s.flags & Opaque) body += t + ".a=1.0;\n";
                 if (luminance) body += t + ".rgb*=lum;\n";
                 if (s.flags & ColorKey) body += "if(" + t + ".a<0.5)discard;\n";
@@ -275,13 +350,20 @@ class FixedFunction
         if (r.planes) head = "if(" + clipped + ")discard;\n" + head;
         Source out;
         out.fragment = std::string(r.w_buffer ? "#extension GL_EXT_frag_depth : require\n" : "") +
-                       "precision highp float;\n" + uniforms + varyings +
+                       (pixel && (Calls(pixel->unit->body, "dFdx") || Calls(pixel->unit->body, "dFdy")) ? "#extension GL_OES_standard_derivatives : require\n" : "") +
+                       "precision highp float;\n" + uniforms + varyings + functions +
                        "void main(){\n" + head + "vec4 current=diffuse;vec2 bump,d;float lum;\n" + body + "}\n";
         out.vertex = Vertex(varyings, colour, second, depth);
         return out;
     }
 
   private:
+    // What a program is told besides its inputs.
+    static std::string Constants(const Variant &program)
+    {
+        const Unit &u = *program.unit;
+        return (u.constants.empty() ? "" : std::string("uniform vec4 ") + ConstantsName[u.pixel] + "[" + N(unsigned(u.constants.size())) + "];\n") + program.numbers;
+    }
     // The packed floats: one component of the attributes p0, p1, ...
     static std::string Float(unsigned at) { return "p" + N(at / 4) + "." + "xyzw"[at & 3]; }
     static std::string Floats(unsigned at, unsigned count)
@@ -290,8 +372,35 @@ class FixedFunction
         for (unsigned i = 0; i < count; ++i) v += (i ? "," : "") + Float(at + i);
         return v + ")";
     }
+    // The vertex program and what Direct3D does with its results, as
+    // tools/shaders/linux_program_vert_main.glsl.
+    std::string VertexProgram(const std::string &varyings, bool colour, bool second, bool depth) const
+    {
+        const Unit &u = *vertex->unit;
+        std::string inputs, body = u.locals;
+        for (unsigned i = 0; i < 16; ++i)
+            if (u.inputs >> i & 1) inputs += "attribute vec4 v" + N(i) + ";\n";
+        body += "vec4 none=vec4(0.0,0.0,0.0,1.0),oPos=none,oFog=vec4(1.0),oPts=vec4(1.0),oD_0=vec4(1.0),oD_1=vec4(0.0);\nvec4 oT_0=none";
+        for (unsigned i = 1; i < 8; ++i) body += ",oT_" + N(i) + "=none";
+        body += ";\n" + u.body + "float w=oPos.w;\ngl_Position=vec4(oPos.x+w*screen.x,w*screen.y-oPos.y,oPos.z*2.0-w,w);\n";
+        if (colour) body += "v_diffuse=clamp(oD_0,0.0,1.0)*w;\n";
+        if (second) body += std::string("v_specular=vec4(clamp(oD_1.rgb,0.0,1.0),") + (r.fog == 1 ? "oFog.x" : "clamp(oD_1.a,0.0,1.0)") + ")*w;\n";
+        if (depth) body += "v_depth=w!=0.0?oPos.z/w:0.0;\n";
+        if (r.points) body += "gl_PointSize=clamp(oPts.x,screen.z,screen.w);\n";
+        for (unsigned i = 0; i < 8; ++i)
+            if (WantsCoordinates(i))
+            {
+                const std::string t = "oT_" + N(i), divisor = t + "." + "xyzw"[(r.stage[i].divisor - 1) & 3];
+                body += "v_t" + N(i) + "=" + (Width(i) == 4 ? t : Width(i) == 2 ? t + ".xy" : r.stage[i].kind == Cube ? t + ".xyz"
+                        : "vec3(" + t + ".xy," + divisor + "!=0.0?" + divisor + ":1.0)") + ";\n";
+            }
+        if (r.round_corners) { inputs += "uniform vec4 grid;\n"; body += RoundCorners(r); }
+        return "precision highp float;\ninvariant gl_Position;\n" + inputs + "uniform vec4 screen;\n" + varyings + Constants(*vertex) + Helpers(u.body) +
+               "void main(){\n" + body + "}\n";
+    }
     std::string Vertex(const std::string &varyings, bool colour, bool second, bool depth) const
     {
+        if (vertex) return VertexProgram(varyings, colour, second, depth);
         std::string attributes = "attribute vec4 position;\n", body;
         if (r.vertices == Screen)
         {
@@ -330,14 +439,14 @@ class FixedFunction
             if (r.planes > 4) body += more + ");\n";
         }
         bool declared[8] = {};
-        for (unsigned i = 0; i < r.stages; ++i)
+        for (unsigned i = 0; i < 8; ++i)
         {
             const Stage &s = r.stage[i];
-            if (s.kind == NoTexture) continue;
-            const unsigned wanted = Coordinates(s);
+            if (!WantsCoordinates(i)) continue;
+            const unsigned wanted = Width(i);
             std::string value;
             if (r.vertices == Packed) value = Floats(s.set, wanted);
-            else if (!s.size) value = wanted == 3 ? "vec3(0.0,0.0,1.0)" : "vec2(0.0)";
+            else if (!s.size) value = wanted == 4 ? "vec4(0.0,0.0,1.0,0.0)" : wanted == 3 ? "vec3(0.0,0.0,1.0)" : "vec2(0.0)";
             else
             {
                 const std::string name = "c" + N(s.set);
@@ -347,7 +456,9 @@ class FixedFunction
                 // as one (vulkan_fixed.h), where OpenGL has 0, 0, 1.
                 const std::string y = s.size > 1 ? name + ".y" : "1.0", z = s.size > 2 ? name + ".z" : s.size == 2 ? "1.0" : "0.0";
                 const std::string divisor = s.divisor ? name + "." + "xyzw"[(s.divisor - 1) & 3] : "";
-                if (s.divisor && (s.flags & DivideEarly))
+                if (wanted == 4)
+                    value = s.size > 3 ? name : s.size > 2 ? "vec4(" + name + ".xyz,1.0)" : "vec4(" + name + ".x," + y + "," + z + ",0.0)";
+                else if (s.divisor && (s.flags & DivideEarly))
                     value = "vec2(" + name + ".x," + y + ")/(" + divisor + "!=0.0?" + divisor + ":1.0)";
                 else if (s.divisor)
                     value = "vec3(" + name + ".x," + y + "," + divisor + "!=0.0?" + divisor + ":1.0)";
@@ -518,9 +629,9 @@ class GlidePixels
 };
 } // namespace Detail
 
-inline Source Write(const Recipe &r)
+inline Source Write(const Recipe &r, const Variant *vertex, const Variant *pixel)
 {
-    return r.vertices == Glide ? Detail::GlidePixels(r).Write() : Detail::FixedFunction(r).Write();
+    return r.vertices == Glide ? Detail::GlidePixels(r).Write() : Detail::Direct3DPipeline(r, vertex, pixel).Write();
 }
 // The names of the uniforms of a recipe's program, by Uniform.
 inline std::string Name(const Recipe &r, unsigned uniform)

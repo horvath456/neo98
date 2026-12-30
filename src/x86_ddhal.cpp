@@ -110,13 +110,14 @@ const D3DFormat d3d_formats[] = {
     {63, Op::Texture | Op::BumpMap},                                        // Q8W8V8U8
 };
 constexpr unsigned D3DFormatCount = sizeof d3d_formats / sizeof d3d_formats[0];
-// The format with this number among those the driver offers, null past the last.
-const D3DFormat *OfferedFormat(unsigned number, bool signed_bytes, bool bump_mapping)
+// The format with this number among those the driver offers; its format is
+// zero past the last.
+D3DFormat OfferedFormat(unsigned number, const Gpu::Backend &backend, bool bump_mapping)
 {
-    for (unsigned i = 0; i < D3DFormatCount - (signed_bytes ? 0 : 1); ++i)
+    for (unsigned i = 0; i < D3DFormatCount - (backend.SignedByteTextures() ? 0 : 1); ++i)
         if ((bump_mapping || !(d3d_formats[i].operations & Op::BumpMap)) && !number--)
-            return &d3d_formats[i];
-    return nullptr;
+            return {d3d_formats[i].format, d3d_formats[i].operations & ~(backend.VolumeTextures() ? 0u : Op::VolumeTexture)};
+    return {};
 }
 
 // The pixel format of the display in a mode: masks of the DIB engine, 5-5-5
@@ -2505,7 +2506,7 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     if (type == I::GetFormatCount)
     {
         unsigned number = 0;
-        while (OfferedFormat(number, gpu_backend->SignedByteTextures(), ddhal->bump_mapping)) ++number;
+        while (OfferedFormat(number, *gpu_backend, ddhal->bump_mapping).format) ++number;
         Write32(out + I::Payload, number);
         return expected;
     }
@@ -2513,9 +2514,9 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     {
         // DD_GETFORMATDATA: the index, then the DDPIXELFORMAT to fill.
         const unsigned index = Read32(out + I::Payload);
-        const D3DFormat *offered = OfferedFormat(index, gpu_backend->SignedByteTextures(), ddhal->bump_mapping);
-        if (!offered) return 0;
-        unsigned pf[8] = {H::PixelFormat::Size, H::D3DFormatFlag, offered->format, 0, offered->operations, 0, 0, 0};
+        const D3DFormat offered = OfferedFormat(index, *gpu_backend, ddhal->bump_mapping);
+        if (!offered.format) return 0;
+        unsigned pf[8] = {H::PixelFormat::Size, H::D3DFormatFlag, offered.format, 0, offered.operations, 0, 0, 0};
         Store(out + I::Payload + 4, pf, sizeof pf);
         return expected;
     }
@@ -2536,10 +2537,16 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     c[C::DestBlendCaps] = Read32(tri + H::PrimCaps::DestBlendCaps);
     c[C::AlphaCmpCaps] = Read32(tri + H::PrimCaps::AlphaCmpCaps);
     c[C::ShadeCaps] = Read32(tri + H::PrimCaps::ShadeCaps);
-    c[C::TextureCaps] = C::TextureValue;
-    c[C::TextureFilterCaps] = c[C::CubeTextureFilterCaps] = c[C::VolumeTextureFilterCaps] = gpu_backend->Limit(Gpu::Backend::Capability::Filter, C::FilterValue);
-    c[C::TextureAddressCaps] = c[C::VolumeTextureAddressCaps] = Read32(tri + H::PrimCaps::TextureAddressCaps);
-    c[C::MaxVolumeExtent] = C::VolumeExtent;
+    const bool volumes = gpu_backend->VolumeTextures();
+    c[C::TextureCaps] = C::TextureValue & ~(volumes ? 0 : C::TextureVolumes);
+    c[C::TextureFilterCaps] = c[C::CubeTextureFilterCaps] = gpu_backend->Limit(Gpu::Backend::Capability::Filter, C::FilterValue);
+    c[C::TextureAddressCaps] = Read32(tri + H::PrimCaps::TextureAddressCaps);
+    if (volumes)
+    {
+        c[C::VolumeTextureFilterCaps] = c[C::TextureFilterCaps];
+        c[C::VolumeTextureAddressCaps] = c[C::TextureAddressCaps];
+        c[C::MaxVolumeExtent] = C::VolumeExtent;
+    }
     c[C::LineCaps] = C::LineValue;
     c[C::MaxTextureWidth] = Read32(e + H::ExtendedCaps::MaxTextureWidth);
     c[C::MaxTextureHeight] = Read32(e + H::ExtendedCaps::MaxTextureHeight);
@@ -2588,8 +2595,9 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     // the gather knows beyond those of DirectX 8.
     namespace N = H::Caps9;
     // Shader model 2, with the limits D3D9 0x426c9f to 0x426d3e holds a DDI 9
-    // driver to, and D3DPMISCCAPS_FOGINFVF it asks for with it.
-    if (gpu_backend->VertexShaders() && gpu_backend->PixelShaders())
+    // driver to, and D3DPMISCCAPS_FOGINFVF it asks for with it. A smaller GPU
+    // keeps the versions of DirectX 8.
+    if (gpu_backend->VertexShaders() && gpu_backend->PixelShaders() && gpu_backend->ShaderModel2())
     {
         c[C::VertexShaderVersion] = N::VertexShaderValue;
         c[C::MaxVertexShaderConst] = Gpu::State::VertexConstants;

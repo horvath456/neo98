@@ -7,7 +7,9 @@
 // For a board without Vulkan, NEO98_GLES_RANDOM_SAVE=FILE on a PC writes the pictures
 // of Vulkan, and NEO98_GLES_RANDOM_LOAD=FILE on the board compares with them.
 #include "../src/gpu_backend.h"
+#include "gles_program.h"
 #include "host_gles.h"
+#include "test_gles_programs.h"
 #ifndef NEO98_WITHOUT_VULKAN
 #include "host_vulkan.h"
 #endif
@@ -135,6 +137,8 @@ struct Case
         std::vector<unsigned char> vertices;
         std::vector<unsigned short> indices;
         int texture[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+        std::vector<unsigned> vertex_program, pixel_program;
+        std::vector<float> inputs;   // of the vertex program
         bool glide = false;
         std::vector<Gpu::GlideVertex> glide_vertices;
         Gpu::GlideState glide_state;
@@ -377,6 +381,79 @@ void RandomDraw(Case &c, Random &random)
         for (unsigned i = 0; i < 4; ++i) s.lights[0].diffuse[i] = s.lights[0].specular[i] = random.Between(.3f, 1);
     }
 }
+// Programs in place of the vertex pipeline, of the texture stages or of both.
+unsigned program_count = 0;
+void RandomPrograms(Case &c, Case::One &o, Random &random)
+{
+    auto &s = o.state;
+    const unsigned which = 1 + random.Below(3);
+    ProgramMaker<Random> maker(random);
+    unsigned cubes = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (o.texture[i] >= 0 && c.textures[size_t(o.texture[i])].surface.faces) cubes |= 1u << i;
+    if (which & 1)
+    {
+        // Every stage has a texture; a signed one among them moves the next.
+        const unsigned bump = random.OneIn(2) ? random.Below(3) : 9;
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            unsigned *stage = s.stage[i];
+            if (s.texture[i][15] == 0)
+                for (unsigned k = 0; k < 16; ++k) s.texture[i][k] = k % 5 == 0 ? 1.0f : 0.0f;
+            stage[1] = stage[4] = 2;
+            for (unsigned k = 7; k < 11; ++k) stage[k] = Bits(random.Between(-.3f, .3f));
+            stage[22] = Bits(random.Between(0, 1)); stage[23] = Bits(random.Between(0, .5f));
+            if (o.texture[i] < 0 || i == bump || c.textures[size_t(o.texture[i])].surface.bump)
+            {
+                o.texture[i] = int(c.textures.size());
+                c.textures.push_back(MakeTexture(random, 100 + unsigned(c.textures.size()), i == bump));
+                stage[16] = stage[17] = 1 + random.Below(2);
+                stage[18] = 1 + random.Below(3);
+                stage[13] = 1 + random.Below(4); stage[14] = 1 + random.Below(4);
+                if (random.OneIn(4)) stage[19] = Bits(random.Between(-2, 2));
+                if (random.OneIn(5)) stage[24] = 0x100 | (3 + random.Below(2));
+            }
+            if (c.textures[size_t(o.texture[i])].surface.faces) { stage[16] = stage[17] = 1; cubes |= 1u << i; }
+            Say(c, " t%u %s f%u%u%u a%u%u set%u tt%x", i, c.textures[size_t(o.texture[i])].name.c_str(), stage[16], stage[17], stage[18], stage[13], stage[14],
+                stage[11], stage[24]);
+        }
+        static const unsigned versions[] = {0x101, 0x101, 0x103, 0x104, 0x104, 0x200};
+        o.pixel_program = maker.Pixel(random.Of(versions), bump < 4 ? 1u << bump : 0, cubes, c.text);
+        s.pixel_shader = {o.pixel_program.data(), unsigned(o.pixel_program.size()), ++program_count};
+        for (auto &v : s.ps_constants)
+            for (float &f : v) f = random.Between(-1, 1);
+    }
+    if (which & 2)
+    {
+        const unsigned inputs = 5 + random.Below(3);
+        o.vertex_program = maker.Vertex(random.OneIn(3), inputs, cubes ? 15 : 0, c.text);
+        s.vertex_shader = {o.vertex_program.data(), unsigned(o.vertex_program.size()), ++program_count};
+        for (unsigned i = 0; i < 4; ++i)
+            for (unsigned k = 0; k < 4; ++k) s.vs_constants[i][k] = (i == k ? 1.0f : 0.0f) + (i < 2 && k < 2 ? random.Between(-.1f, .1f) : 0);
+        for (unsigned i = 10; i < 20; ++i)
+            for (float &f : s.vs_constants[i]) f = random.Between(.1f, 1);
+        for (unsigned k = 0; k < 4; ++k) s.vs_constants[20][k] = float(k);
+        const int loop[] = {3, 11, 1, 0};
+        memcpy(s.vs_integers[0], loop, sizeof loop);
+        s.vs_booleans[0] = random.OneIn(2); s.vs_booleans[1] = random.OneIn(2);
+        s.render[9] = 2;   // OpenGL ES cannot shade its results flat
+        const float place[4][2] = {{-.9f, .85f}, {.92f, .8f}, {-.8f, -.9f}, {.87f, -.93f}};
+        for (unsigned i = 0; i < 7; ++i)
+        {
+            const float w = random.OneIn(2) ? 1 : random.Between(.6f, 2.5f);
+            for (const float f : {place[i & 3][0] * w, place[i & 3][1] * w, random.Between(.05f, .95f) * w, w}) o.inputs.push_back(f);
+            for (unsigned k = 0; k < 8; ++k) o.inputs.push_back(random.Between(0, 1));
+            for (unsigned set = 3; set < inputs; ++set)
+                for (const float f : {random.Between(-.4f, 1.6f), random.Between(-.4f, 1.6f), random.Between(.5f, 1.5f), random.OneIn(2) ? 1 : random.Between(.7f, 1.4f)})
+                    o.inputs.push_back(f);
+        }
+        o.draw.vertices = reinterpret_cast<const unsigned char *>(o.inputs.data());
+        o.draw.stride = inputs * 16;
+        o.draw.fvf = 0;
+        o.draw.shader_inputs = true;
+    }
+}
+constexpr unsigned WithPrograms = 1000;   // the cases from this number on
 Case Make(unsigned seed)
 {
     Random random(seed * 7919 + 13);
@@ -420,7 +497,11 @@ Case Make(unsigned seed)
     Say(c, "%s%s%s", t.name, c.with_depth ? c.depth.z_bits == 16 ? " z16" : c.depth.stencil_bits ? " z24s8" : " z24" : "", c.cleared ? " cleared" : "");
     const unsigned draws = 1 + random.Below(3);
     c.draws.reserve(draws);
-    for (unsigned i = 0; i < draws; ++i) RandomDraw(c, random);
+    for (unsigned i = 0; i < draws; ++i)
+    {
+        RandomDraw(c, random);
+        if (seed >= WithPrograms && !c.draws.back().glide) RandomPrograms(c, c.draws.back(), random);
+    }
     return c;
 }
 void Run(Gpu::Backend &gpu, Case &c, std::vector<unsigned char> &color, std::vector<unsigned char> &depth)
@@ -584,6 +665,31 @@ void Reduce(Gpu::Backend &vulkan, Gpu::Backend &gles, Case &c)
                 if (k != 1) drop(o.state.stage[i][k], k == 4 || k == 13 || k == 14 || (k >= 16 && k <= 18) ? 1 : k == 11 ? i : 0);
         }
         for (unsigned &v : o.state.render) drop(v, 0);
+        for (const bool pixel : {false, true})
+        {
+            // An instruction less, and so on; nop takes its place.
+            auto &program = pixel ? o.pixel_program : o.vertex_program;
+            if (program.empty()) continue;
+            auto &shader = pixel ? o.state.pixel_shader : o.state.vertex_shader;
+            const bool lengths = (program[0] >> 8 & 0xff) > 1;
+            for (size_t at = 1, end; at + 1 < program.size(); at = end)
+            {
+                end = at + 1;
+                if (lengths) end += program[at] >> 24 & 15;
+                else if (program[at] == 81) end += 5;
+                else while (end + 1 < program.size() && program[end] >> 31) ++end;
+                const auto kept = program;
+                std::fill(program.begin() + long(at), program.begin() + long(end), 0u);
+                shader.key = ++program_count;
+                if (!differs()) { program = kept; shader.tokens = program.data(); shader.key = ++program_count; }
+            }
+            HostGles::Shaders::Unit unit;
+            std::string error;
+            if (HostGles::Shaders::Translate(program.data(), unsigned(program.size()), pixel, unit, error)) printf("%s%s", unit.locals.c_str(), unit.body.c_str());
+            const auto &values = pixel ? o.state.ps_constants : o.state.vs_constants;
+            for (size_t i = 0; i < unit.constants.size(); ++i)
+                printf("  constant %zu: %g %g %g %g\n", i, values[unit.constants[i]][0], values[unit.constants[i]][1], values[unit.constants[i]][2], values[unit.constants[i]][3]);
+        }
         printf("  fvf %x primitive %u,%u render", o.draw.fvf, unsigned(o.draw.primitive), o.draw.primitive_count);
         for (unsigned i = 0; i < 256; ++i)
             if (o.state.render[i]) printf(" %u=%x", i, o.state.render[i]);

@@ -22,7 +22,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     binary = out / 'test'
     env = neo98.tool_environment()
-    objects = [*vulkan_objects(), *gles_objects()]
+    objects = vulkan_objects()
+    objects += gles_objects(objects)
     subprocess.run(['clang++', '-std=c++17', '-O2', '-DNEO98_WITH_VULKAN', '-DNEO98_WITH_GLES',
                     str(ROOT / 'tools/test_dos_voodoo_vulkan.cpp'), 'src/dos_voodoo.cpp',
                     *map(str, objects), *GLES_LIBRARIES, '-lvulkan', '-ldl', '-o', str(binary)], env=env, cwd=ROOT, check=True)

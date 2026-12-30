@@ -808,7 +808,7 @@ def build_host(source='neo98_host.cpp', name='neo98-host', replaced=None, saniti
         # package would need libEGL and libgbm to start at all.
         gles = with_gles(not native_x64())
         if gles:
-            extra += gles_objects()
+            extra += gles_objects(extra)
             cflags += ['-DNEO98_WITH_GLES']
         if host_media or gles:
             libs += GLES_LIBRARIES
@@ -981,7 +981,7 @@ def build_kms_host(*, vulkan=None, host_media=None):
         cflags += ['-DNEO98_WITH_VULKAN']
         libs += ['-lvulkan']
     if with_gles(True):
-        extra += gles_objects()
+        extra += gles_objects(extra)
         cflags += ['-DNEO98_WITH_GLES']
     extra += dos_vm_objects(FAST_FLAGS, cache)
     cflags += ['-DNEO98_WITH_DOSBOX']
@@ -1024,11 +1024,15 @@ def with_gles(usually):
     return linux_host() and os.environ.get('NEO98_WITH_GLES', '1' if usually else '0') == '1'
 
 
-def gles_objects():
-    """Compile the OpenGL ES 2.0 renderer, for GPUs without Vulkan."""
+def gles_objects(beside=()):
+    """Compile the OpenGL ES 2.0 renderer, for GPUs without Vulkan. It shares
+    the reader of Direct3D's programs with vulkan_objects(): what is among the
+    objects `beside` already is left out."""
     from native_build import compile_objects
-    return compile_objects(ROOT, [ROOT / 'tools/host_gles.cpp'], FAST_FLAGS,
-                           neo98.tool_environment(), OUT / 'object-cache-fast')
+    objects = compile_objects(ROOT, [ROOT / 'tools/host_gles.cpp', ROOT / 'tools/gles_program.cpp',
+                                     ROOT / 'src/d3d_shader_msl.cpp'], FAST_FLAGS,
+                              neo98.tool_environment(), OUT / 'object-cache-fast')
+    return [o for o in objects if o not in beside]
 
 
 def build_probe(*, vulkan=False):
@@ -1037,10 +1041,13 @@ def build_probe(*, vulkan=False):
         if not linux_host():
             raise RuntimeError('The Vulkan probe requires Linux')
         gles = with_gles(False)
+        objects = vulkan_objects()
+        if gles:
+            objects += gles_objects(objects)
         return build_fast('probe_application.cpp', 'neo98-probe-vulkan',
                           compile_flags=['-DNEO98_WITH_VULKAN', *(['-DNEO98_WITH_GLES'] if gles else [])],
                           link_flags=['-lvulkan', *(GLES_LIBRARIES if gles else [])],
-                          extra_inputs=[*vulkan_objects(), *(gles_objects() if gles else [])])
+                          extra_inputs=objects)
     return build_fast('probe_application.cpp', 'neo98-probe')
 
 
