@@ -122,9 +122,10 @@ template <class Random> class ProgramMaker
             }
             if (!two && random.OneIn(3)) { Op(64, {To(R, 3, 7), From(T, 0)}); Op(1, {To(R, 3, 8), From(V, 0, 0xff)}, 0); Know(R, 3, 7.5f); }
             for (unsigned i = random.Below(3); i--;) Arithmetic(minor, random.Below(temporaries), 15, false);
-            if (random.OneIn(2) && reads)
+            if (random.OneIn(2) && reads && !(cubes >> (reads - 1) & 1))
             {
-                // A read at a place the program worked out.
+                // A read at a place the program worked out. A grey pixel as
+                // the direction into a cube lies between two of its sides.
                 const unsigned stage = reads - 1;
                 if (!two) Op(0xfffd, {});
                 Op(66, two ? std::vector<unsigned>{To(R, stage), From(R, stage), From(S, stage)} : std::vector<unsigned>{To(R, stage), From(R, stage)});

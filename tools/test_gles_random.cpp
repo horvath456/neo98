@@ -386,7 +386,10 @@ unsigned program_count = 0;
 void RandomPrograms(Case &c, Case::One &o, Random &random)
 {
     auto &s = o.state;
-    const unsigned which = 1 + random.Below(3);
+    unsigned which = 1 + random.Below(3);
+    // Mesa's Vulkan on the CPU mixes up the texture coordinates of some vertex
+    // programs; a GPU and OpenGL ES agree on them. tools/test_gles.py has some.
+    if (software_vulkan) which = 1;
     ProgramMaker<Random> maker(random);
     unsigned cubes = 0;
     for (unsigned i = 0; i < 4; ++i)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The pixel tests of the Vulkan renderer (tools/test_vulkan.cpp) on the
-OpenGL ES 2.0 one, and once more without the extensions a small GPU may lack."""
+OpenGL ES 2.0 one, and once more without the extensions a small GPU may lack
+and with 4 MB for textures."""
 import os
 from pathlib import Path
 import platform
@@ -28,6 +29,7 @@ def main():
                     *map(str, gles_objects()), *GLES_LIBRARIES, '-o', str(binary)],
                    env=neo98.tool_environment(), cwd=ROOT, check=True)
     for name, changes in (('as it is', {}), ('without extensions', {'NEO98_GLES_WITHOUT': WITHOUT}),
+                          ('with little memory', {'NEO98_GLES_WITHOUT': 'GL_EXT_texture_compression_s3tc', 'NEO98_GLES_TEXTURE_MB': '4'}),
                           ('on the CPU', {'NEO98_GLES_DEVICE': 'software'})):
         print('OpenGL ES', name, flush=True)
         environment = {k: v for k, v in os.environ.items() if not k.startswith('NEO98_GLES_')}

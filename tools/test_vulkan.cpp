@@ -735,6 +735,105 @@ static void TestClippedSky(Gpu::Backend &gpu)
 // D3DRENDERSTATE_DITHERENABLE on a 16-bit target: a colour between two steps
 // becomes a mix of both, also when the picture is read again after a draw
 // without the state. After a clear it is rounded; 32 bits never dither.
+// More textures and vertices than a small GPU has memory for
+// (NEO98_GLES_TEXTURE_MB): the picture stays right, a texture may get coarser.
+static void TestMuchMemory(Gpu::Backend &gpu)
+{
+    constexpr int Size = 1024, Half = Size / 4 / 2;
+    std::vector<unsigned> pixels(64 * 64, 0);
+    Gpu::Surface color;
+    color.bits = reinterpret_cast<unsigned char *>(pixels.data());
+    color.width = color.height = 64;
+    color.pitch = 256;
+    color.bit_count = 32;
+    color.r_mask = 0xff0000; color.g_mask = 0xff00; color.b_mask = 0xff;
+    // Left red, right green, and blue below: once opaque and once with holes.
+    std::vector<unsigned char> dxt1(Size / 4 * Size / 4 * 8), holes(dxt1.size()), dxt5(dxt1.size() * 2), plain(Size * Size * 4);
+    for (int y = 0; y < Size / 4; ++y)
+        for (int x = 0; x < Size / 4; ++x)
+        {
+            const unsigned short first = y >= Half ? 0x1f : x < Half ? 0xf800 : 0x7e0;
+            const size_t at = size_t(y) * Size / 4 + size_t(x);
+            const unsigned short solid[] = {first, 0}, open[] = {0, first};
+            const unsigned one = 0, second = 0x55555555, clear = ~0u;
+            memcpy(&dxt1[at * 8], solid, 4); memcpy(&dxt1[at * 8 + 4], &one, 4);
+            memcpy(&holes[at * 8], open, 4); memcpy(&holes[at * 8 + 4], x >= Half && y >= Half ? &clear : &second, 4);
+            dxt5[at * 16] = dxt5[at * 16 + 1] = 255;
+            memcpy(&dxt5[at * 16 + 8], solid, 4); memcpy(&dxt5[at * 16 + 12], &one, 4);
+        }
+    for (int y = 0; y < Size; ++y)
+        for (int x = 0; x < Size; ++x)
+        {
+            const unsigned v = y >= Size / 2 ? 0xff0000ff : x < Size / 2 ? 0xffff0000 : 0xff00ff00;
+            memcpy(&plain[(size_t(y) * Size + size_t(x)) * 4], &v, 4);
+        }
+    struct Vertex { float x, y, z, rhw, u, v; };
+    const Vertex quad[] = {{0, 0, .5f, 1, 0, 0}, {64, 0, .5f, 1, 1, 0}, {0, 64, .5f, 1, 0, 1}, {64, 64, .5f, 1, 1, 1}};
+    Gpu::State state;
+    state.viewport_width = state.viewport_height = 64;
+    state.render[7] = 0;
+    state.render[22] = 1;
+    state.stage[0][1] = 2; state.stage[0][2] = 2;
+    state.stage[0][4] = 2; state.stage[0][5] = 2;
+    state.stage[0][16] = state.stage[0][17] = 1;
+    state.stage[1][1] = state.stage[1][4] = 1;
+    state.render[15] = 1; state.render[24] = 128; state.render[25] = 7;   // no pixels of the holes
+    Gpu::Draw draw;
+    draw.primitive = Gpu::TriangleStrip;
+    draw.fvf = 0x104;
+    draw.stride = sizeof(Vertex);
+    draw.vertices = reinterpret_cast<const unsigned char *>(quad);
+    draw.vertex_count = 4;
+    draw.primitive_count = 2;
+    auto look = [&](bool with_hole) {
+        gpu.Sync(color, false);
+        assert((pixels[10 * 64 + 10] & 0xffffff) == 0xff0000 && (pixels[10 * 64 + 50] & 0xffffff) == 0xff00);
+        assert((pixels[50 * 64 + 10] & 0xffffff) == 0xff && (pixels[50 * 64 + 50] & 0xffffff) == (with_hole ? 0u : 0xffu));
+    };
+    for (unsigned round = 0; round < 12; ++round)
+    {
+        Gpu::Surface texture;
+        texture.owner = 7;
+        texture.handle = 1 + round;
+        texture.width = texture.height = Size;
+        const unsigned kind = round % 4;
+        texture.bits = kind == 0 ? dxt1.data() : kind == 1 ? holes.data() : kind == 2 ? dxt5.data() : plain.data();
+        texture.pitch = kind == 3 ? Size * 4 : kind == 2 ? Size * 4 : Size * 2;
+        if (kind == 3)
+        {
+            texture.bit_count = 32;
+            texture.r_mask = 0xff0000; texture.g_mask = 0xff00; texture.b_mask = 0xff; texture.a_mask = 0xff000000;
+        }
+        else texture.fourcc = kind == 2 ? 0x35545844 : 0x31545844;
+        assert(gpu.Begin(color, nullptr));
+        gpu.Clear(1, 0xff000000, 1, 0, nullptr, 0, state);
+        gpu.SetTexture(0, &texture);
+        gpu.Draw(draw, state);
+        gpu.End();
+        look(kind == 1);
+    }
+    // 40 MB of vertices in one picture, all but the first four in one place.
+    std::vector<Vertex> many(60000, Vertex{32, 32, .5f, 1, .2f, .2f});
+    Gpu::Surface texture;
+    texture.owner = 7; texture.handle = 20;
+    texture.width = texture.height = Size;
+    texture.bits = dxt1.data(); texture.pitch = Size * 2; texture.fourcc = 0x31545844;
+    assert(gpu.Begin(color, nullptr));
+    gpu.Clear(1, 0xff000000, 1, 0, nullptr, 0, state);
+    gpu.SetTexture(0, &texture);
+    gpu.Draw(draw, state);
+    Gpu::Draw points = draw;
+    points.vertices = reinterpret_cast<const unsigned char *>(many.data());
+    points.vertex_count = unsigned(many.size());
+    points.primitive = Gpu::TriangleList;
+    points.primitive_count = unsigned(many.size() / 3);
+    for (unsigned i = 0; i < 28; ++i) gpu.Draw(points, state);
+    gpu.End();
+    look(false);
+    gpu.Release(color.bits, pixels.size() * sizeof(unsigned));
+    for (unsigned handle = 1; handle <= 20; ++handle) gpu.Forget(7, handle);
+}
+
 static void TestDither(Gpu::Backend &gpu)
 {
     struct Vertex { float x, y, z, rhw; unsigned color; };
@@ -921,6 +1020,7 @@ int main()
     TestResidentReads(*gpu);
     TestDiscard(*gpu);
     TestPrimitiveRanges(*gpu);
+    TestMuchMemory(*gpu);
     if (!getenv("NEO98_D3D_DITHER")) TestDither(*gpu);
 #ifdef NEO98_TEST_GLES
     TestScreenPicture(*gpu);

@@ -136,12 +136,38 @@ asks for it, `NEO98_GPU=none` does without a GPU.
   (`HostGles::Picture`). It does not pass through the 16-bit screen of Windows
   and is not read twice.
 
-Pixel and vertex shaders (Direct3D 8 and 9) and volume textures are not there.
-The runtimes of DirectX 8 and 9 use it as a DirectX 7 driver. The largest texture
-of a Zero 2 W has 2048 x 2048 pixels.
+- The vertex and pixel shaders of Direct3D 8 and 9 go through the translation
+  that Metal and Vulkan use; `tools/gles_program.cpp` takes its text apart into
+  GLSL ES 1.00, which knows no arrays of inputs and no integers. The GPU gets
+  only the constants a program reads.
+- The driver of the VideoCore IV unpacks compressed textures to four or eight
+  times their size. Neo98 does that itself and counts what they really take: 48
+  MB for all of them, a quarter of that for one. A DXT1 texture of 1024 x 1024
+  pixels or more keeps 16 bits a pixel. What still does not fit is made smaller,
+  and no more than 16 MB of vertices wait for the GPU. Without all that,
+  3DMark2001 brought the board to a standstill.
+
+A Zero 2 W has vertex shader 1.1 and pixel shader 1.1 to 1.4, that is all of
+DirectX 8.1. Shader model 2 needs more registers than its GPU has; larger GPUs
+with OpenGL ES get it. There are no volume textures, and a vertex shader cannot
+be combined with flat shading. The largest texture has 2048 x 2048 pixels.
+
+3DMark2001 SE on a Zero 2 W, 1024 x 768 with 32 bits and without a viewer, in
+pictures a second:
+
+| test | |
+|---|---|
+| Game 4 - Nature | 5 to 8 |
+| Environment bump mapping | 17 to 20 |
+| DOT3 bump mapping | 16 to 24 |
+| Vertex shader | 7 to 9 |
+| Pixel shader | 26 to 30 |
+| Advanced pixel shader | 43 to 50 |
+| Point sprites | 1 |
 
 `tools/test_gles.py` runs the pixel tests of the Vulkan renderer on it, and
-`tools/test_gles_random.py` draws random pictures with both and compares them.
+`tools/test_gles_random.py` draws random pictures with both and compares them;
+those from number 1000 on have random shader programs.
 `NEO98_GLES_WITHOUT` takes extensions away (a list with commas), `ES3` stands for
 everything beyond OpenGL ES 2.0, and `NEO98_GLES_DEVICE=software` computes on the
 processor. `NEO98_GLES_DEBUG=1` prints the shaders, `NEO98_GPU_STATS=1` counts
@@ -158,13 +184,14 @@ NEO98_GLES_RANDOM_LOAD=pictures ./random 0 1000                  # on the board
 ```
 
 Wonderland, a game for Direct3D 7, on a Zero 2 W in 800 x 600
-without a viewer: 45 to 50 pictures a second in the first level instead of 17,
+without a viewer: about 50 pictures a second in the first level instead of 17,
 and 51 seconds from the start to the menu instead of 100.
 
 The program for the board is `tools/test_gles_random.cpp` built with
 `NEO98_WITHOUT_VULKAN`. Of 1,000 pictures five differ there by more than three
 percent of their pixels: two along edges, and three because this GPU takes a
-finer mipmap level where a texture lies askew. It places corners on 1/16 of a
+finer mipmap level where a texture lies askew. Of 500 pictures with shader
+programs three differ that much, the largest by the mipmap level. It places corners on 1/16 of a
 pixel, so edges can be a pixel off elsewhere. `NEO98_GLES_COPY_FROM=1` sends
 small pictures through the copy as well, for a test.
 
