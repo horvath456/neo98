@@ -35,3 +35,12 @@ void mainCRTStartup(void){
  settime(10,25,2,59,59,900);Sleep(150);check(O99(1)==2,13126);GetLocalTime(&local);check(local.hour==2&&local.minute==0,13127);check(O99(1)==0,13128);check(GetTimeZoneInformation(&out)==1,13129);query(key,"NoChangeStart",3,8);query(key,"NoChangeEnd",3,8);
  check(RegCloseKey(key)==0,13130);ExitProcess(0);
 }
+
+/* The compiler may clear a structure with a call of memset. */
+void *memset(void *p, int c, unsigned n)
+{
+    unsigned char *q = p;
+    while (n--)
+        *q++ = (unsigned char)c;
+    return p;
+}

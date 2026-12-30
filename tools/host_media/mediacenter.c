@@ -435,7 +435,10 @@ static void now_playing(U playing)
     }
     else if(!playing&&now_item)
     {
-        H gone=now_item;now_item=0;browsing=0;
+        /* Back to the open folder first: the tree would select the entry after
+           the one that goes, and the top folder would replace the list. */
+        H gone=now_item;const U back=!browsing&&current<node_count;now_item=0;browsing=0;
+        if(back)select_node(current);
         SendMessageA(tree,0x1101,0,(I)gone);   /* TVM_DELETEITEM */
     }
 }

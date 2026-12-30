@@ -48,6 +48,9 @@ def main():
         for program, window in (('NOTEPAD.EXE', 'Notepad'), ('EXPLORER.EXE', 'Shell_TrayWnd'), ('MSPAINT.EXE', 'MSPaintApp'), ('SYSEDIT.EXE', '|System Configuration Editor'), ('app', 'Shell_TrayWnd')):
             if args.program and program not in args.program:
                 continue
+            if program == 'app' and sys.platform != 'darwin' and not args.program:
+                print(f'skip {engine} app: Neo98.app and the settings it takes over are of macOS', flush=True)
+                continue
             case = out / f'{engine}-{program}'
             if case.exists(): shutil.rmtree(case)
             case.mkdir()

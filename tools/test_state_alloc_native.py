@@ -20,16 +20,18 @@ SOURCE = r'''
 #include <sys/wait.h>
 #include <unistd.h>
 int main() {
+    // An offset of a mapping is a whole page: 16 KiB on a Raspberry Pi 5.
+    const size_t page = size_t(sysconf(_SC_PAGESIZE));
     for (unsigned alignment = 12; alignment <= 16; ++alignment) {
-        auto *pages = static_cast<unsigned char *>(LinuxSharedMemory::AllocateAligned(65536, alignment));
+        auto *pages = static_cast<unsigned char *>(LinuxSharedMemory::AllocateAligned(2 * (page > 32768 ? page : 32768), alignment));
         if (!pages || (reinterpret_cast<uintptr_t>(pages) & ((1ull << alignment) - 1))) return 4;
         int fd = -1; uint64_t offset = 0;
-        if (!LinuxSharedMemory::Find(pages + 4096, 4096, fd, offset) || offset != 4096) return 5;
-        void *view = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, offset);
+        if (!LinuxSharedMemory::Find(pages + page, page, fd, offset) || offset != page) return 5;
+        void *view = mmap(nullptr, page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, offset);
         if (view == MAP_FAILED) return 6;
         static_cast<unsigned char *>(view)[17] = 0x98;
-        if (pages[4096 + 17] != 0x98) return 7;
-        munmap(view, 4096);
+        if (pages[page + 17] != 0x98) return 7;
+        munmap(view, page);
         if (!LinuxSharedMemory::Free(pages)) return 8;
     }
     std::atomic<bool> held{false};

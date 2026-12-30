@@ -133,8 +133,8 @@ def main():
     unknown = set(cases) - set(CASES)
     if unknown:
         raise SystemExit(f'unknown cases: {", ".join(sorted(unknown))}')
-    if not native_app.native_x64():
-        raise SystemExit('this test runs the Linux x64 host')
+    if not native_app.native_x64() and not native_app.linux_arm64():
+        _skip('this test runs the Linux host')
     pristine = win98_c.use_pristine()
     if not args.no_build and args.binary == BINARY:
         native_app.build_host()

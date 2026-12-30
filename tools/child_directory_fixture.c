@@ -3,15 +3,17 @@
 // (tools/test_child_directory_host.py). Started from E:\, it starts
 // \SUB\CHILD.EXE, a copy of itself, in \SUB\, in SUB and in C:SYSTEM, with
 // C:\WINDOWS as its directory of drive C:; the child writes its current
-// directory into C:\CHILDDIR.TXT. It then starts CHILD.EXE by its bare name,
-// as the application and in the command line, with a copy beside itself and
-// one in \SUB; there the child writes which of the two it is.
+// directory and the full name of C:X into C:\CHILDDIR.TXT. It then starts
+// CHILD.EXE by its bare name, as the application and in the command line, with
+// a copy beside itself and one in \SUB; there the child writes which of the
+// two it is.
 typedef unsigned U;
 #define API __declspec(dllimport) __stdcall
 API U CreateProcessA(const char *, char *, void *, void *, U, U, void *, const char *, U *, U *);
 API U WaitForSingleObject(U, U);
 API U SetCurrentDirectoryA(const char *);
 API U GetCurrentDirectoryA(U, char *);
+API U GetFullPathNameA(const char *, U, char *, char **);
 API const char *GetCommandLineA(void);
 API U GetModuleFileNameA(U, char *, U);
 API U CreateFileA(const char *, U, U, void *, U, U, U);
@@ -62,9 +64,16 @@ void mainCRTStartup(void)
     if (size > 9 && text[size - 9] == 'C') // ...\CHILD.EXE
     {
         const char *end = GetCommandLineA();
+        char *name;
         while (*end)
             ++end;
-        line(end[-1] == '?' ? size : GetCurrentDirectoryA(260, text));
+        if (end[-1] == '?')
+            line(size);
+        else
+        {
+            line(GetCurrentDirectoryA(260, text));
+            line(GetFullPathNameA("C:X", 260, text, &name));
+        }
         ExitProcess(0);
     }
     SetCurrentDirectoryA("C:\\WINDOWS");

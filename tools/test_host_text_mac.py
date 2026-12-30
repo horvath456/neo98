@@ -43,6 +43,10 @@ def main():
     said = re.findall(r'message:"([^"]+)"\]', (TOOLS / 'host_setup.mm').read_text())
     said += [*setup_win98.MILESTONES.values(),
              *(label for language in setup_win98.LANGUAGES.values() for *_, label in language['dialogs'])]
+    for name in ('direct_setup.py', 'direct_setup/install.py'):   # the steps of the setup without QEMU
+        steps = re.findall(r'''progress\.step\(\d+, \d+, (?:'([^']+)'|"([^"]+)")''', (TOOLS / name).read_text())
+        assert steps, name
+        said += [one or other for one, other in steps]
     for text in said:
         assert text in texts, f'no Spanish text for {text!r}'
     out = neo98.output_directory('host-text-mac')

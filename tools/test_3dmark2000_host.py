@@ -56,6 +56,7 @@ def main():
         process=subprocess.Popen([str(args.host.resolve()),'-',str(ROOT/'build/generated/notepad-fixedsys.fnt'),
             '--system-tree',str(args.source_drive.resolve()),'--drive-c',str(drive),'--registry',str(reg),
             '--exe',r'C:\Program Files\MadOnion.com\3DMark2000\3DMark2000.exe','--quiet',
+            '--desktop','1024x768',  # the clicks and the picture below are for this size
             '--crash-report-dir',str(out/'reports')],env=env,stdout=log,stderr=subprocess.STDOUT)
         try: code=process.wait(timeout=85)
         except subprocess.TimeoutExpired:

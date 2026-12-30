@@ -126,3 +126,12 @@ void run_kernel_exceptions_test(void){
 #ifdef KERNEL_EXCEPTIONS_STANDALONE
 void mainCRTStartup(void){run_kernel_exceptions_test();ExitProcess(0);}
 #endif
+
+/* The compiler may clear a structure with a call of memset. */
+void *memset(void *p, int c, unsigned n)
+{
+    unsigned char *q = p;
+    while (n--)
+        *q++ = (unsigned char)c;
+    return p;
+}

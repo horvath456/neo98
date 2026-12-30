@@ -495,17 +495,20 @@ def build(segment=None, data=None, name='FIXTURE', modules=('KERNEL', 'USER'), l
     return bytes(image)
 
 
-def assemble(source, program, name, environment=None, modules=('KERNEL', 'USER'), resources=(), stack=0x0400):
+def assemble(source, program, name, environment=None, modules=('KERNEL', 'USER'), resources=(), stack=0x0400,
+             library=False, define=None, exports=()):
     """The New Executable of a nasm source that writes three flat parts behind
     a header of their sizes: code, data and the relocation records of the far
     calls (offset of the pointer, module, ordinal); tools/layer_win16_fixture.asm.
     `modules` names the modules the records count from one; `resources` and
-    `stack` go to build."""
+    `stack` and `exports` go to build. `library` makes a DLL whose LibMain is the start of
+    the code; `define` is a name nasm defines, for a source of several files."""
     import subprocess
     from pathlib import Path
     program = Path(program)
     raw = program.with_suffix('.bin')
-    subprocess.run(['nasm', '-f', 'bin', str(source), '-o', str(raw)], env=environment, check=True)
+    subprocess.run(['nasm', '-f', 'bin', *([f'-D{define}'] if define else []), str(source), '-o', str(raw)],
+                   env=environment, check=True)
     blob = raw.read_bytes()
     code_size, data_size, count = struct.unpack_from('<HHH', blob)
     code = bytearray(blob[6:6 + code_size])
@@ -516,7 +519,7 @@ def assemble(source, program, name, environment=None, modules=('KERNEL', 'USER')
         code.append(0x90)
     records = b''.join(struct.pack('<BBHHH', 3, 1, *struct.unpack_from('<HHH', fixes, i * 6)) for i in range(count))
     program.write_bytes(build(lambda: (bytes(code), struct.pack('<H', count) + records), data, name, tuple(modules),
-                              resources=resources, stack=stack))
+                              library=library, exports=exports, resources=resources, stack=stack))
     return program
 
 

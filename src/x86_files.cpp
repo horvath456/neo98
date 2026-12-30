@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // New Win32/HFILE ABI adapter for NEO98's native RAM volume.
 #include "x86_app.h"
+#include "dos_vm.h"
 #include "win98_szdd.h"
 #include "win98_volume_information.h"
 #include "win98_drive_type.h"

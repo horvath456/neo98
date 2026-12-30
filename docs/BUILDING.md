@@ -33,7 +33,7 @@ The app has its setup assistant. When you work from the command line, the
 same installation runs with:
 
 ```sh
-brew install qemu mtools cabextract tesseract
+brew install qemu mtools cabextract tesseract nasm
 python3 neo98.py setup --iso '/path/to/Windows 98 Second Edition.iso'
 ```
 
@@ -85,7 +85,7 @@ python3 tools/test_release_smoke.py --source build/win98-c --program NOTEPAD.EXE
 
 `python3 tools/test_public.py` runs every test that needs no Windows
 installation, a few at a time, and prints one table. This is what CI runs on
-Linux x64 and macOS. Tests that need drive C: are listed as NEEDS-WIN98
+Linux x64, Linux ARM64 and macOS. Tests that need drive C: are listed as NEEDS-WIN98
 instead of failing. `tools/public_tests.json` lists the tests known to fail on
 each platform; the run fails only on other failures.
 
@@ -163,7 +163,7 @@ On Ubuntu:
 ```sh
 sudo apt install git make clang-18 llvm-18 lld-18 libsdl2-dev libgtk-3-dev \
     cmake python3-venv pkg-config zlib1g-dev xwayland \
-    qemu-system-x86 mtools cabextract tesseract-ocr
+    qemu-system-x86 mtools cabextract tesseract-ocr nasm
 export NEO98_LLVM_BIN=/usr/lib/llvm-18/bin
 python3 neo98.py setup --iso '/path/to/Windows 98 Second Edition.iso'
 python3 neo98.py run --gpu none
@@ -214,6 +214,11 @@ Neo98 that is limited to the GPL version 2, so a Linux package with shaderc
 is distributed under the GPL version 3. The Mac app contains Unicorn and
 stays under version 2. Neo98's own license, GPL-2.0-or-later, allows both.
 
+## Raspberry Pi
+
+A 64-bit Raspberry Pi builds Neo98 from source, with the engines of the Mac
+and the window of Linux: [RASPBERRY-PI.md](RASPBERRY-PI.md).
+
 ## Making a release
 
 `python3 tools/export_release.py DESTINATION` copies the public source tree
@@ -241,7 +246,7 @@ hand twice, with the versions 0.0.1 and 0.0.2: it signs and notarizes both
 and publishes nothing.
 
 Releases carry a setup toolkit, built by `python3 tools/setup_toolkit.py`:
-QEMU (only `qemu-system-i386`), mtools, cabextract, Tesseract and Python,
+QEMU (only `qemu-system-i386`), mtools, cabextract, NASM, Tesseract and Python,
 with every library they need. With it a downloaded release installs Windows
 from an ISO without Homebrew, apt or the Xcode tools. Building the toolkit
 needs `ninja`, `pkg-config`, GLib, pixman and Tesseract (macOS: `brew install

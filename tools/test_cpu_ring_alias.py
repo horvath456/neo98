@@ -75,7 +75,7 @@ def runs():
     link = [str(library), '-Wl,-rpath,' + str(Path(library).parent)]
     result = [('unicorn', build('ring-alias', [*CORE, 'src/x86_cpu_unicorn.cpp', 'src/jit_memory.cpp'], [], link),
                {'NEO98_CPU': 'unicorn'})]
-    if sys.platform == 'darwin' and os.environ.get('NEO98_WITH_FEX') != '0':
+    if native_app.has_fex() and os.environ.get('NEO98_WITH_FEX') != '0':
         import build_fex_host
         sources = [*CORE, 'src/x86_cpu_unicorn.cpp', 'src/jit_memory.cpp', 'tools/host_fex_cpu.cpp']
         extra = [str(p) for p in build_fex_host.libraries()]

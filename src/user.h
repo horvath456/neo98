@@ -721,6 +721,7 @@ bool PendingPopupInput();bool DispatchPopupInput();
 bool MenuItemRect(HWND,HMENU,unsigned,Gdi::RECT*);
 int MenuItemFromPoint(HWND,HMENU,int,int);
 unsigned PopupWindowForMenu(HMENU);
+bool IsPopupMenu(HWND);
 bool MenuIdleTarget(HWND &owner, HWND &popup);
 unsigned GetDoubleClickTime();
 void SetDoubleClickTime(unsigned);
@@ -748,6 +749,8 @@ struct InputPacket
     // was held back (Application::WaitQueueStatus).
     unsigned wait_observed = 0;
     unsigned host_window = 0;
+    // The delivery this copy of the packet belongs to (User::BeginDelivery), or 0.
+    unsigned delivery = 0;
     unsigned char state[256] = {};
 };
 void* InputContext(const InputPacket&);
@@ -782,6 +785,14 @@ void NoteQueueRead(unsigned thread, unsigned long long now);
 // `reads` answers whether a thread can still take the press or key that lies
 // in its queue since the given time (SystemTime).
 bool HardwareInputUnread(unsigned pid, bool (*reads)(void *context, unsigned thread, unsigned since), void *context);
+// The delivery of a press, release or key of process `pid`, from the time its
+// packet leaves the input of the process until its own message lies in the queue
+// of a window. BeginDelivery answers the number the packet carries on its way
+// (InputPacket::delivery); DeliveryOpen, whether that message is still missing;
+// EndDelivery is for a packet that became no message.
+unsigned BeginDelivery(unsigned pid);
+bool DeliveryOpen(unsigned pid, unsigned delivery);
+void EndDelivery(unsigned pid, unsigned delivery);
 bool MouseMovePending();
 // A window of the top level appeared, went, moved or changed its size since
 // the last call: the input wants a move at the pointer's place.

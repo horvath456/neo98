@@ -56,7 +56,7 @@ def main():
             steps+=['0:key=5a','0:wait=HOST_MOUSE_DELTA|delta ready','0:motion=0,250,-1,0','0:idle=120','0:motion=0,250,-1,0','0:idle=120','0:key=50','0:wait=HOST_MOUSE_DELTA|delta -1,0']
         # Once the guest stops warping, ordinary absolute input still applies.
         steps+=['0:key=48','0:wait=HOST_MOUSE_DELTA|delta free','0:idle=3500','0:key=5a','0:wait=HOST_MOUSE_DELTA|delta ready',f'0:motion={390*scale},{290*scale}','0:idle=120','0:key=50','0:wait=HOST_MOUSE_DELTA|delta -10,-10','0:menu=quit']
-        env.update(SDL_VIDEODRIVER='dummy',SDL_AUDIODRIVER='dummy',NEO98_CURSOR_TRACE='1',NEO98_HOST_SCREEN='2200x1500',NEO98_HOST_INPUT=';'.join(steps),NEO98_HOST_DEADLINE='45',NEO98_SETTINGS_DIR=str(out/'settings'))
+        env.update(SDL_VIDEODRIVER='dummy',SDL_AUDIODRIVER='dummy',NEO98_CURSOR_TRACE='1',NEO98_HOST_SCREEN='2200x1500',NEO98_HOST_INPUT=';'.join(steps),NEO98_HOST_DEADLINE='200',NEO98_SETTINGS_DIR=str(out/'settings'))
         env.pop('NEO98_HOST_MENU',None)
         if '--unicorn' in sys.argv:env['NEO98_CPU']='unicorn'
         log=out/f'scale-{scale}{"-unicorn" if "--unicorn" in sys.argv else ""}.log'

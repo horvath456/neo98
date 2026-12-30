@@ -19,7 +19,7 @@ Neo98 brings the software of the late 90s back to your computer. You install you
 - **DOS games and programs**, through DOSBox Pure, with a modem or a network card to [reach the internet](docs/DOS-NETWORK.md).
 - **Save states.** Game machines give a game its own window and its own copy of its files, and let you save the game's state at any moment and continue later.
 - **At home on your desktop.** Open `.exe` files and CD images from Finder or your file manager, copy and paste between Windows and your other apps, and use any folder as drive D:.
-- **Sound, game controllers, the microphone and the internet** for Windows programs.
+- **Sound, game controllers, the microphone and the [internet](docs/NETWORK-AND-FILES.md)** for Windows programs.
 - **Easy setup.** Choose your CD image and type in your product key; Neo98 installs Windows by itself.
 
 On Linux it looks like this, with the desktop in a window, in seamless mode and in a game:
@@ -55,7 +55,9 @@ Neo98 contains no Microsoft software. Setup takes everything it needs from your 
 
 <p align="center"><img src="docs/images/setup.png" width="560" alt="The setup assistant asks for the Windows 98 CD image, the product key and the install location"></p>
 
-**4. Let Windows Setup run.** Setup now runs by itself, and you can watch along in the window. Windows restarts a few times on the way. The whole thing takes about 20 minutes.
+**4. Let Windows Setup run.** Setup now runs by itself: Windows' own Setup engine installs Windows inside Neo98, without a virtual machine and without restarts. The window shows how far it is in percent. It takes about four minutes on a Mac with an M1.
+
+The CD that came with a PC (OEM) installs this way. With a CD from a shop, or when something goes wrong on the way, Neo98 runs the whole Windows Setup in a virtual machine instead. You can watch along in the window, Windows restarts a few times, and it takes about 20 minutes. Start Neo98 with `--setup-qemu` to choose this setup yourself.
 
 <p align="center"><img src="docs/images/setup-progress.png" width="560" alt="Windows 98 Setup running inside the Neo98 setup assistant"></p>
 
@@ -75,7 +77,7 @@ chmod +x Neo98-x86_64.AppImage
 
 The same package is there as `Neo98-linux-x64.tar.gz`, for a system without FUSE: unpack it and start `NEO98.AppDir/AppRun`.
 
-Setup works the same way as on the Mac: choose your CD image, type in your product key, and Windows installs itself. The package runs on Ubuntu 22.04 and anything newer (glibc 2.35 or later).
+Setup asks for the same things as on the Mac: choose your CD image, type in your product key, and Windows installs itself. The installation takes about two minutes. `--setup-qemu` opens the setup in a virtual machine (QEMU) instead, as on the Mac. The package runs on Ubuntu 22.04 and anything newer (glibc 2.35 or later).
 
 <p align="center"><img src="docs/images/linux-desktop.png" width="560" alt="Windows 98 Notepad and Paint inside the Neo98 window on Linux, with its GTK menu bar"></p>
 
@@ -83,9 +85,11 @@ Setup works the same way as on the Mac: choose your CD image, type in your produ
 
 **Starting programs.** Double-click a Windows program in Finder, or choose **File → Open program…** in Neo98. The Start menu works too, just like on a real PC.
 
-**Your files.** Drive C: is an ordinary folder on your Mac, `Neo98/C` in your home folder. Copy programs and files into it with Finder. **Machine → Choose drive D:…** turns any folder into drive D:.
+**Your files.** Drive C: is an ordinary folder on your Mac, `Neo98/C` in your home folder. Copy programs and files into it with Finder. **Machine → Choose drive D:…** turns any folder into drive D:, also one on a file server you are connected to in Finder. [docs/NETWORK-AND-FILES.md](docs/NETWORK-AND-FILES.md) says more about files and about what works over the network.
 
-**CDs.** Many games want their CD in the drive. Choose **Machine → Mount ISO, CUE, NRG or folder as CD-ROM…**, or double-click the CD image in Finder.
+**CDs.** Many games want their CD in the drive. Choose **Machine → Mount ISO, CUE, NRG or folder as CD-ROM…**, or double-click the CD image in Finder. On a Mac, the music tracks of a CD in a real drive play as well.
+
+**Music.** Games and MIDI files play their music with simple built-in tones. For real instruments, choose **Machine → MIDI instruments → Included SoundFont**. It works at once, also for music that is playing. **Choose SoundFont…** takes a file of your own (an `.sf2` file, such as the ones for the Sound Blaster AWE32 and AWE64). [docs/MIDI-SOUNDFONTS.md](docs/MIDI-SOUNDFONTS.md) has the details. A DOS game can also have a SoundFont of its own, or a Roland MT-32 or SC-55 if you have their ROM files: [docs/DOS-MIDI.md](docs/DOS-MIDI.md) shows how.
 
 **Seamless mode.** **View → Seamless** hides the Windows desktop and puts every program in its own window.
 
@@ -94,6 +98,8 @@ Setup works the same way as on the Mac: choose your CD image, type in your produ
 **Refresh rate.** Windows runs at 60 Hz, as games of the time expect. If your monitor shows more, **View → Refresh rate** lets games use it. Set it back to 60 for a game that then runs too fast.
 
 **Game machines.** When you open a game from Finder, Neo98 asks whether to run it normally or in a game machine. A game machine has its own window and keeps the game's files, settings and saves apart from your other programs. **Machine → Save state** (Shift-Command-S) freezes the game exactly where it is, and you can continue from there later.
+
+**Keys your keyboard lacks.** **Machine → Send key** presses Ctrl+Break, Pause, Insert, Scroll Lock, F11 or F12 for you.
 
 **The mouse.** Some games capture the mouse pointer. Press Control-Option to get it back.
 
@@ -137,7 +143,7 @@ Some limits you should know about:
 You need the Xcode Command Line Tools (`xcode-select --install`) and a few packages from [Homebrew](https://brew.sh):
 
 ```sh
-brew install llvm lld cmake ninja pkg-config sdl2 qemu mtools cabextract tesseract
+brew install llvm lld cmake ninja pkg-config sdl2 qemu mtools cabextract tesseract nasm
 git clone https://github.com/horvath456/neo98.git
 cd neo98
 python3 neo98.py app
@@ -152,7 +158,7 @@ On Ubuntu 24.04:
 ```sh
 sudo apt install git make clang-18 llvm-18 lld-18 libsdl2-dev libgtk-3-dev \
     cmake python3-venv pkg-config zlib1g-dev xwayland \
-    qemu-system-x86 mtools cabextract tesseract-ocr \
+    qemu-system-x86 mtools cabextract tesseract-ocr nasm \
     libvulkan-dev libshaderc-dev glslang-tools mesa-vulkan-drivers
 git clone https://github.com/horvath456/neo98.git
 cd neo98
@@ -162,6 +168,10 @@ build/Neo98.AppDir/AppRun
 ```
 
 This builds the same package as the release, in `build/Neo98.AppDir`.
+
+### Raspberry Pi
+
+Neo98 also builds on a Raspberry Pi 4 or 5 with the 64-bit Raspberry Pi OS. This is new and experimental, and there is no ready-made package: [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md) has the steps.
 
 [docs/BUILDING.md](docs/BUILDING.md) has the details, including running Neo98 from the command line. [ARCHITECTURE.md](ARCHITECTURE.md) explains how Neo98 works inside, and [docs/ARM64-APPS.md](docs/ARM64-APPS.md) shows how to write native ARM64 programs for it.
 

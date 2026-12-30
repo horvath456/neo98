@@ -114,6 +114,9 @@ WINDOWS98 = [
     'mci-avi=0,0,20',
     'MEASURE_DONE',
 ]
+# No ring of one page where the computer's pages have 16 KiB (tools/test_quartz_vxd_host.py).
+if os.sysconf('SC_PAGE_SIZE') > 4096:
+    WINDOWS98[WINDOWS98.index('ring1=1,4,1,1,1,1,10000')] = 'ring1=1,4,0,0,0,1,0'
 # The measured machine has no sound card: there the films with sound render
 # only their picture (VFW_S_PARTIAL_RENDER, 40258h) and the graph has no
 # audio filters. Neo98's machine has a sound device, and the graph is that of

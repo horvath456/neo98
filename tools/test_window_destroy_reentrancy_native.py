@@ -66,7 +66,7 @@ def main():
                str(ROOT / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                *[str(ROOT / 'src' / f'{source}.cpp') for source in sources],
                *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', str(binary)]
-    built = subprocess.run(command, env=env, capture_output=True, text=True)
+    built = __import__('test_support').compile_native(command, env=env, capture_output=True, text=True)
     (OUT / 'build.log').write_text(built.stdout + built.stderr)
     built.check_returncode()
     run = subprocess.run([str(binary)], env=env, capture_output=True, text=True)

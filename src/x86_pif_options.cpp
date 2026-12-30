@@ -8,6 +8,7 @@
 #include "user.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 namespace X86
 {
@@ -366,7 +367,8 @@ unsigned char *Application::PifOptionTemplate(unsigned page, unsigned &length, c
 
 // The soundfonts and ROM sets of C:\WINDOWS\SYSTEM for the MIDI list, the
 // files the machine's own scan would pick: *.SF2, *_CONTROL.ROM (MT-32,
-// the PCM ROM beside it) and *ROM1.BIN (SC-55).
+// the PCM ROM beside it) and *ROM1.BIN (SC-55), but not *WAVEROM1.BIN, the
+// samples that lie beside the ROM1.BIN of the same SC-55.
 void Application::PifOptionMidiFiles(unsigned hwnd, unsigned id)
 {
     static const struct { const char *pattern, *kind; } kinds[] = {
@@ -384,8 +386,11 @@ void Application::PifOptionMidiFiles(unsigned hwnd, unsigned id)
         for (unsigned more = 1; more;)
         {
             char line[300];
-            snprintf(line, sizeof line, "%s: %s", k.kind, ReadString(data + 44));
-            const unsigned s = String(line);
+            const char *name = ReadString(data + 44);
+            const size_t length = strlen(name);
+            const bool samples = length >= 12 && !strcasecmp(name + length - 12, "WAVEROM1.BIN");
+            snprintf(line, sizeof line, "%s: %s", k.kind, name);
+            const unsigned s = samples ? 0 : String(line);
             if (s)
             {
                 const unsigned item = Send(combo, CbAddString, 0, s);

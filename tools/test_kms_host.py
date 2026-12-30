@@ -65,8 +65,8 @@ def main():
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--only', nargs='+', choices=PARTS)
     args = parser.parse_args()
-    if not native_app.native_x64():
-        raise SystemExit('neo98-kms is a Linux x64 host.')
+    if not native_app.linux_host():
+        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host()
     pristine = win98_c.use_pristine()
@@ -124,6 +124,9 @@ def main():
         elif part == 'busy':
             if not (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY')):
                 print('SKIP busy: no desktop runs; the real screen is not taken over by a test')
+                continue
+            if not any(Path('/dev/dri').glob('card*')):
+                print('SKIP busy: this machine has no graphics card (/dev/dri/card*)')
                 continue
             code, text, folder = run(out, part, ['5:quit=1'], output=None, seconds=10)
             check('busy: the screen of a running desktop is not taken',

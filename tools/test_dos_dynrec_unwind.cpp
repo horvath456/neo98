@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#ifdef __APPLE__
 #include "dosbox_pure_dynrec_unwind.h"
+#else
+#include "dosbox_pure_dynrec_unwind_linux.h"
+#endif
 #include "dosbox_pure_resume.h"
 #include <sys/mman.h>
-#include <pthread.h>
-#include <libkern/OSCacheControl.h>
 #include <cstdio>
 #include <cstring>
+#include <pthread.h>
+#ifdef __APPLE__
+#include <libkern/OSCacheControl.h>
+#else
+#define MAP_JIT 0
+static void pthread_jit_write_protect_np(int) {}
+static void sys_icache_invalidate(void* at, size_t size) {
+    __builtin___clear_cache(static_cast<char*>(at), static_cast<char*>(at) + size);
+}
+#endif
 
 static int depth;
 static bool destroyed;

@@ -18,6 +18,9 @@ dialogs, menus and icons are read from the same files.
 On the Mac, FEX translates the program's x86 code to ARM64 in blocks and
 caches the result (`tools/host_fex_cpu.cpp`). Unicorn, which is based on
 QEMU, runs 16-bit code and serves as a second backend for 32-bit code.
+A 64-bit Raspberry Pi uses the same two
+([docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md)); what they need of the system
+below is in `tools/host_fex_platform.h`.
 On Linux x64 the code runs directly on the processor, 32-bit and 16-bit
 alike (`tools/host_native_cpu.cpp`): Neo98 gives the program the segments
 Windows 98 would, and the kernel hands back every system call and fault the

@@ -37,9 +37,12 @@ and fifty rounds of
 After a round the fixture counts the descriptors of its local descriptor
 table with LAR. Checked for each: every round answered without error; the
 count after the last round is the one after the second (the first round
-loads what stays loaded, the second shows what a round costs when it does);
+loads what stays loaded, the second shows what a round costs when it does,
+and at most one more where the sound thread got its 16-bit stack later);
 and the memory of the host (resident pages, /proc/PID/smaps_rollup) after the
 last round is within a few megabytes of the one after the second.
+
+FEX does not know LAR, so where it is the engine the programs run on Unicorn.
 
     build/analysis-venv/bin/python tools/test_reopen_host.py [--no-build] [--keep] [--rounds N] [mode ...]
 """
@@ -55,6 +58,7 @@ if __name__ == '__main__':
 import argparse
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -147,15 +151,13 @@ def main():
     parser.add_argument('--rounds', type=int, default=50)
     parser.add_argument('modes', nargs='*', choices=[*MODES, []], default=[])
     args = parser.parse_args()
-    if not native_app.native_x64():
-        raise SystemExit('neo98-kms is a Linux x64 host.')
     if not args.no_build:
         native_app.build_kms_host(vulkan=False)
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     subprocess.run(['i686-w64-mingw32-gcc', '-Os', str(ROOT / 'tools/reopen_fixture.c'), '-nostartfiles',
@@ -168,8 +170,28 @@ def main():
                'exec': 'C:\\WINDOWS\\WINVER.EXE', 'thread': '-', 'thread16': 'C:\\FILM.AVI'}
     logs, checks = [], {}
 
+    def late_stacks(mode):
+        """1 when a thread that lives beside the rounds got its 16-bit stack late, else 0.
+
+        The sound thread needs one the first time it delivers the message of a
+        finished wave buffer itself, in any round, and keeps it as long as the
+        program runs. Threads are numbered as they start: this one is older
+        than a thread that had its stack before. The stack of an ended thread
+        that stayed belongs to the newest thread at that time, and is none."""
+        held, newest = {}, 0
+        for freed, thread in re.findall(r'WIN16 hosted stack (freed )?thread=(\d+)', (WORK / f'{mode}.log').read_text(errors='replace')):
+            thread = int(thread)
+            if freed:
+                held.pop(thread, None)
+            else:
+                held[thread] = thread < newest
+                newest = max(newest, thread)
+        return min(1, sum(held.values()))
+
     def session(mode, rounds):
         env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US', NEO98_KMS_OUTPUT='image:640x480')
+        if not native_app.native_x64():
+            env['NEO98_CPU'] = 'unicorn'
         for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'NEO98_KMS_CARD', 'NEO98_HOST_INPUT'):
             env.pop(variable, None)
         for stale in drive.glob('REOPEN.[TMG]*'):
@@ -209,6 +231,7 @@ def main():
             found, memory, code = session(mode, rounds)
             counts = [found.get(str(i)) for i in (1, 2, 3, rounds)]
             second, last = found.get('2'), found.get(str(rounds))
+            late = late_stacks(mode)
             grown = memory.get(rounds, 0) - memory.get(2, 0)
             print(f'{mode}: descriptors before {found.get("before")}, after rounds 1, 2, 3 ... {rounds}: '
                   f'{counts[:3]} ... {counts[-1:]}; host memory after rounds 1, 2, {rounds}: '
@@ -217,13 +240,13 @@ def main():
                    f'{found.get("first error")}, exit {code})'] = \
                 found.get('done') == 1 and found.get('errors') == 0 and code == 0
             checks[f'{mode}: the descriptors after round {rounds} are those after round 2 ({second} and {last})'] = \
-                second is not None and second == last
+                second is not None and last is not None and 0 <= last - second <= late
             checks[f'{mode}: the memory of the host grew by {grown / 1048576:.1f} MB from round 2 to round {rounds}'] = \
                 2 in memory and rounds in memory and grown <= MEMORY_SLACK
             if mode == 'thread16':
                 each = sorted({found.get(str(i)) for i in range(2, rounds + 1)}, key=str)
                 checks[f'{mode}: the descriptors after every round from the second on are the same ({each})'] = \
-                    len(each) == 1 and None not in each
+                    None not in each and each[-1] - each[0] <= late and second == each[0]
     finally:
         (WORK / 'log.txt').write_text('\n'.join(logs))
         if not args.keep:

@@ -165,6 +165,24 @@ class Vulkan final : public Gpu::Backend
                 kept_depths.erase(kept_depths.begin() + long(i--));
         kept_depths.push_back({depth.owner, depth.handle, width, height, {values, values + size_t(width) * height * 5}});
     }
+    // Depth and stencil together: 32-bit floats where the GPU has them, else
+    // 24 bits (the V3D of a Raspberry Pi has no other). Vulkan promises one
+    // of the two. A copy to or from a buffer has four bytes a pixel in both,
+    // of which 24-bit depth takes the lower three.
+    VkFormat depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+    void PutDepth(size_t i, double value)
+    {
+        if (depth_format == VK_FORMAT_D24_UNORM_S8_UINT)
+            static_cast<uint32_t *>(depth_pixels.mapped)[i] = uint32_t(value * 0xffffff + 0.5);
+        else
+            static_cast<float *>(depth_pixels.mapped)[i] = float(value);
+    }
+    double DepthAt(size_t i) const
+    {
+        if (depth_format == VK_FORMAT_D24_UNORM_S8_UINT)
+            return (static_cast<const uint32_t *>(depth_pixels.mapped)[i] & 0xffffff) / double(0xffffff);
+        return std::clamp(static_cast<const float *>(depth_pixels.mapped)[i], 0.0f, 1.0f);
+    }
     bool RestoreDepth(const Gpu::Surface &z, unsigned char *values)
     {
         for (const auto &kept : kept_depths)
@@ -479,13 +497,12 @@ class Vulkan final : public Gpu::Backend
         }
         const unsigned zb = depth.z_bits ? depth.z_bits : depth.bit_count, bytes = (depth.bit_count + 7) / 8;
         const uint64_t mask = zb == 32 ? 0xffffffffull : (1ull << zb) - 1;
-        auto *values = static_cast<float *>(depth_pixels.mapped);
         const auto *stencil = static_cast<unsigned char *>(depth_pixels.mapped) + size_t(width) * height * 4;
         for (int y = 0; y < height; ++y)
             for (int x = 0; x < width; ++x)
             {
                 unsigned value =
-                    unsigned(std::clamp(values[size_t(y) * width + x], 0.0f, 1.0f) * double(mask) + 0.5);
+                    unsigned(DepthAt(size_t(y) * width + x) * double(mask) + 0.5);
                 if (depth.stencil_bits)
                     value |= unsigned(stencil[size_t(y) * width + x]) << zb;
                 memcpy(depth.bits + y * depth.pitch + x * bytes, &value, bytes);
@@ -576,7 +593,7 @@ class Vulkan final : public Gpu::Backend
     bool MakeTarget(int w, int h)
     {
         DropTarget();
-        if (!MakeImage(depth_image, w, h, VK_FORMAT_D32_SFLOAT_S8_UINT,
+        if (!MakeImage(depth_image, w, h, depth_format,
                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                            VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                        VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT) ||
@@ -1304,15 +1321,31 @@ class Vulkan final : public Gpu::Backend
         vkEnumeratePhysicalDevices(instance, &count, nullptr);
         std::vector<VkPhysicalDevice> devices(count);
         vkEnumeratePhysicalDevices(instance, &count, devices.data());
+        // A renderer on the CPU (Mesa's llvmpipe) only where no GPU will do.
+        std::stable_partition(devices.begin(), devices.end(), [](VkPhysicalDevice candidate) {
+            VkPhysicalDeviceProperties p;
+            vkGetPhysicalDeviceProperties(candidate, &p);
+            return p.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU;
+        });
+        // NEO98_VULKAN_DEPTH=24 takes the 24-bit depth buffer everywhere.
+        const char *depth_choice = getenv("NEO98_VULKAN_DEPTH");
+        const bool only_24 = depth_choice && !strcmp(depth_choice, "24");
         for (auto candidate : devices)
         {
             VkPhysicalDeviceFeatures f;
             vkGetPhysicalDeviceFeatures(candidate, &f);
             if (!f.shaderClipDistance)
                 continue;
-            VkFormatProperties format;
-            vkGetPhysicalDeviceFormatProperties(candidate, VK_FORMAT_D32_SFLOAT_S8_UINT, &format);
-            if (!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
+            auto draws_depth = [&](VkFormat format) {
+                VkFormatProperties p;
+                vkGetPhysicalDeviceFormatProperties(candidate, format, &p);
+                return (p.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+            };
+            if (!only_24 && draws_depth(VK_FORMAT_D32_SFLOAT_S8_UINT))
+                depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+            else if (draws_depth(VK_FORMAT_D24_UNORM_S8_UINT))
+                depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
+            else
                 continue;
             unsigned queues = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queues, nullptr);
@@ -1446,7 +1479,7 @@ class Vulkan final : public Gpu::Backend
         }
         attachments[0].format = VK_FORMAT_R8G8B8A8_UNORM;
         attachments[0].initialLayout = attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachments[1].format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+        attachments[1].format = depth_format;
         attachments[1].initialLayout = attachments[1].finalLayout =
             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -1549,7 +1582,6 @@ class Vulkan final : public Gpu::Backend
             dither = RestoreFull(surface);
             memcpy(pixels.mapped, scratch.data(), scratch.size());
         }
-        auto *depth_values = static_cast<float *>(depth_pixels.mapped);
         auto *stencil = static_cast<unsigned char *>(depth_pixels.mapped) + size_t(width) * height * 4;
         unsigned zb = depth.z_bits ? depth.z_bits : depth.bit_count, bytes = (depth.bit_count + 7) / 8;
         uint64_t mask = zb == 32 ? 0xffffffffull : zb ? (1ull << zb) - 1 : 0;
@@ -1561,7 +1593,7 @@ class Vulkan final : public Gpu::Backend
                     unsigned value = 0;
                     if (memory_depth)
                         memcpy(&value, z->bits + y * z->pitch + x * bytes, bytes);
-                    depth_values[size_t(y) * width + x] = memory_depth ? float(double(value & mask) / double(mask)) : 1;
+                    PutDepth(size_t(y) * width + x, memory_depth ? double(value & mask) / double(mask) : 1);
                     stencil[size_t(y) * width + x] =
                         memory_depth && z->stencil_bits ? static_cast<unsigned char>(value >> zb) : 0;
                 }

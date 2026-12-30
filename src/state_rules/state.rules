@@ -41,7 +41,6 @@ var X86::Application::state_point_wanted host                    # a wish of the
 field X86::Application::Thread::CallMark::host_frame host       # a host frame pointer for the blocked-frame measurement; the loaded fiber has a new stack
 field X86::Application::QuartzRing::host tail                  # owns the block of a ring of QUARTZ.VXD that both halves map; the load gives one block again, mapped twice
 field X86::Application::thread_top skip                          # found again from the threads after a load (ThreadTop)
-var X86::Application::turns_begun skip                          # a count the host compares around one Pump
 field X86::Application::thread_top_of skip                       # 0 after a load, so that ThreadTop looks again
 field X86::Application::Import::tail_gate skip                    # derived callback classification of this host; legacy states must recalculate it after loading
 var MachineState::ScanPointers()::test_leak auto                 # the test's leak: must refuse the save
@@ -157,6 +156,8 @@ field Gdi::DibLease::context auto                                # a process
 field Sound::Mixer::Source::generator_owner auto                 # the object that makes the samples
 field Sound::Output::owner host                                  # the host's audio device (an object in its main); the loading host has set its own
 field Sound::Input::owner host                                   # the host's microphone (an object in its main); the loading host has set its own
+field Sound::Synth::Held::player host                            # plays with the SoundFont of the host; a synthesizer gets its own with the next message and tells it the channels
+field Sound::Synth::Held::seen host                              # the choice of this process that player came from
 field X86::(anonymous namespace)::Driver@win16_sound.cpp::owner auto # a process
 field TextEdit::word_context auto                                # a process
 field User::(anonymous namespace)::ProcessContext@user.cpp::context auto # a process

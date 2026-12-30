@@ -347,7 +347,7 @@ struct Machine
             return false;
         }
         if (eip == 0x71000f10 || eip == 0x71000f30 || eip == Application::CloseProgramThread ||
-            eip == Application::AccessConfirmThread)
+            eip == Application::AccessConfirmThread || eip == Application::ConsoleControlThread)
         {
             if (eip == Application::CloseProgramThread && frames && a.SavedCloseProgramThread(index)) return true;
             snprintf(why, bytes, "%s thread %u is a thread of the port that keeps its state on the host stack (%08x)",
@@ -941,7 +941,7 @@ struct Machine
     static X86::Cpu *NewProcessor(const char *purpose, X86::CpuBackend engine, bool pair)
     {
         X86::Cpu *cpu = nullptr;
-#ifdef __linux__
+#if defined(__linux__) && defined(__x86_64__)
         if (engine == X86::CpuBackend::Fex || engine == X86::CpuBackend::Unicorn) engine = X86::CpuBackend::Native;
 #endif
         if (X86::CreateCpu(engine, cpu, purpose) != X86::CpuError::Ok || !cpu)

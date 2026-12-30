@@ -1,10 +1,13 @@
 # Neo98 on 64-bit ARM Linux
 
-Neo98 also builds for 64-bit ARM Linux, with small boards such as the Raspberry
-Pi Zero 2 W in mind. There are two programs: `neo98-kms`, which shows Windows on
+A Raspberry Pi Zero 2 W has a Cortex-A53, 512 MB of memory, a slow card and no
+Vulkan. This page is about Neo98 on such a board: building it on a PC, starting it
+from a text console or without a monitor, and what makes it quick enough there.
+[RASPBERRY-PI.md](RASPBERRY-PI.md) is about the Raspberry Pi 4 and 5, which build
+Neo98 themselves and also have the window and the 3D graphics.
+
+The package for the board has two programs: `neo98-kms`, which shows Windows on
 the whole screen without X11 or Wayland, and `neo98-cli` for console programs.
-The windowed host and 3D graphics are not part of it, and there are no saved
-states.
 
 This port is new. The desktop, 32-bit, 16-bit and DOS programs run. On a Pi
 Zero 2 W the desktop appears 6 to 7 seconds after the start and the taskbar is
@@ -39,7 +42,7 @@ host page have different rights. With 4 KiB host pages that never happens.
 FEX translates x86 code while it runs, and on a small processor that is a good
 part of every program start. So this host keeps the translated code in
 `~/.cache/neo98/Translations` (or below `XDG_CACHE_HOME`) and takes it from there
-the next time (`fex/patches/0020-code-store.patch`). An entry is used only if
+the next time (`fex/patches/0021-code-store.patch`). An entry is used only if
 the guest's code at that address is the same, byte for byte, as when it was
 translated; the file belongs to one build of FEX and one kind of processor. Code
 in memory the program may write is not kept. The files grow to 96 MB at most,
@@ -86,7 +89,7 @@ instructions a clock. What helps is to touch less.
   (`User::TaskOwes`), and between two turns the answer stands as long as nothing
   it depends on has changed. The fields it needs of a window share one line of
   the cache. After a round without a turn the host waits at once
-  (`Application::turns_begun`).
+  (`Application::turns_total`).
 - USER finishes several pictures for each one the host shows. The KMS host
   copies the screen when it shows a picture, not after each of them
   (`User::SetLatePublishing`), and only the rows that differ. The browser view

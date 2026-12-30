@@ -90,7 +90,7 @@ static int run(const char *argument)
     wsprintfA(command, "%s %s", self, argument);
     /* Start > Run...: the taskbar's command 401. */
     PostMessageA(FindWindowA("Shell_TrayWnd", 0), WM_COMMAND, 401, 0);
-    for (i = 0; i < 100 && !box; ++i)
+    for (i = 0; i < 600 && !box; ++i) /* a minute: a slow machine still starts the shell */
     {
         pump(100);
         box = FindWindowA("#32770", "Run");
@@ -111,6 +111,19 @@ static int run(const char *argument)
         SendMessageA(box, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(combo), CBN_EDITCHANGE), (LPARAM)combo);
     }
     pump(500);
+    /* Enter is for the box: on a busy machine the shell may still be at the
+       end of its start, with another window in front. */
+    for (i = 0; i < 600 && GetForegroundWindow() != box; ++i)
+        pump(100);
+    if (i)
+    {
+        char line[160], klass[64] = "";
+        GetClassNameA(GetForegroundWindow(), klass, sizeof klass);
+        wsprintfA(line, "%s.box=%d,%s\r\n", argument, i, klass);
+        put(line);
+    }
+    if (GetForegroundWindow() != box)
+        return 0;
     key(VK_RETURN, 0);
     Sleep(30);
     key(VK_RETURN, KEYEVENTF_KEYUP);

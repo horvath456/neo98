@@ -62,7 +62,7 @@ def main():
     environment['PATH']='/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:'+environment.get('PATH','')
     environment['UBSAN_OPTIONS']='halt_on_error=1'
     def execute(command,log):
-        r=subprocess.run([str(x)for x in command],env=environment,capture_output=True,text=True)
+        r=__import__('test_support').compile_native([str(x)for x in command],env=environment,capture_output=True,text=True)
         (OUT/log).write_text(r.stdout+r.stderr)
         if r.returncode:print(r.stdout+r.stderr,end='')
         r.check_returncode()

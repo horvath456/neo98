@@ -1,0 +1,433 @@
+REGEDIT4
+
+; firstboot.reg: what Windows itself writes at its first start on the PC of tools/machine.py, which Neo98 does not run:
+; the kernel, its drivers and the first logon. tools/setupvalues.py adds it to what it computes. It is the same for every
+; installation; the drivers' own state is the last part.
+
+; Config Manager at the first start: the reserved node of the hardware tree, what the two software devices can do,
+; and the one hardware profile (its map: profile 1, no docking station).
+[HKEY_LOCAL_MACHINE\Config\0001]
+"ProfileFlags"=hex:00,00,00,00
+
+[HKEY_LOCAL_MACHINE\Config\0001\System]
+
+[HKEY_LOCAL_MACHINE\Config\0001\System\CurrentControlSet]
+
+[HKEY_LOCAL_MACHINE\Config\0001\System\CurrentControlSet\Control]
+
+[HKEY_LOCAL_MACHINE\Config\0001\System\CurrentControlSet\Control\Print]
+
+[HKEY_LOCAL_MACHINE\Config\0001\System\CurrentControlSet\Control\Print\Printers]
+"Default"=""
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\IDConfigDB]
+"Map"=hex:01,00,00,00,00,00,00,00,00,00,00,00,01,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00
+"FriendlyName0001"="Original Configuration"
+"CurrentConfig"="0001"
+
+[HKEY_LOCAL_MACHINE\Enum\Root\Processor_Update\0000]
+"Capabilities"=hex:14,00,00,00
+
+[HKEY_LOCAL_MACHINE\Enum\Root\SwEnum\0000]
+"Capabilities"=hex:14,00,00,00
+"Serial"=hex:00,00,00,00,00,00,00,00
+
+[HKEY_LOCAL_MACHINE\Enum\HTREE]
+
+[HKEY_LOCAL_MACHINE\Enum\HTREE\RESERVED]
+
+[HKEY_LOCAL_MACHINE\Enum\HTREE\RESERVED\0]
+"Capabilities"=hex:14,00,00,00
+
+; The resource arbitrators: what no device may be given on a PC/AT (the IRQ and DMA lines as bit masks, the memory
+; from A0000h to C7FFFh, the I/O ports as pairs of first and last port).
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Arbitrators]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Arbitrators\IRQArb]
+"ReservedIRQMask"="71C7"
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Arbitrators\DMAArb]
+"ReservedDMAMask"="14"
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Arbitrators\AddrArb]
+"ReservedRangeList"=hex:00,00,0a,00,ff,7f,0c,00
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Arbitrators\IOArb]
+"ReservedRangeList"=hex:00,00,00,00,ff,00,00,00,02,01,00,00,02,01,00,00,70,01,00,00,77,01,00,00,f0,01,00,00,f7,01,00,00,00,02,00,00,0f,02,00,00,76,03,00,00,76,03,00,00,78,03,00,00,7f,03,00,00,b0,03,00,00,bb,03,00,00,c0,03,00,00,df,03,00,00,f2,03,00,00,f6,03,00,00,f8,03,00,00,ff,04,00,00,00,08,00,00,ff,08,00,00,00,0c,00,00,ff,0c,00,00
+
+; The memory manager, the mouse driver (a PS/2 mouse), power management (VPOWERD's BIOS date comes from tools/machine.py),
+; the disk cache and the file systems (the CD-ROM cache as CDFS sizes it for this much memory).
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\VCACHE\Lookup]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\VMM]
+"CleanedDefaults"=dword:00000001
+"DOSPager"=hex:00
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\VMD]
+"MouseType"="PS2"
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\VPOWERD]
+"Flags"=dword:00000000
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\FileSystem]
+"LastBootPMDrvs"=hex:01
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\FileSystem\CDFS]
+"CacheSize"=dword:0000026b
+"Prefetch"=dword:000000e4
+"PrefetchTail"=dword:00000080
+
+; The WDM kernel: its next local ID, and the software device enumerator's interface.
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\DeviceClasses\{4747b320-62ce-11cf-a5d6-28db04c10000}]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\DeviceClasses\{4747b320-62ce-11cf-a5d6-28db04c10000}\##.#0000000000000000#{4747b320-62ce-11cf-a5d6-28db04c10000}]
+"DeviceInstance"="ROOT\\SWENUM\\0000"
+"RefCount"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\DeviceClasses\{4747b320-62ce-11cf-a5d6-28db04c10000}\##.#0000000000000000#{4747b320-62ce-11cf-a5d6-28db04c10000}\#]
+"SymbolicLink"="\\\\.\\0000000000000000#{4747b320-62ce-11cf-a5d6-28db04c10000}"
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\DeviceClasses\{4747b320-62ce-11cf-a5d6-28db04c10000}\##.#0000000000000000#{4747b320-62ce-11cf-a5d6-28db04c10000}\#\Control]
+"Linked"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\NTKern]
+"NextLUID"=hex:01,00,00,00,00,00,00,00
+
+; The keys the system makes and leaves empty.
+[HKEY_LOCAL_MACHINE\Software\Classes\Network\SharingHandler]
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup\Migration]
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup\Migration\600]
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup\Migration\650]
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Detect\Dangers]
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunServicesOnce]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\System\0001\Devices]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\PerfStats]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Session Manager]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Session Manager\Power]
+
+[HKEY_USERS\.Default\Network\Recent]
+
+; The spooler at its first start (MSPRINT.INF's environment, with the folder name and the start value the spooler puts there).
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunOnce]
+"^Printer Upgrade"="RUNDLL.EXE MSPRINT.DLL,RUNDLL_FinishUpgrade"
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Environments]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Environments\Windows 4.0]
+"Directory"="Windows.95"
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Environments\Windows 4.0\Drivers]
+@=""
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Environments\Windows 4.0\Print Processors]
+@=""
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Monitors]
+@=""
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Printers]
+@=""
+"StartOnBoot"=dword:00000000
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Providers]
+@=""
+
+; The bus and the coprocessor as the kernel describes them, and the serial ports of MSPORTS.INF's DevMap.AddReg.
+; (The processor's own entry is Neo98's: it describes the processor programs really run on.)
+[HKEY_LOCAL_MACHINE\Hardware\Description\System\MultifunctionAdapter]
+
+[HKEY_LOCAL_MACHINE\Hardware\Description\System\MultifunctionAdapter\0]
+"ComponentInformation"=hex:00,00,00,00,00,00,00,00,00,00,00,00,ff,ff,ff,ff
+"ConfigurationData"=hex:01,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00
+"Identifier"="ISA"
+
+[HKEY_LOCAL_MACHINE\Hardware\Description\System\FloatingPointProcessor]
+
+[HKEY_LOCAL_MACHINE\Hardware\Description\System\FloatingPointProcessor\0]
+
+[HKEY_LOCAL_MACHINE\Hardware\devicemap]
+
+[HKEY_LOCAL_MACHINE\Hardware\devicemap\serialcomm]
+"COM1"="COM1"
+"COM2"="COM2"
+
+; The 16-bit modules KERNEL has loaded from the SYSTEM folder during Setup and the first start: it notes each one here,
+; and loads a module of that name from there from then on.
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\SessionManager\Known16DLLs]
+"TOOLHELP.DLL"="TOOLHELP.DLL"
+"COMPOBJ.DLL"="COMPOBJ.DLL"
+"STORAGE.DLL"="STORAGE.DLL"
+"OLE2.DLL"="OLE2.DLL"
+"OLE2DISP.DLL"="OLE2DISP.DLL"
+"TYPELIB.DLL"="TYPELIB.DLL"
+"WIN87EM.DLL"="WIN87EM.DLL"
+"OLE2NLS.DLL"="OLE2NLS.DLL"
+"COMMDLG.DLL"="COMMDLG.DLL"
+"COMMCTRL.DLL"="COMMCTRL.DLL"
+"LZEXPAND.DLL"="LZEXPAND.DLL"
+"VER.DLL"="VER.DLL"
+"OLESVR.DLL"="OLESVR.DLL"
+"OLECLI.DLL"="OLECLI.DLL"
+"UNIDRV.DLL"="UNIDRV.DLL"
+"HPPCL.DRV"="HPPCL.DRV"
+"FINSTALL.DLL"="FINSTALL.DLL"
+"WINOA386.MOD"="WINOA386.MOD"
+"VGAFULL.3GR"="VGAFULL.3GR"
+"MMSYSTEM.DLL"="MMSYSTEM.DLL"
+"DIBENG.DLL"="DIBENG.DLL"
+"SHELL.DLL"="SHELL.DLL"
+"MSVIDEO.DLL"="MSVIDEO.DLL"
+"MCIAVI.DRV"="MCIAVI.DRV"
+"SETUPX.DLL"="SETUPX.DLL"
+"SYSDM.CPL"="SYSDM.CPL"
+"SETUP4.DLL"="SETUP4.DLL"
+"SYSTHUNK.DLL"="SYSTHUNK.DLL"
+"SYSDETMG.DLL"="SYSDETMG.DLL"
+"sysclass.dll"="sysclass.dll"
+"netdi.dll"="netdi.dll"
+"NETOS.DLL"="NETOS.DLL"
+"WSCThunk.DLL"="WSCThunk.DLL"
+"runonce.exe"="runonce.exe"
+"power.drv"="power.drv"
+"pppndi.dll"="pppndi.dll"
+"IOSClass.Dll"="IOSClass.Dll"
+"mstcp.dll"="mstcp.dll"
+"DDRAW16.DLL"="DDRAW16.DLL"
+"UMDM16.DLL"="UMDM16.DLL"
+"TAPI.DLL"="TAPI.DLL"
+"PIFMGR.DLL"="PIFMGR.DLL"
+"dciman.dll"="dciman.dll"
+"msacm.dll"="msacm.dll"
+"W95INF16.DLL"="W95INF16.DLL"
+"mmtask.tsk"="mmtask.tsk"
+"MSPCIC.dll"="MSPCIC.dll"
+"infrared.dll"="infrared.dll"
+"sti_ci.dll"="sti_ci.dll"
+"mmci.dll"="mmci.dll"
+"MSPRINT.DLL"="MSPRINT.DLL"
+"TSP3216S.DLL"="TSP3216S.DLL"
+"UNIMDM.TSP"="UNIMDM.TSP"
+"WAN.TSP"="WAN.TSP"
+"NDSWAN16.DLL"="NDSWAN16.DLL"
+
+; Setup's network part at its end (the second boot is done; file sharing is not installed), the security provider
+; (none: share-level access), and the mark that Setup has run.
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup\NetSetup]
+"NetSetupFlags"=hex:01,00,00,00
+"FirstBootUpgrade"=hex:01,00,00,00
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup\NetSetup\Policies]
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup\NetSetup\Policies\PerUser]
+"VSERVER"="NoFileSharingControl"
+"NWSERVER"="NoFileSharingControl"
+"MSWEBSVR"="NoFileSharingControl"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup\NetSetup\Policies\Global]
+"VSERVER"="NoFileSharing"
+"NWSERVER"="NoFileSharing"
+"MSWEBSVR"="NoFileSharing"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup\NetSetup\NetOs]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Shutdown]
+"SetupProgramRan"=dword:00000002
+
+[HKEY_LOCAL_MACHINE\Security]
+
+[HKEY_LOCAL_MACHINE\Security\Provider]
+"Platform_Type"=hex:00,00,00,00
+
+; The default user after the first logon: USER's settings, the power scheme, the sound scheme, and the accessibility
+; options at Windows' defaults.
+[HKEY_USERS\.Default\Control Panel\Desktop]
+"UserPreferencemask"=hex:be,00,00,00
+
+[HKEY_USERS\.Default\Control Panel\PowerCfg]
+"CurrentPowerPolicy"="3"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility]
+"Keyboard Preference"="0"
+"Blind Access"="0"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\Stickykeys]
+"On"="0"
+"OnOffFeedback"="1"
+"AudibleFeedback"="1"
+"TriState"="1"
+"TwoKeysOff"="1"
+"HotKeyActive"="0"
+"Available"="1"
+"ConfirmHotKey"="1"
+"ShowStatusIndicator"="1"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\KeyboardResponse]
+"On"="0"
+"OnOffFeedback"="1"
+"ClickOn"="1"
+"DelayBeforeAcceptancce"="1000"
+"AutoRepeatRate"="500"
+"AutoRepeatDelay"="1000"
+"BounceTime"="0"
+"HotKeyActive"="0"
+"Available"="1"
+"ConfirmHotKey"="1"
+"ShowStatusIndicator"="1"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\MouseKeys]
+"On"="0"
+"OnOffFeedback"="1"
+"MaximumSpeed"="40"
+"TimeToMaximumSpeed"="300"
+"HotKeyActive"="0"
+"Available"="1"
+"ConfirmHotKey"="1"
+"Modifiers"="0"
+"ShowStatusIndicator"="1"
+"ReplaceNumbers"="0"
+"Control Speed"="80"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\ToggleKeys]
+"On"="0"
+"OnOffFeedback"="1"
+"HotKeyActive"="0"
+"Available"="1"
+"ConfirmHotKey"="1"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\TimeOut]
+"On"="1"
+"OnOffFeedback"="1"
+"TimeToWait"="300000"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\SoundSentry]
+"On"="0"
+"TextEffect"="2"
+"TextEffectMSec"="500"
+"TextEffectColorBits"="0"
+"GrafEffect"="3"
+"GrafEffectMSec"="500"
+"GrafEffectColor"="0"
+"WindowsEffect"="1"
+"WindowsEffectMSec"="500"
+"WindowsEffectDLL"=""
+"WindowsEffectOrdinal"="0"
+"Available"="1"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\ShowSounds]
+"On"="0"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\SerialKeys]
+"Flags"="2"
+"ActivePort"="COM2"
+"BaudRate"="300"
+"PortState"="1"
+
+[HKEY_USERS\.Default\Control Panel\Accessibility\HighContrast]
+"On"="0"
+"HotKeyActive"="0"
+"Available"="1"
+"ConfirmHotKey"="1"
+"OnOffFeedback"="1"
+
+[HKEY_USERS\.Default\AppEvents\Schemes]
+@=".Current"
+
+; What the drivers keep of their own state, as the first start on this PC leaves it; Windows writes each of them again
+; when it starts: the groups of VMM's memory, the statistics of the disk drivers (IOS), the floppy driver's geometry,
+; and the list of the devices that started (ASD\Prob). The processor is the one of that PC.
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\VMM]
+"VXDGroups"=hex:00,20,27,c0,ff,ff,31,c0,50,43,4f,44,00,00,22,c0,00,10,22,c0,49,4e,54,32,00,10,22,c0,00,d0,22,c0,4c,4f,43,4b,00,d0,22,c0,00,f0,22,c0,53,59,53,45,00,f0,22,c0,00,f0,23,c0,52,41,52,45,00,f0,23,c0,00,20,24,c0,57,31,36,43,00,20,24,c0,00,40,24,c0,57,33,32,43,00,40,24,c0,00,80,24,c0,56,4d,43,52,00,80,24,c0,00,a0,24,c0,56,4d,44,45,00,a0,24,c0,00,c0,24,c0,54,48,43,52,00,c0,24,c0,00,d0,24,c0,54,48,44,45,00,d0,24,c0,00,e0,24,c0,56,4d,53,55,00,e0,24,c0,00,f0,24,c0,56,4d,52,45,00,f0,24,c0,00,60,25,c0,50,4e,50,43,00,60,25,c0,00,e0,25,c0,44,4f,53,56,00,e0,25,c0,00,f0,25,c0,57,33,32,00,00,f0,25,c0,00,f0,26,c0,50,4e,50,00,00,f0,26,c0,00,00,27,c0,5f,49,4e,49,00,00,27,c0,00,10,27,c0,44,42,4f,43,00,10,27,c0,00,20,27,c0,43,4f,44,45,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00,00,20,27,c0,00,20,27,c0,00,00,00,00
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\MRANENIA]
+@=hex:6e,64,0a,00,28,00,00,00,04,00,00,00,64,00,00,00,4f,00,00,00,4c,00,00,00,\
+  04,00,00,00,6a,00,00,00,44,00,00,00,00,00,00,00,4c,00,00,00,04,00,00,00,00,\
+  00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+  00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+  00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+  00,00,00,00
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\L92000000]
+")   "=hex:02,c0,c2,c2
+
+[HKEY_LOCAL_MACHINE\Config\0001\Enum]
+
+[HKEY_LOCAL_MACHINE\Config\0001\Enum\ROOT]
+
+[HKEY_LOCAL_MACHINE\Config\0001\Enum\ROOT\*PNP0700]
+
+[HKEY_LOCAL_MACHINE\Config\0001\Enum\ROOT\*PNP0700\0000]
+"cdrvs"=hex:01
+"cIOSFlop"=hex:01
+"DRV0"=hex:80,16,00,00,00,00,00,00,00,02,00,00,02,00,00,00,50,00,00,00,24,00,\
+  00,00,80,16,00,00,00,00,00,00,00,02,00,00,02,00,00,00,50,00,00,00,24,00,00,\
+  00,09,00,00,00,af,02,6c,1b,00,f0
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\ASD\Prob]
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\ASD\Prob\{CF2524C0-29AE-11CF-97EA-00AA0034319D}]
+"HTREE\\ROOT\\0"=hex:00
+"HTREE\\RESERVED\\0"=hex:00
+"ROOT\\PROCESSOR_UPDATE\\0000"=hex:00
+"ROOT\\SWENUM\\0000"=hex:00
+"ROOT\\*PNP0000\\0000"=hex:00
+"ROOT\\*PNP0200\\0000"=hex:00
+"ROOT\\*PNP0B00\\0000"=hex:00
+"ROOT\\*PNP0100\\0000"=hex:00
+"ROOT\\*PNP0800\\0000"=hex:00
+"ROOT\\*PNP0C04\\0000"=hex:00
+"ROOT\\*PNP0C01\\0000"=hex:00
+"ROOT\\*PNP0303\\0000"=hex:00
+"ROOT\\*PNP0C05\\0000"=hex:00
+"ROOT\\*PNP0600\\0000"=hex:00
+"ROOT\\*PNP0600\\0001"=hex:00
+"ROOT\\*PNP0F0E\\0000"=hex:00
+"ROOT\\*PNP0500\\0000"=hex:00
+"ROOT\\*PNP0400\\0000"=hex:00
+"ESDI\\GENERIC_IDE__DISK_TYPE95_\\ROOT&*PNP0600&000000"=hex:00
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\ASD\Prob\{9B4E7760-3196-11CF-97EA-00AA0034319D}]
+"HTREE\\ROOT\\0"=hex:00
+"HTREE\\RESERVED\\0"=hex:00
+"ROOT\\PROCESSOR_UPDATE\\0000"=hex:00
+"ROOT\\SWENUM\\0000"=hex:00
+"ROOT\\*PNP0000\\0000"=hex:00
+"ROOT\\*PNP0200\\0000"=hex:00
+"ROOT\\*PNP0B00\\0000"=hex:00
+"ROOT\\*PNP0100\\0000"=hex:00
+"ROOT\\*PNP0800\\0000"=hex:00
+"ROOT\\*PNP0C04\\0000"=hex:00
+"ROOT\\*PNP0C01\\0000"=hex:00
+"ROOT\\*PNP0303\\0000"=hex:00
+"ROOT\\*PNP0C05\\0000"=hex:00
+"ROOT\\*PNP0F0E\\0000"=hex:00
+"ROOT\\*PNP0600\\0000"=hex:00
+"ROOT\\*PNP0600\\0001"=hex:00
+"ROOT\\*PNP0500\\0000"=hex:00
+"ROOT\\*PNP0400\\0000"=hex:00
+"ESDI\\GENERIC_IDE__DISK_TYPE95_\\ROOT&*PNP0600&000000"=hex:00
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\ASD\Prob\{E8CF9400-29AE-11CF-97EA-00AA0034319D}]
+"P000000005801020058015001"=hex:00
+"P00000000F8000200F800F000"=hex:00
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\ASD\Prob\{C8DD9DE0-9D61-11D0-B91D-0000C004AA0B}]
+"P00000008"=hex:00
+"P00000010"=hex:00
+"P00000020"=hex:00
+"P00000040"=hex:00
+"P00000080"=hex:00
+
+[HKEY_LOCAL_MACHINE\Hardware\Description\System\CentralProcessor\0]
+"Identifier"="Pentium(r) II Processor"
+"Update Status"=dword:00000008

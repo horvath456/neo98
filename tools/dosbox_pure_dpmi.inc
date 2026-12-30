@@ -1241,8 +1241,27 @@ void DpmiInt21()
         return;
     }
     case 0x51: case 0x62: // the PSP, as its selector
-        if (dos.psp() == c.psp) { reg_bx = c.sel_psp; DpmiIretWith(false); return; }
-        break;
+    {
+        // Another program's as well: under Borland's RTM.EXE the client is
+        // RTM, and the program it loads for the DOS stub has the PSP.
+        const Bit16u sel = dos.psp() == c.psp ? c.sel_psp : DpmiSegmentAlias(dos.psp());
+        if (!sel) break;
+        reg_bx = sel;
+        DpmiIretWith(false);
+        return;
+    }
+    case 0x50: // the PSP to go on with, by the selector 51h gave
+    {
+        // Borland's RTM.EXE keeps the answer of 51h around a call of DOS.
+        // With the selector taken for a segment DOS had a PSP in the middle
+        // of its own data, and the end of the program (Tyrian) went from
+        // there to an address that was none.
+        const Bit32u base = reg_bx == c.sel_psp ? c.psp * 16u : DpmiValid(reg_bx) ? DpmiBase(reg_bx) : 1;
+        if (base >= 0x100000 || (base & 15)) break;
+        dos.psp((Bit16u)(base >> 4));
+        DpmiIretWith(false);
+        return;
+    }
     default: break;
     }
     if (DpmiXlatInt21()) return;

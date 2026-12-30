@@ -134,6 +134,12 @@ def exception_records(mingw_include):
     expect(own.returncode == 0, 'the records of exceptions in the header of the SDK have the layout of Windows on ARM64:\n'
            + own.stderr[:3000])
     if (mingw_include / 'windows.h').exists():
+        # The winnt.h of mingw-w64 12 (Debian 13) leaves the floating-point
+        # registers out of the CONTEXT_FULL of ARM64; Windows and later
+        # versions of mingw-w64 have them. Only that one older value is let
+        # through, and only here: the header of the SDK is held to 0x400007.
+        source.write_text('\n'.join('_Static_assert((unsigned)CONTEXT_FULL == 0x400007u || (unsigned)CONTEXT_FULL == 0x400003u, "CONTEXT_FULL");'
+                                    if '(unsigned)CONTEXT_FULL' in line else line for line in lines) + '\n')
         theirs = subprocess.run(['clang', '--target=aarch64-w64-windows-gnu', '-nostdlibinc', '-fsyntax-only', '-w',
                                  '-isystem', str(mingw_include), str(source)], capture_output=True, text=True)
         expect(theirs.returncode == 0, 'mingw-w64 has the same layout for the records of exceptions:\n' + theirs.stderr[:3000])

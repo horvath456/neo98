@@ -7,6 +7,7 @@
 #include "win98_exports.h"
 #include "win98_library_ex.h"
 #include "win98_ne_image.h"
+#include "win98_short_alias.h"
 #include "win98_win16_module.h"
 #include "x86_app.h"
 #include "arm64_cpu.h"
@@ -42,11 +43,15 @@ bool Same(const char *a, const char *b)
 bool Name(const char *input, char (&out)[260])
 {
     const unsigned n = strlen(input);
-    if (!n || n > 255)
+    if (!n || n > 259)
         return false;
     memcpy(out, input, n + 1);
     if (!strchr(Leaf(out), '.'))
+    {
+        if (n > 255)   // room for the extension
+            return false;
         strcat(out, ".DLL");
+    }
     else if (out[n - 1] == '.')
         out[n - 1] = 0;
     return true;
@@ -283,10 +288,30 @@ unsigned Application::FindModule(const char *input)
         const char *leaf = Leaf(name);
         memmove(name, leaf, strlen(leaf) + 1);
     }
+    // By the capitals of a file name, those above 127 too: GetModuleFileName answers M\xdcLLER.DLL for m\xfcller.dll.
+    const auto same = [](const char *a, const char *b) {
+        for (; *a && *b; ++a, ++b)
+            if (Win98ShortAlias::NameFold((unsigned char)*a) != Win98ShortAlias::NameFold((unsigned char)*b))
+                return false;
+        return *a == *b;
+    };
     for (unsigned i = 0; i < module_watermark; ++i)
         if (modules[i].kind && !modules[i].unloading &&
-            Same(absolute ? path : name, absolute ? modules[i].path : Leaf(modules[i].path)))
+            same(absolute ? path : name, absolute ? modules[i].path : Leaf(modules[i].path)))
             return i;
+    // The same file under its short or its long names is the same module: GetModuleFileName answers with the
+    // long path whatever the program loaded.
+    unsigned wanted = 0, held = 0;
+    if (absolute && !files.store.Lookup(path, wanted))
+        for (unsigned i = 0; i < module_watermark; ++i)
+            if (modules[i].kind && !modules[i].unloading && !files.store.Lookup(modules[i].path, held) && held == wanted)
+                return i;
+    // And a bare name may be the long one of a module that was loaded by its alias.
+    if (!absolute)
+        for (unsigned i = 0; i < module_watermark; ++i)
+            if (modules[i].kind && !modules[i].unloading && !files.store.Lookup(modules[i].path, held) &&
+                files.store.Path(held, path) && same(name, Leaf(path)))
+                return i;
     return Missing;
 }
 // The DLLs built for ARM64 that stand in for a system file whose original is
@@ -504,7 +529,9 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
             return index;
         }
         auto *pe = new Pe32::Image;
-        if (!pe || !pe->Parse(data, size) || !pe->IsDll())
+        // LoadLibrary takes a program as well (DSSBASE.DLL's DllRegisterServer loads DSSSIG.EXE for its
+        // resources): Windows 98 maps it as a module and never calls its entry point.
+        if (!pe || !pe->Parse(data, size))
         {
             unsigned format_error=193;
             // Win98 reads the complete fixed PE32 header before validating
@@ -797,7 +824,7 @@ bool Application::InitializeModule(unsigned index)
         const unsigned args[] = {m.handle};
         success = CommonInitApi("DLL_PROCESS_ATTACH", args);
     }
-    if (m.kind == 3 && m.pe->Entry())
+    if (m.kind == 3 && m.pe->IsDll() && m.pe->Entry())
     {
         const unsigned args[] = {m.handle, 1, modules[0].attached ? 0u : 1u};
         // No DLL_PROCESS_DETACH after a refused DLL_PROCESS_ATTACH. KERNEL32
@@ -925,7 +952,7 @@ void Application::CollectModules()
             break;
         auto &m = modules[chosen];
         m.unloading = true;
-        if (m.kind == 3 && m.attached && m.pe->Entry() && state != Failed && state != Exited)
+        if (m.kind == 3 && m.attached && m.pe->IsDll() && m.pe->Entry() && state != Failed && state != Exited)
         {
             const unsigned args[] = {m.handle, 0, 0};
             Call(m.pe->Entry(), args, 3);
@@ -944,7 +971,7 @@ unsigned Application::ModuleOrder(unsigned (&indices)[ModuleCapacity], unsigned 
     for (unsigned i = 1; i < module_watermark; ++i)
     {
         const auto &m = modules[i];
-        if (m.kind != 3 || !m.attached || m.unloading || !m.pe->Entry() || (thread && m.no_thread_calls))
+        if (m.kind != 3 || !m.attached || m.unloading || !m.pe->IsDll() || !m.pe->Entry() || (thread && m.no_thread_calls))
             continue;
         unsigned position = count++;
         while (position && (reverse ? orders[position - 1] < m.order : orders[position - 1] > m.order))
@@ -968,7 +995,7 @@ void Application::NotifyModules(unsigned reason)
     for (unsigned i = 0; i < count && state != Failed && state != Exited; ++i)
     {
         auto &m = modules[indices[i]];
-        if (m.kind == 3 && m.attached && !m.unloading && !m.no_thread_calls && m.order == orders[i])
+        if (m.kind == 3 && m.attached && m.pe->IsDll() && !m.unloading && !m.no_thread_calls && m.order == orders[i])
         {
             const unsigned args[] = {m.handle, reason, 0};
             Call(m.pe->Entry(), args, 3);
@@ -988,7 +1015,7 @@ void Application::TerminateModules()
     for (unsigned i = 0; i < count && state != Failed && state != Exited; ++i)
     {
         auto &m = modules[indices[i]];
-        if (m.kind == 3 && m.attached && !m.unloading && m.order == orders[i])
+        if (m.kind == 3 && m.attached && m.pe->IsDll() && !m.unloading && m.order == orders[i])
         {
             m.attached = false;
             const unsigned args[] = {m.handle, 0, 1};
@@ -1049,8 +1076,30 @@ unsigned Application::ModuleApi(ApiName api, const unsigned *a)
             last_error = 87;
         else
         {
-            char text[260];
-            result = Win98Exports::FileName(text, modules[index].path, strlen(modules[index].path), a[2]);
+            // Windows 98 keeps a module's file name as the long path in capitals (what a self-registering DLL of
+            // an installation writes to InprocServer32: C:\PROGRAM FILES\COMMON FILES\SYSTEM\ADO\MSADO15.DLL),
+            // whatever spelling or 8.3 alias LoadLibrary was given.
+            char text[260], full[260];
+            const unsigned saved = last_error;   // neither the scratch memory nor the path calls change it
+            const unsigned scratch = Allocate(2 * sizeof full);
+            const char *path = modules[index].path;
+            if (scratch)
+            {
+                Store(scratch, path, strlen(path) + 1);
+                const unsigned request[] = {scratch, scratch + 260, 260};
+                // The module's name is ANSI text whatever SetFileApisToOEM says about the file calls.
+                const bool oem = !Api("AreFileApisANSI", request);
+                if (oem) Api("SetFileApisToANSI", request);
+                const unsigned length = Api("GetLongPathNameA", request);
+                if (oem) Api("SetFileApisToOEM", request);
+                if (length && length < sizeof full && Read(scratch + 260, full, length + 1))
+                    path = full;
+                Free(scratch);
+            }
+            last_error = saved;
+            result = Win98Exports::FileName(text, path, strlen(path), a[2]);
+            for (unsigned i = 0; i < result; ++i)   // the letters above 127 too: C:\ZUBEH\xd6R
+                text[i] = char(Win98ShortAlias::NameFold((unsigned char)text[i]));
             if (a[2])
                 Store(a[1], text, result + 1);
         }

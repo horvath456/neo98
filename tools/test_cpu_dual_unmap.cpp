@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <unistd.h>
 using namespace X86;
 static void okay(unsigned error) { assert(error == CpuError::Ok); }
 static unsigned Read16(Cpu &cpu, unsigned address, unsigned &result)
@@ -39,14 +40,14 @@ int main()
     for (int reg : {Reg::Ds, Reg::Es, Reg::Ss}) okay(cpu->Set(reg, 0x10));
     okay(cpu->Map(0x1000, 0x1000, Prot::All));
     okay(cpu->Map(0x2000000, 0x1000000, Prot::Read | Prot::Write));
-    // Private neighbours of shared backing have no contiguous HostPointer.
+    // Private neighbours of shared backing in one host page have no contiguous
+    // HostPointer; with host pages of 4 KiB they are pages of their own.
     // They are deliberately absent from the second engine when it starts.
     void *shared = HostSharedMemory::Allocate(0x4000);
     assert(shared);
     okay(cpu->MapHost(0x5000000, 0x1000, Prot::Read | Prot::Write, shared));
     okay(cpu->Map(0x5001000, 0x7000, Prot::Read | Prot::Write));
-    // Where the host has 4 KiB pages too, no page has such neighbours.
-    if (HostSharedMemory::PageBytes() > 4096) assert(main->HostPointer(0x5001000, 0x1000) == nullptr);
+    assert((main->HostPointer(0x5001000, 0x1000) == nullptr) == (sysconf(_SC_PAGESIZE) > 4096));
     CpuContext *flat = nullptr;
     okay(cpu->NewContext(flat));
     okay(cpu->Save(flat));

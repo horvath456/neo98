@@ -5905,13 +5905,16 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
     {
         const unsigned a[] = {arg(0)};
         result = Api("DeleteObject", a);
-        // The selector GDI.489 made over the bits of a DIB section goes
-        // with the bitmap.
+        // The selectors GDI.489 made over the bits of a DIB section go with
+        // the bitmap; the limit of the first one says how many there are.
         if (result)
             for (auto &section : win16_dib_sections)
                 if (section.handle && section.handle == arg(0))
                 {
-                    Win16FreeSelector(section.selector);
+                    const auto *first = selectors.Find(section.selector << 16);
+                    const unsigned tiles = first ? Win98NeTask::TilesOf(first->limit + 1) : 1;
+                    for (unsigned i = 0; i < tiles; ++i)
+                        Win16FreeSelector(section.selector + i * 8);
                     section = {};
                 }
         return true;
@@ -5921,8 +5924,11 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         // GDI answers zero for a file mapping at once; makes
         // the bitmap and hands the bits out as a far pointer whose selector
         // spans all of them, which the USE32 loops of MSVIDEO segment 7 walk
-        // with 32-bit offsets. The bitmap itself is the one of GDI32 here;
-        // the selector lies over its flat bits.
+        // with 32-bit offsets. A selector for every further 64 KB follows it,
+        // as behind a block of GlobalAlloc: WING.DLL hands the pointer on, and
+        // SimTower steps through its picture of 326 KB with __AHSHIFT. The
+        // bitmap itself is the one of GDI32 here; the selectors lie over its
+        // flat bits.
         const unsigned bits_far = frame.Long(4), info = pointer(1);
         if (frame.Long(2) || !info)
         {
@@ -5959,7 +5965,8 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         unsigned size = stride * unsigned(height < 0 ? -height : height);
         if (compression != 0 && compression != 3)
             size = Read32(info + 20);
-        const unsigned selector = Win16Segment(bits, size ? size - 1 : 0, false, false);
+        Win16Block tiled;
+        const unsigned selector = Win16GlobalMap(tiled, bits, size) ? tiled.selector : 0;
         if (!selector)
         {
             const unsigned d[] = {result};
@@ -6781,7 +6788,42 @@ bool Application::Win16EnterLibraries()
             return false;
     return true;
 }
-bool Application::Win16EnterLibraries(Win16Module &module) { return Win16EnterLibrary(module); }
+// The library that starts next so that `module` can start: KRNL386 starts
+// what one LoadModule brought in with the imported libraries before those that
+// import them. Libraries may import each other (MSCOMSTF and MSSHLSTF of
+// Microsoft's setup toolkit do), and then the one asked for comes last.
+// `seen` has a flag for each place of the module table.
+Application::Win16Module *Application::Win16NextLibrary(Win16Module &module, bool *seen)
+{
+    bool &here = seen[&module - win16.state->modules];
+    if (here || module.entered || !module.library)
+        return nullptr;
+    here = true;
+    char name[16];
+    for (unsigned index = 1; module.image.ModuleName(index, name, sizeof name); ++index)
+        if (Win16Module *imported = Win16Find(name))
+            if (Win16Module *next = Win16NextLibrary(*imported, seen))
+                return next;
+    return &module;
+}
+bool Application::Win16EnterLibraries(Win16Module &module)
+{
+    // A LibMain can load and free libraries, which moves the modules in the
+    // table: the handle finds this one again, and the order is made anew.
+    const unsigned handle = module.handle;
+    for (;;)
+    {
+        bool seen[sizeof win16.state->modules / sizeof *win16.state->modules] = {};
+        Win16Module *next = nullptr;
+        for (unsigned i = 0; i < win16.state->module_count; ++i)
+            if (win16.state->modules[i].handle == handle)
+                next = Win16NextLibrary(win16.state->modules[i], seen);
+        if (!next)
+            return true;
+        if (!Win16EnterLibrary(*next))
+            return false;
+    }
+}
 #include "win16_comm.inc"
 #include "win16_user_more.inc"
 #include "win16_gdi_more.inc"

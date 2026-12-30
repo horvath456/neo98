@@ -67,6 +67,14 @@ constexpr unsigned InvalidParameter = 11;        // MMSYSERR_INVALPARAM
 // The device types and the modes, read out of the string table above.
 constexpr unsigned TypeWaveAudio = 522, TypeSequencer = 523;
 constexpr unsigned ModeStop = 525, ModePlay = 526, ModePause = 529;
+// The names of the device types, 513 (vcr) to 523 (sequencer), as SYSTEM.INI
+// [mci] has them; null for another number.
+const char *TypeName(unsigned type)
+{
+    static const char *const names[] = {"vcr",       "videodisc",    "overlay", "cdaudio",   "dat",      "scanner",
+                                        "animation", "digitalvideo", "other",   "waveaudio", "sequencer"};
+    return type >= 513 && type <= TypeSequencer ? names[type - 513] : nullptr;
+}
 // The time formats: 0 milliseconds, 8 bytes, 9 samples, 10 tmsf.
 constexpr unsigned FormatMilliseconds = 0, FormatBytes = 8, FormatSamples = 9;
 
@@ -606,9 +614,10 @@ unsigned Application::MciCommand(unsigned identifier, unsigned message, unsigned
         const char *type = nullptr;
         if ((flags & (OpenType | OpenTypeId)) == (OpenType | OpenTypeId))
         {
-            if (arguments[2] == TypeWaveAudio) type = "waveaudio";
-            else if (arguments[2] == TypeSequencer) type = "sequencer";
-            else return InvalidDeviceName;
+            // The low word is the type, the high word the number of the device
+            // among several of that type. Worms 2 opens the CD player this way.
+            type = TypeName(arguments[2] & 0xffff);
+            if (!type) return InvalidDeviceName;
         }
         else if ((flags & OpenType) && arguments[2])
             type = ReadString(arguments[2]);
@@ -1464,13 +1473,11 @@ unsigned Application::MciSendString(ApiName name, const unsigned *a)
         // which answers into a block of its own; the quantity comes back as
         // its number.
         if (words.count < 2) return MissingDeviceName;
-        static const char *const types[] = {"vcr",   "videodisc", "overlay",   "cdaudio",  "dat",      "scanner",
-                                            "animation", "digitalvideo", "other", "waveaudio", "sequencer"};
         unsigned identifier = 0, type = 0;
         if (Same(words.word[1], "all")) identifier = 0xffff;
         else
-            for (unsigned i = 0; i < sizeof types / sizeof types[0]; ++i)
-                if (Same(words.word[1], types[i])) type = 513 + i;
+            for (unsigned i = 513; i <= TypeSequencer; ++i)
+                if (Same(words.word[1], TypeName(i))) type = i;
         if (!identifier && !type)
             for (const auto &device : devices)
                 if (device.process && Same(device.alias, words.word[1])) identifier = device.identifier;
@@ -2077,15 +2084,12 @@ unsigned Application::MciSysInfo(unsigned identifier, unsigned flags, unsigned b
     if (!virtual_memory.Access(block, 20, true)) return InvalidParameter;
     const unsigned answer = Read32(block + 4), capacity = Read32(block + 8), number = Read32(block + 12);
     const unsigned type = Read32(block + 16) & 0xffff;
-    static const char *const type_names[] = {"vcr",       "videodisc",    "overlay", "cdaudio",
-                                             "dat",       "scanner",      "animation", "digitalvideo",
-                                             "other",     "waveaudio",    "sequencer"};
     // With MCI_ALL_DEVICE_ID every entry counts and
     // wDeviceType is not read at all (MPLAYER leaves FFFFFFFFh in it); for
     // any other identifier a zero type is MCIERR_DEVICE_TYPE_REQUIRED, and a
     // type no entry has simply matches nothing.
     const bool all = (identifier & 0xffff) == 0xffff;
-    const char *wanted = !all && type >= 513 && type <= 523 ? type_names[type - 513] : nullptr;
+    const char *wanted = !all ? TypeName(type) : nullptr;
     const bool unknown_type = !all && !wanted;
     auto put = [&](const char *text) -> unsigned {
         const unsigned length = (unsigned)strlen(text);

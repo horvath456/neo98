@@ -330,10 +330,14 @@ static void desk(void)
     EnumChildWindows(desk_sheet, find_controls, 0);
     {
         char text[80];
-        DWORD process = 0;
+        DWORD process = 0, thread;
+        BOOL attached;
+        /* The calls first: the order of arguments is the compiler's. */
+        thread = GetWindowThreadProcessId(desk_sheet, &process);
+        attached = AttachThreadInput(GetCurrentThreadId(), desk_thread, TRUE);
         wsprintfA(text, "desk.start=1,colors:%d,advanced:%d,thread:%d,process:%d,attach:%d", desk_combo != 0,
-                  desk_advanced != 0, desk_thread != 0, GetWindowThreadProcessId(desk_sheet, &process) == desk_thread,
-                  process == pi.dwProcessId, AttachThreadInput(GetCurrentThreadId(), desk_thread, TRUE));
+                  desk_advanced != 0, desk_thread != 0, thread == desk_thread,
+                  process == pi.dwProcessId, attached);
         AttachThreadInput(GetCurrentThreadId(), desk_thread, FALSE);
         line(text);
     }

@@ -432,6 +432,9 @@ int main(int argc, char **argv)
     {
         const unsigned sound = show_page(sheet, 6, extra_titles[0]);
         User::PostMessage(User::GetDlgItem(sound, 101), 0x014e, 1, 0);
+        // MIDI: the synthesizer and None, then the files of WINDOWS\\SYSTEM: a SoundFont, an MT-32 and two SC-55 (the
+        // ROM1.BIN of each, not the WAVEROM1.BIN beside it). The last one, item 5.
+        User::PostMessage(User::GetDlgItem(sound, 111), 0x014e, 5, 0);
         pump(200);
         snprintf(path, sizeof path, "%s/sound.ppm", out_dir);
         screenshot(path);

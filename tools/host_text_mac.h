@@ -97,6 +97,14 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"Mouse liberado (haz clic en la ventana para capturarlo)",
         @"Send Ctrl+Alt+Delete" :
             @"Enviar Ctrl+Alt+Supr",
+        @"Send key" :
+            @"Enviar tecla",
+        @"Ctrl+Break" :
+            @"Ctrl+Interrumpir",
+        @"Insert" :
+            @"Insertar",
+        @"Scroll Lock" :
+            @"Bloqueo de desplazamiento",
         @"Mount ISO, CUE, NRG or folder as CD-ROM …" :
             @"Montar ISO, CUE, NRG o carpeta como CD-ROM…",
         @"Eject CD-ROM" :
@@ -107,6 +115,28 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"Elegir la unidad D:…",
         @"D: not mounted" :
             @"D: sin montar",
+        @"MIDI instruments" :
+            @"Instrumentos MIDI",
+        @"Built-in tones" :
+            @"Tonos integrados",
+        @"Included SoundFont (TimGM6mb)" :
+            @"SoundFont incluido (TimGM6mb)",
+        @"Choose SoundFont …" :
+            @"Elegir SoundFont…",
+        @"Choose a SoundFont (SF2) for MIDI music" :
+            @"Elija un SoundFont (SF2) para la música MIDI",
+        @"Instruments" :
+            @"Instrumentos",
+        @"Extra sounds for a song (optional)" :
+            @"Sonidos adicionales para una pieza (opcional)",
+        @"None" :
+            @"Ninguno",
+        @"Choose extra SoundFont …" :
+            @"Elegir SoundFont adicional…",
+        @"Choose a SoundFont (SF2) with extra sounds for a song" :
+            @"Elija un SoundFont (SF2) con sonidos adicionales para una pieza",
+        @"Only for music that comes with a small SoundFont of its own. Instructions for a Sound Blaster AWE32 or AWE64 call this User Bank 1." :
+            @"Solo para música que trae un pequeño SoundFont propio. Las instrucciones de una Sound Blaster AWE32 o AWE64 lo llaman banco de usuario 1.",
         @"Serial ports" :
             @"Puertos serie",
         @"disconnected" :
@@ -369,6 +399,8 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"Usa un ISO, ZIP o 7z de Windows 98 SE completo en español, inglés o alemán. Si es de un PC antiguo, elige la copia de su unidad C: en «Usar instalación existente…».",
         @"Neo98 copies the installation. The original stays as it is." :
             @"Neo98 copia la instalación. El original no cambia.",
+        @"This usually takes 2 to 4 minutes." :
+            @"Suele tardar de 2 a 4 minutos.",
         @"Windows Setup will restart several times." :
             @"El instalador de Windows se reiniciará varias veces.",
         @"Windows 98 SE image, choose a file or drop it here:" :
@@ -451,6 +483,26 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"Cancelando…",
         @"checking the ISO" :
             @"comprobando el ISO",
+        @"unpacking the CD" :
+            @"descomprimiendo el CD",
+        @"copying the Windows files" :
+            @"copiando los archivos de Windows",
+        @"checking the product key" :
+            @"comprobando la clave del producto",
+        @"preparing the devices" :
+            @"preparando los dispositivos",
+        @"installing Windows 98" :
+            @"instalando Windows 98",
+        @"installing the devices" :
+            @"instalando los dispositivos",
+        @"preparing Windows' first start" :
+            @"preparando el primer inicio de Windows",
+        @"finishing drive C:" :
+            @"terminando la unidad C:",
+        @"Windows 98 installed" :
+            @"Windows 98 instalado",
+        @"%@; installing in a QEMU machine" :
+            @"%@; se instala en una máquina QEMU",
         @"preparing the installation disk" :
             @"preparando el disco de instalación",
         @"starting headless Windows 98 installation" :

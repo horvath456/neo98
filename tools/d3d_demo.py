@@ -75,7 +75,12 @@ def run_host(exe, demo_args):
 
 
 def measure(exe, demo_args, seconds, *, runner=None, system_tree=None):
-    from native_app import build_fast
+    from native_app import build_fast, linux_host, vulkan_objects
+    if not runner and linux_host():
+        # Without a backend the driver has no HAL and refuses the Z buffer.
+        # Under a name of its own: the other tests run the probe without one.
+        runner = build_fast('probe_application.cpp', 'probe-application-vulkan', compile_flags=['-DNEO98_WITH_VULKAN'],
+                            extra_inputs=vulkan_objects(), link_flags=['-lvulkan'])
     runner = runner or build_fast('probe_application.cpp', 'probe-application-fast')
     drive = OUT / 'demo-c'
     shutil.rmtree(drive, ignore_errors=True)

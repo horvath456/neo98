@@ -77,7 +77,7 @@ def main():
     sources=[s for s in dict.fromkeys(_native_app().runtime_names(ast.literal_eval(assignment.value)))if s!='x86_clipboard' and (runtime/'src'/f'{s}.cpp').exists()]
     package=Path(unicorn.__file__).resolve().parent;lib=package/'lib'/('libunicorn.2.dylib' if sys.platform=='darwin' else 'libunicorn.so.2');binary=OUT/'clipboard-native-asan'
     command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,'-fno-omit-frame-pointer',str(ROOT/'tools/test_clipboard_native.cpp'),str(runtime/('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),*[str(runtime/'src'/f'{s}.cpp')for s in sources],*_engine_link_extra(), *_native_app().unicorn_link(lib),'-o',str(binary)]
-    r=subprocess.run(command,env=environment,capture_output=True,text=True);(OUT/'build.log').write_text(r.stdout+r.stderr)
+    r=__import__('test_support').compile_native(command,env=environment,capture_output=True,text=True);(OUT/'build.log').write_text(r.stdout+r.stderr)
     if r.returncode:print(r.stdout+r.stderr)
     r.check_returncode();r=subprocess.run([str(binary),str(exe),str(_runner_font())],env=environment,capture_output=True,text=True);(OUT/'test.log').write_text(r.stdout+r.stderr);print(r.stdout+r.stderr,end='');r.check_returncode()
     (OUT/'results.json').write_text(json.dumps({'status':'PASS','ASan_UBSan':'PASS','guest_fixture':'clipboard_fixture.c','applications':4,'shared_generators':False},indent=2)+'\n')

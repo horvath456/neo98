@@ -217,7 +217,7 @@ def main():
 
     shots = {name: out / (name + '.ppm') for name in
              ('before', 'desktop', 'desktop-closed', 'icon', 'icon-closed', 'taskbar', 'taskbar-closed',
-              'command-menu', 'command-hover', 'command-done', 'outside-menu', 'outside-done')}
+              'command-menu', 'command-hover', 'command-done', 'outside-menu', 'outside-done', 'slide')}
     lines = ['wait-window Shell_TrayWnd', 'wait-window SysListView32', 'wait 4000', f'shot {shots["before"]}']
     for name, (x, y) in (('desktop', DESKTOP), ('icon', ICON), ('taskbar', TASKBAR)):
         lines += [f'press {x} {y} 2', f'release {x} {y} 2', 'wait 2500', f'shot {shots[name]}',
@@ -237,6 +237,8 @@ def main():
               f'press {x} {y} 2', f'release {x} {y} 2', 'wait 2500', f'shot {shots["outside-menu"]}',
               f'press {OUTSIDE[0]} {OUTSIDE[1]}', f'release {OUTSIDE[0]} {OUTSIDE[1]}', 'wait 2500',
               f'shot {shots["outside-done"]}']
+    # The menu 30 ms after it opened, while it slides in.
+    lines += [f'press {x} {y} 2', f'release {x} {y} 2', 'wait 30', f'shot {shots["slide"]}', 'key 0x1b', 'wait 1000']
     lines += ['stop']
     script = out / 'clicks.txt'
     script.write_text('\n'.join(lines) + '\n')
@@ -249,7 +251,7 @@ def main():
                '--registry', str(registry), '--no-idle-stop',
                # Allow more than twenty seconds for desktop startup and all
                # three menu captures.
-               '--time-limit', '300',
+               '--time-limit', '300', '--frame-rate',
                '--click-script', str(script), '--click-deadline', '60000']
     result = subprocess.run(command, capture_output=True, text=True, timeout=1800)
     log = result.stdout + result.stderr
@@ -257,14 +259,23 @@ def main():
     result.check_returncode()
     if 'PROBE_SCRIPT_FAILED' in log:
         raise SystemExit('\n'.join(l for l in log.splitlines() if 'PROBE_SCRIPT' in l))
+    # A menu that slides in shows one frame per interval of the display.
+    # Composed one after the other, one desktop menu was 2300 whole screens.
+    frames = [int(n) for n in re.findall(r'PROBE_FRAMES second=\d+ frames=(\d+)', log)]
+    if not frames or max(frames) > 200:
+        raise SystemExit(f'the menu slide is not paced: {max(frames, default=None)} frames in one second')
+    # The slides took place: besides the start of the desktop, the five menus
+    # of this script each fill a second with frames. Windows 95 has no slide.
+    if win98_c.kernel_version() >= (4, 10) and sum(1 for n in frames if n >= 8) < 5:
+        raise SystemExit(f'no menu slid in, so the pace was not measured: {frames}')
 
     # Opening the menu adds one window; Escape restores the previous count.
     shot_lines = [line for line in log.splitlines()
                   if line.startswith('PROBE_SCRIPT index=') and ' step=shot ' in line]
     counts = [int(re.search(r'windows=(\d+)', line).group(1)) for line in shot_lines]
     calls = [int(re.search(r'calls=(\d+)', line).group(1)) for line in shot_lines]
-    if len(counts) != 12:
-        raise SystemExit(f'{len(counts)} Bilder statt zwoelf: {counts}')
+    if len(counts) != 13:
+        raise SystemExit(f'{len(counts)} pictures instead of thirteen: {counts}')
     baseline = counts[0]
     tracks = sum(1 for line in log.splitlines() if line.strip().startswith('TrackPopupMenu'))
     report = {'track_popup_menu': tracks, 'windows': counts,
@@ -293,6 +304,16 @@ def main():
                          'done': done, 'calls': command_calls,
                          'outside_open': outside_open, 'outside_done': outside_done,
                          'outside_calls': calls[11] - calls[10]}
+    # A menu that slides in covers the desktop only as far as it has come.
+    # The window was once erased with COLOR_MENU as it was shown, and stood
+    # as a grey box behind the slide, as large as the menu without the three
+    # pixels of its frame. A picture taken after the slide is the finished
+    # menu and says nothing.
+    covered, whole = changed_area(shots['before'], shots['slide']), changed_area(shots['before'], shots['command-menu'])
+    report['slide'] = {'covered': covered, 'menu': whole}
+    if (covered and whole and covered[2] >= whole[2] - 4 and covered[3] >= whole[3] - 4
+            and differing(shots['command-menu'], shots['slide']) > 100):
+        raise SystemExit(f'the whole menu window is painted while the menu slides in: {report["slide"]}')
     if counts[7] != baseline + 1 or counts[8] != baseline + 1:
         raise SystemExit(f'entry click: menu is not open, {counts}')
     if menu_open < 20000 or hover_open < 20000:

@@ -3,7 +3,15 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <vector>
+#ifndef MINCORE_INCORE
+#define MINCORE_INCORE 1 // Linux: the lowest bit, without a name
+#endif
+// char on macOS, unsigned char on Linux.
+template <class Address, class Vector>
+Vector *MincoreVector(int (*)(Address *, size_t, Vector *));
 int main() {
     const size_t page = getpagesize(), bytes = 4 * 1024 * 1024;
     auto *mapping = static_cast<unsigned char *>(::mmap(nullptr, bytes + 2 * page,
@@ -15,10 +23,10 @@ int main() {
     for (unsigned round = 0; round < 3; ++round) {
         memset(stack, 0xcc, bytes);
         FEXCore::Allocator::VirtualResetCallRet(stack, bytes);
-        std::vector<char> resident(bytes / page);
-        assert(!mincore(stack, bytes, resident.data()));
+        std::vector<unsigned char> resident(bytes / page);
+        assert(!mincore(stack, bytes, reinterpret_cast<decltype(MincoreVector(&mincore))>(resident.data())));
         unsigned present = 0;
-        for (char value : resident) present += (value & MINCORE_INCORE) != 0;
+        for (unsigned char value : resident) present += (value & MINCORE_INCORE) != 0;
         assert(present < resident.size() / 2); // resetting must not touch all pages
         for (size_t i = 0; i < bytes; ++i) assert(!stack[i]);
         assert(mapping[page - 1] == 0xa5 && stack[bytes] == 0x5a);

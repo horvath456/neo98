@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Host-test fixtures and explicit skips for optional inputs."""
 import argparse
+import sys
 from pathlib import Path
+
+# The start of a cp command that copies a folder or a file with its times and
+# links and shares the blocks with the original where the file system can.
+CLONE = ['cp', '-c', '-R', '-p'] if sys.platform == 'darwin' else ['cp', '-a', '--reflink=auto']
 
 
 def active_caption_pair(left, right):
@@ -108,9 +113,45 @@ def compile_native(command, **kwargs):
         else:
             flags.append(arg)
     env = kwargs.get('env', os.environ)
-    objects = compile_objects(root, sources, flags, env, root / 'build/native-app/object-cache')
+    objects = shared_objects(root, sources, flags, env)
     replacements = dict(zip(map(str, sources), map(str, objects)))
     return subprocess.run([replacements.get(str(arg), str(arg)) for arg in command], **kwargs)
+
+
+def shared_objects(root, sources, flags, env):
+    """The object of every source, for src/ those the whole suite links.
+
+    The runtime objects (native_app.runtime_objects) are compiled with the
+    same flags but for a warning. Three flags of single tests are left out for
+    src/ only: -pthread and the frame pointer, which change no result, and
+    -fno-sanitize-recover, whose tests run with UBSAN_OPTIONS=halt_on_error=1.
+    A test that copies src/ and changes a file of it gets the shared objects
+    of the unchanged sources when the copy has the same headers."""
+    import native_app
+    import runner_windows
+    from native_build import compile_objects
+    content = all(flag in flags for flag in runner_windows.FLAGS)
+    usual = [*native_app.FLAGS, *(runner_windows.FLAGS if content else [])]
+    dropped = {'-fno-omit-frame-pointer', '-fno-sanitize-recover=all', '-pthread'}
+    cache = root / ('build/native-app/object-cache-content' if content else 'build/native-app/object-cache')
+    shared = {}
+    if set(flags) - dropped == set(usual) - {'-Werror=implicit-fallthrough'}:
+        same = {}
+        for source in sources:
+            folder, real = source.parent, root / 'src' / source.name
+            if folder.name != 'src' or not real.is_file():
+                continue
+            if folder not in same:
+                same[folder] = folder == root / 'src' or all(
+                    (folder / header.name).is_file() and (folder / header.name).read_bytes() == header.read_bytes()
+                    for pattern in ('*.h', '*.inc') for header in (root / 'src').glob(pattern))
+            if same[folder] and (source == real or source.read_bytes() == real.read_bytes()):
+                shared[source] = real
+    reals = list(dict.fromkeys(shared.values()))
+    found = dict(zip(reals, compile_objects(root, reals, usual, native_app.neo98.tool_environment(), cache)))
+    own = [source for source in sources if source not in shared]
+    found.update(zip(own, compile_objects(root, own, flags, env, cache)))
+    return [found[shared.get(source, source)] for source in sources]
 
 
 def printer_inputs_reason():

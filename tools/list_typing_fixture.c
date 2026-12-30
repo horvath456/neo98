@@ -54,7 +54,9 @@ static void rest(DWORD ms)
     DWORD until = GetTickCount() + ms;
     while ((long)(until - GetTickCount()) > 0)
     {
-        MsgWaitForMultipleObjects(0, 0, FALSE, until - GetTickCount(), QS_ALLINPUT);
+        /* The time may be over by now: a negative wait would never end. */
+        long left = (long)(until - GetTickCount());
+        MsgWaitForMultipleObjects(0, 0, FALSE, left > 0 ? left : 0, QS_ALLINPUT);
         pump();
     }
 }

@@ -45,5 +45,5 @@ local_objects=OUT/'objects';local_objects.mkdir(exist_ok=True)
 if args.rebuild_affected:
  target=local_objects/'x86_app.cpp.o';run('x86_app',['clang++',*FLAGS,'-I'+str(ROOT/'src'),'-c',RUN/'src/x86_app.cpp','-o',target]);objects[objects.index(OBJECTS/'x86_app.cpp.o')]=target
 
-library=ROOT/'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib';binary=GUEST/'test-draw-text';run('guest-link',['clang++',*FLAGS,RUN/'tools/test_draw_text_guest.cpp',*objects,*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',binary]);result=run('guest',[binary,exe,font]);print(result)
+library=__import__('unicorn_package').library(ROOT);binary=GUEST/'test-draw-text';run('guest-link',['clang++',*FLAGS,RUN/'tools/test_draw_text_guest.cpp',*objects,*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',binary]);result=run('guest',[binary,exe,font]);print(result)
 (GUEST/'results.json').write_text(json.dumps({'status':'PASS','result':result,'runner_sha256':sha(binary),'guest_sha256':sha(exe),'font_sha256':sha(font),'runtime_sha256':{str(p.relative_to(RUN)):sha(p)for p in sorted((RUN/'src').iterdir())if p.name!='win98_class_public.h' and p.suffix in('.h','.cpp','.inc','.S')}},indent=2)+'\n')

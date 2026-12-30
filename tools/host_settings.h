@@ -16,6 +16,8 @@
 // net.listen = 127.0.0.1 Network > Allow LAN connections; any opens all interfaces
 // net.wifi = 0 Network > Wi-Fi in Windows
 // audio.microphone = 1 Machine > Microphone in Windows
+// audio.soundfont = /path/to.sf2 Machine > MIDI instruments, or "included" for the one Neo98 comes with; without it the built-in tones
+// audio.soundfont.extra = /path/to.sf2 the same menu, the SoundFont of User Bank 1
 // pause.unfocused = 0 Machine > Pause when Neo98 loses focus
 // cdrom = /path/to.iso the disc in the CD-ROM drive
 // drive.D = /path/to/folder further fixed drives, D: to Z:
@@ -84,6 +86,8 @@ struct Settings
     // empty for the size the registry of the machine names.
     std::string desktop;
     std::string cdrom;
+    std::string soundfont; // Machine > MIDI instruments, empty for the built-in tones
+    std::string extra_soundfont; // the one of User Bank 1, empty for none
     std::string drives[26]; // index letter - 'A'; C: is the machine's
     // Machine > Serial ports: the endpoint of COM1 to COM4, empty
     // for a port that leads nowhere outside.
@@ -264,6 +268,10 @@ inline bool Load(Settings &settings)
             settings.wifi = atoi(value.c_str()) != 0;
         else if (name == "audio.microphone")
             settings.microphone = atoi(value.c_str()) != 0;
+        else if (name == "audio.soundfont")
+            settings.soundfont = value;
+        else if (name == "audio.soundfont.extra")
+            settings.extra_soundfont = value;
         else if (name == "online")
             settings.online = atoi(value.c_str()) != 0;
         else if (name == "pause.unfocused")
@@ -331,6 +339,8 @@ inline bool Save(const Settings &settings)
     fprintf(file, "net.listen = %s\n", settings.net_listen.c_str());
     fprintf(file, "net.wifi = %d\n", settings.wifi ? 1 : 0);
     fprintf(file, "audio.microphone = %d\n", settings.microphone ? 1 : 0);
+    if (!settings.soundfont.empty()) fprintf(file, "audio.soundfont = %s\n", settings.soundfont.c_str());
+    if (!settings.extra_soundfont.empty()) fprintf(file, "audio.soundfont.extra = %s\n", settings.extra_soundfont.c_str());
     fprintf(file, "pause.unfocused = %d\n", settings.pause_unfocused ? 1 : 0);
     fprintf(file, "cdrom = %s\n", settings.cdrom.c_str());
     for (char letter = 'D'; letter <= 'Z'; ++letter)

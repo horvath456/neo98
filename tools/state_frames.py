@@ -38,7 +38,9 @@ source. Where two compilers that build the host count differently for the
 same code, the line keeps both reviewed numbers, sites=N for the compiler of
 the list's header and llvmNN=M for the clang of that major version, which
 the program names in its .comment section. Each build is held to the number
-of its own compiler.
+of its own compiler. The Linux list serves two processors: arm64=M is the
+count of an ARM64 program, arm64-llvmNN=M that of one clang there, and
+without them the numbers above hold.
 
     tools/state_frames.py --binary build/native-app/neo98-host
     tools/state_frames.py --binary... --propose lines for what is missing
@@ -72,6 +74,8 @@ SUSPEND = 'X86::Application::Suspend'
 TAIL = {'X86::Application::GiveTail', 'X86::Application::TailOfGate', 'X86::Application::TakeFresh',
         'X86::Application::PushHostFrame', 'X86::Application::ResumeInner', 'X86::Application::ResumeCall',
         'X86::Application::ResumeHostCall'}
+# A reviewed count of a line: of the list's compiler, of another, of a processor.
+COUNT = r'(?:sites|llvm\d+|arm64|arm64-llvm\d+)'
 DIE = re.compile(r'^0x[0-9a-f]+:(\s+)(DW_TAG_\w+|NULL)')
 NAMED = re.compile(r'^\s+(DW_AT_linkage_name|DW_AT_specification|DW_AT_abstract_origin|DW_AT_call_origin|DW_AT_name)\s+\((?:0x[0-9a-f]+ )?"(.*)"\)')
 
@@ -196,8 +200,9 @@ def read_list():
         if '#' not in line or not line.split('#', 1)[1].strip():
             raise SystemExit(f'{LIST}:{number}: a line says why (# ...): {line}')
         # The name, then the reviewed counts: sites=N, and llvmNN=M for a
-        # compiler that counts the same code differently.
-        counts = re.match(r'^(\S.*?)((?:\s+(?:sites|llvm\d+)=\S*)*)$', match.group(2))
+        # compiler that counts the same code differently, arm64=M and
+        # arm64-llvmNN=M for a processor.
+        counts = re.match(r'^(\S.*?)((?:\s+' + COUNT + r'=\S*)*)$', match.group(2))
         name, sites, compilers = counts.group(1), None, {}
         for token in counts.group(2).split():
             key, _, value = token.partition('=')
@@ -206,9 +211,9 @@ def read_list():
             if key == 'sites':
                 sites = int(value)
             else:
-                compilers[int(key[4:])] = int(value)
+                compilers[int(key[4:]) if key.startswith('llvm') else key] = int(value)
         if compilers and sites is None:
-            raise SystemExit(f'{LIST}:{number}: a count of one compiler stands beside sites=N: {line}')
+            raise SystemExit(f'{LIST}:{number}: a count of one compiler or processor stands beside sites=N: {line}')
         if name in listed:
             raise SystemExit(f'{LIST}:{number}: duplicate function {name} (first listed on line {listed[name][1]})')
         listed[name] = (match.group(1), number, sites, compilers)
@@ -234,9 +239,30 @@ def compiler_of(binary):
     return versions.pop() if len(versions) == 1 else None
 
 
-def reviewed_sites(record, compiler):
-    """The reviewed count of a line for the program's compiler."""
-    return record[3].get(compiler, record[2]) if compiler is not None else record[2]
+def machine_of(binary):
+    """'arm64' for an ELF program of that processor, else None: the other
+    numbers of the list are its own."""
+    try:
+        with open(binary, 'rb') as file:
+            header = file.read(20)
+    except OSError:
+        return None
+    return 'arm64' if header[:4] == b'\x7fELF' and int.from_bytes(header[18:20], 'little') == 183 else None
+
+
+def reviewed_key(record, compiler, machine=None):
+    """The name of the reviewed count that holds for the program."""
+    if machine is not None:
+        for key in (f'{machine}-llvm{compiler}', machine):
+            if key in record[3]:
+                return key
+    return f'llvm{compiler}' if compiler in record[3] else 'sites'
+
+
+def reviewed_sites(record, compiler, machine=None):
+    """The reviewed count of a line for the program's compiler and processor."""
+    key = reviewed_key(record, compiler, machine)
+    return record[2] if key == 'sites' else record[3][compiler if key.startswith('llvm') else key]
 
 
 def long_frames(text):
@@ -354,7 +380,7 @@ def instruction_calls(binary, objects):
 def check(binary, propose=False, propose_sites=False):
     callers, sites = graph(binary)
     listed = read_list()
-    compiler = compiler_of(binary)
+    compiler, machine = compiler_of(binary), machine_of(binary)
     kind = {name: entry[0] for name, entry in listed.items()}
     wanted = {}   # function -> what it calls that puts it on the list
     for name in callers.get(STEP, ()):
@@ -380,10 +406,10 @@ def check(binary, propose=False, propose_sites=False):
         for line in LIST.read_text().splitlines():
             content, mark, reason = line.partition('#')
             if content.strip():
-                match = re.match(r'^(\w+\s+)(.*?)((?:\s+(?:sites|llvm\d+)=\d+)*)\s*$', content)
+                match = re.match(r'^(\w+\s+)(.*?)((?:\s+' + COUNT + r'=\d+)*)\s*$', content)
                 name, counts = match[2], dict(token.split('=') for token in match[3].split())
                 # This build's count goes where its compiler's number stands.
-                counts['llvm%d' % compiler if 'llvm%s' % compiler in counts else 'sites'] = counts_of_sites[name]
+                counts[reviewed_key(listed[name], compiler, machine)] = counts_of_sites[name]
                 counts = {'sites': counts.pop('sites'), **counts}
                 line = f'{match[1]}{name} ' + ' '.join(f'{key}={value}' for key, value in counts.items()) + f'  #{reason}'
             print(line)
@@ -399,15 +425,15 @@ def check(binary, propose=False, propose_sites=False):
         if name in kind and kind[name] not in ('resumable', 'loop', 'entry'):
             problems.append(f'{name} hands a tail position on or keeps a record and is listed as {kind[name]}')
     versions = compilers_of(binary)
-    if len(versions) > 1 and any(reviewed_sites(listed[name], None) != counts_of_sites[name] for name in kind):
+    if len(versions) > 1 and any(reviewed_sites(listed[name], None, machine) != counts_of_sites[name] for name in kind):
         # An object of another clang (a stale one, made before the
         # compiler changed) hides which numbers of the list apply.
         problems.append('the program names clang ' + ' and '.join(map(str, sorted(versions))) +
-                        ' in its .comment section, so sites= applies and no llvmNN=: build every object with one compiler')
+                        ' in its .comment section, so no llvmNN= applies: build every object with one compiler')
     for name, how in sorted(kind.items()):
-        expected = reviewed_sites(listed[name], compiler)
+        expected = reviewed_sites(listed[name], compiler, machine)
         if expected != counts_of_sites[name]:
-            key = f'llvm{compiler}=' if compiler in listed[name][3] else 'sites='
+            key = reviewed_key(listed[name], compiler, machine) + '='
             problems.append(f'{name} has {counts_of_sites[name]} callback/wait/tail sites, '
                             f'listed {expected}; review the changed sites and update {key}')
         if how == 'resumable' and name not in tails and name not in TAIL:

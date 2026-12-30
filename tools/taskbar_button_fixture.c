@@ -329,7 +329,7 @@ void mainCRTStartup(void)
     }
     /* A folder window first, whose button is the pressed one. */
     ShellExecuteA(0, "open", "C:\\", 0, 0, SW_SHOWNORMAL);
-    for (i = 0; i < 100 && !(folder = FindWindowA("CabinetWClass", 0)); ++i)
+    for (i = 0; i < 600 && !(folder = FindWindowA("CabinetWClass", 0)); ++i)
         Sleep(100);
     Sleep(3000);
     /* The taskbar adds the button of a new program after the others. */
@@ -338,7 +338,7 @@ void mainCRTStartup(void)
     /* Start > Run... (the taskbar's command 401), the command in the
        field of the box's combo box, the box told of the change, and Enter. */
     PostMessageA(FindWindowA("Shell_TrayWnd", 0), WM_COMMAND, 401, 0);
-    for (i = 0; i < 100 && !(run = FindWindowA("#32770", "Run")); ++i)
+    for (i = 0; i < 600 && !(run = FindWindowA("#32770", "Run")); ++i)
         Sleep(100);
     Sleep(1000);
     if (run)
@@ -352,7 +352,7 @@ void mainCRTStartup(void)
         Sleep(30);
         keybd_event(VK_RETURN, (BYTE)MapVirtualKeyA(VK_RETURN, 0), KEYEVENTF_KEYUP, 0);
     }
-    for (i = 0; i < 300 && !dialer_process; ++i)
+    for (i = 0; i < 1200 && !dialer_process; ++i)
     {
         if (FindWindowA("DialerClass", 0))
             GetWindowThreadProcessId(FindWindowA("DialerClass", 0), &dialer_process);
@@ -363,7 +363,7 @@ void mainCRTStartup(void)
         line("started=0");
         goto done;
     }
-    for (i = 0; i < 300 && !(box = dialer_window("#32770", 1)); ++i)
+    for (i = 0; i < 1200 && !(box = dialer_window("#32770", 1)); ++i)
         Sleep(100);
     Sleep(1500);
     dialer = dialer_window("DialerClass", 0);

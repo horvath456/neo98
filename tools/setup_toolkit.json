@@ -20,6 +20,13 @@
     "license": "GPL-3.0-or-later (COPYING), with libmspack LGPL-2.1",
     "use": "extracts the boot files from the CAB archives of the user's ISO"
   },
+  "nasm": {
+    "version": "2.16.03",
+    "url": "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.gz",
+    "sha256": "5bc940dd8a4245686976a8f7e96ba9340a0915f2d5b88356874890e207bdb581",
+    "license": "BSD-2-Clause (LICENSE)",
+    "use": "assembles the small Windows programs of the setup without QEMU (tools/direct_setup/tools/mkpid.py)"
+  },
   "python-linux-x64": {
     "version": "CPython 3.12.16 (python-build-standalone 20261026)",
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",

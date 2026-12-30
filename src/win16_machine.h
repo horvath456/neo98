@@ -263,7 +263,11 @@ struct Application::Win16Machine
         unsigned loads = 0;
         char label[32] = {};
     };
-    Resource resources[64];
+    // One place for each resource a program asks for, kept until it ends:
+    // SimTower has some 320. With 64 places FindResource answered 0 for the
+    // 65th.
+    enum : unsigned { ResourceCapacity = 4096 };
+    Resource resources[ResourceCapacity];
     unsigned resource_count = 0;
     // The modules of our side a program asked for by name with LoadLibrary.
     // They have no file and no segments; their handle names the table below.

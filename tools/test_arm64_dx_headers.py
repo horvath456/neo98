@@ -225,6 +225,9 @@ def main():
     # The GUIDs, text against text.
     include = Path(compiler).resolve().parents[1] / 'toolchain-x86_64/x86_64-w64-mingw32/include'
     if not (include / 'ddraw.h').exists():
+        # Debian and its relatives, then Homebrew by its fixed place.
+        include = Path('/usr/x86_64-w64-mingw32/include')
+    if not (include / 'ddraw.h').exists():
         include = Path('/opt/homebrew/opt/mingw-w64/toolchain-x86_64/x86_64-w64-mingw32/include')
     theirs = {}
     for name in ('ddraw.h', 'dsound.h', 'd3d.h', 'unknwn.h', 'unknwnbase.h'):

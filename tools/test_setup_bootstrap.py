@@ -90,7 +90,7 @@ class BootSelection(unittest.TestCase):
                 patch.object(setup, 'import_folder'), \
                 patch.dict(sys.modules, {'win98_boot': SimpleNamespace(prepare_bootstrap=helper)}):
             result = setup.setup(self.iso, folder=self.root / 'C', work_root=self.root / 'work',
-                                 product_key=key, user=True)
+                                 product_key=key, user=True, qemu=True)   # the QEMU machine is what is tested here
         return result, helper, native, run, check
 
     def test_nonbootable_full_image_uses_freedos_and_original_answer(self):

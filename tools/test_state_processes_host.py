@@ -9,8 +9,7 @@ number it keeps in its own memory, and end when they are let go once more.
 
     build/analysis-venv/bin/python tools/test_state_processes_host.py [--no-build]
 
-macOS only: the saved states of Windows programs are tested there. Results in
-build/state-processes.
+Results in build/state-processes.
 """
 from __future__ import annotations
 
@@ -22,9 +21,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-if sys.platform != 'darwin':
-    print('SKIP: this test requires macOS')
-    sys.exit(77)
 if not shutil.which('i686-w64-mingw32-gcc'):
     print('SKIP: needs i686-w64-mingw32-gcc')
     sys.exit(77)
@@ -33,12 +29,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from native_app import ROOT, build_host  # noqa: E402
-from test_mac_app_host import clone_machine  # noqa: E402
+import win98_c  # noqa: E402
 
 WORK = ROOT / 'build/state-processes'
 STEPS = ['0:wait=StateProcesses|ready', '0:idle=500', '0:state=save:All', '3:key=47', '3:wait=StateProcesses|done',
          '3.5:shot={work}/before.bmp', '4:state=loadname:All', '6:pause=0', '6:wait=StateProcesses|ready', '6.5:key=47',
          '6.5:wait=StateProcesses|done', '7.5:menu=quit']
+
+
+def clone_machine(machine):
+    """A machine folder with a writable copy of the pristine drive C:."""
+    pristine = win98_c.use_pristine()
+    machine.mkdir(parents=True)
+    copy = ['cp', '-c', '-R'] if sys.platform == 'darwin' else ['cp', '--reflink=auto', '-R']
+    subprocess.run([*copy, str(pristine), str(machine / 'C')], check=True)
+    (machine / 'C' / win98_c.PRISTINE_MANIFEST).unlink(missing_ok=True)
+    if win98_c.journal(pristine).is_file():
+        shutil.copyfile(win98_c.journal(pristine), machine / 'C.registry')
+    return machine
 
 
 def main():
@@ -58,6 +66,9 @@ def main():
            'SDL_AUDIODRIVER': 'dummy', 'NEO98_SETTINGS_DIR': str(WORK / 'settings'), 'NEO98_LOG_DIR': str(WORK / 'logs'),
            'TMPDIR': str(WORK / 'tmp'), 'NEO98_REVISION': 'test-1', 'NEO98_HOST_DEADLINE': '200',
            'NEO98_HOST_INPUT_ONCE': '1', 'NEO98_HOST_INPUT': ';'.join(STEPS).format(work=WORK)}
+    # GTK opens a display on Linux, with SDL's dummy driver too.
+    env.update({name: os.environ[name] for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'GDK_BACKEND')
+                if name in os.environ})
     log = ''
     try:
         for arguments in (['--game-machine-create', 'C:\\STPROCS.EXE', '--game-machine-name', 'Processes'],

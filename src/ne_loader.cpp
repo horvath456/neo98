@@ -140,6 +140,25 @@ bool Application::Win16Descriptor(unsigned selector)
     }
     return Store(LdtBase + index * 8, bytes, sizeof bytes);
 }
+// The host of DPMI returns from INT 31h with the segment registers of its
+// client, and loading one reads its descriptor again: what the call changed
+// holds from the next instruction on. SimTower's copy loops give their own
+// code segment the default size of 32 bits this way and go on in it; an
+// emulated processor kept the descriptor it had and the loop never began.
+void Application::Win16ReloadSegments(unsigned selector)
+{
+    const auto *entry = selectors.Find(selector << 16);
+    if (!entry)
+        return;
+    static const int segments[] = {Reg::Cs, Reg::Ss, Reg::Ds, Reg::Es, Reg::Fs, Reg::Gs};
+    for (const int reg : segments)
+    {
+        const unsigned loaded = Register(reg) & 0xffff;
+        // CS takes only code, SS only data.
+        if ((loaded | 3) == (selector | 3) && (reg == Reg::Cs ? entry->code : reg != Reg::Ss || !entry->code))
+            Register(reg, loaded);
+    }
+}
 // A descriptor for a block of the process address space. `limit` is the last
 // addressable byte, as the descriptor counts it.
 unsigned Application::Win16Segment(unsigned base, unsigned limit, bool code, bool big)
@@ -1929,9 +1948,11 @@ unsigned Application::Win16StartError(const char *command)
 // in capitals.
 bool Application::Win32ModulePath(const Application &other, char *path, unsigned capacity)
 {
-    if (!other.modules[0].path[0])
+    // A 16-bit program has its file in the module table of its task.
+    const char *own = other.Win16Process() ? other.win16.state->modules[0].path : other.modules[0].path;
+    if (!own[0])
         return false;
-    snprintf(path, capacity, "%s", other.modules[0].path);
+    snprintf(path, capacity, "%s", own);
     if (const unsigned scratch = Allocate(520))
     {
         Store(scratch, path, unsigned(strlen(path)) + 1);
@@ -1946,10 +1967,12 @@ bool Application::Win32ModulePath(const Application &other, char *path, unsigned
             *c = char(*c - 32);
     return true;
 }
-// The version a 32-bit program's module expects: its subsystem's, 4.0 when
-// the file says none.
+// The version the module of another program expects: that of its header, or
+// for a 32-bit one its subsystem's, 4.0 when the file says none.
 unsigned Application::Win32ExpectedVersion(const Application &other)
 {
+    if (other.Win16Process())
+        return other.win16.state->modules[0].image.ExpectedVersion();
     const auto *pe = other.modules[0].pe;
     const unsigned version = pe ? pe->SubsystemVersion() : 0; // major << 16 | minor
     return version ? ((version >> 16) & 0xff) << 8 | (version & 0xff) : 0x400;
@@ -1961,11 +1984,40 @@ Application *Application::Win32StandInProcess(unsigned word)
     for (unsigned i = 0; i < User::ProcessContextCount(); ++i)
     {
         auto *other = static_cast<Application *>(User::ProcessContextAt(i));
-        if (other && !other->Win16Process() && other->state != Exited && other->state != Failed &&
+        if (other && other->state != Exited && other->state != Failed &&
             Win32InstanceStandIn(other->process_id) == word)
             return other;
     }
     return nullptr;
+}
+
+// Another 16-bit program of the session by the name in its header. KRNL386 has
+// one list of modules for all tasks, so GetModuleHandle finds a program another
+// task runs, but passes over the modules that stand for 32-bit programs: with
+// Notepad running, GetModuleHandle("NOTEPAD") does not give its module. Here
+// every program is a process with a module table of its own.
+Application *Application::Win16ForeignProgram(const char *bare) const
+{
+    for (unsigned i = User::ProcessContextCount(); i-- > 0;)
+    {
+        auto *other = static_cast<Application *>(User::ProcessContextAt(i));
+        if (!other || other == this || other->state == Exited || other->state == Failed ||
+            !other->Win16Process() || !other->win16.state->module_count)
+            continue;
+        const char *name = other->win16.state->modules[0].name;
+        if (name[0] && Same(name, bare))
+            return other;
+    }
+    return nullptr;
+}
+// The word that stands for that program here: what this task was answered
+// when it started it, else the one of its process.
+unsigned Application::Win16ForeignModule(const Application &other) const
+{
+    for (const auto &start : win16.state->started)
+        if (start.process && start.process == other.process_id)
+            return start.value;
+    return Win32InstanceStandIn(other.process_id);
 }
 
 unsigned Application::Win16ForeignInstance(unsigned hwnd) const
@@ -3147,9 +3199,11 @@ unsigned Application::Win16LoadNamedLibrary(const char *name)
     Win16Module *module = Win16Place(full, bytes, length, true, error);
     if (!module)
         return error < 32 ? error : 11u;
-    if (!Win16EnterLibrary(*module))
-        return 0;
-    return module->handle;
+    // What it imports starts first: LoadLibrary("MSCOMSTF.DLL") of the setup
+    // toolkit loads five libraries, and MSSHLSTF, whose LibMain had not run,
+    // had no instance to load its texts with ("Out Of Memory").
+    const unsigned handle = module->handle;
+    return Win16EnterLibraries(*module) ? handle : 0;
 }
 // FindResource, LoadResource, LockResource, FreeResource and SizeofResource on
 // the NE resource table. A resource handle of this port is an index into the
@@ -3185,7 +3239,7 @@ bool Application::Win16ResourceCall(unsigned ordinal, const Win16Frame &frame, u
                 result = i + 1;
                 return true;
             }
-        if (machine.resource_count >= 64)
+        if (machine.resource_count >= Win16Machine::ResourceCapacity)
         {
             last_error = 8;
             return true;
@@ -3828,6 +3882,13 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
                     DllRoutes::Win16System(bare))
                     result = Win16SystemModule(bare);
             }
+            // SETUP.EXE of Microsoft's setup toolkit starts _MSTEST.EXE
+            // (module DSHELL) and stays while GetModuleHandle("DSHELL")
+            // finds it; without an answer it deleted the files of the setup
+            // it had just started (SimTower).
+            if (!result)
+                if (const Application *other = Win16ForeignProgram(bare))
+                    result = Win16ForeignModule(*other);
         }
         return true;
     }
@@ -3866,6 +3927,9 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
             for (unsigned i = 0; i < machine.module_count; ++i)
                 if (machine.modules[i].instance == handle)
                     result = machine.modules[i].references;
+        // A program another task runs, by the word GetModuleHandle gave.
+        if (!result && Win32StandInProcess(handle))
+            result = 1;
         return true;
     }
     case 49: // GetModuleFileName(module, buffer, size)
@@ -6828,6 +6892,7 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
                 entry->limit = previous;
                 return answer(0x8022);
             }
+            app.Win16ReloadSegments(selector);
             return answer(0);
         }
         if (function == 0x0009)
@@ -6857,6 +6922,7 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
                 *entry = previous;
                 return answer(0x8022);
             }
+            app.Win16ReloadSegments(selector);
             return answer(0);
         }
         if (function == 0x000a)
@@ -6926,6 +6992,7 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
                 *entry = previous;
                 return answer(0x8022);
             }
+            app.Win16ReloadSegments(selector);
             return answer(0);
         }
         if (function == 0x0001)
@@ -6984,6 +7051,7 @@ void Application::Win16Interrupt(Cpu &cpu, unsigned number, void *context)
                 entry->base = previous;
                 return answer(0x8025);
             }
+            app.Win16ReloadSegments(selector);
             return answer(0);
         }
         if (function == 0x0301)

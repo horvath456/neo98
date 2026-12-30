@@ -21,3 +21,12 @@ void mainCRTStartup(void){
  unsigned menu=CreateMenu();check(menu&&AppendMenuA(menu,0,7,"Help"),9359);unsigned ids[]={0,0,0,0};MenuHelp(0x11f,0x08000000,menu,menu,module,status,ids);check(SendMessageA(status,0x40e,0,0)==1,9360);check(!(SendMessageA(status,0x402,255,text)&65535),9361);
  MenuHelp(0x11f,0xffff0000,0,menu,module,status,ids);check(!SendMessageA(status,0x40e,0,0),9362);check(DestroyMenu(menu)&&DestroyWindow(owner),9363);ExitProcess(0);
 }
+
+/* The compiler may clear a structure with a call of memset. */
+void *memset(void *p, int c, unsigned n)
+{
+    unsigned char *q = p;
+    while (n--)
+        *q++ = (unsigned char)c;
+    return p;
+}

@@ -110,7 +110,7 @@ names = next(_native_app().runtime_names(ast.literal_eval(n.value)) for n in ast
              if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'sources'
                                                   for t in n.targets))
 objects = [OBJECTS / (n + '.cpp.o') for n in names] + [OBJECTS / ('fiber_x86_64.S.o' if __import__('platform').machine() == 'x86_64' else 'fiber_aarch64.S.o')]
-library = ROOT / 'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib'
+library = __import__('unicorn_package').library(ROOT)
 binary = OUT / 'test-cursor-hide'
 run('guest-link', ['clang++', *FLAGS, RUN / 'tools/test_cursor_hide_native.cpp', *objects, *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', binary])
 result = run('guest', [binary, exe, font])

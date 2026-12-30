@@ -114,6 +114,11 @@ unsigned long long Application::Now()
     const unsigned long long began = __atomic_load_n(&pause_began, __ATOMIC_RELAXED);
     return (began ? began : HostNow()) - start - __atomic_load_n(&pause_total, __ATOMIC_RELAXED);
 }
+void Application::AdvanceClock(unsigned long long microseconds)
+{
+    // Now is the host's clock less the pauses: a shorter sum of pauses is a later Now.
+    __atomic_fetch_sub(&pause_total, microseconds, __ATOMIC_RELAXED);
+}
 void Application::SetNow(unsigned long long machine_microseconds)
 {
     // Now is the moment the pause began less the start and the sum of the
@@ -498,7 +503,7 @@ bool Application::Runnable(unsigned i)
     if (t.block == 1)
     {
         User::Message message = {};
-        return (i == InputThread() && MatchingInput(t.message_window, t.message_minimum, t.message_maximum) >= 0) ||
+        return (i == InputThread() && MatchingInput(t.message_window, t.message_minimum, t.message_maximum, t.id) >= 0) ||
                User::PeekMessage(&message, t.message_window, t.message_minimum, t.message_maximum, false) ||
                // Pending native-control paints make the owning thread
                // runnable, as QS_PAINT ends a Windows 98 message wait.

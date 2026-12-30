@@ -10,9 +10,10 @@ Builds tools/test_cpu_mixed_page.cpp against the CPU layer (and FEXCore where
 native_app.process_engine says so) and runs it under that engine.
 """
 if __name__ == '__main__':
+    import platform as _platform
     import sys as _sys
-    if _sys.platform != 'darwin':
-        print('SKIP: the Unicorn, FEX and ARM64 engines run on macOS only; Linux runs x86 code natively')  # macOS only; skipped elsewhere
+    if _sys.platform != 'darwin' and _platform.machine() != 'aarch64':
+        print('SKIP: the Unicorn, FEX and ARM64 engines run on ARM64 hosts only; Linux x64 runs x86 code natively')
         _sys.exit(77)
 import os
 import subprocess
@@ -32,7 +33,7 @@ def main():
     env = neo98.tool_environment()
     import native_app
     fex = native_app.process_engine() == 'fex'
-    library = ROOT / 'build/unicorn-host/lib/libunicorn.2.dylib'
+    library = ROOT / 'build/unicorn-host/lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
     sources = [ROOT / 'tools/test_cpu_mixed_page.cpp', ROOT / 'src/x86_cpu.cpp', ROOT / 'src/x86_cpu_unicorn.cpp',
                ROOT / 'src/x86_address_space.cpp']
     flags = ['-std=c++20', '-O1', '-g']

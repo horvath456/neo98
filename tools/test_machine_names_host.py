@@ -71,7 +71,8 @@ def main():
 
     # 1 and 2: the first start, with System Properties.
     steps = ['0:wait=|System Properties', '4:tops=2', '6:click=346,96', '8:tops=2']
-    code, text, first = host(binary, out, 'first', RUNDLL, GENERAL, steps, 14, pristine, journal, keep=True)
+    code, text, first = host(binary, out, 'first', RUNDLL, GENERAL, steps, 14, pristine, journal, keep=True,
+                             environment={'NEO98_RAM_MB': ''})
     folder = first / 'c'
     ini = (win98_c.path('C:\\WINDOWS\\SYSTEM.INI', folder) or Path('/nonexistent'))
     raw = ini.read_bytes() if ini.is_file() else b''
@@ -107,8 +108,10 @@ def main():
     check('no call the host does not carry (System Properties)', not failures(text))
 
     # The second start over the folder the first one left: nothing is written.
-    code, text, second = host(binary, out, 'second', RUNDLL, GENERAL, ['0:wait=|System Properties', '3:tops=1'], 10,
-                              folder, first / 'c.registry', keep=True)
+    code, text, second = host(binary, out, 'second', RUNDLL, GENERAL, ['0:wait=|System Properties', '3:tops=2'], 10,
+                              folder, first / 'c.registry', keep=True, environment={'NEO98_RAM_MB': '256'})
+    check('System Properties shows the requested 256 MB on the second start',
+          any(re.fullmatch(r'256\.0\s*MB( of)? RAM', line) for line in said(text)))
     again = win98_c.path('C:\\WINDOWS\\SYSTEM.INI', second / 'c')
     check('a second start writes nothing', WROTE not in text and again and again.read_bytes() == raw)
     shutil.rmtree(first / 'c', ignore_errors=True)

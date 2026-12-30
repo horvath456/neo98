@@ -102,10 +102,15 @@ int main()
     // A ring of 64 KiB, what QUARTZ.DLL asks for, maps on every engine.
     const bool large = RingOf(cpu, 16, checks);
     assert(large);
+    // Four pages are one host page of 16 KiB, before and after one that cannot be.
+    const bool whole = RingOf(cpu, 4, checks);
+    assert(whole);
     // One page maps where the host's page is 4 KiB or the engine maps
     // 4 KiB pages itself; FEXCore shares whole host pages only.
     const bool small = RingOf(cpu, 1, checks);
     assert(small || (cpu->Backend() == X86::CpuBackend::Fex && HostSharedMemory::PageBytes() > 4096));
+    const bool again = RingOf(cpu, 4, checks);
+    assert(again);
 #ifdef NEO98_SHARED_MEMORY_FILE
     const char *way = "file";
 #else

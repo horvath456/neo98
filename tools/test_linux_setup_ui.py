@@ -61,6 +61,39 @@ def type_path(x, path):
         time.sleep(.025)
 
 
+def escape(x, runner, env, out, source=None):
+    """Escape in the setup window ends the app, and the setup it runs; the app crashed, and the setup went on."""
+    out.mkdir()
+    script, started, ended = out / 'setup.py', out / 'started', out / 'ended'
+    script.write_text('import pathlib, signal, sys, time\n'
+                      'def end(*_): pathlib.Path(sys.argv[0]).with_name("ended").touch(); sys.exit(1)\n'
+                      'signal.signal(signal.SIGTERM, end); print("setup: running", flush=True)\n'
+                      'pathlib.Path(sys.argv[0]).with_name("started").touch(); time.sleep(30)\n')
+    env = dict(env, NEO98_SETUP_SCRIPT=str(script), NEO98_SETTINGS_DIR=str(out / 'config'))
+    if source:
+        env.update(NEO98_LINUX_SETUP_SOURCE=str(source), NEO98_LINUX_SETUP_TARGET=str(out / 'target'))
+    with (out / 'log').open('w') as log:
+        # Without AppRun, which names the real setup script.
+        host = runner.resolve().parent / 'usr/bin/neo98-host'
+        process = subprocess.Popen([str(host), '--setup-linux', '--time-limit', '15'],
+                                   cwd='/tmp', env=env, stdout=log, stderr=log)
+        try:
+            wait(lambda: any(w['title'] == 'Set up Neo98' for w in x.windows(process.pid)))
+            if source:
+                wait(started.exists)
+            time.sleep(.6)
+            x.chord('Escape')
+            process.wait(timeout=12)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+    text = (out / 'log').read_text()
+    assert process.returncode >= 0, f'The setup window ended with signal {-process.returncode}: {text[-2000:]}'
+    assert 'CRITICAL' not in text, text[-2000:]
+    assert ended.exists() == bool(source), 'The setup was not stopped'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runner', type=Path,
@@ -91,6 +124,11 @@ def main():
         for name in ('NEO98_WIN98_ROOT', 'NEO98_LINUX_SETUP_SOURCE', 'NEO98_LINUX_SETUP_TARGET',
                      'NEO98_SETTINGS_FILE', 'NEO98_SETUP_SCRIPT', 'SDL_VIDEODRIVER'):
             env.pop(name, None)
+        escape(x, args.runner, env, Path(temporary) / 'escape')
+        image = Path(temporary) / 'cd.iso'
+        image.touch()
+        escape(x, args.runner, env, Path(temporary) / 'escape-running', image)
+        reports['escape_ends_setup'] = True
         with (out / 'session.log').open('w') as log:
             process = subprocess.Popen([str(args.runner.resolve()), '--setup-linux', '--exe',
                 r'C:\WINDOWS\NOTEPAD.EXE', '--ram-drive', '--no-registry-file', '--time-limit', '15'],
@@ -184,7 +222,7 @@ def main():
     text = (out / 'session.log').read_text()
     assert 'CRITICAL' not in text, text[-3000:]
     (out / 'results.json').write_text(json.dumps(reports, indent=2) + '\n')
-    print('LINUX SETUP UI PASS: folder/image cancel, Escape, real folder selection and startup')
+    print('LINUX SETUP UI PASS: Escape before and during a setup, folder/image cancel, real folder selection and startup')
 
 
 if __name__ == '__main__':

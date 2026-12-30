@@ -8,6 +8,9 @@ The Vulkan renderer loads shaderc by name while a game runs
 which the release is built so that it starts there too, has none: this
 builds the same version from source and puts it where the package and a
 development build look first, build/toolchain/usr/lib/x86_64-linux-gnu.
+Debian 12 has a package whose library does not load (it lacks functions of
+glslang and SPIRV-Tools and names no library that has them); there, too, this
+puts a working one in place, on ARM64 in aarch64-linux-gnu.
 
 The dependencies (glslang, SPIRV-Tools, SPIRV-Headers) are the revisions the
 DEPS file of the pinned commit names.
@@ -15,7 +18,9 @@ DEPS file of the pinned commit names.
     python3 tools/build_shaderc.py
 """
 from pathlib import Path
+import ctypes
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -26,8 +31,20 @@ PIN = {
     'tag': 'v2023.8',
     'commit': 'e6edd6d48fa5bdd9d176794c6810fae7f8e938e1',
 }
-OUT = ROOT / 'build/toolchain/usr/lib/x86_64-linux-gnu/libshaderc.so.1'
+OUT = ROOT / f'build/toolchain/usr/lib/{platform.machine()}-linux-gnu/libshaderc.so.1'
 STAMP = OUT.with_name('libshaderc.so.1.pin')
+
+
+def usable():
+    """Whether the renderer finds a library it can load (vulkan_program.cpp)."""
+    for name in (os.environ.get('NEO98_SHADERC_LIBRARY') or 'libshaderc.so.1', str(OUT)):
+        try:
+            # What it lacks shows only when every function is looked up
+            ctypes.CDLL(name, os.RTLD_NOW)
+            return True
+        except OSError:
+            pass
+    return False
 
 
 def build():

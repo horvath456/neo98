@@ -111,7 +111,7 @@ objects = [OBJECTS / (n + '.cpp.o') for n in names] + [OBJECTS / ('fiber_x86_64.
 for name in (['sound_mixer', 'sound_synth', 'x86_midi_out', 'x86_mm_timer'] if args.rebuild_affected else []):
     run(name, ['clang++', *FLAGS, '-c', RUN / 'src' / (name + '.cpp'), '-o', OBJECTS / (name + '.cpp.o')])
 
-library = ROOT / 'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib'
+library = __import__('unicorn_package').library(ROOT)
 binary = OUT / 'test-midi'
 run('guest-link', ['clang++', *FLAGS, RUN / 'tools/test_midi_guest.cpp', *objects, *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', binary])
 result = run('guest', [binary, exe, font])

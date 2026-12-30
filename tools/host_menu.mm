@@ -3,6 +3,8 @@
 //
 #include "host_menu.h"
 #include "host_refresh.h"
+#include "host_send_key.h"
+#include "host_soundfont.h"
 #include "host_text_mac.h"
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
@@ -24,7 +26,7 @@ bool own_application = false;
 std::string panel_answer;
 bool panel_answered = false;
 NSMenuItem *com_items[4], *cdrom_info, *drive_info, *eject_item, *scale_items[2], *fullscreen_item, *reboot_item, *mouse_item, *online_item, *pause_item, *pause_unfocused_item, *state_line, *state_save_item, *state_load_item, *state_list_item, *state_info,
-    *network_info, *listen_item, *wifi_item, *microphone_item, *seamless_item, *seamless_taskbar_item, *seamless_windows_item,
+    *network_info, *soundfont_none_item, *soundfont_included_item, *soundfont_item, *extra_soundfont_none_item, *extra_soundfont_item, *listen_item, *wifi_item, *microphone_item, *seamless_item, *seamless_taskbar_item, *seamless_windows_item,
     *seamless_icons_item, *seamless_dock_item, *wheel_focus_item, *update_item, *update_automatic_item;
 NSMenu *windows_menu, *refresh_menu;
 // The choice and the rate of the monitor the refresh rate menu was built for.
@@ -180,6 +182,24 @@ std::string com_endpoints[4];
         Push(Action::Wifi, wifi_state ? 0 : 1);
     else if ([name isEqualToString:@"microphone"])
         Push(Action::Microphone, microphone_state ? 0 : 1);
+    else if ([name isEqualToString:@"soundfont-none"])
+        Push(Action::SoundFont);
+    else if ([name isEqualToString:@"soundfont-included"])
+        Push(Action::SoundFont, 0, HostSoundFont::IncludedName);
+    else if ([name isEqualToString:@"soundfont"])
+    {
+        const auto path = Choose(@"Choose a SoundFont (SF2) for MIDI music", true, false);
+        if (!path.empty())
+            Push(Action::SoundFont, 0, path);
+    }
+    else if ([name isEqualToString:@"extra-soundfont-none"])
+        Push(Action::ExtraSoundFont);
+    else if ([name isEqualToString:@"extra-soundfont"])
+    {
+        const auto path = Choose(@"Choose a SoundFont (SF2) with extra sounds for a song", true, false);
+        if (!path.empty())
+            Push(Action::ExtraSoundFont, 0, path);
+    }
     else if ([name isEqualToString:@"update"])
         Push(Action::Update);
     else if ([name isEqualToString:@"update-automatic"])
@@ -190,6 +210,8 @@ std::string com_endpoints[4];
         Push(Action::MouseRelease);
     else if ([name isEqualToString:@"ctrl-alt-delete"])
         Push(Action::CtrlAltDelete);
+    else if (const int key = HostSendKey::Find(name.UTF8String); key >= 0)
+        Push(Action::SendKey, key);
     else if ([name isEqualToString:@"pause"])
         Push(Action::Pause);
     else if ([name isEqualToString:@"pause-unfocused"])
@@ -553,6 +575,9 @@ bool Install()
         mouse_item = Item(machine, @"Release mouse (Ctrl+Option)", @"mouse-release", nil);
         Item(machine, @"Send Ctrl+Alt+Delete", @"ctrl-alt-delete", @"\x7f",
              NSEventModifierFlagControl | NSEventModifierFlagOption);
+        NSMenu *send = Submenu(machine, @"Send key");
+        for (const auto &key : HostSendKey::keys)
+            Item(send, @(key.title), @(key.action), nil);
         [machine addItem:[NSMenuItem separatorItem]];
         Item(machine, @"Mount ISO, CUE, NRG or folder as CD-ROM …", @"cdrom-insert", nil);
         eject_item = Item(machine, @"Eject CD-ROM", @"cdrom-eject", nil);
@@ -565,6 +590,17 @@ bool Install()
         NSMenu *serial = Submenu(machine, @"Serial ports");
         for (int port = 0; port < 4; ++port)
             com_items[port] = Item(serial, @"", [NSString stringWithFormat:@"com-%d", port + 1], nil);
+        // What the MIDI music of Windows and MS-DOS programs plays with.
+        NSMenu *instruments = Submenu(machine, @"MIDI instruments");
+        Info(instruments).title = Tr(@"Instruments");
+        soundfont_none_item = Item(instruments, @"Built-in tones", @"soundfont-none", nil);
+        soundfont_included_item = Item(instruments, @"Included SoundFont (TimGM6mb)", @"soundfont-included", nil);
+        soundfont_item = Item(instruments, @"Choose SoundFont …", @"soundfont", nil);
+        [instruments addItem:NSMenuItem.separatorItem];
+        Info(instruments).title = Tr(@"Extra sounds for a song (optional)");
+        extra_soundfont_none_item = Item(instruments, @"None", @"extra-soundfont-none", nil);
+        extra_soundfont_item = Item(instruments, @"Choose extra SoundFont …", @"extra-soundfont", nil);
+        extra_soundfont_item.toolTip = Tr(@"Only for music that comes with a small SoundFont of its own. Instructions for a Sound Blaster AWE32 or AWE64 call this User Bank 1.");
         // The microphone of the Mac as the recording device of Windows.
         microphone_item = Item(machine, @"Microphone in Windows", @"microphone", nil);
         microphone_item.toolTip = Tr(@"Windows programs record through your Mac's microphone. macOS asks for permission on first use.");
@@ -716,6 +752,21 @@ void Update(const State &state)
                                      (state.com[port].empty() ? std::string(Tr(@"disconnected").UTF8String) : state.com[port]) + " …";
             com_items[port].title = [NSString stringWithUTF8String:line.c_str()] ?: @"COM";
         }
+        const bool soundfont = !state.soundfont.empty();
+        soundfont_none_item.state = soundfont ? NSControlStateValueOff : NSControlStateValueOn;
+        const bool included = state.soundfont == HostSoundFont::IncludedName, chosen = soundfont && !included;
+        soundfont_included_item.hidden = !state.soundfont_included;
+        soundfont_included_item.state = included ? NSControlStateValueOn : NSControlStateValueOff;
+        soundfont_item.state = chosen ? NSControlStateValueOn : NSControlStateValueOff;
+        soundfont_item.title = chosen ? ([NSString stringWithUTF8String:("SoundFont: " + Leaf(state.soundfont) + " …").c_str()] ?: @"SoundFont …")
+                                         : Tr(@"Choose SoundFont …");
+        // The built-in tones have no banks.
+        const bool extra = !state.extra_soundfont.empty();
+        extra_soundfont_none_item.enabled = extra_soundfont_item.enabled = soundfont;
+        extra_soundfont_none_item.state = extra ? NSControlStateValueOff : NSControlStateValueOn;
+        extra_soundfont_item.state = extra ? NSControlStateValueOn : NSControlStateValueOff;
+        extra_soundfont_item.title = extra ? ([NSString stringWithUTF8String:("Extra: " + Leaf(state.extra_soundfont) + " …").c_str()] ?: @"Extra SoundFont …")
+                                           : Tr(@"Choose extra SoundFont …");
         reboot_item.title = Tr(state.hang ? @"Restart (guest not responding)" : @"Restart");
         mouse_item.enabled = state.mouse == 1;
         mouse_item.title = Tr(state.mouse == 2 ? @"Mouse released (click the window to capture it)"

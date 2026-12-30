@@ -153,7 +153,7 @@ def test(source_root=SOURCE):
     command = ['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,
                str(folder / 'test_session_arena_native.cpp'), str(source_root / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                *[str(source_root / 'src' / f'{s}.cpp') for s in sources], *map(str, fex_extra), *_native_app().unicorn_link(library), '-o', str(binary)]
-    build = subprocess.run(command, env=env, capture_output=True, text=True)
+    build = __import__('test_support').compile_native(command, env=env, capture_output=True, text=True)
     (OUT / 'build.log').write_text(build.stdout + build.stderr)
     build.check_returncode()
     run = subprocess.run([str(binary), str(exe), str(dll), str(foreign), str(collision),

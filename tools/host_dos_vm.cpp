@@ -16,6 +16,7 @@
 // the machine. The runner thread of this file does exactly that and nothing
 // else. Everything the guest touches is a copy behind a mutex.
 #include "host_dos_vm.h"
+#include "host_cd_image.h"
 #include "../src/sound_synth.h"
 #include "../src/sound.h"
 #include "dosbox_pure_neo98.h"
@@ -437,7 +438,10 @@ extern const SlotCallbacks slot_callbacks[MaxSessions];
 // One DOS session: a slot with its own image of the core.
 // The drives of Install when they changed since `seen` (the number of their
 // last change): copied into `out`, with that number. Defined with them below.
-bool LatestDrives(unsigned seen, unsigned &generation, Neo98DbpDrive *out, unsigned &count);
+// The CDs the host reads for the core come with it (HostDisc).
+struct HostDisc;
+using HostDiscs = std::vector<std::shared_ptr<HostDisc>>;
+bool LatestDrives(unsigned seen, unsigned &generation, Neo98DbpDrive *out, unsigned &count, HostDiscs &discs);
 
 class Machine
 {
@@ -475,6 +479,9 @@ class Machine
     // change of Install's list they are.
     Neo98DbpDrive drives[Neo98DbpState::DriveCapacity];
     unsigned drive_count = 0, drive_generation = 0;
+    // Every CD image this session was given: a drive that DOS has mounted
+    // stays, also when Install has another list by now.
+    HostDiscs discs;
 
     bool Start(const DosVm::Launch &launch, char *error, unsigned capacity)
     {
@@ -736,6 +743,7 @@ class Machine
         core.unload_game();
         core.deinit();
         core.state()->active = false;
+        discs.clear(); // the core has closed its drives
         // The DOS thread has ended: the network goes with the machine.
         modem.reset();
         router.reset();
@@ -755,7 +763,11 @@ class Machine
     }
     void Key(unsigned vk, unsigned scan, bool extended, bool down)
     {
-        unsigned key = scan ? RetroKeyFromScancode(scan, extended) : RETROK_UNKNOWN;
+        // Pause has the scan code of Num Lock, and Break (Ctrl and Pause) the
+        // one of Scroll Lock; the core makes Break of Pause while Ctrl is down.
+        unsigned key = vk == 0x13 || vk == 0x03 ? RETROK_PAUSE
+                       : scan                   ? RetroKeyFromScancode(scan, extended)
+                                                : RETROK_UNKNOWN;
         if (key == RETROK_UNKNOWN) key = RetroKey(vk, scan, extended);
         if (key == RETROK_UNKNOWN || state_loading) return;
         std::lock_guard<std::mutex> guard(lock);
@@ -791,17 +803,19 @@ class Machine
         std::lock_guard<std::mutex> guard(lock);
         snprintf(name, capacity, "%s", program);
     }
-    bool WindowsProgram(char *program, unsigned pc, char *arguments, unsigned ac, char *directory, unsigned dc, bool &wait)
+    bool WindowsProgram(DosVm::WindowsLaunch &launch)
     {
         std::lock_guard<std::mutex> guard(lock);
         if (windows.empty()) return false;
-        const auto &w = windows.front();
-        snprintf(program, pc, "%s", w.program.c_str());
-        snprintf(arguments, ac, "%s", w.arguments.c_str());
-        snprintf(directory, dc, "%s", w.directory.c_str());
-        wait = w.wait;
+        launch = windows.front();
         windows.erase(windows.begin());
         return true;
+    }
+    void ConsoleOutput(const DosVm::ConsoleScreen &screen)
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        console_screen = screen;
+        console_new = true;
     }
     // Paste: the text waits here and goes into the ring of the core before
     // every frame (FeedPaste), as much as fits; the core types it. CR LF is
@@ -936,11 +950,40 @@ class Machine
         voodoo_room.notify_all();
     }
     DosVoodooReadback *VoodooReadback() { return voodoo_host ? &core.state()->voodoo_readback : nullptr; }
-    void WindowsProgramDone(unsigned exit_code)
+    void WindowsProgramDone(unsigned exit_code, bool interrupted, const unsigned positions[3])
     {
+        std::lock_guard<std::mutex> guard(lock);
+        windows_code = exit_code;
+        windows_interrupted = interrupted;
+        for (unsigned i = 0; i < 3; ++i) windows_positions[i] = positions[i];
+        windows_ended = true;
+    }
+    // The screen of the console program and its end, while the DOS thread
+    // stands: the end after the last screen.
+    void FeedConsole()
+    {
+        std::lock_guard<std::mutex> guard(lock);
         auto *state = core.state();
-        state->windows_exit_code = exit_code;
-        state->windows_done = true;
+        if (console_new)
+        {
+            console_new = false;
+            state->console_columns = console_screen.columns;
+            state->console_rows = console_screen.rows;
+            state->console_column = console_screen.column;
+            state->console_row = console_screen.row;
+            state->console_start = console_screen.start;
+            state->console_end = console_screen.end;
+            memcpy(state->console_cells, console_screen.cells, sizeof state->console_cells);
+            ++state->console_serial;
+        }
+        if (windows_ended)
+        {
+            windows_ended = false;
+            for (unsigned i = 0; i < 3; ++i) state->windows_standard[i].position = windows_positions[i];
+            state->windows_exit_code = windows_code;
+            state->windows_interrupted = windows_interrupted;
+            state->windows_done = true;
+        }
     }
     bool Finished(unsigned &code, bool &crash, char *message, unsigned capacity)
     {
@@ -1655,8 +1698,11 @@ class Machine
     std::string answer; // the value GET_VARIABLE hands out last
     char program[9] = {};
     retro_keyboard_event_t keyboard = nullptr;
-    struct WindowsLaunch { std::string program, arguments, directory; bool wait; };
-    std::vector<WindowsLaunch> windows;
+    std::vector<DosVm::WindowsLaunch> windows;
+    // The console program DOS waits for: its new screen and its end.
+    DosVm::ConsoleScreen console_screen;
+    bool console_new = false, windows_ended = false, windows_interrupted = false;
+    unsigned windows_code = 0, windows_positions[3] = {};
     unsigned windows_seen = 0;
     unsigned text_columns = 0, text_rows = 0;
     unsigned short text_cells[80 * 50] = {};
@@ -1864,6 +1910,7 @@ class Machine
                 if (keyboard) keyboard(event.down, event.key, 0, 0);
             }
             FeedPaste();
+            FeedConsole();
             const auto run_start = std::chrono::steady_clock::now();
             core.run();
             const double run_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - run_start).count();
@@ -1904,7 +1951,7 @@ class Machine
             // Windows 98 sees a drive that came after it.
             {
                 unsigned generation = 0, count = 0;
-                if (LatestDrives(drive_generation, generation, drives, count))
+                if (LatestDrives(drive_generation, generation, drives, count, discs))
                 {
                     drive_generation = generation;
                     drive_count = count;
@@ -1922,8 +1969,26 @@ class Machine
                 state->windows_seen = windows_seen;
                 Logf("DOSVM windows program=\"%s\" arguments=\"%s\" directory=\"%s\"", state->windows_program,
                      state->windows_arguments, state->windows_directory);
+                DosVm::WindowsLaunch launch;
+                snprintf(launch.program, sizeof launch.program, "%s", state->windows_program);
+                snprintf(launch.arguments, sizeof launch.arguments, "%s", state->windows_arguments);
+                snprintf(launch.directory, sizeof launch.directory, "%s", state->windows_directory);
+                launch.wait = state->windows_wait;
+                for (unsigned i = 0; launch.wait && i < 3; ++i)
+                {
+                    const auto &from = state->windows_standard[i];
+                    auto &to = launch.standard[i];
+                    to.kind = from.kind;
+                    to.same = from.same;
+                    to.position = from.position;
+                    to.read = from.read;
+                    to.write = from.write;
+                    snprintf(to.path, sizeof to.path, "%s", from.path);
+                    if (to.kind == DosVm::StandardHandle::File)
+                        Logf("DOSVM windows program standard handle %u is \"%s\" at %u", i, to.path, to.position);
+                }
                 std::lock_guard<std::mutex> guard(lock);
-                windows.push_back({state->windows_program, state->windows_arguments, state->windows_directory, state->windows_wait});
+                windows.push_back(launch);
             }
             // `win` in MS-DOS mode: the machine ends there, as after `exit`.
             if (state->windows_again && !state->finished)
@@ -2302,13 +2367,45 @@ const SlotCallbacks slot_callbacks[MaxSessions] = {Slot<0>::callbacks, Slot<1>::
 std::mutex slots_lock;
 Neo98DbpDrive configured_drives[Neo98DbpState::DriveCapacity];
 unsigned configured_drive_count = 0, configured_generation = 0;
-bool LatestDrives(unsigned seen, unsigned &generation, Neo98DbpDrive *out, unsigned &count)
+// A CUE sheet or an NRG image as a CD-ROM of the DOS machines. The image is
+// opened apart from the one of the Windows side: it stays as long as a session
+// has it. Reading keeps no state, so several sessions can share it.
+struct HostDisc
+{
+    HostCdImage::Image image;
+    Neo98DbpDisc disc;
+    bool Open(const char *path, std::string &error)
+    {
+        if (!image.Open(path, error)) return false;
+        disc.owner = &image;
+        disc.tracks = image.Tracks();
+        disc.lead_out = image.LeadOut();
+        disc.track = [](void *owner, unsigned index, Neo98DbpTrack &out) {
+            const auto &from = *static_cast<HostCdImage::Image *>(owner);
+            CdAudio::Track track;
+            if (!from.TrackAt(index, track)) return false;
+            out.audio = track.audio;
+            out.mode2 = from.Mode2(index);
+            out.start = track.start;
+            out.length = track.length;
+            out.sector_bytes = from.SectorBytes(index);
+            return true;
+        };
+        disc.read = [](void *owner, unsigned track, unsigned offset, void *buffer, unsigned size) {
+            return static_cast<HostCdImage::Image *>(owner)->ReadTrack(track, offset, static_cast<unsigned char *>(buffer), size);
+        };
+        return true;
+    }
+};
+HostDiscs configured_discs;
+bool LatestDrives(unsigned seen, unsigned &generation, Neo98DbpDrive *out, unsigned &count, HostDiscs &discs)
 {
     std::lock_guard<std::mutex> guard(slots_lock);
     if (seen == configured_generation) return false;
     generation = configured_generation;
     count = configured_drive_count;
     for (unsigned i = 0; i < count; ++i) out[i] = configured_drives[i];
+    discs.insert(discs.end(), configured_discs.begin(), configured_discs.end());
     return true;
 }
 
@@ -2429,6 +2526,7 @@ DosVm::Session *ProviderStart(void *, const DosVm::Launch &launch, char *error, 
                 m.drive_count = configured_drive_count;
                 m.drive_generation = configured_generation;
                 for (unsigned i = 0; i < m.drive_count; ++i) m.drives[i] = configured_drives[i];
+                m.discs = configured_discs;
                 m.in_use = true;
                 break;
             }
@@ -2485,14 +2583,17 @@ bool ProviderIllegal(void *, DosVm::Session *session, unsigned &reason, char *pl
 {
     return reinterpret_cast<Machine *>(session)->Illegal(reason, place, capacity);
 }
-bool ProviderWindowsProgram(void *, DosVm::Session *session, char *program, unsigned pc, char *arguments, unsigned ac,
-                            char *directory, unsigned dc, bool &wait)
+bool ProviderWindowsProgram(void *, DosVm::Session *session, DosVm::WindowsLaunch &launch)
 {
-    return reinterpret_cast<Machine *>(session)->WindowsProgram(program, pc, arguments, ac, directory, dc, wait);
+    return reinterpret_cast<Machine *>(session)->WindowsProgram(launch);
 }
-void ProviderWindowsProgramDone(void *, DosVm::Session *session, unsigned exit_code)
+void ProviderConsoleOutput(void *, DosVm::Session *session, const DosVm::ConsoleScreen &screen)
 {
-    reinterpret_cast<Machine *>(session)->WindowsProgramDone(exit_code);
+    reinterpret_cast<Machine *>(session)->ConsoleOutput(screen);
+}
+void ProviderWindowsProgramDone(void *, DosVm::Session *session, unsigned exit_code, bool interrupted, const unsigned positions[3])
+{
+    reinterpret_cast<Machine *>(session)->WindowsProgramDone(exit_code, interrupted, positions);
 }
 void ProviderPasteText(void *, DosVm::Session *session, const char *text) { reinterpret_cast<Machine *>(session)->PasteText(text); }
 bool ProviderPasting(void *, DosVm::Session *session) { return reinterpret_cast<Machine *>(session)->Pasting(); }
@@ -2541,15 +2642,28 @@ void Install(Logger log, const Drive *drives, unsigned count)
         std::lock_guard<std::mutex> guard(slots_lock);
         ++configured_generation;
         configured_drive_count = 0;
+        configured_discs.clear();
         for (unsigned i = 0; i < count && configured_drive_count < Neo98DbpState::DriveCapacity; ++i)
         {
             if ((!drives[i].directory && !drives[i].volume) || !drives[i].letter) continue;
             if (drives[i].cdrom && (!drives[i].directory || strlen(drives[i].directory) >= sizeof configured_drives[0].directory))
                 continue;
+            std::shared_ptr<HostDisc> disc;
+            if (drives[i].cdrom && drives[i].tracks)
+            {
+                disc = std::make_shared<HostDisc>();
+                if (std::string error; !disc->Open(drives[i].directory, error))
+                {
+                    Logf("DOSVM CD image %c: %s", drives[i].letter, error.c_str());
+                    continue;
+                }
+                configured_discs.push_back(disc);
+            }
             auto &d = configured_drives[configured_drive_count++];
             d = Neo98DbpDrive();
             d.letter = drives[i].letter;
             d.cdrom = drives[i].cdrom;
+            d.disc = disc ? &disc->disc : nullptr;
             if (const unsigned index = unsigned((d.letter & 0x5f) - 'A'); drives[i].volume && index < 26)
             {
                 // A machine that runs keeps the pointer to this record; the
@@ -2604,6 +2718,7 @@ void Install(Logger log, const Drive *drives, unsigned count)
     provider.Finished = ProviderFinished;
     provider.Illegal = ProviderIllegal;
     provider.WindowsProgram = ProviderWindowsProgram;
+    provider.ConsoleOutput = ProviderConsoleOutput;
     provider.WindowsProgramDone = ProviderWindowsProgramDone;
     provider.PasteText = ProviderPasteText;
     provider.Pasting = ProviderPasting;

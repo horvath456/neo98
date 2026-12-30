@@ -96,19 +96,26 @@ def main():
     runtime = Path(env.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
     env['XDG_RUNTIME_DIR'] = str(runtime)
     socket = f'neo98-weston-{os.getpid()}'
-    libexec = Path(weston).parents[1] / 'libexec'
+    # Debian 12 keeps the shell's client in its library folder: Weston finds it
+    # by itself there. The fetched one has to be named.
+    client = Path(weston).parents[1] / 'libexec/weston-desktop-shell'
     HOME.mkdir(parents=True, exist_ok=True)
     config = HOME / f'weston-{os.getpid()}.ini'
     # No panel, no lock, no animations, no on-screen keyboard: only the
     # programs' own windows on a plain background.
     config.write_text('[core]\nidle-time=0\nrequire-input=false\n'
-                      f'[shell]\nclient={libexec / "weston-desktop-shell"}\npanel-position=none\n'
+                      '[shell]\n' + (f'client={client}\n' if client.is_file() else '') + 'panel-position=none\n'
                       'background-color=0xff3a6ea5\nlocking=false\nanimation=none\nstartup-animation=none\n'
                       'close-animation=none\nfocus-animation=none\n'
                       '[input-method]\npath=\n[keyboard]\nkeymap_layout=us\n')
     width, height = args.size.split('x')
     log = HOME / f'weston-{os.getpid()}.log'
-    process = subprocess.Popen([weston, '--backend=x11', '--renderer=pixman', f'--socket={socket}',
+    # Weston before 12 (Debian 12 has 10) knows neither the short name of the
+    # backend nor --renderer.
+    version = subprocess.run([weston, '--version'], capture_output=True, text=True).stdout.split()
+    old = bool(version) and version[-1].split('.')[0].isdigit() and int(version[-1].split('.')[0]) < 12
+    x11 = ['--backend=x11-backend.so', '--use-pixman'] if old else ['--backend=x11', '--renderer=pixman']
+    process = subprocess.Popen([weston, *x11, f'--socket={socket}',
                                 f'--width={width}', f'--height={height}', f'--config={config}',
                                 f'--log={log}'], env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -292,7 +292,7 @@ def main():
         raise SystemExit(77)
     if not re.fullmatch(r'[0-9]{10}', key):
         raise SystemExit('PLUS98 SETUP FAIL: the private key file must contain ten digits')
-    source = (args.source or win98_c.pristine_folder()).resolve()
+    source = (args.source or win98_c.use_pristine()).resolve()
     if not win98_c.path(r'WINDOWS\EXPLORER.EXE', source):
         raise SystemExit('PLUS98 SETUP FAIL: a configured Win98 setup tree is required')
     if win98_c.path(r'Program Files\PLUS!\Setup!98\setup.exe', source):

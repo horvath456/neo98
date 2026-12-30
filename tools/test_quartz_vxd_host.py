@@ -52,6 +52,11 @@ EXPECTED = {
     'ring53808': '1,4,1,1,1,1,10000',
     'bad': '0,1', 'small': '1,61166',
 }
+# FEXCore shares whole pages of the computer: where they have 16 KiB (a
+# Raspberry Pi 5) a ring of one page is refused, and nothing asks for one
+# (src/x86_memory.cpp, QuartzVxdControl).
+if os.sysconf('SC_PAGE_SIZE') > 4096:
+    EXPECTED['ring1'] = '1,4,0,0,0,1,0'
 
 
 def host(binary, out, name, drive, steps, options):

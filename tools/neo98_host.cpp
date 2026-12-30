@@ -16,6 +16,7 @@
 #include "guest_screen_scale.h"
 #include "host_audio.h"
 #include "host_menu.h"
+#include "host_send_key.h"
 #include "host_pasteboard.h"
 #include "../src/host_clipboard.h"
 #include "host_gpu.h"
@@ -23,6 +24,7 @@
 #include "host_net.h"
 #include "host_comm.h"
 #include "host_dos_vm.h"
+#include "host_soundfont.h"
 #include "host_pacing.h"
 #include "host_hang.h"
 #include "host_mouse_buttons.h"
@@ -651,7 +653,7 @@ static bool SwapMedium(X86::Application &app, char letter, const std::string &pa
             return true;
         }
         Volume::Mount(letter, drive, cdrom ? Volume::Cdrom : Volume::Fixed, writable);
-        CdAudio::Insert(letter, nullptr);
+        HostCdDisc::Insert(letter, cdrom ? path : std::string());
     } else {
         Volume::Mount(letter, nullptr, cdrom ? Volume::Cdrom : Volume::Fixed, false);
         CdAudio::Insert(letter, nullptr);
@@ -1266,7 +1268,7 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     // YES); only the options of this host pass, anything else is left out.
     static const char *const with_value[] = {"--exe", "--command", "--scale", "--drive", "--drive-readonly", "--drive-below", "--cdrom",
                                              "--drive-c", "--registry", "--clock", "--crash-report-dir", "--printer-output",
-                                             "--native-module", "--seed-manifest", "--desktop", "--refresh-rate", "--directory", "--net-listen"};
+                                             "--native-module", "--seed-manifest", "--desktop", "--refresh-rate", "--directory", "--net-listen", "--soundfont", "--soundfont-extra"};
     static const char *const flags[] = {"--fullscreen", "--seamless", "--seamless-no-taskbar", "--seamless-taskbar", "--seamless-layer", "--seamless-icons", "--seamless-no-dock", "--offline", "--wifi", "--no-microphone", "--pause-unfocused", "--quiet", "--pacing", "--ram-drive", "--safe-mode",
                                         "--no-registry-file", "--host-clock"};
     for (size_t i = 0; i < given.size(); ++i) {
@@ -1324,6 +1326,8 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     if (!settings.online) line.push_back("--offline");
     if (settings.wifi) line.push_back("--wifi");
     if (!settings.microphone) line.push_back("--no-microphone");
+    if (!settings.soundfont.empty()) line.insert(line.end(), {"--soundfont", settings.soundfont});
+    if (!settings.extra_soundfont.empty()) line.insert(line.end(), {"--soundfont-extra", settings.extra_soundfont});
     line.insert(line.end(), {"--net-listen", settings.net_listen});
     if (settings.pause_unfocused) line.push_back("--pause-unfocused");
     // A game machine starts its game in place of the shell.
@@ -1707,7 +1711,7 @@ int main(int real_argc, char **real_argv)
     if (HostSettings::AppMode(real_argc, real_argv)) {
         if (real_argc > 1 && (!strcmp(real_argv[1], "--help") || !strcmp(real_argv[1], "-h"))) {
             printf("Neo98: without arguments, starts the machine from %s.\n"
-                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --refresh-rate HZ|monitor --fullscreen --offline --net-listen ADDRESS\n"
+                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --refresh-rate HZ|monitor --soundfont FILE.SF2 --soundfont-extra FILE.SF2 --fullscreen --offline --net-listen ADDRESS\n"
                    "          --drive X=FOLDER --cdrom PATH --registry FILE --clock FILE --host-clock\n"
                    "Game machines: --game-machine NAME|FOLDER, --game-machine-create PROGRAM [--game-machine-name NAME]\n"
                    "          [--game-machine-arguments TEXT], --game-machine-list, --game-machine-delete NAME,\n"
@@ -1841,7 +1845,7 @@ int main(int real_argc, char **real_argv)
     }
     if (argc < 3) {
         fprintf(stderr, "usage: neo98-host EXE FONT [DLL...] [--native-module NAME]... [--seed-manifest FILE]... "
-                        "[--command LINE] [--scale N] [--desktop WxH] [--refresh-rate HZ|monitor] [--quiet] [--crash-report-dir DIR] "
+                        "[--command LINE] [--scale N] [--desktop WxH] [--refresh-rate HZ|monitor] [--soundfont FILE.SF2] [--soundfont-extra FILE.SF2] [--quiet] [--crash-report-dir DIR] "
                         "[--drive-c DIR] [--drive X=DIR]... [--drive-readonly X=DIR]... [--cdrom DIR] [--ram-drive] [--pacing] "
                         "[--printer-output DIR] [--fullscreen] [--offline] [--net-listen ADDRESS] [--seamless] [--seamless-taskbar] [--seamless-layer] [--seamless-icons] [--seamless-no-dock]\n");
         return 2;
@@ -1856,6 +1860,8 @@ int main(int real_argc, char **real_argv)
     std::vector<const char *> native_modules, manifests;
     int scale = 1;
     unsigned refresh = HostRefresh::Usual; // --refresh-rate, tools/host_refresh.h
+    std::string soundfont;                 // --soundfont, tools/host_soundfont.h
+    std::string extra_soundfont;           // --soundfont-extra, its User Bank 1
     // --safe-mode: this start alone is the safe mode of Windows 98, without
     // the programs of the start and without a network, in 640 by 480.
     bool fullscreen = false, offline = false, wifi = false, microphone = true, safe_mode = false;
@@ -2006,7 +2012,7 @@ int main(int real_argc, char **real_argv)
                 const auto &source = host_sources[i];
                 const auto &path = source.path.empty() ? dos_directories[i] : source.path;
                 if (HostVolume::DosCdrom(path, source.format))
-                    dos_drives.push_back({letter, path.c_str(), false, nullptr, nullptr, true});
+                    dos_drives.push_back({letter, path.c_str(), false, nullptr, nullptr, true, HostVolume::DosTracks(source.format)});
             } else if (!dos_directories[i].empty())
                 dos_drives.push_back({letter, dos_directories[i].c_str(), false});
         }
@@ -2070,6 +2076,8 @@ int main(int real_argc, char **real_argv)
         if (!strcmp(argv[i], "--wifi")) { wifi = true; continue; }
         // Machine > Microphone in Windows off.
         if (!strcmp(argv[i], "--no-microphone")) { microphone = false; continue; }
+        if (!strcmp(argv[i], "--soundfont")) { if (++i == argc) return 2; soundfont = argv[i]; continue; }
+        if (!strcmp(argv[i], "--soundfont-extra")) { if (++i == argc) return 2; extra_soundfont = argv[i]; continue; }
         if (!strcmp(argv[i], "--pause-unfocused")) { pause_unfocused = true; continue; }
         if (!strcmp(argv[i], "--pacing")) { pacing.enabled = true; continue; }
         if (HostState::Option(argc, argv, i)) continue;
@@ -2226,6 +2234,23 @@ int main(int real_argc, char **real_argv)
     audio.Install();
     // Off, Windows has no recording device and the microphone is never asked.
     Sound::Microphone::SetEnabled(microphone);
+    // The instruments of MIDI music. A file that is gone, on a disk that is
+    // not there today, leaves the built-in tones; the setting stays.
+    menu_state.soundfont_included = !HostSoundFont::Included().empty();
+    if (!soundfont.empty()) {
+        std::string error;
+        const bool okay = HostSoundFont::Choose(soundfont, error);
+        if (okay) menu_state.soundfont = soundfont;
+        printf("NEO98 HOST soundfont %s: %s\n", soundfont.c_str(), okay ? "loaded" : error.c_str());
+        fflush(stdout);
+    }
+    if (!extra_soundfont.empty()) {
+        std::string error;
+        const bool okay = HostSoundFont::ChooseExtra(extra_soundfont, error);
+        if (okay) menu_state.extra_soundfont = extra_soundfont;
+        printf("NEO98 HOST extra soundfont %s: %s\n", extra_soundfont.c_str(), okay ? "loaded" : error.c_str());
+        fflush(stdout);
+    }
     // COM1 to COM4 with an endpoint in NEO98_COM1..4 reach the Mac; without one nothing changes.
     // The app takes the endpoints from settings.ini (com.1 to com.4); a
     // variable of the environment wins, as an option wins elsewhere.
@@ -3423,6 +3448,8 @@ int main(int real_argc, char **real_argv)
         settings.online = menu_state.online;
         settings.wifi = menu_state.wifi;
         settings.microphone = menu_state.microphone;
+        settings.soundfont = soundfont;
+        settings.extra_soundfont = extra_soundfont;
         settings.net_listen = menu_state.net_listen;
         settings.pause_unfocused = pause_unfocused;
         settings.cdrom = cdrom_source;
@@ -3665,6 +3692,8 @@ int main(int real_argc, char **real_argv)
         make.source.net_listen = menu_state.net_listen;
         make.source.pause_unfocused = pause_unfocused;
         make.source.cdrom = cdrom_source;
+        make.source.soundfont = soundfont;
+        make.source.extra_soundfont = extra_soundfont;
         for (int i = 3; i < 26; ++i)
             make.source.drives[i] = Volume::Exists(char('A' + i)) && Volume::Type(char('A' + i)) != Volume::Cdrom ? host_roots[i]
                                                                                                             : std::string();
@@ -4511,6 +4540,28 @@ int main(int real_argc, char **real_argv)
                 fflush(stdout);
                 remember();
                 break;
+            case HostMenu::Action::SoundFont:
+            case HostMenu::Action::ExtraSoundFont: {
+                // Music that plays goes on with the new instruments.
+                const bool extra = request.action == HostMenu::Action::ExtraSoundFont;
+                std::string error;
+                const bool okay = extra ? HostSoundFont::ChooseExtra(request.path, error) : HostSoundFont::Choose(request.path, error);
+                printf("NEO98 HOST %ssoundfont %s: %s\n", extra ? "extra " : "", !request.path.empty() ? request.path.c_str() : extra ? "(none)" : "(built-in tones)",
+                       okay ? "loaded" : error.c_str());
+                fflush(stdout);
+                if (!okay) {
+                    HostMenu::Notice("Could not use the SoundFont", (error + " The instruments were not changed.").c_str());
+                    HostMenu::Update(menu_state);
+                    break;
+                }
+                const char *option = extra ? "--soundfont-extra" : "--soundfont";
+                (extra ? extra_soundfont : soundfont) = (extra ? menu_state.extra_soundfont : menu_state.soundfont) = request.path;
+                RemoveOption(option);
+                if (!request.path.empty()) SetOption(option, request.path);
+                HostMenu::Update(menu_state);
+                remember();
+                break;
+            }
             case HostMenu::Action::Microphone:
                 // The recording device of Windows; a restart keeps the choice.
                 microphone = request.value != 0;
@@ -4650,6 +4701,12 @@ int main(int real_argc, char **real_argv)
                 fflush(stdout);
                 break;
             }
+            case HostMenu::Action::SendKey:
+                host_activation(true, "a key from the menu");
+                HostSendKey::Send(*a, request.value);
+                a->KeyboardModifiers(guest_modifiers());
+                last_input_time = std::chrono::steady_clock::now();
+                break;
             case HostMenu::Action::Minimize: {
                 // Cmd+M. In the seamless view the guest's foreground window
                 // is minimized as by its own button (SC_MINIMIZE), and its

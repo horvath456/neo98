@@ -67,10 +67,12 @@ def main():
     minimize = 'click=' + ('466,11' if windows98 else '162,12') + '@CabinetWClass|My Computer'
     task = '220,585' if windows98 else '140,585'
     steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer',
-             f'6:shot={out}/open.ppm', f'7:{minimize}', f'9:shot={out}/min.ppm', f'10:click={task}',
-             f'13:shot={out}/back.ppm', f'14:{minimize}', '16:dblclick=38,22', '21:tops=1']
+             # Each picture once the folder and the taskbar are quiet: a slow machine still loads the page.
+             '6:idle=1000', f'6:shot={out}/open.ppm', f'7:{minimize}', '9:idle=1000', f'9:shot={out}/min.ppm',
+             f'10:click={task}', '13:idle=1000', f'13:shot={out}/back.ppm', f'14:{minimize}', '16:idle=1000',
+             '16:dblclick=38,22', '21:idle=1000', '21:tops=1']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
-               NEO98_HOST_DEADLINE='50', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
+               NEO98_HOST_DEADLINE='200', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_TRACE_CALLS_FROM'):
         env.pop(key, None)
     with (out / 'host.log').open('w') as log:

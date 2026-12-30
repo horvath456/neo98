@@ -581,7 +581,7 @@ def handle_setup_dialog(monitor, screen, handled):
     visible = screen_text(monitor, screen)
     if re.search(LANGUAGES[language]["key_rejected"], " ".join(visible.split())):
         raise KeyRejected("Windows Setup did not accept the product key. "
-                          "Check it and click Install again.")
+                          "Check it and try again.")
     dialogs = LANGUAGES[language]["dialogs"]
     for title, keys, label in dialogs:
         if title not in visible:
@@ -840,6 +840,12 @@ def import_folder(disk, iso, folder=None, user=False, iso_path=None):
     # drivers and components from there instead of asking for the CD.
     if iso_path:
         win98_cabs.apply(iso_path, folder, journal)
+    return finish_folder(folder, iso, journal, user, iso_path, report)
+
+
+def finish_folder(folder, iso, journal, user, iso_path, report=None):
+    """What every new folder gets at its end: the assets of the development (not `user`), the checksums, the
+    done-marker and, for the development, the snapshot the tests start from."""
     if not user:
         clear_caches()
         # The children read the folder before the done-marker exists.
@@ -850,10 +856,12 @@ def import_folder(disk, iso, folder=None, user=False, iso_path=None):
     count = win98_c.write_checksums(folder)
     record = {"iso": {"name": iso["name"], "size": iso["size"], "sha256": iso["sha256"]},
               "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
-              "files": report["files"], "directories": report["directories"], "bytes": report["bytes"],
-              "checksums": count, "volume": {"label": report["label"], "serial": report["serial"]},
+              "checksums": count,
               "registry_journal": str(journal), "time_zone": win98_time_zone.ZONE,
               "glide_driver": win98_glide_driver.VERSION}
+    if report:   # of the disk image the folder was copied from; the setup without QEMU has none
+        record.update({"files": report["files"], "directories": report["directories"], "bytes": report["bytes"],
+                       "volume": {"label": report["label"], "serial": report["serial"]}})
     for key in ("profile", "language", "os_version", "product_type", "media_type", "validation"):
         if key in iso:
             record["iso"][key] = iso[key]
@@ -926,16 +934,17 @@ def read_product_key(given=None):
 
 
 def setup(iso=None, timeout=7200, reset=False, folder=None, work_root=None, product_key=None,
-          user=False, keep_install=True, preview=None):
-    """Install from an ISO or one ISO inside a ZIP/7z archive."""
+          user=False, keep_install=True, preview=None, qemu=False):
+    """Install from an ISO or one ISO inside a ZIP/7z archive: without QEMU where this build has a neo98-cli
+    (tools/direct_setup.py), in a QEMU machine otherwise or when `qemu` asks for it."""
     if iso is None:
         return _setup_iso(None, timeout, reset, folder, work_root, product_key, user, keep_install, preview)
     with win98_source.installation_iso(iso) as image:
-        return _setup_iso(image, timeout, reset, folder, work_root, product_key, user, keep_install, preview)
+        return _setup_iso(image, timeout, reset, folder, work_root, product_key, user, keep_install, preview, qemu)
 
 
 def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None, product_key=None,
-               user=False, keep_install=True, preview=None):
+               user=False, keep_install=True, preview=None, qemu=False):
     """Install from `iso` and make `folder` drive C:.
 
     The defaults are those of `python3 neo98.py setup`: build/win98-c, the
@@ -992,9 +1001,31 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
         raise RuntimeError(f"{work} contains a completed installation")
     if reset and work.exists():
         shutil.rmtree(work)
+    if reset:   # and what the setup without QEMU keeps after a refused key (direct_setup.install)
+        shutil.rmtree(work_root / ("direct-" + iso_hash[:16]), ignore_errors=True)
     if state.is_file() and disk.is_file():
         # The installation is done; only the copy into the folder is left.
         return finish()
+    if not qemu:
+        # Windows' own Setup engine inside Neo98: no machine to boot, a few minutes.
+        import direct_setup
+        reason = direct_setup.unsuited(iso)
+        if not reason:
+            use_toolkit()
+            product_key = read_product_key(product_key)
+            try:
+                accepted = direct_setup.install(iso, folder, work_root, product_key, pinned, percent=user)
+            except RuntimeError as error:   # what it made is gone; the setup in QEMU begins with nothing of it
+                reason = str(error)
+            else:
+                if not accepted:
+                    raise KeyRejected("Windows did not accept the product key. Check it and try again.")
+                finish_folder(folder, pinned, win98_c.journal(folder), user, iso)
+                print(f"Windows 98 ready: drive C: is {folder}", flush=True)
+                return 0
+        if user:
+            print("progress: none", flush=True)   # the setup windows: from here on nobody knows how far it is
+        print(f"setup: {reason}; installing in a QEMU machine", flush=True)
     require_commands()
     bootstrap = False
     try:
@@ -1144,6 +1175,7 @@ def main(argv=None):
                         help="with --user: keep the installed disk image after the copy")
     parser.add_argument("--timeout", type=int, default=7200)
     parser.add_argument("--reset", action="store_true")
+    parser.add_argument("--qemu", action="store_true", help="install in a QEMU machine also where Neo98 can install by itself")
     parser.add_argument("--check-tools", action="store_true", help="print the missing tools and stop")
     args = parser.parse_args(argv)
     if args.user:
@@ -1168,7 +1200,7 @@ def main(argv=None):
     try:
         temporary = use_work_for_temporary_files(work_root)
         return setup(args.iso, args.timeout, args.reset, folder, work_root, key, args.user,
-                     keep_install=args.keep_install or not args.user, preview=args.preview)
+                     keep_install=args.keep_install or not args.user, preview=args.preview, qemu=args.qemu)
     except KeyMissing as error:
         print(f"setup: ERROR: {error}", flush=True)
         return 3
@@ -1183,7 +1215,8 @@ def main(argv=None):
                 shutil.rmtree(folder, ignore_errors=True)
                 win98_c.journal(folder).unlink(missing_ok=True)
             for work in work_root.glob("*/"):
-                if work.is_dir() and not (work / "state.json").is_file():
+                # "seeded": the tree of the setup without QEMU before the key step; the next run goes on there.
+                if work.is_dir() and not (work / "state.json").is_file() and not (work / "seeded").is_file():
                     try:
                         logs.update(preserve_failure_logs(work))
                     except OSError as log_error:
@@ -1194,7 +1227,7 @@ def main(argv=None):
                         continue
                     shutil.rmtree(work, ignore_errors=True)
         if isinstance(error, KeyRejected):
-            # What the run made is gone; the next run starts from the beginning.
+            # What a QEMU run made is gone; the setup without QEMU goes on at the key (direct_setup.py).
             print(f"setup: ERROR: {error}", flush=True)
             return 3
         message = failure_message(error, logs)

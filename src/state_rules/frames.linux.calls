@@ -7,6 +7,8 @@
 # on the sources whose LLVM 18 counts this list holds) inlines differently
 # and drops a GiveTail that the next GiveTail overwrites; each such line
 # says what its LLVM 21 sites are.
+# arm64=M, arm64-llvmNN=M: the same for ARM64 (reviewed 27 December 2026 with
+# LLVM 18 and 19). LLVM 18's count is arm64=.
 transient  X86::{anon}::CallTspProvider sites=1  # noinline provider callback must finish before a state can be saved
 
 entry      MachineState::Machine::LoadProcess::lambda::call sites=2  # Starts the restored Win16 or Win32 fiber in Run.
@@ -27,9 +29,10 @@ transient  X86::Application::CommApi::Environment::Wait sites=1  # VCOMM wait re
 transient  X86::Application::CommonMemory::Compare sites=1  # one callback inside a call
 transient  X86::Application::CommonMessage::lambda::call sites=1  # TVM_SORTCHILDRENCB: the comparison callback retains the current control operation.
 resumable  X86::Application::ConfirmEndTask sites=2  # the target task remains in HostEndTask until the confirmation result is normalized and termination finishes
+transient  X86::Application::RunConsoleControlThread sites=1  # the handlers of a program whose console window closes
 transient  X86::Application::ConsoleApi sites=2  # a console read that waits for a key, and the handler of Ctrl+C
 resumable  X86::Application::ContinueCreateWindow sites=1  # restores the interrupted notification, then advances the recorded creation phase
-resumable  X86::Application::ContinueCreateWindow::lambda::call sites=8 llvm21=9  # each notification records its next phase before passing the callback tail; failed() callers share phase 4. LLVM 21 inlines failed() into both its callers (phases 1 and 3), so its call(4, WM_NCDESTROY) is there twice
+resumable  X86::Application::ContinueCreateWindow::lambda::call sites=8 llvm21=9 arm64=9 arm64-llvm19=10  # each notification records its next phase before passing the callback tail; failed() callers share phase 4. LLVM 21 inlines failed() into both its callers (phases 1 and 3), so its call(4, WM_NCDESTROY) is there twice. ARM64: the same eight, and once more the store of GiveTail that several of them share (line 0 of the debug information); LLVM 19 inlines failed() into both its callers too
 resumable  X86::Application::ContinuePropertyCollect sites=2  # preserves descriptor cursor, output count and presentation phase without recreating completed pages
 resumable  X86::Application::ContinuePropertyInit sites=2  # heap tab/start/eager-page progress resumes INITIALIZED, creation and initial activation
 resumable  X86::Application::ContinuePropertyReleaseInput sites=5  # a matching API phase owns header conversion and the decremented reverse release cursor
@@ -53,7 +56,7 @@ transient  X86::Application::DateTimeFormatApi::E::Callback sites=1  # Format en
 transient  X86::Application::DdeCallback sites=1  # one callback inside a call; not inlined
 transient  X86::Application::DdeRemoteTransaction sites=1  # a DDEML client waits inside its call for the answer of a server elsewhere, at most the timeout it gave
 resumable  X86::Application::DefaultKeyMessage sites=4  # HostBarMenu preserves the key-release cleanup; SYSCHAR returns zero after its system command
-resumable  X86::Application::DefaultWindowMessage sites=9  # record HostSizeMove for a DefWindowProc gate, and tail calls for the caption/resize system command
+resumable  X86::Application::DefaultWindowMessage sites=9 arm64=10  # record HostSizeMove for a DefWindowProc gate, and tail calls for the caption/resize system command. ARM64: the same nine, and once more the store of TailOfGate that they share (line 0)
 transient  X86::Application::DeliverApcs sites=2  # one callback inside a call
 resumable  X86::Application::DialogCharacter sites=2  # a found button mnemonic consumes the message after its final WM_COMMAND
 resumable  X86::Application::DialogGotoMnemonic sites=2  # only direct button WM_COMMAND is a tail; querying codes, moving focus and radio handling stay transient
@@ -147,7 +150,7 @@ loop       X86::Application::ResumeCall sites=1  # the loop of Call and Win16Inv
 resumable  X86::Application::ResumeCloseProgramDialog sites=1  # a specifically validated CAD system-thread root rebuilds its records, then performs ExitThread/TLS completion
 resumable  X86::Application::ResumeDosVm sites=1  # exact restored native DOS root, then its saved UI continuations
 resumable  X86::Application::ResumeGuest sites=2  # builds the frames of one level again
-resumable  X86::Application::ResumeInner sites=0  # what a recorded frame had called
+resumable  X86::Application::ResumeInner sites=0 arm64=2  # what a recorded frame had called. ARM64: its two last calls, ResumeHostCall and ResumeCall, as on the Mac
 resumable  X86::Application::ResumePropertyApi sites=1  # resumes the recorded sheet before freeing its public-header scratch
 resumable  X86::Application::ResumePropertyWork sites=4  # resolves the exact typed operation or the tightly registered modal/nonclient cleanup
 resumable  X86::Application::ResumeSentDelivery sites=1  # resumes the callback before finishing the one matching delivery
@@ -235,7 +238,6 @@ resumable  X86::Application::Win16HostedLoad sites=3  # a fresh LoadLibrary16 ga
 loop       X86::Application::Win16Invoke sites=1  # a window procedure of the 16-bit side; the same mark as Call
 transient  X86::Application::Win16KernelCall sites=2  # one callback inside a call
 loop       X86::Application::Win16LibraryEntryPoint sites=1  # the entry of a 16-bit library; no mark, so no state while it runs
-transient  X86::Application::Win16LoadNamedLibrary sites=1  # 16-bit code inside one call (a driver, a library entry, an enumeration)
 transient  X86::Application::Win16MmioBridgeCall sites=1  # a 16-bit IO procedure inside one mmio call
 resumable  X86::Application::Win16OpenDialog::Begin sites=10  # typed primary file operation clears incoming promises and registers its exact owner
 resumable  X86::Application::Win16OpenDialog::ContinueAccept sites=1  # saved path and question result resume only the remaining validation/output

@@ -1598,8 +1598,11 @@ unsigned Application::DefaultWindowMessage(unsigned hwnd, unsigned message, unsi
     if(message==0xc||message==0xd||message==0xe)return WindowTextDefault(hwnd,message,wp,lp);
     if (message == 0xf)
         return DefaultPaint(hwnd);
+    // A popup menu shows its whole window, frame and items, from one picture
+    // (PaintPopupMenus) and erases nothing. Filled with the COLOR_MENU of its
+    // class, the window stood as a grey box behind a menu that slid in.
     if (message == 0x14)
-        return EraseBackground(hwnd, wp);
+        return User::IsPopupMenu(hwnd) ? 1 : EraseBackground(hwnd, wp);
     if (message == 0x317)
         return DefaultPrint(hwnd, wp, lp);
     if (message == 6 && (wp & 65535) && !(wp >> 16))

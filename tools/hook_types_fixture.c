@@ -1271,20 +1271,26 @@ static void nodata(void)
          list ? (unsigned)GetWindowLongA(list, GWL_STYLE) : 0, measured);
     if (list)
     {
-        addf(",setcount=%d,count=%d", (int)SendMessageA(list, LB_SETCOUNT, 100, 0),
-             (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
-        addf(",add=%d,insert=%d,count=%d", (int)SendMessageA(list, LB_ADDSTRING, 0, (LPARAM) "x"),
-             (int)SendMessageA(list, LB_INSERTSTRING, 2, (LPARAM)y_text), (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
-        addf(",delete=%d,count=%d", (int)SendMessageA(list, LB_DELETESTRING, 0, 0),
-             (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+        /* One message a call: the order in which a call's arguments are worked out
+           is the compiler's. */
+        addf(",setcount=%d", (int)SendMessageA(list, LB_SETCOUNT, 100, 0));
+        addf(",count=%d", (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+        addf(",add=%d", (int)SendMessageA(list, LB_ADDSTRING, 0, (LPARAM) "x"));
+        addf(",insert=%d", (int)SendMessageA(list, LB_INSERTSTRING, 2, (LPARAM)y_text));
+        addf(",count=%d", (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+        addf(",delete=%d", (int)SendMessageA(list, LB_DELETESTRING, 0, 0));
+        addf(",count=%d", (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
         text[0] = 'q';
         text[1] = 0;
-        addf(",textlen=%d,text=%d,%x", (int)SendMessageA(list, LB_GETTEXTLEN, 3, 0),
-             (int)SendMessageA(list, LB_GETTEXT, 3, (LPARAM)text), (unsigned char)text[0]);
-        addf(",data=%d,setdata=%d,data=%d", (int)SendMessageA(list, LB_GETITEMDATA, 3, 0),
-             (int)SendMessageA(list, LB_SETITEMDATA, 3, 77), (int)SendMessageA(list, LB_GETITEMDATA, 3, 0));
-        addf(",select=%d,cur=%d,find=%d", (int)SendMessageA(list, LB_SETCURSEL, 50, 0),
-             (int)SendMessageA(list, LB_GETCURSEL, 0, 0), (int)SendMessageA(list, LB_FINDSTRING, (WPARAM)-1, (LPARAM) "x"));
+        addf(",textlen=%d", (int)SendMessageA(list, LB_GETTEXTLEN, 3, 0));
+        addf(",text=%d", (int)SendMessageA(list, LB_GETTEXT, 3, (LPARAM)text));
+        addf(",%x", (unsigned char)text[0]);
+        addf(",data=%d", (int)SendMessageA(list, LB_GETITEMDATA, 3, 0));
+        addf(",setdata=%d", (int)SendMessageA(list, LB_SETITEMDATA, 3, 77));
+        addf(",data=%d", (int)SendMessageA(list, LB_GETITEMDATA, 3, 0));
+        addf(",select=%d", (int)SendMessageA(list, LB_SETCURSEL, 50, 0));
+        addf(",cur=%d", (int)SendMessageA(list, LB_GETCURSEL, 0, 0));
+        addf(",find=%d", (int)SendMessageA(list, LB_FINDSTRING, (WPARAM)-1, (LPARAM) "x"));
         drawn_count = 0;
         SendMessageA(list, LB_SETTOPINDEX, 0, 0);
         InvalidateRect(list, 0, TRUE);
@@ -1296,8 +1302,8 @@ static void nodata(void)
             else
                 addf("%s%u/%u", i ? "," : "", drawn[i], drawn_data[i]);
         flush();
-        addf("nodata.reset=%d,count=%d", (int)SendMessageA(list, LB_RESETCONTENT, 0, 0),
-             (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+        addf("nodata.reset=%d", (int)SendMessageA(list, LB_RESETCONTENT, 0, 0));
+        addf(",count=%d", (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
         flush();
     }
     else
@@ -1307,8 +1313,11 @@ static void nodata(void)
                            (HMENU)6, instance, 0);
     addf("nodata.strings=%s/%u", list ? "made" : "0", (unsigned)GetLastError());
     if (list)
-        addf(",setcount=%d,add=%d,count=%d", (int)SendMessageA(list, LB_SETCOUNT, 10, 0),
-             (int)SendMessageA(list, LB_ADDSTRING, 0, (LPARAM) "z"), (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+    {
+        addf(",setcount=%d", (int)SendMessageA(list, LB_SETCOUNT, 10, 0));
+        addf(",add=%d", (int)SendMessageA(list, LB_ADDSTRING, 0, (LPARAM) "z"));
+        addf(",count=%d", (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+    }
     flush();
     {
         static const struct
@@ -1332,21 +1341,23 @@ static void nodata(void)
             addf("nodata.%s=%s/%u", variants[i].label, list ? "made" : "0", (unsigned)GetLastError());
             if (list)
             {
-                addf(",style=%x,setcount=%d,count=%d", (unsigned)GetWindowLongA(list, GWL_STYLE),
-                     (int)SendMessageA(list, LB_SETCOUNT, 5, 0), (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
-                addf(",add=%d,count=%d,data=%d,measured=%u",
-                     (int)SendMessageA(list, LB_ADDSTRING, 0,
-                                       variants[i].style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)
-                                           ? 12345
-                                           : (LPARAM) "item"),
-                     (int)SendMessageA(list, LB_GETCOUNT, 0, 0), (int)SendMessageA(list, LB_GETITEMDATA, 0, 0),
-                     measured);
+                addf(",style=%x", (unsigned)GetWindowLongA(list, GWL_STYLE));
+                addf(",setcount=%d", (int)SendMessageA(list, LB_SETCOUNT, 5, 0));
+                addf(",count=%d", (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+                addf(",add=%d", (int)SendMessageA(list, LB_ADDSTRING, 0, variants[i].style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE) ? 12345 : (LPARAM) "item"));
+                addf(",count=%d", (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+                addf(",data=%d", (int)SendMessageA(list, LB_GETITEMDATA, 0, 0));
+                addf(",measured=%u", measured);
                 if (!variants[i].style)
-                    addf(",reset=%d,count=%d", (int)SendMessageA(list, LB_RESETCONTENT, 0, 0),
-                         (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+                {
+                    addf(",reset=%d", (int)SendMessageA(list, LB_RESETCONTENT, 0, 0));
+                    addf(",count=%d", (int)SendMessageA(list, LB_GETCOUNT, 0, 0));
+                }
                 if (variants[i].style & LBS_EXTENDEDSEL)
-                    addf(",selrange=%d,selcount=%d", (int)SendMessageA(list, LB_SELITEMRANGEEX, 1, 3),
-                         (int)SendMessageA(list, LB_GETSELCOUNT, 0, 0));
+                {
+                    addf(",selrange=%d", (int)SendMessageA(list, LB_SELITEMRANGEEX, 1, 3));
+                    addf(",selcount=%d", (int)SendMessageA(list, LB_GETSELCOUNT, 0, 0));
+                }
                 DestroyWindow(list);
             }
             flush();

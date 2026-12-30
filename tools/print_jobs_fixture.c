@@ -284,6 +284,9 @@ static void reset(void)
 
 /* ---- band ------------------------------------------------------------------ */
 static int aborts;
+/* What a call answered, kept before the line that also names aborts is put
+ * together: the order of a call's arguments is the compiler's. */
+static int answer;
 static BOOL CALLBACK abort_proc(HDC dc, int error)
 {
     (void)dc;
@@ -302,7 +305,8 @@ static void band(void)
         DeleteDC(dc);
         return;
     }
-    say("StartPage = %d aborts=%d", StartPage(dc), aborts);
+    answer = StartPage(dc);
+    say("StartPage = %d aborts=%d", answer, aborts);
     for (int i = 0; i < 40; ++i)
     {
         RECT r = {-7, -7, -7, -7};
@@ -314,8 +318,10 @@ static void band(void)
         text(dc, 300, "Banded by the program");
         Rectangle(dc, 100, 400, 1000, 900);
     }
-    say("EndPage = %d aborts=%d", EndPage(dc), aborts);
-    say("EndDoc = %d aborts=%d", EndDoc(dc), aborts);
+    answer = EndPage(dc);
+    say("EndPage = %d aborts=%d", answer, aborts);
+    answer = EndDoc(dc);
+    say("EndDoc = %d aborts=%d", answer, aborts);
     DeleteDC(dc);
 }
 
@@ -359,13 +365,15 @@ static void copy_spool(const char *tag)
 }
 static void page(HDC dc)
 {
-    say("StartPage = %d aborts=%d", StartPage(dc), aborts);
+    answer = StartPage(dc);
+    say("StartPage = %d aborts=%d", answer, aborts);
     text(dc, 300, "A page through the spooler");
     say("Rectangle = %d", Rectangle(dc, 100, 400, 1000, 900));
     say("Ellipse = %d", Ellipse(dc, 200, 1000, 900, 1400));
     SelectObject(dc, GetStockObject(ANSI_FIXED_FONT));
     text(dc, 1500, "Fixed font line");
-    say("EndPage = %d aborts=%d", EndPage(dc), aborts);
+    answer = EndPage(dc);
+    say("EndPage = %d aborts=%d", answer, aborts);
 }
 static void spool(void)
 {
@@ -394,7 +402,8 @@ static void spool(void)
                 say("ResetDC landscape = %d same=%d", reset ? 1 : 0, reset == dc);
             }
             page(dc);
-            say("EndDoc = %d aborts=%d", EndDoc(dc), aborts);
+            answer = EndDoc(dc);
+            say("EndDoc = %d aborts=%d", answer, aborts);
         }
         say("%s took %u ms", tag, (unsigned)(GetTickCount() - begin));
         DeleteDC(dc);
@@ -478,7 +487,8 @@ static void text_page(HDC dc, unsigned number)
     LOGFONTA font;
     char line[80];
     ZeroMemory(&font, sizeof font);
-    say("StartPage = %d aborts=%d", StartPage(dc), aborts);
+    answer = StartPage(dc);
+    say("StartPage = %d aborts=%d", answer, aborts);
     EnumFontFamiliesA(dc, 0, device_font, (LPARAM)&font);
     HFONT made = font.lfFaceName[0] ? CreateFontIndirectA(&font) : 0;
     say("device font '%s' = %d", font.lfFaceName, made ? 1 : 0);
@@ -494,7 +504,8 @@ static void text_page(HDC dc, unsigned number)
         SelectObject(dc, old);
         DeleteObject(made);
     }
-    say("EndPage = %d aborts=%d", EndPage(dc), aborts);
+    answer = EndPage(dc);
+    say("EndPage = %d aborts=%d", answer, aborts);
 }
 static void despool(void)
 {
@@ -515,7 +526,8 @@ static void despool(void)
         {
             text_page(dc, 1);
             text_page(dc, 2);
-            say("EndDoc = %d aborts=%d", EndDoc(dc), aborts);
+            answer = EndDoc(dc);
+            say("EndDoc = %d aborts=%d", answer, aborts);
         }
         DeleteDC(dc);
         watch(printer, tag);

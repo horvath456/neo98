@@ -64,7 +64,7 @@ def test(source_root=SOURCE):
  inputs=[p for p in inputs if p.exists()]
  def hashes():return {str(p.relative_to(source_root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(set(inputs))}
  assert all(not p.is_symlink() for p in inputs);before=hashes()
- build=subprocess.run(command,env=env,capture_output=True,text=True);(OUT/'fixture-build.log').write_text(build.stdout+build.stderr);build.check_returncode();assert before==hashes()
+ build=__import__('test_support').compile_native(command,env=env,capture_output=True,text=True);(OUT/'fixture-build.log').write_text(build.stdout+build.stderr);build.check_returncode();assert before==hashes()
  run=subprocess.run([str(binary),str(exe),str(_runner_font())],env=env,capture_output=True,text=True)
  (OUT/'fixture-native.log').write_text(run.stdout+run.stderr);print(run.stdout[-4000:]+run.stderr,end='');run.check_returncode()
  report={'status':'PASS','sanitizers':['address','undefined'],'guest_sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'checks':[

@@ -11,6 +11,7 @@ Mac without this checkout, without Homebrew and without Python:
     Contents/MacOS/Neo98 build/native-app/neo98-host, symbols stripped
     Contents/Resources/Neo98.layout the fields of a saved state of this very program (tools/state_layout.py)
     Contents/MacOS/neo98-dock-helper the Dock icon of a guest program (tools/host_dock.h)
+    Contents/MacOS/neo98-cli         the runner of the setup without QEMU (tools/direct_setup.py)
     Contents/Frameworks/ every library `otool -L` names outside the
                                        system (SDL2, the SDL3 it opens, Unicorn)
                                        and the DOS machine, install names set to
@@ -23,6 +24,7 @@ Mac without this checkout, without Homebrew and without Python:
                                        standard library only, run by the toolkit's Python)
     Contents/Resources/toolkit/ QEMU, mtools, cabextract, tesseract and Python for setup
                                        (tools/setup_toolkit.py)
+    Contents/Resources/soundfonts/ the free SoundFont of Machine > MIDI instruments (tools/included_soundfont.py)
     Contents/Resources/Neo98.icns the icon, drawn by this file
     Contents/Resources/release.json only in the packages of the release workflow: this app updates itself
                                        (write_release, docs/UPDATES.md)
@@ -55,11 +57,14 @@ DMG = BUILD / 'Neo98.dmg'
 IDENTIFIER = 'at.andreas-horvath.neo98'
 # The Python files of the assistant, relative to tools/. setup_win98.py with
 # --user and win98_import.py import nothing else.
-SETUP_FILES = ('setup_win98.py', 'win98_import.py', 'win98_c.py', 'win98_folder.py', 'win98_short_names.py',
+SETUP_FILES = ('setup_win98.py', 'direct_setup.py', 'win98_import.py', 'win98_c.py', 'win98_folder.py', 'win98_short_names.py',
                'win98_time_zone.py', 'win98_glide_driver.py', 'win98_first_boot.py', 'win98_cabs.py', 'win98_iso.py', 'win98_source.py', 'win98_boot.py',
                'import_registry.py', 'provenance.py', 'win98_isos.json', 'update_app.py')
-SETUP_DIRECTORIES = ('freedos_boot',)
+# direct_setup: the setup without QEMU, which setup_win98.py takes once the Mac has a neo98-cli (tools/direct_setup.py).
+SETUP_DIRECTORIES = ('freedos_boot', 'direct_setup')
 SYSTEM_PREFIXES = ('/usr/lib/', '/System/')
+
+from included_soundfont import install as install_soundfont  # noqa: E402
 
 
 # --- The icon -------------------------------------------------------------
@@ -504,6 +509,21 @@ def build_app(build=True, target=APP):
     program = macos / 'Neo98'
     shutil.copyfile(binary, program)
     program.chmod(0o755)
+    # The runner of the setup without QEMU (tools/direct_setup.py). It comes before the program, whose libraries
+    # are the same ones and are copied once more below.
+    # shortcut: the runner is new on the Mac, so an app whose runner does not build is still made and its setup
+    # installs in QEMU (tools/setup_win98.py); make it an error once a release has shipped with it.
+    cli = macos / 'neo98-cli'
+    try:
+        from native_app import build_fast
+        source = Path(build_fast('neo98_cli.cpp', 'neo98-cli') if build else Path(binary).with_name('neo98-cli'))
+        shutil.copyfile(source, cli)
+        cli.chmod(0o755)
+        fix_install_names(cli, frameworks, collect_libraries(source, frameworks)[1])
+        subprocess.run(['strip', '-S', '-x', str(cli)], check=True, capture_output=True)
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError, SystemExit) as error:   # SystemExit: a failed link, tools/native_build.py
+        cli.unlink(missing_ok=True)
+        print(f'warning: no neo98-cli ({error}); the setup of this app installs in QEMU', file=sys.stderr)
     # The DOS machine is opened with dlopen, so otool does not name it.
     bundled, renames = collect_libraries(binary, frameworks, extra=[(core_dylib(), 'libdosbox-pure.dylib')])
     renames = {(program if consumer == Path(binary) else consumer): changes for consumer, changes in renames.items()}
@@ -528,6 +548,9 @@ def build_app(build=True, target=APP):
     identity = signing_identity()
     signing_options = [] if identity == '-' else ['--options', 'runtime', '--timestamp']
     subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, str(helper)], check=True, capture_output=True)
+    if cli.is_file():   # it translates code as the program does, so it needs the program's entitlements
+        subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, '--entitlements',
+                        str(ROOT / 'tools/arm64_hypervisor.entitlements'), str(cli)], check=True, capture_output=True)
     for name in SETUP_FILES:
         shutil.copyfile(ROOT / 'tools' / name, resources / 'setup/tools' / name)
     for name in SETUP_DIRECTORIES:
@@ -543,6 +566,7 @@ def build_app(build=True, target=APP):
     shutil.copyfile(ROOT / 'THIRD_PARTY.md', resources / 'THIRD_PARTY.md')
     shutil.copytree(ROOT / 'LICENSES', resources / 'LICENSES')
     shutil.copyfile(ROOT / 'docs/FREEDOS-BOOT.md', resources / 'FREEDOS-BOOT.md')
+    install_soundfont(resources, bool(published_version()))
     build_icon(resources / 'Neo98.icns', target.with_name(target.name + '.icon'))
     write_release(resources, 'macos-arm64')
     commit = revision()

@@ -118,7 +118,9 @@ def main():
     # 640x480 desktop. The blue of the new desktop is looked for beside the
     # click at 320,240: USER draws its pointer there, with the tip on that
     # pixel, once the desktop is rebuilt.
-    first = ['0:wait=|s1', '0:idle=500', '0:wait=900,700,ff0000', f'0:shot={out / "a.ppm"}',
+    # The window is waited for by its class: the first mouse move, which may come
+    # before the host looks, replaces its title "s1".
+    first = ['0:wait=HOST_DESKTOP_SIZE|', '0:idle=500', '0:wait=900,700,ff0000', f'0:shot={out / "a.ppm"}',
              '0:motion=466,350', '0:wait=|s1 move 511,384',
              '0:click=900,700', '0:wait=|s2 640x480', '0:idle=500',
              '0:click=512,384', '0:wait=|s3 at 320,240', '0:idle=500', '0:wait=300,220,0000ff',

@@ -15,8 +15,9 @@
 //   keys included, a character a frame, for programs that take the keyboard
 //   from the port in their own interrupt handler.
 extern unsigned KEYBOARD_Neo98Free();
-extern unsigned BIOS_Neo98PasteRoom();
-extern bool BIOS_Neo98BufferEmpty();
+extern unsigned BIOS_Neo98PasteRoom(bool frame);
+extern bool BIOS_Neo98AddKey(Bit16u code, bool frame);
+extern bool BIOS_Neo98BufferEmpty(bool frame);
 extern bool KEYBOARD_Neo98Empty();
 extern bool BIOS_Neo98CapsLock();
 extern char DBP_DOS_KeyboardLayout_MapChar(char, bool &, bool &);
@@ -59,15 +60,16 @@ static unsigned DBP_Neo98PasteScan(unsigned char character)
 }
 
 // Fast pasting: fills the BIOS buffer. Called before INT 16h looks for a key
-// and at every frame. The last key of the text in the buffer leaves the
-// paste unended until the program asks INT 16h for a key once more.
-void DBP_Neo98PasteFill()
+// and at every frame (`frame`). The last key of the text in the buffer leaves
+// the paste unended until the program asks INT 16h for a key once more.
+static void DBP_Neo98PasteFill(bool frame)
 {
     if (!DBP_Neo98.active || !DBP_Neo98.paste_fast) return;
     unsigned char character;
-    for (unsigned room = BIOS_Neo98PasteRoom(); room && DBP_Neo98PasteNext(character); --room)
+    if (!DBP_Neo98PasteNext(character)) return;
+    for (unsigned room = BIOS_Neo98PasteRoom(frame); room && DBP_Neo98PasteNext(character); --room)
     {
-        if (!BIOS_AddKeyToBuffer((Bit16u)(DBP_Neo98PasteScan(character) << 8 | character))) break;
+        if (!BIOS_Neo98AddKey((Bit16u)(DBP_Neo98PasteScan(character) << 8 | character), frame)) break;
         DBP_Neo98PasteTaken();
         DBP_Neo98.paste_waiting = true;
         DBP_Neo98.paste_unended = !DBP_Neo98PasteNext(character);
@@ -101,16 +103,16 @@ bool DBP_Neo98CloseLine()
 static void DBP_Neo98CloseLineFill()
 {
     if (dbp_neo98_close_line || !DBP_Neo98.line_input || !DBP_Neo98.close_aware || !DBP_Neo98.close_requested) return;
-    if (!BIOS_Neo98BufferEmpty() || !BIOS_AddKeyToBuffer(0x1c0d)) return;
+    if (!BIOS_Neo98BufferEmpty(false) || !BIOS_AddKeyToBuffer(0x1c0d)) return;
     dbp_neo98_close_line = true;
 }
 
 void DBP_Neo98PasteAsked()
 {
     unsigned char next;
-    if (DBP_Neo98.paste_unended && !DBP_Neo98PasteNext(next) && BIOS_Neo98BufferEmpty() && KEYBOARD_Neo98Empty())
+    if (DBP_Neo98.paste_unended && !DBP_Neo98PasteNext(next) && BIOS_Neo98BufferEmpty(false) && KEYBOARD_Neo98Empty())
         DBP_Neo98.paste_unended = false;
-    DBP_Neo98PasteFill();
+    DBP_Neo98PasteFill(false);
     DBP_Neo98CloseLineFill();
 }
 
@@ -158,11 +160,12 @@ static void DBP_Neo98PasteFrame()
 {
     // The paste ends when the program has read the last of its keys.
     unsigned char next;
-    if (DBP_Neo98.paste_waiting && !DBP_Neo98PasteNext(next) && BIOS_Neo98BufferEmpty() && KEYBOARD_Neo98Empty())
+    if (DBP_Neo98.paste_waiting && !DBP_Neo98PasteNext(next) && BIOS_Neo98BufferEmpty(true) && KEYBOARD_Neo98Empty())
         DBP_Neo98.paste_waiting = false;
-    if (DBP_Neo98.paste_fast) { DBP_Neo98PasteFill(); return; }
-    const unsigned room = BIOS_Neo98PasteRoom();
+    if (DBP_Neo98.paste_fast) { DBP_Neo98PasteFill(true); return; }
     unsigned char character;
+    if (!DBP_Neo98PasteNext(character)) return;
+    const unsigned room = BIOS_Neo98PasteRoom(true);
     for (unsigned n = 0; n < DBP_Neo98.paste_rate && n < room && DBP_Neo98PasteNext(character); n++)
     {
         if (!DBP_Neo98PasteCharacter(character)) break;

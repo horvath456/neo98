@@ -243,6 +243,7 @@ class Service final: public HostDevices::Provider
         Volume::Mount(a.letter,nullptr,a.optical?Volume::Cdrom:2,false);
         if(!app.ChangeMedium(a.letter))
         {Volume::Mount(a.letter,a.volume.get(),a.optical?Volume::Cdrom:2,a.writable);return 170;}
+        if(a.optical)HostCdDisc::Insert(a.letter,"");
         if(media_changed)media_changed(a.letter,"");
         attached.erase(found);return 0;
     }
@@ -432,6 +433,8 @@ public:
             Volume::Mount(letter,volume.get(),optical?Volume::Cdrom:2,writable);
             if(!app.ChangeMedium(letter)){Volume::Mount(letter,nullptr,optical?Volume::Cdrom:2,false);Result(p.request.action,170,"The drive letter is in use.");continue;}
             attached.emplace(p.request.id,Attached{letter,std::move(volume),optical,writable});
+            // The music of the CD, as for one chosen in the menu.
+            if(optical)HostCdDisc::Insert(letter,p.medium.path);
             if(media_changed)media_changed(letter,p.medium.path);
             Result(p.request.action,0,std::string("Drive ")+letter+": is ready.");
         }

@@ -121,6 +121,8 @@ def main():
     items = [line for line in lines if line.startswith('NEO98 HOST menu-item ')]
     for title in ('Machine > Restart [reboot] shift+cmd+r', 'Machine > Write crash report [report] shift+cmd+b',
                   'Machine > Mount ISO, CUE, NRG or folder as CD-ROM … [cdrom-insert]',
+                  'MIDI instruments > Built-in tones [soundfont-none] (enabled)', 'MIDI instruments > Choose SoundFont … [soundfont]',
+                  'MIDI instruments > Choose extra SoundFont … [extra-soundfont]',
                   'Machine > Eject CD-ROM [cdrom-eject]', 'Machine > Choose drive D: … [drive-d]',
                   'View > Scale 1x [scale-1] cmd+1', 'View > Scale 2x [scale-2] cmd+2',
                   'View > Fullscreen [fullscreen] ctrl+cmd+f', 'Neo98 > Quit Neo98 [quit] cmd+q',

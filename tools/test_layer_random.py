@@ -93,7 +93,7 @@ def compare(binary, out, seed, operations, keep=False):
     make_tree(work / 'start', seed)
     subprocess.run([str(binary), 'prepare', str(work / 'start')], check=True, capture_output=True)
     for name in ('plain', 'base'):
-        subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(work / 'start'), str(work / name)], check=True)
+        subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', '-p', str(work / 'start'), str(work / name)], check=True)   # -p: one copy made across a tick of the 2 s file time would differ from the other
     before = digest(work / 'base')
     # Every second seed copies up without the block clone of APFS, as a
     # medium does that has none.

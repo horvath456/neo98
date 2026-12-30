@@ -6,6 +6,8 @@
 #include <tuple>
 #include "host_menu.h"
 #include "host_refresh.h"
+#include "host_send_key.h"
+#include "host_soundfont.h"
 #include "../src/neo98_oem_logo.h"
 #include <SDL.h>
 #include <SDL_syswm.h>
@@ -126,6 +128,8 @@ inline void Choose(const std::string &action)
 {
     const char *title = action == "drive-d"                             ? "Mount a folder as drive D:"
                         : action == "cdrom" || action == "cdrom-folder" ? "Mount CD-ROM"
+                        : action == "soundfont"                         ? "Choose a SoundFont (SF2) for MIDI music"
+                        : action == "extra-soundfont"                   ? "Choose a SoundFont (SF2) with extra sounds for a song"
                                                                         : "Open program";
     GtkFileChooserNative *dialog = gtk_file_chooser_native_new(title, shell ? GTK_WINDOW(shell) : nullptr,
                                                                action == "drive-d" || action == "cdrom-folder"
@@ -261,7 +265,7 @@ inline void Activate(const std::string &action)
     if (updating)
         return;
     if (action == "open" || action == "game-create" || action == "drive-d" || action == "cdrom" ||
-        action == "cdrom-folder")
+        action == "cdrom-folder" || action == "soundfont" || action == "extra-soundfont")
         Choose(action);
     else if (action == "preferences")
         Preferences();
@@ -370,9 +374,27 @@ inline GtkWidget *MenuBar()
     Item(menu, "_Restart", "reboot");
     Item(menu, "Restart in safe _mode", "reboot-safe");
     Item(menu, "Send Ctrl+Alt+Delete", "ctrl-alt-delete");
+    GtkWidget *send = Submenu(menu, "Send _key");
+    for (const auto &key : HostSendKey::keys)
+        Item(send, key.title, key.action);
     Item(menu, "_Release mouse", "mouse-release");
     Item(menu, "Mouse wheel follows _focus", "wheel-focus", true);
     Item(menu, "_Microphone in Windows", "microphone", true);
+    GtkWidget *instruments = Submenu(menu, "MIDI _instruments");
+    const auto heading = [&](const char *text) {
+        GtkWidget *item = gtk_menu_item_new_with_label(text);
+        gtk_widget_set_sensitive(item, FALSE);
+        gtk_menu_shell_append(GTK_MENU_SHELL(instruments), item);
+    };
+    heading("Instruments");
+    Item(instruments, "_Built-in tones", "soundfont-none", true);
+    gtk_widget_set_no_show_all(Item(instruments, "_Included SoundFont (TimGM6mb)", "soundfont-included", true), TRUE);
+    Item(instruments, "_Choose SoundFont…", "soundfont", true);
+    Separator(instruments);
+    // User Bank 1 of a Sound Blaster AWE32.
+    heading("Extra sounds for a song (optional)");
+    Item(instruments, "_None", "extra-soundfont-none", true);
+    Item(instruments, "Choose _extra SoundFont…", "extra-soundfont", true);
     Separator(menu);
     Item(menu, "_Save state", "state-save");
     Item(menu, "_Load latest state", "state-load");
@@ -449,7 +471,7 @@ inline void Update(const HostMenu::State &state)
         return std::tie(s.dos_program, s.states, s.states_last, s.states_blocked, s.paused,
                         s.pause_unfocused, s.online, s.net_listen, s.seamless, s.seamless_taskbar,
                         s.seamless_windows, s.seamless_icons, s.seamless_dock, s.wheel_focus,
-                        s.fullscreen, s.scale, s.refresh, s.monitor_refresh, s.guest_windows, s.update, s.update_automatic, s.update_busy);
+                        s.fullscreen, s.scale, s.soundfont, s.soundfont_included, s.extra_soundfont, s.refresh, s.monitor_refresh, s.guest_windows, s.update, s.update_automatic, s.update_busy);
     };
     const bool changed = !menu_updated || controls(current) != controls(state);
     const bool windows_changed = current.guest_windows != state.guest_windows;
@@ -475,6 +497,23 @@ inline void Update(const HostMenu::State &state)
     Check("network-listen", state.net_listen.compare(0, 4, "127.") != 0);
     Check("network-wifi", state.wifi);
     Check("microphone", state.microphone);
+    Check("soundfont-none", state.soundfont.empty());
+    const bool included = state.soundfont == HostSoundFont::IncludedName, chosen = !state.soundfont.empty() && !included;
+    Check("soundfont-included", included);
+    if (auto found = checks.find("soundfont-included"); found != checks.end())
+        gtk_widget_set_visible(found->second, state.soundfont_included);
+    Check("soundfont", chosen);
+    if (auto found = checks.find("soundfont"); found != checks.end())
+        gtk_menu_item_set_label(GTK_MENU_ITEM(found->second), !chosen ? "Choose SoundFont…"
+            : ("SoundFont: " + state.soundfont.substr(state.soundfont.rfind('/') + 1) + "…").c_str());
+    Check("extra-soundfont-none", state.extra_soundfont.empty());
+    Check("extra-soundfont", !state.extra_soundfont.empty());
+    // The built-in tones have no banks.
+    for (const char *name : {"extra-soundfont-none", "extra-soundfont"})
+        if (checks.count(name)) gtk_widget_set_sensitive(checks[name], !state.soundfont.empty());
+    if (auto found = checks.find("extra-soundfont"); found != checks.end())
+        gtk_menu_item_set_label(GTK_MENU_ITEM(found->second), state.extra_soundfont.empty() ? "Choose extra SoundFont…"
+            : ("Extra: " + state.extra_soundfont.substr(state.extra_soundfont.rfind('/') + 1) + "…").c_str());
     Check("seamless", state.seamless);
     Check("seamless-taskbar", state.seamless_taskbar);
     Check("seamless-windows", state.seamless_windows);

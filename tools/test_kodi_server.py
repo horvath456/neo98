@@ -35,6 +35,7 @@ for Kodi's binary (NEO98_KODI): it listens on NEO98_KODI_PORT after
 NEO98_TEST_KODI_DELAY seconds, logs to NEO98_TEST_KODI_LOG and ends with
 Application.Quit.
 """
+import glob
 import http.server
 import importlib.util
 import json
@@ -331,9 +332,15 @@ class Kodi:
             with self.lock:
                 self.playing, self.speed, self.position, self.since, self.fullscreen = (file, title, total), 1, 0.0, time.monotonic(), True
             item = {'title': title, 'type': 'episode'}
+            started = self.playing
+
+            def announce(method):
+                # A video stopped before its first picture is not announced as playing after its stop.
+                if self.playing is started:
+                    self.broadcast(method, {'item': item, 'player': {'playerid': 1, 'speed': 1}})
             # OnAVStart: the first picture, start_delay seconds after the start.
-            threading.Timer(0.1, lambda: self.broadcast('Player.OnPlay', {'item': item, 'player': {'playerid': 1, 'speed': 1}})).start()
-            threading.Timer(max(self.start_delay, 0.1), lambda: self.broadcast('Player.OnAVStart', {'item': item, 'player': {'playerid': 1, 'speed': 1}})).start()
+            threading.Timer(0.1, announce, ['Player.OnPlay']).start()
+            threading.Timer(max(self.start_delay, 0.1), announce, ['Player.OnAVStart']).start()
             return 'OK'
         if method == 'Player.GetActivePlayers':
             return [{'playerid': 1, 'playertype': 'internal', 'type': 'video'}] if self.playing else []
@@ -513,7 +520,9 @@ def main():
         # NEO98_TEST_WAYLAND_SIZE=WxH: a picture of that size, whatever the
         # size of the screen the compositor configures.
         size = ['--size', os.environ['NEO98_TEST_WAYLAND_SIZE']] if os.environ.get('NEO98_TEST_WAYLAND_SIZE') else []
-        window = subprocess.Popen([os.environ['NEO98_TEST_WAYLAND_CLIENT'], '--colour', os.environ.get('NEO98_TEST_WAYLAND_COLOUR', 'd01010'), *size],
+        # Without a GPU the client draws in shared memory.
+        memory = [] if glob.glob('/dev/dri/renderD*') else ['--shm']
+        window = subprocess.Popen([os.environ['NEO98_TEST_WAYLAND_CLIENT'], '--colour', os.environ.get('NEO98_TEST_WAYLAND_COLOUR', 'd01010'), *size, *memory],
                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
     time.sleep(float(os.environ.get('NEO98_TEST_KODI_DELAY', '0')))
     server = Server(os.environ.get('NEO98_TEST_KODI_LOG'), os.environ.get('NEO98_TEST_KODI_NETFLIX', '1') == '1',

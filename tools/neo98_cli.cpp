@@ -5,6 +5,7 @@
 #include "../src/x86_app.h"
 #undef private
 #include "linux_session.h"
+#include "../src/win98_creg.h"
 #include <iconv.h>
 #include <poll.h>
 #include <thread>
@@ -85,16 +86,63 @@ class Input
         if (!open && ready.empty() && utf8.empty() && !ended) { app.EndConsoleInput(); ended = true; }
     }
 };
+// neo98-cli --write-hive FILE: a registry hive of Windows 98 (src/win98_creg.h) from the records on standard input,
+// for the setup that installs without QEMU (tools/direct_setup). "K depth name" opens a key below the last key of
+// depth - 1, "V type name data" is a value of the last key; names and data in hex, "-" for nothing. No records: the
+// root key alone.
+int WriteHive(const char *path)
+{
+    const auto bytes = [](const std::string &hex) {
+        std::string out;
+        for (size_t i = 0; hex != "-" && i + 1 < hex.size(); i += 2) out.push_back(char(strtoul(hex.substr(i, 2).c_str(), nullptr, 16)));
+        return out; };
+    Win98Creg::Writer writer;
+    std::vector<unsigned> stack{writer.Key(~0u, "", 0)};
+    std::string line;
+    for (bool more = !isatty(0); more;)
+    {
+        const int c = getchar();
+        more = c != EOF;   // the last line may end without a newline
+        if (more && c != '\n') { line.push_back(char(c)); continue; }
+        char kind = 0, number[16] = {}; std::string name, data = "-";
+        const size_t first = line.find(' '), second = line.find(' ', first + 1), third = line.find(' ', second + 1);
+        if (first == 1 && second != std::string::npos && second - first - 1 < sizeof number)
+        {
+            kind = line[0]; memcpy(number, line.data() + first + 1, second - first - 1);
+            name = bytes(line.substr(second + 1, third == std::string::npos ? std::string::npos : third - second - 1));
+            if (third != std::string::npos) data = line.substr(third + 1);
+        }
+        if (kind == 'K' && unsigned(atoi(number)) >= 1 && unsigned(atoi(number)) <= stack.size())
+        { stack.resize(unsigned(atoi(number))); stack.push_back(writer.Key(stack.back(), name.data(), unsigned(name.size()))); }
+        else if (kind == 'V')
+        { const std::string value = bytes(data); if (!writer.Value(stack.back(), name.data(), unsigned(name.size()), unsigned(atoi(number)), value.data(), unsigned(value.size())))
+          { fprintf(stderr, "The hive cannot hold the value %s (%zu bytes)\n", name.c_str(), value.size()); return 1; } }
+        line.clear();
+    }
+    unsigned size = 0; unsigned char *hive = writer.Finish(1, size);
+    // Read back before it is written: the values of one key together can be more than a block of the hive holds.
+    struct Any : Win98Creg::Sink
+    {
+        unsigned Key(unsigned, const char *, unsigned) override { return 0; }
+        bool Value(unsigned, const char *, unsigned, unsigned, const unsigned char *, unsigned) override { return true; }
+    } any;
+    unsigned unused = 0;
+    if (hive && Win98Creg::Read(hive, size, any, unused)) { fprintf(stderr, "The registry does not fit a hive: %s\n", path); return 1; }
+    FILE *file = fopen(path, "wb");
+    if (!file || !hive || fwrite(hive, 1, size, file) != size || fclose(file)) { fprintf(stderr, "Cannot write the hive %s\n", path); return 1; }
+    printf("%s: %u bytes\n", path, size); return 0;
+}
 }
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--write-hive")) return WriteHive(argv[2]);
     LinuxHost::Options options;
     if (!LinuxHost::Parse(argc, argv, options)) { LinuxHost::Help(false); return 2; }
     if (!options.state_save.empty() || !options.state_load.empty())
     { fprintf(stderr, "--state-save and --state-load are available in neo98-host only.\n"); return 2; }
     if (options.help) { LinuxHost::Help(false); return 0; }
     if (!options.load_state.empty()) { fprintf(stderr, "Saved states require the graphical host.\n"); return 2; }
-    for (int i = 1; i < argc; ++i) if (!strcmp(argv[i], "--setup-linux")) { fprintf(stderr, "Setup requires the graphical host.\n"); return 2; }
+    for (int i = 1; i < argc; ++i) if (!strcmp(argv[i], "--setup-linux") || !strcmp(argv[i], "--setup-qemu")) { fprintf(stderr, "Setup requires the graphical host.\n"); return 2; }
     signal(SIGINT, Signal); signal(SIGTERM, Signal);
     LinuxHost::Session session(argc, argv, options);
     X86::Application::SetConsoleOutput(Output);
@@ -104,8 +152,13 @@ int main(int argc, char **argv)
     bool expired = false;
     while (!interrupted && !session.Finished())
     {
+        const auto turns = X86::Application::turns_total;
         session.app->Pump(8);
         input.Pump(*session.app);
+        // NEO98_CLI_IDLE_SKIP_MS=n: a round in which no thread of any process could run puts the machine's clock n ms
+        // forward, so a program that sleeps or waits for a timer does not cost that time (an unattended installation).
+        static const unsigned long long skip = getenv("NEO98_CLI_IDLE_SKIP_MS") ? strtoull(getenv("NEO98_CLI_IDLE_SKIP_MS"), nullptr, 10) : 0;
+        if (skip && turns == X86::Application::turns_total) X86::Application::AdvanceClock(skip * 1000);
         if (options.seconds && std::chrono::steady_clock::now() - start >= std::chrono::seconds(options.seconds))
         { expired = true; break; }
         if (X86::Application::SessionWaitingForInput()) std::this_thread::sleep_for(std::chrono::milliseconds(1));

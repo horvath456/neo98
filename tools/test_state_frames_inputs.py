@@ -71,6 +71,32 @@ int main(int argc, char **) { Guest g; return Invoke(g,argc)+Tail(g,argc); }
             self.assertEqual(found[('Tail','Guest::Call')], 2, pairs)
             self.assertEqual([path.suffix for path in (root/'cache').iterdir()], ['.pickle'])
 
+    def test_arm64_is_held_to_its_own_reviewed_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            listing = Path(folder)/'frames.calls'
+            listing.write_text('restart Known sites=1 llvm21=2 arm64=3 arm64-llvm19=4 # reviewed wait\n'
+                               'restart Same sites=1 # the same everywhere\n')
+            for machine, compiler, count, result in [
+                    (None, 18, 1, 0), (None, 21, 2, 0), (None, 18, 3, 1), (None, 19, 4, 1),
+                    ('arm64', 18, 3, 0), ('arm64', 19, 4, 0), ('arm64', 21, 3, 0),
+                    ('arm64', 18, 1, 1), ('arm64', 19, 3, 1), ('arm64', 21, 2, 1), ('arm64', None, 3, 0)]:
+                counts = Counter({('Known', state_frames.SUSPEND): count, ('Same', state_frames.SUSPEND): 1})
+                with patch.object(state_frames,'LIST',listing), \
+                     patch.object(state_frames,'compiler_of',return_value=compiler), \
+                     patch.object(state_frames,'machine_of',return_value=machine), \
+                     patch.object(state_frames,'graph',return_value=({state_frames.SUSPEND:{'Known','Same'}},counts)):
+                    self.assertEqual(state_frames.check(Path('unused')), result, (machine, compiler, count))
+
+    def test_processor_comes_from_the_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder)/'program'
+            for header, machine in [(b'\x7fELF' + bytes(14) + b'\xb7\x00', 'arm64'),
+                                    (b'\x7fELF' + bytes(14) + b'\x3e\x00', None),
+                                    (b'\xcf\xfa\xed\xfe' + bytes(16), None)]:
+                program.write_bytes(header)
+                self.assertEqual(state_frames.machine_of(program), machine)
+            self.assertIsNone(state_frames.machine_of(Path(folder)/'missing'))
+
     def test_new_wait_and_changed_count_fail_the_guard(self):
         from collections import Counter
         with tempfile.TemporaryDirectory() as folder:

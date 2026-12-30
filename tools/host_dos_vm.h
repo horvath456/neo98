@@ -43,6 +43,9 @@ struct Drive
     // Each core opens its own read-only CD-ROM from the directory or ISO
     // file, independent of the lifetime of the Windows volume provider.
     bool cdrom = false;
+    // The CD-ROM is a CUE sheet or an NRG image: the host opens it for the
+    // DOS machines and reads its tracks, the music too.
+    bool tracks = false;
 };
 // Registers the provider with src/dos_vm.h. `logger` takes the lines of the
 // core's log; null prints them to stderr. The drives are copied for future

@@ -58,6 +58,7 @@
 #include <strings.h> // strcasecmp
 #if defined(__linux__)
 #include <malloc.h> // malloc_trim
+#include <unistd.h> // sysconf
 #endif
 #include "../sdk/lib/neo98_touch_abi.h"
 
@@ -2181,7 +2182,9 @@ void Application::FreeProcessStorage(void *storage)
 }
 void Application::ReturnZeroPages(Application &process)
 {
-    constexpr size_t Page = 4096;
+    // The page of the host: madvise rounds the length up to one, and with the
+    // 16 KiB of a Raspberry Pi 5 it took bytes behind the zeros along.
+    static const size_t Page = size_t(sysconf(_SC_PAGESIZE));
     auto *bytes = reinterpret_cast<unsigned char *>(&process);
     const size_t first = (Page - reinterpret_cast<uintptr_t>(bytes) % Page) % Page;
     size_t run = 0;
@@ -3823,7 +3826,7 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
         return false;
     // A 16-bit program is a process of its own loader; PLAN.md step 9 and
     // src/ne_loader.cpp.
-    if (Win98Ne::IsImage(exe, length))
+    if (Win98Ne::IsImage(exe, length) && !Win98Ne::IsDosExtended(exe, length))
         return StartWin16(exe, length, font, font_length, name, command);
     // A DOS program is a process of the DOS machine; src/x86_dos_vm.cpp.
     if (DosVm::IsProgram(name, exe, length))
@@ -3832,6 +3835,8 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
         if (!started) ReportDosFailure(name, Error());
         return started;
     }
+    // A console program Explorer starts runs in an MS-DOS window of its own.
+    if (StartsConsoleWindow(exe, length)) return StartDosVm(font, font_length, name, command, true);
     Copy(program_name, name, sizeof program_name);
     state = Running;
     if (unsigned registry_error=Registry::SystemInitializationError())
@@ -5019,8 +5024,7 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     unsigned allowance = budget;
     state = Running;
     const auto quantum_began = Now();
-    ++turns_running;
-    ++turns_begun;
+    ++turns_running; ++turns_total;
     const bool turn_open = User::TaskTurn(true);
     t.fiber->Resume();
     User::TaskTurn(turn_open && turns_running > 1);
@@ -5038,7 +5042,7 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     return true;
 }
 unsigned Application::turns_running = 0;
-unsigned long long Application::turns_begun = 0;
+unsigned long long Application::turns_total = 0;
 unsigned long long Application::handoff_round = 0;
 Application *Application::handoff_sender = nullptr;
 unsigned Application::handoff_sender_thread = 0;
@@ -5230,6 +5234,7 @@ void Application::Run()
     if(current_thread&&state!=Failed&&state!=Exited&&!threads[current_thread].done&&Register(Reg::Eip)==0x71000f10)RunShellThread();
     if(current_thread&&state!=Failed&&state!=Exited&&!threads[current_thread].done&&Register(Reg::Eip)==0x71000f20)RunMultimediaTimerThread();
     if(current_thread&&state!=Failed&&state!=Exited&&!threads[current_thread].done&&Register(Reg::Eip)==0x71000f30)RunWin16MmThread();
+    if(current_thread&&state!=Failed&&state!=Exited&&!threads[current_thread].done&&Register(Reg::Eip)==ConsoleControlThread)RunConsoleControlThread();
     }
     while (state != Failed && state != Exited && !threads[current_thread].done)
     {
@@ -5984,11 +5989,29 @@ bool Application::InputForStoppedThread(const User::InputPacket &p)
     const unsigned target = User::InputTarget(p), id = target ? User::WindowThread(target) : 0;
     return !CloseProgramThreadRunnable(id) || !AccessConfirmThreadRunnable(id) || CloseProgramAskedAfter(p.milliseconds);
 }
+// Whether another thread routes a press, release or key that is not in the queue
+// of its window yet. The routing asks windows of other threads (WM_NCHITTEST,
+// WM_MOUSEACTIVATE), and those threads and the rest run meanwhile. The packet is
+// neither waiting nor unread then, and a second thread routed the release behind
+// a press first: the taskbar read WM_LBUTTONUP before WM_LBUTTONDOWN, its button
+// stayed down and the click did nothing. The thread that routes may enter a
+// message loop of its own and goes on; a thread that keeps the others waiting for
+// five seconds does not stand in their way any longer (ReadsInput). The scheduler
+// asks for a thread while another one runs, so the thread is an argument.
+bool Application::RoutingOpen()
+{
+    return User::DeliveryOpen(process_id, routing.delivery) && SystemTime() - routing.since < 5000;
+}
+bool Application::InputBeingRouted(unsigned thread)
+{
+    return routing.thread != (thread ? thread : threads[current_thread].id) && RoutingOpen();
+}
 // Input this process can route now, as an offset from the head, or -1: packets
 // wait, and the next one is not a transition held back behind a press or key the
 // program has not read yet (User::HardwareInputUnread).
-int Application::NextInput()
+int Application::NextInput(unsigned thread)
 {
+    if (InputBeingRouted(thread)) return -1;
     for (unsigned n = 0; n < input_count; ++n)
     {
         const auto &next = input_packets[(input_head + n) % 256];
@@ -6006,8 +6029,8 @@ int Application::NextInput()
 // to read the press.
 unsigned Application::HeldInputStatus(unsigned index, bool observe, unsigned mask)
 {
-    if (!input_count || InputPending()) return 0;
     const unsigned id = threads[index].id;
+    if (!input_count || InputPending(id)) return 0;
     if (index != InputThread() &&
         !User::HardwareInputUnread(process_id, [](void *own, unsigned thread_id, unsigned) {
             return *static_cast<const unsigned *>(own) == thread_id;
@@ -6036,10 +6059,10 @@ unsigned Application::HeldInputStatus(unsigned index, bool observe, unsigned mas
 // (tools/keys_fixture.c). The key-hold behavior applies to the
 // unfiltered retrieval only, which never skips: an event a filter asks for by
 // window and message is routed at once, as USER does when it is read.
-int Application::MatchingInput(unsigned hwnd, unsigned minimum, unsigned maximum)
+int Application::MatchingInput(unsigned hwnd, unsigned minimum, unsigned maximum, unsigned thread)
 {
-    if (!input_count) return -1;
-    if (const int next = NextInput(); next >= 0)
+    if (!input_count || InputBeingRouted(thread)) return -1;
+    if (const int next = NextInput(thread); next >= 0)
     {
         const auto &p = input_packets[(input_head + unsigned(next)) % 256];
         if ((p.kind == 2 && !p.changed) || User::InputPacketMatches(p, hwnd, minimum, maximum)) return next;
@@ -6058,7 +6081,7 @@ int Application::MatchingInput(unsigned hwnd, unsigned minimum, unsigned maximum
 void Application::RoutePacket(unsigned offset)
 {
     if (offset >= input_count) return;
-    const auto packet = input_packets[(input_head + offset) % 256];
+    auto packet = input_packets[(input_head + offset) % 256];
     for (unsigned n = offset; n > 0; --n)
         input_packets[(input_head + n) % 256] = input_packets[(input_head + n - 1) % 256];
     input_head = (input_head + 1) % 256;
@@ -6066,12 +6089,20 @@ void Application::RoutePacket(unsigned offset)
     // The record hooks of the session hear the event as it is taken
     // (src/x86_hooks.cpp).
     JournalRecord(packet);
+    // A message loop inside a delivery routes what comes next: the packet around
+    // it is still on its way, and its record holds the other threads back.
+    if ((packet.kind != 2 || packet.changed) && !RoutingOpen())
+    {
+        packet.delivery = User::BeginDelivery(process_id);
+        routing = {threads[current_thread].id, SystemTime(), packet.delivery};
+    }
     // Pop before calling USER: callbacks may yield or enter a nested message loop.
     User::RouteInput(packet, this,
                      [](void *p, unsigned h, bool focus) { static_cast<Application *>(p)->MouseFocus(h, focus); },
                      [](void *p, unsigned h, unsigned hit, unsigned message) {
                          return static_cast<Application *>(p)->MouseActivate(h, hit, message);
                      });
+    User::EndDelivery(process_id, packet.delivery);
 }
 void Application::DrainInput()
 {
@@ -6097,6 +6128,10 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     // A paused machine has no keyboard and no mouse; the
     // host settles the keys that changed meanwhile when it goes on.
     if (MachinePaused()) return;
+    // Pause with Ctrl held is another key of the keyboard, Break: E0 46, the
+    // virtual key VK_CANCEL. It comes up as the key it went down as.
+    if (!injected_input && key == 0x13 && (down ? User::PhysicalKeyDown(0x11) : User::PhysicalKeyDown(3)))
+        key = 3, scan = 0x46, extended = true;
     NoteHardwareInput(); // the screen saver's idle time
     // BlockInput keeps hardware input away; keybd_event, mouse_event and
     // SendInput pass (src/x86_user32_gates.cpp).
@@ -6145,7 +6180,7 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     // The hot keys and the Windows key as the key happens, before any
     // queue (and a console) takes it (User::KeyEventHotKeys).
     if (User::KeyEventHotKeys(packet)) return;
-    if(console && !User::WindowProcess(User::GetFocus()))
+    if(console && !dos_vm && !User::WindowProcess(User::GetFocus()))
     {
         ConsoleKey(key,character,down,scan,extended);
         return;
@@ -8883,7 +8918,14 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         // the view: LoadStringA of USER32 is KERNEL32's, whose resource
         // functions take such a view.
         const bool view = (a[0] & 1) && module >= ModuleCapacity;
-        if (!view && (module >= ModuleCapacity || !modules[module].pe)) return 0;
+        // USER ends the buffer when there is no such string: a program that takes the name of what it
+        // registers from a string it does not have (DANIM.DLL, ITIRCL.DLL) writes an empty text then.
+        const auto none = [&]() -> unsigned {
+            const char zero = 0;
+            if (a[2] && a[3] && virtual_memory.Access(a[2], 1, true)) Store(a[2], &zero, 1);
+            return 0;
+        };
+        if (!view && (module >= ModuleCapacity || !modules[module].pe)) return none();
         const auto *data = view ? nullptr : modules[module].pe->Resource(6, (a[1] & 65535) / 16 + 1, &length);
         // USER reads the block out of the mapped image, as LoadResource hands
         // it out. A packed program has its string tables there and not in the
@@ -8913,8 +8955,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             }
             last_error = kept;
         }
-        if (!data && !live)
-            return 0;
+        if (!data && !live) return none();
         const auto word = [&](unsigned offset) -> unsigned {
             if (!live) return Word(data + offset);
             unsigned short value = 0;

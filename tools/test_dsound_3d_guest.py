@@ -141,7 +141,7 @@ objects = [OBJECTS / (n + '.cpp.o') for n in names] + [OBJECTS / ('fiber_x86_64.
 for name in (['sound_mixer', 'x86_wave_out', 'x86_dsound_vxd'] if args.rebuild_affected else []):
     run(name, ['clang++', *FLAGS, '-c', RUN / 'src' / (name + '.cpp'), '-o', OBJECTS / (name + '.cpp.o')])
 
-library = ROOT / 'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib'
+library = __import__('unicorn_package').library(ROOT)
 binary = OUT / 'test-dsound-3d'
 run('guest-link', ['clang++', *FLAGS, RUN / 'tools/test_dsound_3d_guest.cpp', *objects, *_engine_link_extra(), *_native_app().unicorn_link(library), '-o', binary])
 import re

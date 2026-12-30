@@ -872,3 +872,18 @@
 +void Compare(const Hit&, uint64_t, const CPU::CPUBackend::CompiledCode&, std::span<const CPU::Relocation>) {}
 +#endif
 +} // namespace FEXCore::NEO98CodeStore
+--- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
++++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+@@ -126,12 +126,8 @@
+ #else
+ #define NEO98_MAP_JIT(Execute) 0
+ #endif
+-#ifdef __APPLE__
+ // NEO98: callers test the result against nullptr, mmap fails with MAP_FAILED.
+ #define NEO98_MAPPED(Ptr) ((Ptr) == MAP_FAILED ? nullptr : (Ptr))
+-#else
+-#define NEO98_MAPPED(Ptr) (Ptr)
+-#endif
+ inline void* VirtualAlloc(size_t Size, bool Execute = false, bool Commit = true) {
+   return NEO98_MAPPED(FEXCore::Allocator::mmap(nullptr, Size, PROT_READ | PROT_WRITE | (Execute ? PROT_EXEC : 0), MAP_PRIVATE | MAP_ANONYMOUS | NEO98_MAP_JIT(Execute), -1, 0));
+ }

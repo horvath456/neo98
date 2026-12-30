@@ -3,9 +3,10 @@
 # Copyright (C) 2026 Andreas Horvath
 """synthetic PE data, protection and backing changes. Use serial.py."""
 if __name__ == '__main__':
+    import platform as _platform
     import sys as _sys
-    if _sys.platform != 'darwin':
-        print('SKIP: the Unicorn, FEX and ARM64 engines run on macOS only; Linux runs x86 code natively')  # macOS only; skipped elsewhere
+    if _sys.platform != 'darwin' and _platform.machine() != 'aarch64':
+        print('SKIP: the Unicorn, FEX and ARM64 engines run on ARM64 hosts only; Linux x64 runs x86 code natively')
         _sys.exit(77)
 import os
 from pathlib import Path
@@ -19,6 +20,9 @@ import neo98
 import arm64_run
 import native_app
 
+if os.sysconf('SC_PAGESIZE') != 16384:
+    print('SKIP: only a host with pages of 16 KiB joins the data pages of an image')
+    sys.exit(77)
 out = ROOT / 'build/cpu-image-data'
 out.mkdir(exist_ok=True)
 fex = native_app.process_engine() == 'fex'
@@ -32,7 +36,7 @@ if fex:
     flags += build_fex_host.compile_flags()
     sources.append(ROOT / 'tools/host_fex_cpu.cpp')
     extra = list(map(str, build_fex_host.libraries()))
-library = ROOT / 'build/unicorn-host/lib/libunicorn.2.dylib'
+library = ROOT / 'build/unicorn-host/lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
 binary = out / ('test-fex' if fex else 'test-unicorn')
 subprocess.run(['clang++', *flags, *map(str, sources), *extra, str(library),
                 '-Wl,-rpath,' + str(library.parent), '-o', str(binary)],

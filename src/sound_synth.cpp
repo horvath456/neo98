@@ -17,8 +17,49 @@
 // table entry, so a note costs an addition and a shift.
 #include "sound_synth.h"
 #include "sound.h"
+#include <atomic>
 namespace Sound
 {
+namespace
+{
+std::atomic<Instruments *(*)()> instruments{nullptr};
+std::atomic<unsigned> instruments_change{0};
+} // namespace
+void SetInstruments(Instruments *(*create)())
+{
+    instruments = create;
+    ++instruments_change;
+}
+// The choice of SetInstruments, taken over with the next message. Notes that
+// sound at that moment end.
+void Synth::Follow()
+{
+    const unsigned change = instruments_change;
+    if (held.seen == change) return;
+    held.Drop();
+    if (const auto create = instruments.load()) held.player = create();
+    held.seen = change;
+    for (auto &voice : voices) voice = Voice{};
+    if (held.player)
+        for (unsigned channel = 0; channel < MidiChannels; ++channel) Tell(channel, true);
+}
+// The state of a channel for the player.
+void Synth::Tell(unsigned channel, bool instrument)
+{
+    const Channel &state = channels[channel];
+    const unsigned controller = 0xb0 | channel;
+    if (instrument)
+    {
+        if (state.bank[0] < 128) held.player->Message(controller, 0, state.bank[0]);
+        if (state.bank[1] < 128) held.player->Message(controller, 32, state.bank[1]);
+        held.player->Message(0xc0 | channel, state.program, 0);
+    }
+    held.player->Message(controller, 7, state.volume);
+    held.player->Message(controller, 11, state.expression);
+    held.player->Message(controller, 10, state.pan);
+    held.player->Message(controller, 64, state.sustain ? 127 : 0);
+    held.player->Message(0xe0 | channel, state.bend & 0x7f, state.bend >> 7);
+}
 namespace
 {
 // The phase step of every MIDI key at the output rate of the mixer:
@@ -81,11 +122,13 @@ void Synth::Reset()
 {
     for (auto &voice : voices) voice = Voice{};
     for (auto &channel : channels) channel = Channel{};
+    held.Drop();
     master = 0x4000;
     clock = 0;
 }
 void Synth::AllNotesOff()
 {
+    if (held.player) held.player->AllNotesOff();
     for (auto &voice : voices)
     {
         if (!voice.used) continue;
@@ -95,6 +138,7 @@ void Synth::AllNotesOff()
 }
 bool Synth::Sounding() const
 {
+    if (held.player) return held.player->Sounding();
     for (const auto &voice : voices)
         if (voice.used) return true;
     return false;
@@ -157,6 +201,7 @@ void Synth::NoteOn(unsigned channel, unsigned key, unsigned velocity)
 {
     if (!velocity) { NoteOff(channel, key); return; }
     key = Clip(key, 127);
+    if (held.player) { held.player->Message(0x90 | channel, key, velocity); return; }
     // A second note on the same key of the same channel takes over its voice,
     // as a driver does, so a repeated note does not stack up.
     Voice *slot = nullptr;
@@ -214,6 +259,7 @@ void Synth::NoteOn(unsigned channel, unsigned key, unsigned velocity)
 void Synth::NoteOff(unsigned channel, unsigned key)
 {
     key = Clip(key, 127);
+    if (held.player) { held.player->Message(0x80 | channel, key, 0); return; }
     for (auto &voice : voices)
     {
         if (!voice.used || voice.channel != channel || voice.key != key || !voice.held) continue;
@@ -230,8 +276,13 @@ void Synth::ReleaseHeld(unsigned channel)
 void Synth::Controller(unsigned channel, unsigned number, unsigned value)
 {
     Channel &state = channels[channel];
+    // The player has to know every controller, also those this file ignores;
+    // 124 to 127 end the notes like 123.
+    if (held.player) held.player->Message(0xb0 | channel, number > 123 ? 123 : number, value);
     switch (number)
     {
+    case 0: state.bank[0] = value; state.bank[1] = 128; break;
+    case 32: state.bank[1] = value; break;
     case 7: state.volume = value; break;
     case 10: state.pan = value; break;
     case 11: state.expression = value; break;
@@ -249,7 +300,9 @@ void Synth::Controller(unsigned channel, unsigned number, unsigned value)
         state.pan = 64;
         state.bend = 8192;
         state.sustain = false;
+        state.bank[0] = state.bank[1] = 128;
         Retune(channel);
+        if (held.player) Tell(channel, false);
         break;
     case 123: // all notes off
     case 124:
@@ -275,17 +328,22 @@ void Synth::ShortMessage(unsigned message)
         return;
     }
     const unsigned channel = status & 0xf;
+    Follow();
     switch (status & 0xf0)
     {
     case 0x80: NoteOff(channel, data1); break;
     case 0x90: NoteOn(channel, data1, data2); break;
     case 0xa0: break; // polyphonic aftertouch changes nothing in this synth
     case 0xb0: Controller(channel, data1, data2); break;
-    case 0xc0: channels[channel].program = data1; break;
+    case 0xc0:
+        channels[channel].program = data1;
+        if (held.player) held.player->Message(status, data1, 0);
+        break;
     case 0xd0: break; // channel aftertouch, likewise
     case 0xe0:
         channels[channel].bend = data1 | (data2 << 7);
         Retune(channel);
+        if (held.player) held.player->Message(status, data1, data2);
         break;
     default: break;
     }
@@ -305,6 +363,14 @@ void Synth::LongMessage(const unsigned char *bytes, unsigned length)
 
 void Synth::Render(short *out, unsigned frames)
 {
+    if (held.player)
+    {
+        held.player->Render(out, frames);
+        // The master volume is the synthesizer's; the player knows channels.
+        if (master < 0x4000)
+            for (unsigned i = 0; i < frames * OutputChannels; ++i) out[i] = (short)((int)out[i] * (int)master / 0x4000);
+        return;
+    }
     for (unsigned i = 0; i < frames * OutputChannels; ++i) out[i] = 0;
     for (auto &voice : voices)
     {

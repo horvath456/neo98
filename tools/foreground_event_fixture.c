@@ -140,7 +140,9 @@ static void pump(DWORD milliseconds, int *until)
         }
         if ((until && *until) || (int)(GetTickCount() - end) >= 0)
             return;
-        MsgWaitForMultipleObjects(0, 0, FALSE, end - GetTickCount() > 50 ? 50 : end - GetTickCount(), QS_ALLINPUT);
+        /* The time may be over by now: a negative wait would never end. */
+        long left = (long)(end - GetTickCount());
+        MsgWaitForMultipleObjects(0, 0, FALSE, left > 50 ? 50 : left > 0 ? left : 0, QS_ALLINPUT);
     }
 }
 static void register_class(const char *name, WNDPROC procedure)

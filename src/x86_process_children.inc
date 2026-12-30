@@ -159,7 +159,7 @@ void Application::OrphanChildren(){for(auto &c:children){
 void Application::FreeChildHandles(){for(auto &h:kernel_handles)if(h.kind==6||h.kind==7){unsigned i=h.object;h.kind=0;ReleaseChild(i);}}
 // A program another one has just started waits while the thread that
 // started it goes on, until that thread waits for something other than the
-// answer of a thread of its own process. Windows starts the new process at
+// answer or the end of a thread of its own process. Windows starts the new process at
 // once, but its start up to its window takes longer than what the starter
 // still does: Explorer's Run thread sends the taskbar a WM_NOTIFY after
 // CreateProcess and only then ends its box, and a new program that came in
@@ -178,9 +178,15 @@ void Application::FreeChildHandles(){for(auto &h:kernel_handles)if(h.kind==6||h.
 // Run thread had ended its box when the machine was busy, and it ended
 // behind the desktop without an active window
 // (tools/test_run_foreground_host.py with Explorer's turns slowed down by
-// NEO98_TEST_TURN_PAUSE).
+// NEO98_TEST_TURN_PAUSE). So did the wait for the end of a thread: the Run
+// thread waits for the one that sends the taskbar its message
+// (SHLWAPI's SHWaitForSendMessageThread) when that has not ended yet.
 constexpr unsigned StarterHoldCalls = 50000;
 constexpr unsigned long long StarterHoldTime = 10000000ull;
+template <class Multiwait> static bool WaitsForOwnThreads(const Multiwait &w){
+    for(unsigned i=0;i<w.count;++i)if(w.objects[i]>>16!=2)return false; // MultiwaitApi's key of a thread of this process
+    return w.count!=0;
+}
 bool Application::HeldByStarter(){
     if(!starter_until)return false;
     Application*starter=parent_process;
@@ -189,7 +195,7 @@ bool Application::HeldByStarter(){
     for(unsigned i=0;i<ThreadCapacity;++i){
         auto&t=starter->threads[i];
         if(!t.fiber||t.id!=starter_thread)continue;
-        if(!t.done&&(starter->Runnable(i)||(t.block==8&&starter->SendsWithinProcess(i))))return true;
+        if(!t.done&&(starter->Runnable(i)||(t.block==8&&starter->SendsWithinProcess(i))||(t.block==7&&WaitsForOwnThreads(t.multiwait))))return true;
         break;
     }
     starter_until=0;return false;
@@ -592,12 +598,14 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     memcpy(child->owned_font,font_bytes,font_size);memcpy(child->initial_environment,s->environment,s->environment_size);child->initial_environment_size=s->environment_size;
     memcpy(child->startup_info,s->startup,68);child->startup_info[2]=0;child->startup_info[3]=0;child->initial_title=s->startup[3]?s->title:nullptr;
     strcpy(child->files.current,child_files.current);
+    memcpy(child->files.directories,child_files.directories,sizeof child->files.directories);
     // Keyboard configuration is process-owned and copied
     // without borrowing any pointer to the creator's Unicorn or native state.
     child->keyboard_layout_state=keyboard_layout_state;
     // CREATE_SUSPENDED; a[7] is dwCreationFlags. Start gives the primary
     // thread its pending suspension (InitializeThreadControl).
     child->threads[0].suspended=(a[7]&4u)?1:0;
+    child_creation_flags=a[7];
     if(!child->Start(child->owned_executable,exe_size,child->owned_font,font_size,path,s->line)){
         // Windows 98 tells the user which library is missing instead of
         // calling the program a bad image. KERNEL32 carries the sentence as

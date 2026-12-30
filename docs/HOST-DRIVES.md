@@ -76,8 +76,18 @@ the same host folder, beside the provider: a DOS program that made
 `NAME.TMP` and renamed it `NAME.OUT` while Windows was writing the index of
 that folder left a time that Neo98 took for its own, and `NAME.OUT` was
 never found by Windows (about one MS-DOS window in two runs of
-`tools/test_dos_memory_host.py`). Now the old time stays then, and the next
+`tools/test_dos_memory_host.py`). Now no time is taken then, and the next
 look reads the folder again (`tools/test_host_volume_outside.py`).
+
+The time alone says nothing while it is fresh. Linux stamps a folder with the
+clock of its timer tick, so two changes within 1 to 10 ms may leave the same
+time, and a file made right after Neo98 had read the folder stayed unseen
+until the folder changed again (Linux 6.12, on overlayfs and tmpfs). A folder
+that changed less than 20 ms before it was read, or 2 s where the time is a
+whole second (HFS+, ext3, FAT), therefore counts as not settled: the next look
+compares its names and its `.neo98-index` with what was read, and reads it
+again when they differ. From the first look after that time on, the `stat` is
+enough again. The folder of a layer and the one below it are treated alike.
 
 A look costs one `stat` of the folder per name that is not found, the same
 as before the layer's own folder was compared too:
@@ -110,15 +120,20 @@ dashes of the code page.
 `tools/test_host_volume_outside.py` makes and renames files in a folder
 beside the provider and then has Windows write a file there: the files made
 beside it are found afterwards.
+It also gives the folder the same time after two changes, as Linux may, with
+and without a layer, and checks that a settled folder is not read again.
 
 ## The drives of an MS-DOS session
 
 An MS-DOS session has the drives Windows has: drive C:, the folders of the
-host, and the CD-ROMs, a folder or an ISO image, which it finds through
-MSCDEX. A folder mounted read-only is read-only there as well. A session
-sees the drives there are when it starts; a CD put in later is there for the
-next one. The tracks of a CUE sheet are for Windows alone
-(`HostVolume::DosCdrom`).
+host, and the CD-ROMs, a folder or an image, which it finds through MSCDEX.
+The music of a CUE sheet or an NRG image plays there too: the host reads the
+tracks for the DOS machine with the reader the Windows side has
+(`HostDosVm::Drive::tracks`, `tools/host_cd_image.h`). A folder mounted
+read-only is read-only there as well. A session sees the drives there are
+when it starts; a CD put in later is there for the next one.
 
 Tests: `tools/test_dos_cdrom_host.py` (a batch file reads and writes every
-kind of drive), `tools/test_dos_drive_refresh.py`.
+kind of drive), `tools/test_dos_drive_refresh.py`, `tools/test_dos_cd_music.py`
+(a program on a CUE sheet's disc plays a track, and the sound of the session
+is that track).

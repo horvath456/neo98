@@ -6,6 +6,20 @@ costs the computer Neo98 runs on, what goes back when a program frees or
 ends something, and how to measure both. The numbers are from Linux x64,
 where the x86 code runs on the processor itself.
 
+## Memory reported to Windows
+
+To run a program that expects a smaller machine, set `NEO98_RAM_MB` in the
+host environment before starting Neo98. For example, `NEO98_RAM_MB=256`
+limits the reported physical memory to 256 MiB. This applies to the whole
+Windows session, including child processes. Use a decimal number from 16 to
+1023. Unset it to restore the default. Invalid values keep the default:
+at most one page below 1 GiB, shown as 1024 MB in System Properties.
+
+The limit applies to the common report behind `GlobalMemoryStatus`, Win16
+and DPMI 0500h in Windows. The simulated paging file follows the reported
+RAM. This does not limit host allocations, change the virtual address space
+or configure the separate memory of a DOS session.
+
 ## One process
 
 | | before | now |

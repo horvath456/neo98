@@ -101,7 +101,9 @@ def main():
     def capture(name):
         return [f'0:shot={shots[name]}', '0:tops=2']
 
-    steps = ['0:wait=Shell_TrayWnd', '0:idle=3000']
+    # The first logon runs before the taskbar is there; tools/first_logon.py says
+    # how long that takes. One wait gives up after 240 seconds.
+    steps = ['0:wait=Shell_TrayWnd', '0:wait=Shell_TrayWnd', '0:idle=3000']
     if args.prime_properties:
         steps += ['0:rclick=262,542', '0:idle=600', '0:click=320,718',
                   '0:wait=#32770|Display Properties', '0:idle=1200', '0:key=1B', '0:idle=800']
@@ -115,7 +117,7 @@ def main():
              '0:key=1B', '0:idle=800', *capture('closed'),
              '0:redraw=1', '0:idle=800', *capture('redraw'), '0:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
-               NEO98_HOST_DEADLINE='120', NEO98_SETTINGS_DIR=str(out / 'settings'),
+               NEO98_HOST_DEADLINE='600', NEO98_SETTINGS_DIR=str(out / 'settings'),
                NEO98_LOG_DIR=str(out / 'logs'), NEO98_HOST_INPUT=';'.join(steps))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU'):
         env.pop(key, None)
@@ -129,7 +131,7 @@ def main():
         process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                                    stdout=log, stderr=subprocess.STDOUT)
         try:
-            code = process.wait(timeout=150)
+            code = process.wait(timeout=640)
         except subprocess.TimeoutExpired:
             process.terminate()
             process.wait(timeout=30)

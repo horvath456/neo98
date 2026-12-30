@@ -12,7 +12,7 @@ from linux_x11_test import X11, U, I, P
 from native_app import ROOT
 import win98_c
 
-def wait(check, seconds=12):
+def wait(check, seconds=40):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         found = check()
@@ -45,7 +45,7 @@ def main():
     process,stream = launch('desktop',f'0:wait=Notepad;0:waitfile={focused};0:idle=100;10:pbdump={out / "native-copy.txt"};11:menu=quit',
                              '--exe',r'C:\WINDOWS\NOTEPAD.EXE')
     try:
-        child = wait(lambda: next((w for w in x.windows(process.pid) if 'Linux x64' in w['title']),None))
+        child = wait(lambda: next((w for w in x.windows(process.pid) if 'Linux x64' in w['title'] or 'Linux ARM64' in w['title']),None))
         shell = next(w for w in x.windows(process.pid) if w['title']=='Neo98')
         assert child['x']==shell['x'] and shell['y'] < child['y'] < shell['y']+60, (shell,child)
         # The host surface appears before the guest has created its editor.
@@ -71,7 +71,8 @@ def main():
     finally: finish(process,stream)
 
     settings = out / 'settings.ini'; settings.unlink(missing_ok=True)
-    steps = f'4:menu=fullscreen;5:menu=fullscreen;6:menu=seamless-windows;7:menu=wheel-focus;8:menu=network-listen;8.5:menu=refresh-120;9:menu=quit'
+    # The clock of the steps stands until Notepad is there.
+    steps = f'0:wait=Notepad;4:menu=fullscreen;5:menu=fullscreen;6:menu=seamless-windows;7:menu=wheel-focus;8:menu=network-listen;8.5:menu=refresh-120;9:menu=quit'
     process,stream = launch('seamless',steps,'--exe',r'C:\WINDOWS\NOTEPAD.EXE','--seamless',settings=settings)
     try:
         native = wait(lambda: next((w for w in x.windows(process.pid) if 'Notepad' in w['title']),None))
@@ -115,7 +116,7 @@ def main():
         assert 'display.refresh = 120' in settings.read_text()
         reports['settings_reload']={'seamless_layer':True,'network_listen':True,'refresh_rate':True}
     finally: finish(process,stream)
-    process,stream=launch('native-minimize','10:menu=quit','--exe',r'C:\WINDOWS\NOTEPAD.EXE','--seamless')
+    process,stream=launch('native-minimize','0:wait=Notepad;10:menu=quit','--exe',r'C:\WINDOWS\NOTEPAD.EXE','--seamless')
     try:
         native=wait(lambda:next((w for w in x.windows(process.pid) if 'Notepad' in w['title']),None))
         description=out/'native-minimize.windows'

@@ -6,7 +6,8 @@ SETUP.EXE of the Worms 2 CD starts \\autorun\\w2.exe with \\autorun\\ as the
 directory. The port looked for it on C:, CreateProcess failed with 267, and
 SETUP.EXE ended without a word. tools/child_directory_fixture.c does the same
 from E:, with a relative name and with one on the caller's directory of drive
-C:; the child writes the directory it got.
+C:; the child writes the directory it got, and where C:X is for it: it has the
+directories of the other drives from its caller.
 Windows 11 starts a program this way: the same call from the root of a CD
 drive, checked by hand. Not measured in Windows 98, nor was C:SYSTEM.
 
@@ -36,8 +37,8 @@ from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
 
 IMPORTS = {'CreateProcessA': 40, 'WaitForSingleObject': 8, 'SetCurrentDirectoryA': 4, 'GetCurrentDirectoryA': 8,
-           'GetModuleFileNameA': 12, 'CreateFileA': 28, 'SetFilePointer': 16, 'WriteFile': 20, 'CloseHandle': 4,
-           'GetLastError': 0, 'GetCommandLineA': 0, 'ExitProcess': 4}
+           'GetFullPathNameA': 16, 'GetModuleFileNameA': 12, 'CreateFileA': 28, 'SetFilePointer': 16, 'WriteFile': 20,
+           'CloseHandle': 4, 'GetLastError': 0, 'GetCommandLineA': 0, 'ExitProcess': 4}
 
 
 def main():
@@ -76,8 +77,9 @@ def main():
     written = win98_c.path('C:\\CHILDDIR.TXT', drive)
     got = written.read_text().splitlines() if written else []
     shutil.rmtree(drive, ignore_errors=True)
-    passed = [line.upper() for line in got] == [
-        'E:\\SUB', 'E:\\SUB', 'C:\\WINDOWS\\SYSTEM', 'E:\\SUB\\CHILD.EXE', 'E:\\CHILD.EXE', '!002']
+    wanted = ['E:\\SUB', 'C:\\WINDOWS\\X'] * 2 + ['C:\\WINDOWS\\SYSTEM', 'C:\\WINDOWS\\SYSTEM\\X',
+                                                  'E:\\SUB\\CHILD.EXE', 'E:\\CHILD.EXE', '!002']
+    passed = [line.upper() for line in got] == wanted
     print(f'child directory host: {"PASS" if passed else "FAIL"} {got} (!nnn: CreateProcess failed with that error)')
     return 0 if passed else 1
 

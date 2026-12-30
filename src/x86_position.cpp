@@ -158,6 +158,15 @@ void Application::RecalculateFrames(unsigned parent, unsigned flags, int dx, int
         RecalculateFrames(hwnd, flags, dx, dy, caption, menu, depth + 1);
     }
 }
+// HWND_TOPMOST and HWND_NOTOPMOST are the words -1 and -2 in USER. A 16-bit
+// program passes them so, and its WINDOWPOS brings them back so from
+// WM_WINDOWPOSCHANGING. Taken for the windows FFFFh and FFFEh the call failed
+// and the window was neither moved nor shown: SimTower shows its tools and
+// hints with HWND_TOPMOST and SWP_SHOWWINDOW.
+static unsigned InsertionWindow(unsigned after)
+{
+    return after == 0xffff || after == 0xfffe ? after | 0xffff0000u : after;
+}
 unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],unsigned region_window,unsigned region)
 {
     // USER (EndDeferWindowPos) with its worker. Per entry the
@@ -185,6 +194,7 @@ unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],u
     unsigned grouped[64][7], grouped_count = 0;
     for (unsigned i = 0; i < count; ++i)
     {
+        positions[i][1] = InsertionWindow(positions[i][1]);
         const unsigned n = User::PrepareOwnedPositions(positions[i], grouped + grouped_count, 64 - grouped_count);
         if (!n) { last_error = 8; return 0; }
         grouped_count += n;
@@ -213,7 +223,7 @@ unsigned Application::PositionWindows(unsigned count, unsigned (*positions)[7],u
             Read(n.block, pos, sizeof pos);
             // The return thunk also packs a Win32 callback's edits back into
             // the WORD WINDOWPOS before the 16-bit position worker resumes.
-            n.after = pos[1]; n.x = short(pos[2]); n.y = short(pos[3]); n.width = short(pos[4]); n.height = short(pos[5]);
+            n.after = InsertionWindow(pos[1]); n.x = short(pos[2]); n.y = short(pos[3]); n.width = short(pos[4]); n.height = short(pos[5]);
             n.flags = pos[6] & 0xffff;
         }
         Gdi::RECT r = {};
@@ -594,7 +604,8 @@ unsigned Application::PositionApi(ApiName name, const unsigned *a)
     }
     // An invalid insertion window rejects this call without consuming the
     // batch. SWP_NOZORDER ignores the insertion window entirely.
-    if(!(a[7]&4)&&a[2]>1&&a[2]!=~0u&&a[2]!=~1u&&!User::IsWindow(a[2]))return 0;
+    const unsigned after=InsertionWindow(a[2]);
+    if(!(a[7]&4)&&after>1&&after!=~0u&&after!=~1u&&!User::IsWindow(after))return 0;
     // USER always appends a record. In particular, a later NOSIZE
     // request for the same window uses its pre-batch dimensions, not the
     // size of an earlier queued request.

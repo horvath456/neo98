@@ -49,6 +49,7 @@
  * "BURST NAME MS" on COM1 asks the measuring tool for screendumps while a
  * film plays.
  */
+#define STRSAFE_NO_DEPRECATE /* dshow.h of older mingw-w64 bans lstrcat and wsprintf */
 #include <initguid.h>
 #include <windows.h>
 #include <mmsystem.h>

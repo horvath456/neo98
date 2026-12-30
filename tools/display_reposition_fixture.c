@@ -93,3 +93,12 @@ void mainCRTStartup(void)
     report("back", "maximized", maximized);
     ExitProcess(0);
 }
+
+/* The compiler may clear a structure with a call of memset. */
+void *memset(void *p, int c, unsigned n)
+{
+    unsigned char *q = p;
+    while (n--)
+        *q++ = (unsigned char)c;
+    return p;
+}

@@ -543,7 +543,7 @@ LfnSearch* LfnByHandle(Bit16u handle)
 void LfnFindData(PhysPt at, const Neo98DbpEntry& e, bool dos_times)
 {
 	for (unsigned i = 0; i < 0x13e; ++i) mem_writeb(at + i, 0);
-	mem_writed(at, e.attributes & 0x3f);
+	mem_writed(at, e.attributes & 0x7f);
 	if (dos_times)
 		for (unsigned t = 0; t < 3; ++t) mem_writed(at + 4 + t * 8, (Bit32u)e.time | ((Bit32u)e.date << 16));
 	else
@@ -736,10 +736,148 @@ void Neo98DosParameters(PhysPt at, Bit8u drive, bool fat32)
 }
 }
 
+// The standard handles of the program that starts another one, for a console
+// program of Windows (Neo98DbpState::windows_standard): the console, a device
+// or a file, with the place DOS has in it. Seek also writes what the file
+// still has in a buffer here.
+static void DBP_Neo98StandardHandles()
+{
+	for (unsigned i = 0; i < 3; ++i)
+	{
+		auto& out = DBP_Neo98.windows_standard[i];
+		out = Neo98DbpState::Standard();
+		out.same = i;
+		const Bit8u at = RealHandle((Bit16u)i);
+		if (at >= DOS_FILES || !Files[at]) continue;
+		for (unsigned j = 0; j < i; ++j) if (RealHandle((Bit16u)j) == at) { out.same = j; break; }
+		out.kind = Neo98DbpState::Standard::Console;
+		DOS_File* f = Files[at];
+		if (f->GetInformation() & 0x80)
+		{
+			if (f->GetInformation() & 3) continue;
+			safe_strncpy(out.path, f->GetName(), sizeof out.path);
+			out.read = out.write = true;
+		}
+		else
+		{
+			Bit32u at_now = 0;
+			if (f->GetDrive() >= DOS_DRIVES || !f->GetName() || !f->Seek(&at_now, DOS_SEEK_CUR)) continue;
+			snprintf(out.path, sizeof out.path, "%c:\\%s", 'A' + f->GetDrive(), f->GetName());
+			out.position = at_now;
+			out.read = OPEN_IS_READING(f->flags);
+			out.write = OPEN_IS_WRITING(f->flags);
+		}
+		out.kind = Neo98DbpState::Standard::File;
+	}
+}
+static void DBP_Neo98StandardHandlesBack()
+{
+	for (unsigned i = 0; i < 3; ++i)
+	{
+		const auto& in = DBP_Neo98.windows_standard[i];
+		const Bit8u at = RealHandle((Bit16u)i);
+		if (in.kind != Neo98DbpState::Standard::File || in.same != i || at >= DOS_FILES || !Files[at]) continue;
+		Bit32u to = in.position;
+		if (!(Files[at]->GetInformation() & 0x80)) Files[at]->Seek(&to, DOS_SEEK_SET);
+	}
+}
+
+// Whether nobody has taken a vector: it still leads to a callback of DOSBox,
+// or INT 23h to the INT 20h at the start of the shell's PSP.
+bool DBP_Neo98Unhandled(Bit8u vector)
+{
+	const PhysPt at = Real2Phys(RealGetVec(vector));
+	const Bit16u code = mem_readw(at);
+	return code == 0x38fe || code == 0x20cd;
+}
+// Ctrl+C at a DOS call, typed or left by Break (BIOS_Neo98Break). DOS writes
+// "^C" and calls INT 23h with the registers of the call. IRET begins the call
+// again; RETF leaves the flags on the stack and ends the program when its
+// carry is set. Without a handler the program ends.
+static struct { Bit16u ss, sp, frame[3]; bool open; } neo98_ctrl_c;
+static bool Neo98CtrlCFrame()
+{
+	for (unsigned i = 0; i < 3; ++i)
+		if (real_readw(neo98_ctrl_c.ss, neo98_ctrl_c.sp + i * 2) != neo98_ctrl_c.frame[i]) return false;
+	return SegValue(ss) == neo98_ctrl_c.ss;
+}
+static void Neo98CtrlCEnd()
+{
+	DOS_Terminate(dos.psp(), false, 0);
+	dos.return_mode = (Bit8u)RETURN_CTRLC;
+}
+bool DBP_Neo98CtrlC()
+{
+	if (!DBP_Neo98Active()) return false;
+	Bit8u text[] = {'^', 'C', 13, 10};
+	Bit16u size = sizeof text;
+	DOS_WriteFile(STDOUT, text, &size);
+	if (DBP_Neo98Unhandled(0x23)) { Neo98CtrlCEnd(); return true; }
+	neo98_ctrl_c.ss = SegValue(ss);
+	neo98_ctrl_c.sp = reg_sp;
+	for (unsigned i = 0; i < 3; ++i) neo98_ctrl_c.frame[i] = real_readw(SegValue(ss), reg_sp + i * 2);
+	neo98_ctrl_c.open = true;
+	SETFLAGBIT(CF, false);
+	CPU_SW_Interrupt(0x23, reg_eip - 4); // back to the callback of INT 21h
+	return true;
+}
+// A handle of the console that reads and writes lines (not raw): a 3 of a
+// file is no Ctrl+C.
+bool DBP_Neo98ConsoleHandle(Bit16u handle)
+{
+	const Bit8u at = RealHandle(handle);
+	if (at >= DOS_FILES || !Files[at]) return false;
+	const Bit16u info = Files[at]->GetInformation();
+	return (info & 0x80) && (info & 3) && !(info & 0x20);
+}
+// A Windows program ended by Ctrl+C: the DOS program that waited for it gets
+// the Ctrl+C too, at a call of its own after it has asked how the program
+// ended (4Dh), whatever call that is, as with BREAK on. COMMAND.COM then asks
+// whether its batch file ends: a loop of such programs with ECHO OFF makes
+// none of the calls that look for the key. Its resident part, whose code lies
+// in the segment of the PSP, still takes the end for one of a program.
+static Bit8u neo98_ctrl_c_once; // 1: before 4Dh, 2: after it
+void DBP_Neo98CtrlCOnce() { neo98_ctrl_c_once = 1; }
+static bool Neo98CtrlCOnce()
+{
+	if (reg_ah == 0x4d && neo98_ctrl_c_once) neo98_ctrl_c_once = 2;
+	else if (neo98_ctrl_c_once == 2 && real_readw(SegValue(ss), reg_sp + 2) != dos.psp()) { neo98_ctrl_c_once = 0; return true; }
+	return false;
+}
+// The calls that look for Ctrl+C before they do anything: input and output of
+// characters, but not the raw ones 06h and 07h, and lines of the console; all
+// calls with BREAK on.
+static bool Neo98CtrlCWaits()
+{
+	switch (reg_ah)
+	{
+	case 0x00: case 0x06: case 0x07: case 0x4c: case 0x50: case 0x51: case 0x62: return false;
+	}
+	if (Neo98CtrlCOnce()) return true;
+	switch (reg_ah)
+	{
+	case 0x01: case 0x02: case 0x08: case 0x09: case 0x0a: case 0x0b: break;
+	case 0x3f: case 0x40: if (DBP_Neo98ConsoleHandle(reg_bx)) break; // fallthrough
+	default: if (!dos.breakcheck) return false;
+	}
+	const Bit16u head = mem_readw(BIOS_KEYBOARD_BUFFER_HEAD);
+	if (head == mem_readw(BIOS_KEYBOARD_BUFFER_TAIL) || real_readb(0x40, head) != 3) return false;
+	const Bit16u next = head + 2;
+	mem_writew(BIOS_KEYBOARD_BUFFER_HEAD, next >= mem_readw(BIOS_KEYBOARD_BUFFER_END) ? mem_readw(BIOS_KEYBOARD_BUFFER_START) : next);
+	return true;
+}
 bool DBP_Neo98Dos21()
 {
 	neo98_after_ax = 0;
 	if (!DBP_Neo98Active()) return false;
+	if (neo98_ctrl_c.open && Neo98CtrlCFrame() && (reg_sp == neo98_ctrl_c.sp || (Bit16u)(reg_sp + 2) == neo98_ctrl_c.sp))
+	{
+		// INT 23h came back.
+		neo98_ctrl_c.open = false;
+		reg_sp = neo98_ctrl_c.sp;
+		if (reg_flags & FLAG_CF) { Neo98CtrlCEnd(); return true; }
+	}
+	if (Neo98CtrlCWaits() && DBP_Neo98CtrlC()) return true;
 	switch (reg_ah)
 	{
 	case 0x65:
@@ -896,6 +1034,7 @@ bool DBP_Neo98Lfn()
 		std::vector<Neo98DbpEntry> list;
 		LfnList(dir, list);
 		unsigned deleted = 0;
+		Bit16u error = DOSERR_FILE_NOT_FOUND;
 		for (size_t i = 0; i < list.size(); ++i)
 		{
 			const Neo98DbpEntry& e = list[i];
@@ -905,8 +1044,10 @@ bool DBP_Neo98Lfn()
 			if ((attr & reg_ch) != reg_ch) continue;
 			if (!LfnMatch(pattern.c_str(), LfnLongOf(e).c_str()) && !LfnMatch(pattern.c_str(), e.name)) continue;
 			if (DOS_UnlinkFile((std::string(1, (char)('A' + dir.drive)) + ":\\" + LfnJoin(dir.shortp, e.name)).c_str())) ++deleted;
+			// A match on a read-only CD is access denied, not a failed search.
+			else if (dos.errorcode) error = dos.errorcode;
 		}
-		if (!deleted) { LfnFail(DOSERR_FILE_NOT_FOUND); return true; }
+		if (!deleted) { LfnFail(error); return true; }
 		LfnDone();
 		return true;
 	}
@@ -963,6 +1104,16 @@ bool DBP_Neo98Lfn()
 			LfnList(dir, list);
 			for (size_t i = 0; i < list.size(); ++i)
 				if (LfnMatch(pattern.c_str(), LfnLongOf(list[i]).c_str()) || LfnMatch(pattern.c_str(), list[i].name)) s.entries.push_back(list[i]);
+			// A device is in every directory there is: COPY CON, and
+			// IF EXIST C:\GAMES\NUL, which asks whether the directory is there.
+			const Bit8u device = DOS_FindDevice(pattern.c_str());
+			if (device != DOS_DEVICES && s.entries.empty())
+			{
+				Neo98DbpEntry e;
+				safe_strncpy(e.name, Devices[device]->name, sizeof e.name);
+				e.attributes = DOS_ATTR_DEVICE;
+				s.entries.push_back(e);
+			}
 			if (!LfnNext(s, es_di)) { s.entries.clear(); LfnFail(DOSERR_NO_MORE_FILES); return true; }
 			s.used = 1;
 			s.handle = lfn_next_handle;
@@ -1042,10 +1193,20 @@ bool DBP_Neo98Lfn()
 	case 0x6c: case 0xa9: // open or create
 	{
 		LfnPath p;
-		if (!LfnResolve(LfnString(ds_si).c_str(), p, true)) { LfnFailDos(); return true; }
+		const std::string wanted = LfnString(ds_si);
 		const Bit8u mode = (Bit8u)(reg_bx & 0xff);
 		const Bit16u action = reg_dx, attributes = reg_cx;
 		Bit16u handle = 0, taken = 0;
+		if (DOS_FindDevice(wanted.c_str()) != DOS_DEVICES)
+		{
+			// CON, PRN, NUL: opened, never made (COPY CON, COPY to PRN).
+			if (!DOS_OpenFile(wanted.c_str(), mode, &handle)) { LfnFailDos(); return true; }
+			reg_ax = handle;
+			reg_cx = 1;
+			LfnDone();
+			return true;
+		}
+		if (!LfnResolve(wanted.c_str(), p, true)) { LfnFailDos(); return true; }
 		if (p.exists && !p.shortp.empty())
 		{
 			if (p.entry.attributes & DOS_ATTR_DIRECTORY) { LfnFail(DOSERR_ACCESS_DENIED); return true; }

@@ -86,7 +86,7 @@ def test(source_root=ROOT, build=True):
     library = package / 'lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
     binary = OUT / 'test-composition-thread-guest'
     if build:
-        result = subprocess.run(['clang++', '-std=c++17', '-O1', '-g',
+        result = __import__('test_support').compile_native(['clang++', '-std=c++17', '-O1', '-g',
                                  '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS, str(source),
                                  str(source_root / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                                  *[str(source_root / 'src' / f'{s}.cpp') for s in sources],

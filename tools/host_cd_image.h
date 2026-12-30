@@ -92,6 +92,27 @@ class Image final : public Volume::Backend, public CdAudio::Disc
         return true;
     }
     U LeadOut() const override { return lead_out; }
+    // The tracks as the image holds them, for a DOS session, whose DOSBox
+    // Pure core has a CD-ROM drive of its own (tools/host_dos_vm.cpp).
+    // `offset` counts in bytes from INDEX 01 of the track.
+    U SectorBytes(U index) const { return index < tracks.size() ? tracks[index].sector_bytes : 0; }
+    // A data track of raw MODE2 sectors, told by the header of its volume
+    // descriptor: a CUE sheet can name the mode wrongly.
+    bool Mode2(U index) const
+    {
+        unsigned char mode = 0;
+        return index < tracks.size() && !tracks[index].audio && tracks[index].sector_bytes == 2352 &&
+               tracks[index].length > 16 && ReadRaw(tracks[index], 16, &mode, 1, 15) && mode == 2;
+    }
+    bool ReadTrack(U index, unsigned long long offset, unsigned char *out, U bytes) const
+    {
+        if (index >= tracks.size())
+            return false;
+        const auto &t = tracks[index];
+        const auto size = (unsigned long long)t.length * t.sector_bytes;
+        return offset <= size && bytes <= size - offset &&
+               pread(files[t.file].handle, out, bytes, off_t(t.offset + offset)) == ssize_t(bytes);
+    }
     U ReadAudio(U lba, U sectors, unsigned char *out) override
     {
         U done = 0;

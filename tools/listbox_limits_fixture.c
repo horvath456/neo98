@@ -104,7 +104,11 @@ static void setcount(void)
     unsigned i;
     addf("setcount");
     for (i = 0; i < sizeof counts / sizeof *counts; ++i)
-        addf(" %d=%d/%d", counts[i], lb(list, LB_SETCOUNT, counts[i], 0), lb(list, LB_GETCOUNT, 0, 0));
+    {
+        /* one after the other: the order of a call's arguments is the compiler's */
+        const int set = lb(list, LB_SETCOUNT, counts[i], 0);
+        addf(" %d=%d/%d", counts[i], set, lb(list, LB_GETCOUNT, 0, 0));
+    }
     flush();
     DestroyWindow(list);
 }

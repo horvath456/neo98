@@ -60,13 +60,16 @@ def main():
     for name,kind in [('CLIPSET','set'),('CLIPUNI','uni'),('CLIPLATE','late'),('CLIPDIB','dib'),('CLIPDROP','drop'),('CLIPCUT','cut')]:
         run(name); step(f'pbdescribe={out / (kind + ".txt")}',1)
     step('menu=quit',2)
-    env = dict(os.environ,NEO98_CLIPBOARD='private',NEO98_HOST_INPUT=';'.join(steps),SDL_AUDIODRIVER='dummy')
+    # GTK warns where the session has no accessibility bus; that is not the subject here.
+    env = dict(os.environ,NEO98_CLIPBOARD='private',NEO98_HOST_INPUT=';'.join(steps),SDL_AUDIODRIVER='dummy',NO_AT_BRIDGE='1')
     for name in ('NEO98_GPU','NEO98_SETTINGS_FILE'): env.pop(name,None)
     command = [str(ROOT / 'build/native-app/neo98-host'),'--exe',r'C:\WINDOWS\NOTEPAD.EXE',
                '--ram-drive','--no-registry-file','--drive',f'D={prog}']
     with (out / 'host.log').open('w') as stream:
         run_result = subprocess.run(command,cwd=ROOT,env=env,stdout=stream,stderr=stream,text=True,timeout=65)
     log = (out / 'host.log').read_text()
+    # GTK's loader of pictures, in a test that runs in a sandbox itself.
+    log = log.replace('WARNING: Glycin running without sandbox.', '')
     assert run_result.returncode == 0, log[-3000:]
     assert 'CRITICAL' not in log and 'WARNING' not in log, log[-3000:]
     got = fixture_output(prog / 'CLIPGET1.OUT')

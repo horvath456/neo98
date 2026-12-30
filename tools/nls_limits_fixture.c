@@ -405,16 +405,21 @@ void mainCRTStartup(void)
                 put(line);
             }
             SetLastError(0);
-            wsprintfA(line, "cpinfoex 1252 flags 1|%d|%lu\r\n", get(1252, 1, &info_ex) ? 1 : 0, GetLastError());
+            /* Each call before the line: the order of arguments is the compiler's. */
+            i = get(1252, 1, &info_ex) ? 1 : 0;
+            wsprintfA(line, "cpinfoex 1252 flags 1|%d|%lu\r\n", i, GetLastError());
             put(line);
             SetLastError(0);
-            wsprintfA(line, "cpinfoex 65001 flags 1|%d|%lu\r\n", get(65001, 1, &info_ex) ? 1 : 0, GetLastError());
+            i = get(65001, 1, &info_ex) ? 1 : 0;
+            wsprintfA(line, "cpinfoex 65001 flags 1|%d|%lu\r\n", i, GetLastError());
             put(line);
             SetLastError(1234);
-            wsprintfA(line, "cpinfoex 65000 after error 1234|%d|%lu\r\n", get(65000, 0, &info_ex) ? 1 : 0, GetLastError());
+            i = get(65000, 0, &info_ex) ? 1 : 0;
+            wsprintfA(line, "cpinfoex 65000 after error 1234|%d|%lu\r\n", i, GetLastError());
             put(line);
             SetLastError(1234);
-            wsprintfA(line, "cpinfoex 2 after error 1234|%d|%lu\r\n", get(2, 0, &info_ex) ? 1 : 0, GetLastError());
+            i = get(2, 0, &info_ex) ? 1 : 0;
+            wsprintfA(line, "cpinfoex 2 after error 1234|%d|%lu\r\n", i, GetLastError());
             put(line);
         }
     }

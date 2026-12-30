@@ -90,8 +90,8 @@ def main():
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--kms', type=Path, default=BINARY)
     args = parser.parse_args()
-    if not native_app.native_x64():
-        raise SystemExit('neo98-kms is a Linux x64 host.')
+    if not native_app.linux_host():
+        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host()
     shutil.rmtree(WORK, ignore_errors=True)

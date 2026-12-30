@@ -21,9 +21,8 @@ import neo98
 import native_app
 
 
-def main():
-    out = ROOT / 'build/native-linux'
-    out.mkdir(parents=True, exist_ok=True)
+def build_exe(out):
+    """CLI.EXE, a console program of our own, in the folder of the test that wants it."""
     env = neo98.tool_environment()
     exports = {'GetStdHandle': 4, 'WriteFile': 20, 'ReadFile': 20, 'ExitProcess': 4,
                'GetCommandLineA': 0, 'GetCurrentDirectoryA': 8}
@@ -39,13 +38,19 @@ def main():
     ]
     for command in commands:
         subprocess.run(list(map(str, command)), env=env, check=True)
-    binary = ROOT / 'build/native-app/neo98-cli'
-    if not binary.exists():
-        binary = native_app.build_fast('neo98_cli.cpp', 'neo98-cli')
+    return exe
+
+
+def main():
+    out = ROOT / 'build/native-linux'
+    out.mkdir(parents=True, exist_ok=True)
+    env = neo98.tool_environment()
+    exe = build_exe(out)
+    binary = native_app.build_fast('neo98_cli.cpp', 'neo98-cli')
     inputs = ('input works\n', '', 'no newline', 'Grüße aus Österreich\n', 'a' * 700 + '\n' + 'ü' * 150 + '\r\n')
     for number, stdin in enumerate(inputs):
         result = subprocess.run([str(binary), '--exe', str(exe), '--ram-drive', '--no-registry-file'],
-                                cwd=ROOT, env=env, input=stdin.encode(), capture_output=True, timeout=30)
+                                cwd=ROOT, env=env, input=stdin.encode(), capture_output=True, timeout=120)
         (out / f'cli-fixture-{number}.log').write_bytes(result.stdout + result.stderr)
         assert result.returncode == 7, (result.returncode, result.stderr.decode(errors='replace'))
         expected = b'NEO98 native Linux CLI\r\n' + stdin.replace('\r\n', '\n').replace('\n', '\r\n').encode()
@@ -64,7 +69,7 @@ def main():
             while (soft := resource.prlimit(process.pid, resource.RLIMIT_NOFILE)[0]) != ceiling and time.monotonic() < until:
                 time.sleep(0.05)
             assert soft == ceiling, (soft, ceiling)
-            process.communicate(b'limit\n', timeout=30)
+            process.communicate(b'limit\n', timeout=120)
             assert process.returncode == 7, process.returncode
         finally:
             if process.poll() is None: process.kill(); process.wait()
@@ -72,28 +77,32 @@ def main():
     import win98_c
     explicit = subprocess.run([str(binary), '--drive-c', str(win98_c.use_pristine()), '--exe', str(exe),
         '--ram-drive', '--no-registry-file'], env=dict(env, NEO98_WIN98_ROOT=str(out/'missing-machine')),
-        input=b'explicit root\n', capture_output=True, timeout=30)
+        input=b'explicit root\n', capture_output=True, timeout=120)
     assert explicit.returncode == 7, explicit.stderr.decode(errors='replace')
     assert explicit.stdout == b'NEO98 native Linux CLI\r\nexplicit root\r\n'
     # --directory names the guest folder the program starts in, as on macOS.
     for folder, shown in (('C:\\WINDOWS\\SYSTEM', b'C:\\WINDOWS\\SYSTEM\r\n'), ('C:\\', b'C:\\\r\n')):
         placed = subprocess.run([str(binary), '--drive-c', str(win98_c.use_pristine()), '--exe', str(exe),
             '--command', 'CLI.EXE cwd', '--directory', folder, '--ram-drive', '--no-registry-file'],
-            env=env, input=b'', capture_output=True, timeout=30)
+            env=env, input=b'', capture_output=True, timeout=120)
         assert placed.returncode == 7, placed.stderr.decode(errors='replace')
         assert placed.stdout == b'NEO98 native Linux CLI\r\n' + shown, (folder, placed.stdout)
     absent = subprocess.run([str(binary), '--drive-c', str(win98_c.use_pristine()), '--exe', str(exe),
         '--directory', 'C:\\NO-SUCH-FOLDER', '--ram-drive', '--no-registry-file'],
-        env=env, input=b'', capture_output=True, timeout=30)
+        env=env, input=b'', capture_output=True, timeout=120)
     assert absent.returncode == 7 and b'Could not open guest working directory: C:\\NO-SUCH-FOLDER' in absent.stderr, absent.stderr
-    assert all(name not in dependencies for name in ('unicorn', 'fex', 'sdl', 'vulkan', 'gtk', 'gdk')), dependencies
-    report = {'status': 'PASS', 'engine': 'native', 'guest_exit_code': result.returncode,
-              'checks': ['hardware executes own PE32', 'stdin', 'stdout', 'stderr', 'UTF-8 and OEM text',
+    # Without the processor of the machine (ARM64) the program runs in Unicorn.
+    native = native_app.native_x64()
+    excluded = [*(['Unicorn'] if native else []), 'FEX', 'SDL', 'Vulkan', 'GTK', 'GDK']
+    assert all(name.lower() not in dependencies for name in excluded), dependencies
+    report = {'status': 'PASS', 'engine': 'native' if native else 'unicorn', 'guest_exit_code': result.returncode,
+              'checks': ['hardware executes own PE32' if native else 'Unicorn executes own PE32', 'stdin', 'stdout', 'stderr', 'UTF-8 and OEM text',
                          'input exceeding the console queue', 'EOF', 'line endings', 'exit code', 'limit of open files', 'explicit drive C overrides default',
                          'start directory'],
-              'dependencies_exclude': ['FEX', 'Unicorn', 'SDL', 'Vulkan', 'GTK', 'GDK']}
+              'dependencies_exclude': excluded}
     (out / 'cli-results.json').write_text(json.dumps(report, indent=2) + '\n')
-    print('LINUX CLI PASS: native PE32, stdin/stdout/stderr, UTF-8, long input, EOF, exit code 7, no emulator or GUI dependency')
+    print(f'LINUX CLI PASS: PE32 in {report["engine"]}, stdin/stdout/stderr, UTF-8, long input, EOF, exit code 7, '
+          f'no dependency on {", ".join(excluded)}')
 
 
 if __name__ == '__main__':

@@ -322,7 +322,10 @@ static void updown(void)
         SendMessageA(control, UDM_GETRANGE32, (WPARAM)&low, (LPARAM)&high);
         addf(",range32=%d,%d", low, high);
         addf(",setpos32=%x", (unsigned)SendMessageA(control, 0x471, 0, 70000));
-        addf(",getpos32=%x/%d", (unsigned)SendMessageA(control, 0x472, 0, (LPARAM)&error), error);
+        {
+            const unsigned position = SendMessageA(control, 0x472, 0, (LPARAM)&error);
+            addf(",getpos32=%x/%d", position, error);
+        }
         {
             char text[32];
             GetWindowTextA(edit, text, sizeof text);
@@ -528,8 +531,11 @@ static void drop(void)
             r = PostMessageA(target, WM_DROPFILES, (WPARAM)h, 0);
         pump(1500);
         SetLastError(0);
-        addf("drop32.%s=%d,size=%u,flags=%x/%u", cases[i].name, (int)r, (unsigned)GlobalSize(h), (unsigned)GlobalFlags(h),
-             (unsigned)GetLastError());
+        {
+            /* The calls first: the order of arguments is the compiler's. */
+            const unsigned size = GlobalSize(h), flags = GlobalFlags(h), error = GetLastError();
+            addf("drop32.%s=%d,size=%u,flags=%x/%u", cases[i].name, (int)r, size, flags, error);
+        }
         flush();
     }
     SendMessageA(target, WM_CLOSE, 0, 0);

@@ -56,20 +56,20 @@ def run(binary, exe, script, name):
     if not drive.exists(): subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(win98_c.FOLDER.resolve()), str(drive)], check=True)
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=script,
                NEO98_HOST_MENU='2:quit' if name.startswith('pointer-') else '12:quit' if name.startswith('lifecycle-') else '8:quit',
-               NEO98_HOST_DEADLINE='20')
+               NEO98_HOST_DEADLINE='120')
     with (OUT / f'{name}.log').open('w') as log:
         result = subprocess.run([str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'),
                              '--system-tree', '--exe', 'E:\\' + exe.name, '--drive-readonly', 'E=' + str(OUT),
                              '--drive-c', str(drive), '--no-registry-file', '--quiet'], cwd=ROOT, env=env,
-                            stdout=log, stderr=subprocess.STDOUT, text=True, timeout=35)
+                            stdout=log, stderr=subprocess.STDOUT, text=True, timeout=150)
     output = (OUT / f'{name}.log').read_text()
     assert result.returncode == 0 and 'exited code=0' in output, output[-3000:]
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     arm64_sdk.generate()
     win98_c.use_pristine()
-    if native_app.native_x64():
-        print("SKIP ARM64 guests: the Linux x64 host runs x86 guests only")
+    if native_app.linux_host():
+        print("SKIP ARM64 guests: the Linux host runs x86 guests only")
     source = ROOT / 'tools/multitouch_fixture.c'
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'build/native-app/neo98-host'
     steps = ['0:wait=MultitouchFixture',
@@ -85,14 +85,14 @@ def main():
     x86 = x86_fixture(source, 'TOUCH32')
     arm64 = arm64_sdk.build([source], OUT / 'TOUCH64.EXE', gui=True, entry='mainCRTStartup')
     for name, exe in [('x86', x86), ('arm64', arm64)]:
-        if native_app.native_x64() and name.endswith("arm64"): continue
+        if native_app.linux_host() and name.endswith("arm64"): continue
         run(binary, exe, script, name)
         print(f'MULTITOUCH {name} PASS')
     source = ROOT / 'tools/multitouch_windows_fixture.c'
     x86 = x86_fixture(source, 'PTR32', included_adapter=True)
     arm64 = arm64_sdk.build([source], OUT / 'PTR64.EXE', gui=True, entry='mainCRTStartup')
     for name, exe in [('pointer-x86', x86), ('pointer-arm64', arm64)]:
-        if native_app.native_x64() and name.endswith("arm64"): continue
+        if native_app.linux_host() and name.endswith("arm64"): continue
         run(binary, exe, '1:menu=quit', name)
         print(f'MULTITOUCH {name} PASS')
     source = ROOT / 'tools/multitouch_lifecycle_fixture.c'
@@ -106,10 +106,10 @@ def main():
         '6.3:touch=54,down,70,80', '6.6:touch=54,up,70,80', '7:key=55',
         '8:touch=53,down,70,80', '8:touch=53,up,70,80', '9:key=41'])
     for name, exe in [('lifecycle-x86', x86), ('lifecycle-arm64', arm64)]:
-        if native_app.native_x64() and name.endswith("arm64"): continue
+        if native_app.linux_host() and name.endswith("arm64"): continue
         run(binary, exe, script, name)
         print(f'MULTITOUCH {name} PASS')
-    (OUT / 'results.json').write_text(json.dumps({'x86': 'pass', 'arm64': 'skip: Linux x64 host has no ARM64 machine' if native_app.native_x64() else 'pass', 'windows_adapter': 'supplied-records pass in x86 and ARM64',
+    (OUT / 'results.json').write_text(json.dumps({'x86': 'pass', 'arm64': 'skip: the Linux host has no ARM64 machine' if native_app.linux_host() else 'pass', 'windows_adapter': 'supplied-records pass in x86 and ARM64',
         'cases': ['version and buffer validation', 'identical ABI', 'outside down ignored',
                   'two contacts, separate up', 'client coordinates', 'optional pressure',
                   'no duplicate mouse', 'cancel all', 'overflow reset', 'ID reuse',

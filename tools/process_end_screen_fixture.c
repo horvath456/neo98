@@ -150,3 +150,12 @@ void mainCRTStartup(void)
     pump_until(&records[4], 20000);
     ExitProcess(records[4] ? 0 : 7605);
 }
+
+/* The compiler may clear a structure with a call of memset. */
+void *memset(void *p, int c, unsigned n)
+{
+    unsigned char *q = p;
+    while (n--)
+        *q++ = (unsigned char)c;
+    return p;
+}

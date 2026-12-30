@@ -28,6 +28,7 @@ if __name__ == '__main__':
         print('SKIP: needs ' + ', '.join(_missing))
         _sys.exit(77)
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -447,6 +448,9 @@ GAPS = {
 
 
 def main():
+    # The measured machine has no gamepad; one on this computer stays away from the
+    # guest. SDL shows only the devices named here, and there is none of this name.
+    os.environ['SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT'] = '0x0000/0x0001'
     pristine = win98_c.use_pristine()
     out = neo98.output_directory('mmsystem-win16')
     shutil.rmtree(out, ignore_errors=True)

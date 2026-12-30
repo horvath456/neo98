@@ -73,11 +73,7 @@ def main():
 
     from native_app import engine_link_extra, runtime_objects
     runtime = runtime_objects(content=True)
-    python = neo98.analysis_python()
-    package = Path(subprocess.check_output(
-        [str(python), '-c', 'import unicorn; print(unicorn.__file__)'],
-        text=True).strip()).parent
-    unicorn = package / 'lib' / 'libunicorn.2.dylib'
+    unicorn = __import__('unicorn_package').library()
     runner = OUT / 'test-window-context-help'
     run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),*_runner_windows().FLAGS,
          str(ROOT / 'tools/test_window_context_help_guest.cpp'), *map(str, runtime),

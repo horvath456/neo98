@@ -46,5 +46,6 @@ if args.rebuild_affected:
  for name in ['x86_app','x86_memory','virtual_memory']:
   target=local_objects/(name+'.cpp.o');run(name,['clang++',*FLAGS,'-I'+str(ROOT/'src'),'-c',RUN/'src'/(name+'.cpp'),'-o',target]);objects[objects.index(OBJECTS/(name+'.cpp.o'))]=target
 
-library=ROOT/'build/analysis-venv/lib/python3.14/site-packages/unicorn/lib/libunicorn.2.dylib';binary=GUEST/'test-memory-status';run('guest-link',['clang++',*FLAGS,RUN/'tools/test_memory_status_guest.cpp',*objects,*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',binary]);result=run('guest',[binary,exe,font]);print(result)
+library=_native_app().unicorn_library()
+binary=GUEST/'test-memory-status';run('guest-link',['clang++',*FLAGS,RUN/'tools/test_memory_status_guest.cpp',*objects,*_engine_link_extra(), *_native_app().unicorn_link(library),'-o',binary]);result=run('guest',[binary,exe,font]);print(result)
 (GUEST/'results.json').write_text(json.dumps({'status':'PASS','result':result,'runner_sha256':sha(binary),'guest_sha256':sha(exe),'font_sha256':sha(font),'runtime_sha256':{str(p.relative_to(RUN)):sha(p)for p in sorted((RUN/'src').iterdir())if p.name!='win98_class_public.h' and p.suffix in('.h','.cpp','.inc','.S')}},indent=2)+'\n')

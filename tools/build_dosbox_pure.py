@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -211,6 +212,12 @@ static void DBP_Neo98Lines(Program** make) { *make = new DBP_Neo98LinesImpl; }
 // NEO98: DOS was asked to run a Windows program. Record it for the host with
 // the DOS current directory; the DOS side goes on as if the program had
 // returned at once, which is what a DOS box under Win98 does as well.
+bool DBP_Neo98TextScreen(unsigned *columns, unsigned *rows, unsigned short *cells, unsigned capacity);
+void DBP_Neo98PutScreen(unsigned columns, unsigned rows, const unsigned short *cells, unsigned column, unsigned row, unsigned start, unsigned end);
+static void DBP_Neo98StandardHandles();
+static void DBP_Neo98StandardHandlesBack();
+static void DBP_Neo98ScreenHook();
+void DBP_Neo98CtrlCOnce(); // neo98_files.inc
 void DBP_Neo98LaunchWindows(const char* program, const char* arguments, bool wait)
 {
 	// One request at a time: a batch file that starts two Windows programs
@@ -224,11 +231,35 @@ void DBP_Neo98LaunchWindows(const char* program, const char* arguments, bool wai
 	DBP_Neo98.windows_wait = wait;
 	DBP_Neo98.windows_done = false;
 	DBP_Neo98.windows_exit_code = 0;
+	unsigned shown = DBP_Neo98.console_serial;
+	if (wait)
+	{
+		// The console of the program is this screen, as it is now.
+		DBP_Neo98StandardHandles();
+		if (!DBP_Neo98TextScreen(&DBP_Neo98.text_columns, &DBP_Neo98.text_rows, DBP_Neo98.text_cells, sizeof(DBP_Neo98.text_cells) / 2)) INT10_SetVideoMode(3);
+		DBP_Neo98ScreenHook();
+	}
 	DBP_Neo98.windows_request++;
 	// A console program: the DOS side waits, the frames go on meanwhile.
-	if (wait) while (!DBP_Neo98.windows_done && !first_shell->exit) CALLBACK_Idle();
+	while (wait && !first_shell->exit)
+	{
+		const bool done = DBP_Neo98.windows_done;
+		if (shown != DBP_Neo98.console_serial)
+		{
+			shown = DBP_Neo98.console_serial;
+			DBP_Neo98PutScreen(DBP_Neo98.console_columns, DBP_Neo98.console_rows, DBP_Neo98.console_cells, DBP_Neo98.console_column, DBP_Neo98.console_row, DBP_Neo98.console_start, DBP_Neo98.console_end);
+		}
+		if (done)
+		{
+			DBP_Neo98StandardHandlesBack();
+			if (DBP_Neo98.windows_interrupted) DBP_Neo98CtrlCOnce();
+			break;
+		}
+		CALLBACK_Idle();
+	}
 }
 unsigned DBP_Neo98WindowsExitCode() { return DBP_Neo98.windows_exit_code; }
+bool DBP_Neo98WindowsInterrupted() { return DBP_Neo98.windows_interrupted; }
 
 // NEO98: MS-DOS mode ends when DOS is asked to run Windows' WIN.COM (`win`
 // at the prompt): Windows 98 starts again. The host ends the machine; the
@@ -244,17 +275,12 @@ bool DBP_Neo98WindowsAgain(const char* name)
 	return true;
 }
 
-// NEO98: before every frame. Paste types the queued text (neo98_paste.inc).
-// The screen feeds Mark/Copy.
+// NEO98: between two frames, while the machine's thread stands. Paste types
+// the queued text (neo98_paste.inc). The screen feeds Mark/Copy.
 #include "neo98_paste.inc"
 static void DBP_Neo98MountDrives();
-void DBP_Neo98FrameHook()
+static void DBP_Neo98ScreenHook()
 {
-	if (!DBP_Neo98.active) return;
-	// Drives that came while the machine ran (the host wrote the list at
-	// the frame boundary before this frame).
-	if (DBP_Neo98.drives_changed) { DBP_Neo98.drives_changed = false; DBP_Neo98MountDrives(); }
-	DBP_Neo98PasteFrame();
 	// While a 3dfx Voodoo has the monitor, the text mode of the VGA behind
 	// it is not what the screen shows.
 	extern bool voodoo_is_active();
@@ -262,6 +288,15 @@ void DBP_Neo98FrameHook()
 		DBP_Neo98.text_columns = DBP_Neo98.text_rows = 0;
 	if (!DBP_Neo98TextCursor(&DBP_Neo98.cursor_column, &DBP_Neo98.cursor_row, &DBP_Neo98.cursor_start, &DBP_Neo98.cursor_end, &DBP_Neo98.cursor_height))
 		DBP_Neo98.cursor_height = 0;
+}
+void DBP_Neo98FrameHook()
+{
+	if (!DBP_Neo98.active) return;
+	// Drives that came while the machine ran (the host writes the list
+	// between two calls of retro_run).
+	if (DBP_Neo98.drives_changed) { DBP_Neo98.drives_changed = false; DBP_Neo98MountDrives(); }
+	DBP_Neo98PasteFrame();
+	DBP_Neo98ScreenHook();
 }
 
 // NEO98: the drives of the session. Each entry is a host directory behind a
@@ -288,16 +323,29 @@ static bool DBP_Neo98CloseAware()
 	}
 	return false;
 }
+// NEO98: INT 2Fh AX=1213h, the character on the stack in capitals, in AL.
+// COMMAND.COM has its answer to "Terminate batch job (Y/N)?" from it and asked
+// again for ever.
+static bool DBP_Neo98Capital()
+{
+	if (reg_ax != 0x1213) return false;
+	const Bit8u c = real_readb(SegValue(ss), reg_sp + 6);
+	reg_al = c < 0x80 ? (Bit8u)toupper(c) : mem_readb(Real2Phys(dos.tables.upcase) + 2 + (c - 0x80));
+	return true;
+}
 // NEO98: Windows itself, for a program that asks whether it runs under it
 // (WIN.COM: "You are already running Windows."). A DOS box of Windows 98 SE
 // answered INT 2Fh AX=1600h with AX=0A04h (enhanced mode, 4.10) and AX=160Ah
-// with AX=0, BX=040Ah and CX=3 (tools/dos_probe_fixture.asm, R). In MS-DOS
+// with AX=0, BX=040Ah and CX=3 (tools/dos_probe_fixture.asm, R).
+// AX=1684h asks for the entry of a virtual device: none has one, ES:DI is 0
+// (NBTSTAT called what it had there before and hung). In MS-DOS
 // mode, and with the PIF's "Prevent MS-DOS-based programs from detecting
 // Windows", there is no answer.
 static bool DBP_Neo98WindowsThere()
 {
-	if (reg_ax != 0x1600 && reg_ax != 0x160a) return false;
+	if (reg_ax != 0x1600 && reg_ax != 0x160a && reg_ax != 0x1684) return false;
 	if (DBP_Neo98.dos_mode || DBP_Neo98.hide_windows) return false;
+	if (reg_ax == 0x1684) { SegSet16(es, 0); reg_di = 0; return true; }
 	if (reg_ax == 0x1600) { reg_ax = 0x0a04; return true; }
 	reg_ax = 0; reg_bx = 0x040a; reg_cx = 3;
 	return true;
@@ -311,6 +359,8 @@ static bool DBP_Neo98WindowsThere()
 // The host already knows the medium. Only during these constructors,
 // bypass DOSBox Pure's search for images on guest drives.
 int DBP_Neo98CdromType = 0;
+// The CD the host reads itself, during the constructor of its drive.
+const Neo98DbpDisc *DBP_Neo98CdromDisc = NULL;
 // The drives of DBP_Neo98.drives, each letter DOS does not have yet: at the
 // start, and again for drives that came while the machine ran. A letter it
 // has stays as it is, also when the host has another folder behind it now:
@@ -335,10 +385,17 @@ static void DBP_Neo98MountDrives()
 			// Both drives register with MSCDEX. Never fall back to a writable
 			// local drive if the disc has gone away or cannot be opened.
 			struct stat info;
-			if (stat(d.directory, &info)) continue;
+			if (!d.disc && stat(d.directory, &info)) continue;
 			int error = -1;
 			DOS_Drive* disc;
-			if (S_ISDIR(info.st_mode))
+			if (d.disc)
+			{
+				DBP_Neo98CdromType = 1;
+				DBP_Neo98CdromDisc = d.disc;
+				disc = new isoDrive(letter, d.directory, 0xF8, error);
+				DBP_Neo98CdromDisc = NULL;
+			}
+			else if (S_ISDIR(info.st_mode))
 			{
 				std::string dir = d.directory;
 				if (dir.back() != '/') dir += '/';
@@ -403,6 +460,8 @@ static void DBP_Neo98Mount()
 	DOS_AddMultiplexHandler(DBP_Neo98CloseAware);
 	DOS_DelMultiplexHandler(DBP_Neo98Clipboard);
 	DOS_AddMultiplexHandler(DBP_Neo98Clipboard);
+	DOS_DelMultiplexHandler(DBP_Neo98Capital);
+	DOS_AddMultiplexHandler(DBP_Neo98Capital);
 	DOS_DelMultiplexHandler(DBP_Neo98WindowsThere);
 	DOS_AddMultiplexHandler(DBP_Neo98WindowsThere);
 	DBP_Neo98MountDrives();
@@ -508,12 +567,18 @@ static void init_dosbox_load_dosboxconf(''')
 			DBP_Neo98Autoexec(data);
 		}
 		else if (!force_puremenu && dbp_menu_time != (signed char)-1 && path_extlen == 3 &&''')
-    text = replace_once(text, '''	if (dbp_message_queue) run_emuthread_notify();
+    # The machine runs on in its own thread from one TCM_NEXT_FRAME to the next
+    # TCM_FINISH_FRAME, so the hook belongs between them. At the top of
+    # retro_run it looked at the BIOS keyboard buffer through the TLB while the
+    # machine rebuilt it: "No byte handler for read from 1048", a machine that
+    # crashed after some minutes (Arachne, which maps its EMS pages all the time).
+    # NEO98_DOS_FRAME_HOOKS repeats it for tools/test_dos_frame_hook.py.
+    text = replace_once(text, '''	DBP_ThreadControl(skip_emulate ? TCM_RESUME_FRAME : TCM_NEXT_FRAME);
+''', '''	static const int neo98_hooks = getenv("NEO98_DOS_FRAME_HOOKS") ? atoi(getenv("NEO98_DOS_FRAME_HOOKS")) : 1;
+	for (int i = 0; i < neo98_hooks; i++) DBP_Neo98FrameHook(); // NEO98: paste keys, the text screen
 
-	if (!environ_cb(RETRO_ENVIRONMENT_GET_THROTTLE_STATE, &dbp_throttle))''', '''	if (dbp_message_queue) run_emuthread_notify();
-	DBP_Neo98FrameHook(); // NEO98: paste keys, the text screen
-
-	if (!environ_cb(RETRO_ENVIRONMENT_GET_THROTTLE_STATE, &dbp_throttle))''')
+	DBP_ThreadControl(skip_emulate ? TCM_RESUME_FRAME : TCM_NEXT_FRAME);
+''')
     text = replace_once(text, '''			handle_state_exited:
 			DBP_Buffer& buf = dbp_buffers[buffer_active];
 			if (!dbp_crash_message.empty()) // unexpected shutdown
@@ -524,6 +589,7 @@ static void init_dosbox_load_dosboxconf(''')
 			{
 				// NEO98: the machine has stopped. Report it and keep showing
 				// the last picture; the host decides what happens to the window.
+				if (dbp_state == DBPSTATE_EXITED) DBP_Neo98ScreenHook(); // what the last frame left on the screen
 				if (!dbp_crash_message.empty())
 				{
 					DBP_Neo98.crashed = true;
@@ -721,8 +787,28 @@ def patch_execute(text):
 bool DBP_Neo98Active();
 void DBP_Neo98LaunchWindows(const char* program, const char* arguments, bool wait);
 unsigned DBP_Neo98WindowsExitCode();
+bool DBP_Neo98WindowsInterrupted();
 void DBP_Neo98ProgramCode(Bit16u psp, Bit8u code);
 bool DBP_Neo98WindowsAgain(const char* name);
+''')
+    text = replace_once(text, 'bool DOS_Execute(char * name,PhysPt block_pt,Bit8u flags) {\n', '''// Whether the NE image at `ne` is one of Borland's 16-bit DOS extender: it
+// imports the module RTM, which its DOS stub brings (Win98Ne::IsDosExtended).
+static bool DBP_Neo98DosExtended(Bit16u fhandle, Bit32u ne)
+{
+	Bit8u head[0x40], word[2], name[4]; Bit16u n = sizeof(head); Bit32u at = ne;
+	if (!DOS_SeekFile(fhandle,&at,DOS_SEEK_SET) || !DOS_ReadFile(fhandle,head,&n) || n != sizeof(head)) return false;
+	const Bit32u count = head[0x1e] | head[0x1f] << 8, references = ne + (head[0x28] | head[0x29] << 8), names = ne + (head[0x2a] | head[0x2b] << 8);
+	for (Bit32u i = 0; i < count; i++)
+	{
+		at = references + i * 2; n = 2;
+		if (!DOS_SeekFile(fhandle,&at,DOS_SEEK_SET) || !DOS_ReadFile(fhandle,word,&n) || n != 2) return false;
+		at = names + (word[0] | word[1] << 8); n = 4;
+		if (!DOS_SeekFile(fhandle,&at,DOS_SEEK_SET) || !DOS_ReadFile(fhandle,name,&n)) return false;
+		if (n == 4 && name[0] == 3 && name[1] == 'R' && name[2] == 'T' && name[3] == 'M') return true;
+	}
+	return false;
+}
+bool DOS_Execute(char * name,PhysPt block_pt,Bit8u flags) {
 ''')
     # MS-DOS mode: `win` brings Windows back (DBP_Neo98WindowsAgain).
     text = replace_once(text, '''	/* Check for EXE or COM File */
@@ -740,7 +826,8 @@ bool DBP_Neo98WindowsAgain(const char* name);
 		}
 	}
 ''', '''			if (imagesize+headersize<512) imagesize = 512-headersize;
-			// NEO98: a PE or NE image behind the stub is a Windows program.
+			// NEO98: a PE or NE image behind the stub is a Windows program,
+			// but not the NE one of Borland's DOS extender.
 			if (head.reloctable >= 0x40 && DBP_Neo98Active())
 			{
 				Bit8u newheader[4]; Bit16u n = 4; Bit32u at = 0x3c;
@@ -749,7 +836,7 @@ bool DBP_Neo98WindowsAgain(const char* name);
 					Bit32u offset = newheader[0] | ((Bit32u)newheader[1] << 8) | ((Bit32u)newheader[2] << 16) | ((Bit32u)newheader[3] << 24);
 					Bit8u sig[2]; n = 2;
 					if (offset >= 0x40 && offset < 0x10000000 && DOS_SeekFile(fhandle,&offset,DOS_SEEK_SET) && DOS_ReadFile(fhandle,sig,&n) && n == 2 &&
-					    ((sig[0] == 'P' && sig[1] == 'E') || (sig[0] == 'N' && sig[1] == 'E')))
+					    ((sig[0] == 'P' && sig[1] == 'E') || (sig[0] == 'N' && sig[1] == 'E' && !DBP_Neo98DosExtended(fhandle, offset))))
 					{
 						char full[DOS_PATHLENGTH + 4]; if (!DOS_Canonicalize(name, full)) strcpy(full, name);
 						char tail[128] = {0};
@@ -769,7 +856,8 @@ bool DBP_Neo98WindowsAgain(const char* name);
 						}
 						DOS_CloseFile(fhandle);
 						DBP_Neo98LaunchWindows(full, tail[0] == ' ' ? tail + 1 : tail, console);
-						dos.return_code = console ? (Bit8u)DBP_Neo98WindowsExitCode() : 0; dos.return_mode = RETURN_EXIT;
+						dos.return_code = console ? (Bit8u)DBP_Neo98WindowsExitCode() : 0;
+						dos.return_mode = console && DBP_Neo98WindowsInterrupted() ? RETURN_CTRLC : RETURN_EXIT;
 						DBP_Neo98ProgramCode(0, dos.return_code);
 						return true;
 					}
@@ -809,6 +897,21 @@ bool DBP_Neo98TextScreen(unsigned *columns, unsigned *rows, unsigned short *cell
 	}
 	*columns = w; *rows = h;
 	return true;
+}
+// NEO98: the other way, the console of a Windows program DOS waits for: its
+// cells into page 0, and the cursor, whose lines count as in CGA (06h to 07h;
+// ~0 leaves them as they are).
+void DBP_Neo98PutScreen(unsigned columns, unsigned rows, const unsigned short *cells, unsigned column, unsigned row, unsigned start, unsigned end)
+{
+	if (!CurMode || CurMode->type != M_TEXT || !columns || !rows) return;
+	const unsigned w = (unsigned)CurMode->twidth, h = (unsigned)phys_readb(PhysMake(BIOSMEM_SEG, BIOSMEM_NB_ROWS)) + 1;
+	const Bitu base = vga.svga.bank_read_full;
+	for (unsigned y = 0; y < rows && y < h; y++)
+		for (unsigned x = 0; x < columns && x < w; x++)
+			host_writew(vga.mem.linear + ((base + (y * w + x) * 2) & (vga.vmemwrap - 1)), cells[y * columns + x]);
+	INT10_SetCursorPos((Bit8u)(row < h ? row : h - 1), (Bit8u)(column < w ? column : w - 1), 0);
+	const Bit16u shape = (Bit16u)(start << 8 | end);
+	if (start != ~0u && phys_readw(PhysMake(BIOSMEM_SEG, BIOSMEM_CURSOR_TYPE)) != shape) INT10_SetCursorShape((Bit8u)start, (Bit8u)end);
 }
 // NEO98: the cursor of page 0: its cell from the BIOS, its scan lines as the
 // VGA draws them and the height of a character cell in scan lines. The BIOS
@@ -862,9 +965,42 @@ def patch_cdrom_image(text):
 		dos_file = rawFile::TryOpen(filename);
 		if (dos_file) dos_file->AddRef();
 	} else dos_file = FindAndOpenDosFile(filename, NULL, NULL, relative_to);''')
+    # The disc of a CUE sheet or an NRG image: the host reads it, with the
+    # reader the Windows side has (tools/host_cd_image.h), so both sides
+    # find the same tracks at the same places.
+    text = replace_once(text, '#define MAX_LINE_LENGTH 512', '#include "neo98_dbp.h" // NEO98\n#define MAX_LINE_LENGTH 512')
     return replace_once(text, '\tif (LoadCueSheet(path)) return true;',
-                        '''	extern int DBP_Neo98CdromType;
-	if (DBP_Neo98CdromType == 1) return LoadIsoFile(path); // NEO98
+                        '''	extern int DBP_Neo98CdromType; // NEO98
+	extern const Neo98DbpDisc *DBP_Neo98CdromDisc;
+	if (const Neo98DbpDisc *disc = DBP_Neo98CdromDisc) {
+		struct HostTrack : public BinaryFile {
+			const Neo98DbpDisc &disc; unsigned index; int bytes;
+			HostTrack(const Neo98DbpDisc &disc, unsigned index, int bytes, bool &error)
+				: BinaryFile("", error), disc(disc), index(index), bytes(bytes) { }
+			bool read(Bit8u *buffer, int seek, int count) {
+				return seek >= 0 && count >= 0 && disc.read(disc.owner, index, (unsigned)seek, buffer, (unsigned)count);
+			}
+			int getLength() { return bytes; }
+		};
+		ClearTracks();
+		for (unsigned i = 0; i <= disc->tracks; ++i) {
+			Track track = {(int)i + 1, 0, (int)disc->lead_out, 0, 0, 0, false, NULL}; // the lead-out
+			Neo98DbpTrack given;
+			if (i != disc->tracks) {
+				if (!disc->track(disc->owner, i, given)) { ClearTracks(); return false; }
+				bool no_file;
+				track.attr = given.audio ? 0 : 0x40;
+				track.start = (int)given.start;
+				track.length = (int)given.length;
+				track.sectorSize = (int)given.sector_bytes;
+				track.mode2 = given.mode2;
+				track.file = new HostTrack(*disc, i, (int)(given.length * given.sector_bytes), no_file);
+			}
+			tracks.push_back(track);
+		}
+		return disc->tracks != 0;
+	}
+	if (DBP_Neo98CdromType == 1) return LoadIsoFile(path);
 	if (LoadCueSheet(path)) return true;''')
 
 
@@ -913,7 +1049,7 @@ void DOS_Drive_Cache::CreateEntry(CFileInfo* dir, const char* name, bool is_dire
 # src/cpu/core_dynrec/decoder.h: the calls around CreateCacheBlock),
 # GPL-2.0-or-later like DOSBox Pure.
 JIT_HELPERS = '''
-// NEO98: executable memory on Apple silicon, after dosbox-staging's
+// NEO98: executable memory, on Apple silicon after dosbox-staging's
 // dyn_mem_write, dyn_mem_execute and dyn_cache_invalidate
 // (src/cpu/dyn_cache.h, GPL-2.0-or-later). tools/build_dosbox_pure.py.
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -925,6 +1061,15 @@ static inline void dyn_mem_write(void) { pthread_jit_write_protect_np(0); }
 static inline void dyn_mem_execute(void) { pthread_jit_write_protect_np(1); }
 static inline void dyn_cache_invalidate(const void *start, size_t size) { sys_icache_invalidate(const_cast<void *>(start), size); }
 #else
+#if defined(__linux__)
+// Pages from mmap: 4 KiB inside a block of malloc cannot be made executable
+// alone where a page has 16 KiB (Raspberry Pi 5).
+#define DBP_NEO98_MAP_JIT 1
+#include <sys/mman.h>
+#ifndef MAP_JIT
+#define MAP_JIT 0
+#endif
+#endif
 static inline void dyn_mem_write(void) {}
 static inline void dyn_mem_execute(void) {}
 static inline void dyn_cache_invalidate(const void *start, size_t size) { __builtin___clear_cache((char *)start, (char *)start + size); }
@@ -933,7 +1078,7 @@ static inline void dyn_cache_invalidate(const void *start, size_t size) { __buil
 
 
 def patch_dyn_cache(text):
-    """The code cache in MAP_JIT memory, and the switches around the code that
+    """The code cache in memory of mmap (MAP_JIT on macOS), and the switches around the code that
     cache_init and the cache reset write (see JIT_HELPERS)."""
     text = replace_once(text, 'class CodePageHandlerDynRec;\t// forward\n', JIT_HELPERS + '\nclass CodePageHandlerDynRec;\t// forward\n')
     text = replace_once(text, '''#else
@@ -1614,6 +1759,15 @@ def patch_mouse(text):
                         'x*phys_readw(PhysMake(BIOSMEM_SEG,BIOSMEM_NB_COLS))*8')
     text = replace_once(text, 'y*(IS_EGAVGA_ARCH?(real_readb(BIOSMEM_SEG,BIOSMEM_NB_ROWS)+1):25)*8',
                         'y*(IS_EGAVGA_ARCH?(phys_readb(PhysMake(BIOSMEM_SEG,BIOSMEM_NB_ROWS))+1):25)*8')
+    # A range from 0 to N has N + 1 places, and the last one belongs to the
+    # last piece of the screen: 639 was never reached, and half the pointer's
+    # way it stood one pixel too far left. In text mode a program may end its
+    # range at the first pixel of the last cell (Borland C++: 632), and that
+    # cell was never reached; the range counts up to the end of the cell.
+    text = replace_once(text, 'mouse.x = x*mouse.max_x;\n\t\t\t\tmouse.y = y*mouse.max_y;',
+                        '''const int neo98_cell = CurMode && CurMode->type == M_TEXT ? 7 : 0; // NEO98
+				mouse.x = x*((mouse.max_x | neo98_cell) + 1);
+				mouse.y = y*((mouse.max_y | neo98_cell) + 1);''')
     # 0014h called in real mode while a DPMI client's handler is set answers
     # the client's selector and offset, not the host's entry (neo98_dpmi.inc).
     text = replace_once(text, '''			// Return old values
@@ -1855,7 +2009,9 @@ ARCHIVE_PATCHES = dict(PATCHES)
 EXTRA['neo98_resume.h'] = ROOT / 'tools/dosbox_pure_resume.h'
 EXTRA['neo98_resume.inc'] = ROOT / 'tools/dosbox_pure_resume.inc'
 INCLUDED_BY['neo98_resume.inc'] = 'src/cpu/callback.cpp'
-EXTRA['neo98_dynrec_unwind.h'] = ROOT / 'tools/dosbox_pure_dynrec_unwind.h'
+EXTRA['neo98_dynrec_unwind.h'] = ROOT / ('tools/dosbox_pure_dynrec_unwind_linux.h'
+                                         if sys.platform != 'darwin' and platform.machine() in ('aarch64', 'arm64')
+                                         else 'tools/dosbox_pure_dynrec_unwind.h')
 INCLUDED_BY['neo98_dynrec_unwind.h'] = 'src/cpu/core_dynrec.cpp'
 EXPORTS += ['_DBP_Neo98ResumeSize', '_DBP_Neo98ResumeSave', '_DBP_Neo98ResumeLoad', '_DBP_Neo98ResumeLegacySafe']
 
@@ -1950,6 +2106,17 @@ def patch_dynrec_shutdown(text):
 
 def patch_console_resume(text):
     text = replace_once(text, '#include "dos_inc.h"\n', '#include "dos_inc.h"\n#include "neo98_resume.h"\n')
+    # Ctrl+C ends a line that is read (DBP_Neo98CtrlC).
+    text = replace_once(text, '''		default:
+			data[count++]=reg_al;
+			break;
+		}
+		if(dos.echo)''', '''		default:
+			data[count++]=reg_al;
+			if (reg_al == 3 && *size > 1) { *size=count; reg_ax=oldax; return true; } // NEO98
+			break;
+		}
+		if(dos.echo)''')
     return replace_once(text, '\tBit16u count=0;\n\tINT10_SetCurMode();\n', '''\tBit16u count=0;
     INT10_SetCurMode();
     const Bit16u neo98_capacity = *size;
@@ -2012,14 +2179,39 @@ def patch_dos_resume(text):
 			for(;!DBP_IsShuttingDown();) { // DBP: Added exit check to support shutdown/restart
 				DOS_ReadFile(STDIN,&c,&n);
 				if (c == 13 && DBP_Neo98CloseLine()) read = 0; // NEO98: the line of a Close, empty
+				if (c == 3 && DBP_Neo98ConsoleHandle(STDIN) && DBP_Neo98CtrlC()) { DBP_Neo98LineInput(false); return CBRET_NONE; } // NEO98
 ''')
     text = replace_once(text, '''			mem_writeb(data+1,read);
 ''', '''			DBP_Neo98LineInput(false); // NEO98
 			mem_writeb(data+1,read);
 ''')
+    # The character functions 01h and 08h read is Ctrl+C.
+    text = replace_once(text, '''			DOS_ReadFile(STDIN,&c,&n);
+			reg_al=c;
+			dos.echo=false;
+''', '''			DOS_ReadFile(STDIN,&c,&n);
+			dos.echo=false;
+			if (c == 3 && DBP_Neo98ConsoleHandle(STDIN) && DBP_Neo98CtrlC()) return CBRET_NONE; // NEO98
+			reg_al=c;
+''')
+    text = replace_once(text, '''	case 0x08:		/* Direct Character Input, without echo (checks for breaks officially :)*/
+		{
+				Bit8u c;Bit16u n=1;
+				DOS_ReadFile (STDIN,&c,&n);
+''', '''	case 0x08:		/* Direct Character Input, without echo (checks for breaks officially :)*/
+		{
+				Bit8u c=0;Bit16u n=1;
+				DOS_ReadFile (STDIN,&c,&n);
+				if (c == 3 && DBP_Neo98ConsoleHandle(STDIN) && DBP_Neo98CtrlC()) return CBRET_NONE; // NEO98
+''')
+    text = replace_once(text, '''			if (DOS_ReadFile(reg_bx,dos_copybuf,&toread)) {
+''', '''			if (DOS_ReadFile(reg_bx,dos_copybuf,&toread)) {
+				if (toread && dos_copybuf[toread-1] == 3 && DBP_Neo98ConsoleHandle(reg_bx) && DBP_Neo98CtrlC()) { dos.echo=false; return CBRET_NONE; } // NEO98
+''')
     text = replace_once(text, 'bool DBP_Neo98Dos21(); void DBP_Neo98Dos21After(); // NEO98: neo98_files.inc\n',
                         'bool DBP_Neo98Dos21(); void DBP_Neo98Dos21After(); // NEO98: neo98_files.inc\n'
-                        'void DBP_Neo98LineInput(bool); bool DBP_Neo98CloseLine(); // NEO98: neo98_paste.inc\n')
+                        'void DBP_Neo98LineInput(bool); bool DBP_Neo98CloseLine(); // NEO98: neo98_paste.inc\n'
+                        'bool DBP_Neo98CtrlC(); bool DBP_Neo98ConsoleHandle(Bit16u); // NEO98: neo98_files.inc\n')
     return replace_once(text, '\t\t\tBit16u toread=DOS_GetAmount();\n', '''\t\t\tBit16u toread=DOS_GetAmount();
             Neo98ResumeFrame neo98_frame(0x600, [&](DBPArchive& ar, bool apply) {
                 auto amount = toread; ar << amount; if (apply && !ar.had_error) toread = amount;
@@ -2060,23 +2252,46 @@ def patch_resume_busy(text):
 
 
 def patch_paste_keyboard(text):
+    # Pause with Ctrl held is another key, Break: E0 46, and its release at once.
+    text = replace_once(text, '\tcase KBD_pause:\n', '''\tcase KBD_pause:
+		if ((keyb.down[KBD_leftctrl>>3] & (1<<(KBD_leftctrl&7))) || (keyb.down[KBD_rightctrl>>3] & (1<<(KBD_rightctrl&7)))) { // NEO98
+			if (pressed) { KEYBOARD_AddBuffer(0xe0); KEYBOARD_AddBuffer(0x46); KEYBOARD_AddBuffer(0xe0); KEYBOARD_AddBuffer(0xc6); }
+			return;
+		}
+''')
     return text + '\nunsigned KEYBOARD_Neo98Free() { return KEYBUFSIZE - keyb.used; }\nbool KEYBOARD_Neo98Empty() { return keyb.used == 0; }\n'
 
 
 def patch_paste_bios(text):
     return text + """
-unsigned BIOS_Neo98PasteRoom()
+// `frame`: asked by the host between two frames, not by the machine itself.
+// That is an inspection of the memory, as the text screen's: it goes past the
+// TLB and the page tables of a program with paging, whose page fault nobody
+// could handle there.
+static INLINE Bit8u BIOS_Neo98Byte(PhysPt at, bool frame) { return frame ? phys_readb(at) : mem_readb(at); }
+static INLINE Bit16u BIOS_Neo98Word(PhysPt at, bool frame) { return frame ? phys_readw(at) : mem_readw(at); }
+unsigned BIOS_Neo98PasteRoom(bool frame)
 {
     // Pause (Ctrl+NumLock) drops the keys BIOS_AddKeyToBuffer gets.
-    if (mem_readb(BIOS_KEYBOARD_FLAGS2) & 8) return 0;
-    const unsigned start = machine == MCH_PCJR ? 0x1e : mem_readw(BIOS_KEYBOARD_BUFFER_START);
-    const unsigned end = machine == MCH_PCJR ? 0x3e : mem_readw(BIOS_KEYBOARD_BUFFER_END);
-    const unsigned head = mem_readw(BIOS_KEYBOARD_BUFFER_HEAD), tail = mem_readw(BIOS_KEYBOARD_BUFFER_TAIL);
+    if (BIOS_Neo98Byte(BIOS_KEYBOARD_FLAGS2, frame) & 8) return 0;
+    const unsigned start = machine == MCH_PCJR ? 0x1e : BIOS_Neo98Word(BIOS_KEYBOARD_BUFFER_START, frame);
+    const unsigned end = machine == MCH_PCJR ? 0x3e : BIOS_Neo98Word(BIOS_KEYBOARD_BUFFER_END, frame);
+    const unsigned head = BIOS_Neo98Word(BIOS_KEYBOARD_BUFFER_HEAD, frame), tail = BIOS_Neo98Word(BIOS_KEYBOARD_BUFFER_TAIL, frame);
     if (end <= start || head < start || head >= end || tail < start || tail >= end) return 0;
     return ((head + end - start - tail - 2) % (end - start)) / 2;
 }
-bool BIOS_Neo98CapsLock() { return (mem_readb(BIOS_KEYBOARD_FLAGS1) & 0x40) != 0; }
-bool BIOS_Neo98BufferEmpty() { return mem_readw(BIOS_KEYBOARD_BUFFER_HEAD) == mem_readw(BIOS_KEYBOARD_BUFFER_TAIL); }
+// A key of the text, for which BIOS_Neo98PasteRoom found room.
+bool BIOS_Neo98AddKey(Bit16u code, bool frame)
+{
+    if (!frame) return BIOS_AddKeyToBuffer(code);
+    const Bit16u start = machine == MCH_PCJR ? 0x1e : phys_readw(BIOS_KEYBOARD_BUFFER_START);
+    const Bit16u end = machine == MCH_PCJR ? 0x3e : phys_readw(BIOS_KEYBOARD_BUFFER_END), tail = phys_readw(BIOS_KEYBOARD_BUFFER_TAIL);
+    phys_writew(0x400 + tail, code);
+    phys_writew(BIOS_KEYBOARD_BUFFER_TAIL, tail + 2 >= end ? start : (Bit16u)(tail + 2));
+    return true;
+}
+bool BIOS_Neo98CapsLock() { return (phys_readb(BIOS_KEYBOARD_FLAGS1) & 0x40) != 0; }
+bool BIOS_Neo98BufferEmpty(bool frame) { return BIOS_Neo98Word(BIOS_KEYBOARD_BUFFER_HEAD, frame) == BIOS_Neo98Word(BIOS_KEYBOARD_BUFFER_TAIL, frame); }
 """
 
 
@@ -2085,6 +2300,28 @@ def patch_paste_int16(text):
     # a key, so the text comes at the pace the program reads it, the way
     # Windows' keyboard driver answers INT 16h while it pastes.
     text = patch_paste_bios(text)
+    # Break: INT 9 empties the keyboard's buffer, notes the key at 0040:0071
+    # and calls INT 1Bh. Where no program has taken that vector, DOS has it,
+    # and the next character DOS reads is Ctrl+C (DBP_Neo98Dos21).
+    text = replace_once(text, '\tcase 0x46:flags2 |=0x10;break;', '''\tcase 0x46: // NEO98
+		if (flags3 &0x02) { if (flags1 &0x04) BIOS_Neo98Break(); break; }
+		flags2 |=0x10;break;''')
+    text = replace_once(text, '\tcase 0xc6:flags1 ^=0x10;', '\tcase 0xc6:if (flags3 &0x02) break; /* NEO98 */ flags1 ^=0x10;')
+    text = replace_once(text, 'static void add_key(Bit16u code) {\n', '''#include "cpu.h"
+bool DBP_Neo98Unhandled(Bit8u vector); // NEO98: neo98_files.inc
+static void BIOS_Neo98Break(void) {
+	mem_writeb(BIOS_KEYBOARD_FLAGS, 0x80);
+	mem_writeb(BIOS_KEYBOARD_FLAGS2, mem_readb(BIOS_KEYBOARD_FLAGS2) & 0xf7); // it ends a pause
+	const Bit16u start = machine == MCH_PCJR ? 0x1e : mem_readw(BIOS_KEYBOARD_BUFFER_START);
+	mem_writew(BIOS_KEYBOARD_BUFFER_HEAD, start);
+	mem_writew(BIOS_KEYBOARD_BUFFER_TAIL, start);
+	if (DBP_Neo98Unhandled(0x1b)) { BIOS_AddKeyToBuffer(0x2e03); return; }
+	BIOS_AddKeyToBuffer(0);
+	CPU_SW_Interrupt(0x1b, reg_eip); // it returns behind the callback of INT 9
+}
+
+static void add_key(Bit16u code) {
+''')
     return replace_once(text, 'static Bitu INT16_Handler(void) {\n\tBit16u temp=0;\n',
                         'void DBP_Neo98PasteAsked();\nstatic Bitu INT16_Handler(void) {\n\tBit16u temp=0;\n'
                         '\tif (reg_ah == 0x00 || reg_ah == 0x01 || reg_ah == 0x10 || reg_ah == 0x11) DBP_Neo98PasteAsked();\n')
@@ -2238,9 +2475,20 @@ RESUME_COMPAT_EXTRA = {
 # looked at it. Per platform, as the flags are part of the key.
 # - 0.2.40: LfnFail sets dos.errorcode, which every state holds; the DPMI host
 #   takes over the descriptors of an older state (DpmiOldTable).
+# - The code cache of the recompiler is memory of mmap on Linux too: a state
+#   holds none of it (DBPSerialize_CPU_Core_Dynrec), a load starts it empty.
+# - 0.2.42: the host's look between two frames, DOS_Execute for Borland's DOS
+#   extender and the PSP calls of the DPMI host are code only.
+# - 0.2.43: the CD of a CUE sheet or an NRG image is another way to read a
+#   drive, and the player of the CD music is in every state as before. Deleting
+#   with a wildcard keeps an unlink error in a local variable and reports it
+#   through LfnFail. Code only: the range of the mouse in text screens, Break
+#   and Ctrl+C, names of devices behind a path, INT 2Fh 1213h and 1684h, and
+#   the console of a Windows program, during which no state is saved.
 COMPATIBLE_KEYS = {
-    'e52aa02f2b6d': 'fbe7d185adee', # Linux, 0.2.38
-    'c7445d6a1617': '7730e2d0f87a', # macOS, 0.2.38
+    '42f45756bc53': 'fbe7d185adee', # Linux, 0.2.38
+    '5a912047cdf8': 'fbe7d185adee', # Linux ARM64: its own unwind helper, which no state holds
+    '7883761b76c2': '7730e2d0f87a', # macOS, 0.2.38
 }
 
 

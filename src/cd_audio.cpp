@@ -42,6 +42,13 @@ void Render(void *owner, short *out, unsigned frames)
         }
         if (drive.cached != drive.position)
         {
+            if (!drive.disc->Ready(drive.position))
+            {
+                // Nothing of it comes within this block.
+                for (; i < frames; ++i)
+                    out[i * 2] = out[i * 2 + 1] = 0;
+                break;
+            }
             if (drive.disc->ReadAudio(drive.position, 1, drive.sector) != 1)
                 for (auto &b : drive.sector)
                     b = 0;

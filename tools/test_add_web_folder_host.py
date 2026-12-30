@@ -34,6 +34,7 @@ from test_support import window_frame  # noqa: E402
 import win98_c  # noqa: E402
 
 FRAMES = 60
+LATER = 40
 # The windows open where USER places a window by default (the windows before
 # them decide); the places are those in a dialog at 64,55, moved by where it
 # is (the host's tops= listing): the top edge of the etched static's box at
@@ -63,16 +64,20 @@ def main():
     drive, registry = first_logon.clone(out / 'session')
     # My Computer at 38,22 on the desktop; Web Folders at 268,210 in its
     # window; Add Web Folder at 193,135 in that folder.
-    steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer',
+    steps = ['0:wait=Shell_TrayWnd', '0:idle=800', '1:dblclick=38,22', '4:wait=CabinetWClass|My Computer',
              '6:idle=800', '6:dblclick=268,210@CabinetWClass|My Computer',
              '7:wait=CabinetWClass|Web Folders', '10:idle=1000', '10:dblclick=193,135@CabinetWClass|Web Folders']
     steps += [f'{10.3 + i * 0.03:.2f}:shot={out}/f{i:02d}.ppm' for i in range(FRAMES)]
+    # A slow machine opens the wizard later than that: more pictures once its
+    # window is there.
+    steps += ['12.2:wait=#32770|Add Web Folder']
+    steps += [f'{12.2 + i * 0.03:.2f}:shot={out}/f{i:02d}.ppm' for i in range(FRAMES, FRAMES + LATER)]
     # The script ends the host; the deadline of the clock only guards
     # against a hang (the script's clock stops while it waits for the shell,
     # which takes seconds more on a busy machine).
     steps += [f'14:shot={out}/end.ppm', '15:tops=1', '16:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
-               NEO98_HOST_DEADLINE='120', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
+               NEO98_HOST_DEADLINE='220', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
                NEO98_TEST_CAMERA='none')
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_TRACE_CALLS_FROM', 'NEO98_TRACE_PAINT'):
         env.pop(key, None)
@@ -82,7 +87,7 @@ def main():
                                '--crash-report-dir', str(out / 'reports')], cwd=ROOT, env=env, stdout=log,
                               stderr=subprocess.STDOUT, timeout=240).returncode
     text = (out / 'host.log').read_text(errors='replace')
-    shots = [out / f'f{i:02d}.ppm' for i in range(FRAMES)] + [out / 'end.ppm']
+    shots = [out / f'f{i:02d}.ppm' for i in range(FRAMES + LATER)] + [out / 'end.ppm']
     have = all(p.is_file() for p in shots)
     frame = window_frame(text, 'Add Web Folder', '#32770') or (64, 55)
     BOX_HERE = (BOX[0] + frame[0] - 64, BOX[1] + frame[1] - 55)

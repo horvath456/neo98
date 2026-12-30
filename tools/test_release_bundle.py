@@ -147,7 +147,7 @@ class ReleaseBundleTest(unittest.TestCase):
                 path = root / 'tools' / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('')
-            for name in ('tools/freedos_boot', 'LICENSES'):
+            for name in ('tools/freedos_boot', 'tools/direct_setup', 'LICENSES'):
                 (root / name).mkdir()
             for name in ('COPYING', 'THIRD_PARTY.md', 'docs/FREEDOS-BOOT.md',
                          'third_party/dosbox-pure/LICENSE', 'core.so'):
@@ -176,11 +176,13 @@ class ReleaseBundleTest(unittest.TestCase):
 
             with patch.object(linux_app, 'ROOT', root), \
                  patch.object(linux_app, 'native_x64', return_value=True), \
+                 patch.object(linux_app, 'linux_arm64', return_value=False), \
                  patch.object(linux_app, 'core_dylib', return_value=root / 'core.so'), \
                  patch.object(linux_app, 'build_host', side_effect=build) as host_build, \
                  patch.object(linux_app, 'build_fast'), \
                  patch.object(linux_app, 'build_kms_host'), \
                  patch.object(linux_app, 'appimage') as image, \
+                 patch.object(linux_app, 'install_soundfont') as soundfont, \
                  patch.object(linux_app.subprocess, 'run'), \
                  patch('check_release_embedded.check_dependencies', return_value=[]):
                 with patch.dict(os.environ, NEO98_WITH_HOST_MEDIA='1'):
@@ -188,6 +190,7 @@ class ReleaseBundleTest(unittest.TestCase):
                 host_build.assert_called_once()
                 # A release also comes as an AppImage of the same folder.
                 image.assert_called_once_with(out)
+                self.assertTrue(soundfont.call_args.args[1])  # and never without its SoundFont
                 self.assertEqual(bundle.check_host_media(out), [])
                 archive = root / 'build/Neo98-linux-x64.tar.gz'
                 archive.unlink()

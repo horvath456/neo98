@@ -1,0 +1,25 @@
+[Version]
+Signature="$CHICAGO$"
+[Src]
+AddReg=Src.Reg
+[Src.Reg]
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",SourcePath,,"D:\WIN98\"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",SourcePathType,,"5"
+HKLM,"Software\NEO98\ImportedSetup",Finished,1,01,00,00,00
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",HWSetup,,"1"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",WinDir,,"C:\WINDOWS"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",SharedDir,,"C:\WINDOWS"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",SysDir,,"C:\WINDOWS\SYSTEM"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",WinBootDir,,"C:\WINDOWS"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",MachineDir,,"C:\WINDOWS"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",WinAdminDir,,"C:\WINDOWS"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",AppsDir,,"C:"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",BootDir,,"C:\"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",BootHost,,"C:\"
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Setup",HostWinBootDir,,"C:\WINDOWS"
+HKLM,"Software\Microsoft\Windows\CurrentVersion",SystemRoot,,"C:\WINDOWS"
+HKLM,"Software\Microsoft\Windows\CurrentVersion",ConfigPath,,"C:\WINDOWS\config"
+HKLM,"Software\Microsoft\Windows\CurrentVersion",DevicePath,,"C:\WINDOWS\INF"
+HKLM,"Software\Microsoft\Windows\CurrentVersion",MediaPath,,"C:\WINDOWS\media"
+HKLM,"Software\Microsoft\Windows\CurrentVersion",ProgramFilesDir,,"C:\Program Files"
+HKLM,"Software\Microsoft\Windows\CurrentVersion",CommonFilesDir,,"C:\Program Files\Common Files"

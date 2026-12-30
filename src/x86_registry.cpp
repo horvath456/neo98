@@ -199,6 +199,20 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
             return a[2] ? 87u : 0u;
         const Registry::Value *value = nullptr;
         result = store.Query(child, "", value);
+        if (result == 2)
+        {
+            // A key without a default value answers with the empty text, as in Windows 3.1: SCRRUN.DLL's
+            // DllRegisterServer asks a key it has just made and gives up on any other answer.
+            const unsigned capacity = Read32(a[3]);
+            Write32(a[3], 1);
+            if (!a[2])
+                return 0;
+            if (!capacity)
+                return 234;
+            const char zero = 0;
+            Store(a[2], &zero, 1);
+            return 0;
+        }
         if (result)
             return result;
         if (value->type != 1)
@@ -225,6 +239,19 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
         if (a[3]) Write32(a[3], 0);
         const Registry::Value *value = nullptr;
         result = store.Query(key, ReadString(a[1]), value);
+        if (result == 2 && !*ReadString(a[1]) && a[5])
+        {
+            // Windows 98 has a default value for every key: one never set is the empty text. SETUPX.DLL's AddReg
+            // with the flag "only when not set" (2) writes over that, and writes nothing when the query fails.
+            if (a[3]) Write32(a[3], 1);
+            Write32(a[5], 1);
+            // It succeeds without room too: ADVPACK.DLL's registry backup asks with a size of 0 and takes "more
+            // data" for a value to fetch and keep; Windows 98's own record of such a default value says "not set".
+            const char zero = 0;
+            if (a[4] && capacity)
+                Store(a[4], &zero, 1);
+            return 0;
+        }
         if (result)
         {
             if (log && trace_calls)

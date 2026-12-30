@@ -212,7 +212,8 @@ def main():
     out = neo98.output_directory('startup-sound-host')
     env = neo98.tool_environment()
     win98_c.use_pristine()
-    env.update({key: os.environ[key] for key in ('NEO98_WIN98_ROOT', 'NEO98_WIN98_LIVE_ROOT', 'NEO98_WIN98_PRISTINE')})
+    env.update({key: os.environ[key] for key in ('NEO98_WIN98_ROOT', 'NEO98_WIN98_LIVE_ROOT', 'NEO98_WIN98_PRISTINE')
+                if key in os.environ})  # a prepared folder from outside names no live one
     only = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else \
         ['start', 'start-none', 'exit', 'exit-empty']
     if '--binary' in sys.argv:

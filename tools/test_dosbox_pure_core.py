@@ -13,6 +13,7 @@ the exit code has to arrive both times, and nothing may crash.
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -34,11 +35,15 @@ def build_probe(out):
     core = core_dylib()
     binary = out / 'probe-dosbox-pure'
     flags = ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', '-pthread', f'-DNEO98_DOSBOX_CORE="{core}"']
+    # Several tests build the same program, side by side in the suite: each to a
+    # name of its own, moved into place, so that none meets one being written.
+    pending = out / f'.probe-dosbox-pure.{os.getpid()}'
     subprocess.run(['clang++', *flags, str(ROOT / 'tools/probe_dosbox_pure.cpp'),
                     str(ROOT / 'tools/host_dos_vm.cpp'), str(ROOT / 'src/dos_vm.cpp'), str(ROOT / 'src/sound_synth.cpp'),
                     str(ROOT / 'src/sound_microphone.cpp'), str(ROOT / 'src/sound_mixer.cpp'),
                     str(ROOT / 'src/pc_speaker.cpp'), str(ROOT / 'src/volume.cpp'),
-                    '-o', str(binary)], check=True, env=neo98.tool_environment(), cwd=ROOT)
+                    '-o', str(pending)], check=True, env=neo98.tool_environment(), cwd=ROOT)
+    os.replace(pending, binary)
     return binary, core
 
 

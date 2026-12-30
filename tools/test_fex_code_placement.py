@@ -7,9 +7,10 @@ The bound is on emulated accesses, not elapsed time. Also checks every load
 and store result. Run through the shared serial.py test lock.
 """
 if __name__ == '__main__':
+    import platform as _platform
     import sys as _sys
-    if _sys.platform != 'darwin':
-        print('SKIP: the Unicorn, FEX and ARM64 engines run on macOS only; Linux runs x86 code natively')  # macOS only; skipped elsewhere
+    if _sys.platform != 'darwin' and _platform.machine() != 'aarch64':
+        print('SKIP: the Unicorn, FEX and ARM64 engines run on ARM64 hosts only; Linux x64 runs x86 code natively')
         _sys.exit(77)
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ import arm64_run
 
 out = ROOT / 'build/fex-code-placement'
 out.mkdir(exist_ok=True)
-library = ROOT / 'build/unicorn-host/lib/libunicorn.2.dylib'
+library = ROOT / 'build/unicorn-host/lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
 sources = [ROOT / 'tools/test_fex_code_placement.cpp', ROOT / 'src/x86_cpu.cpp',
            ROOT / 'src/x86_cpu_unicorn.cpp', ROOT / 'src/x86_address_space.cpp']
 flags = ['-std=c++20', '-O1']

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <linux/videodev2.h>
@@ -163,18 +164,45 @@ class Linux final: public Platform
         });
         for(auto &item:ordered)if(out.networks<AH_MAX_NETWORKS)out.network[out.networks++]=item;
     }
+    static std::vector<std::string> MountPoints(GVariant *filesystem)
+    {
+        std::vector<std::string> paths;
+        Variant mounts(g_variant_lookup_value(filesystem,"MountPoints",G_VARIANT_TYPE("aay")));
+        for(gsize i=0;mounts&&i<g_variant_n_children(mounts.p);++i)
+        {Variant item(g_variant_get_child_value(mounts.p,i));gsize n=0;const char *s=(const char*)g_variant_get_fixed_array(item.p,&n,1);if(s)paths.emplace_back(s,strnlen(s,n));}
+        return paths;
+    }
+    // The drives this computer runs from. A Raspberry Pi starts from an SD
+    // card, or a USB disk, which UDisks calls removable like any other: no
+    // Windows program is to find the system there, or to eject it.
+    static std::set<std::string> SystemDrives(GVariant *objects)
+    {
+        std::set<std::string> drives;
+        GVariantIter iter;g_variant_iter_init(&iter,objects);const char *path;GVariant *interfaces;
+        while(g_variant_iter_next(&iter,"{&o@a{sa{sv}}}",&path,&interfaces))
+        {
+            Variant owned(interfaces),block(g_variant_lookup_value(interfaces,"org.freedesktop.UDisks2.Block",G_VARIANT_TYPE("a{sv}"))),
+                fs(g_variant_lookup_value(interfaces,"org.freedesktop.UDisks2.Filesystem",G_VARIANT_TYPE("a{sv}")));
+            if(!block||!fs)continue;
+            for(const auto &mount:MountPoints(fs.p))
+                if(mount=="/"||mount=="/boot"||mount.rfind("/boot/",0)==0||mount=="/usr"||mount=="/var"||mount=="/home")
+                    drives.insert(String(block.p,"Drive"));
+        }
+        return drives;
+    }
     void Media(AH_Status &out,std::map<unsigned,Medium> &result)
     {
         Variant reply(Call("org.freedesktop.UDisks2","/org/freedesktop/UDisks2","org.freedesktop.DBus.ObjectManager","GetManagedObjects"));
         if(!reply)return;out.features|=AH_MEDIA;
         Variant objects(g_variant_get_child_value(reply.p,0));
+        const auto system=SystemDrives(objects.p);
         GVariantIter iter;g_variant_iter_init(&iter,objects.p);const char *path;GVariant *interfaces;
         media.clear();
         while(g_variant_iter_next(&iter,"{&o@a{sa{sv}}}",&path,&interfaces))
         {
             Variant owned(interfaces),block(g_variant_lookup_value(interfaces,"org.freedesktop.UDisks2.Block",G_VARIANT_TYPE("a{sv}")));
             if(!block||Number(block.p,"HintIgnore"))continue;
-            std::string drive=String(block.p,"Drive");if(drive.empty()||drive=="/")continue;
+            std::string drive=String(block.p,"Drive");if(drive.empty()||drive=="/"||system.count(drive))continue;
             Variant drive_ifaces(g_variant_lookup_value(objects.p,drive.c_str(),G_VARIANT_TYPE("a{sa{sv}}")));
             Variant props(drive_ifaces?g_variant_lookup_value(drive_ifaces.p,"org.freedesktop.UDisks2.Drive",G_VARIANT_TYPE("a{sv}")):nullptr);
             if(!props)continue;
@@ -188,9 +216,7 @@ class Linux final: public Platform
             if(optical)m.flags|=AH_MEDIA_OPTICAL|AH_MEDIA_READONLY;
             if(compat.find("floppy")!=std::string::npos)m.flags|=AH_MEDIA_FLOPPY;
             if(Number(block.p,"ReadOnly"))m.flags|=AH_MEDIA_READONLY;
-            Variant mounts(g_variant_lookup_value(fs.p,"MountPoints",G_VARIANT_TYPE("aay")));
-            if(mounts&&g_variant_n_children(mounts.p))
-            {Variant first(g_variant_get_child_value(mounts.p,0));gsize n=0;const char *s=(const char*)g_variant_get_fixed_array(first.p,&n,1);if(s){m.path=std::string(s,strnlen(s,n));m.flags|=AH_MEDIA_MOUNTED;}}
+            if(const auto mounts=MountPoints(fs.p);!mounts.empty()){m.path=mounts.front();m.flags|=AH_MEDIA_MOUNTED;}
             media[m.id]=m;result[m.id]=m;
             if(out.media<AH_MAX_MEDIA){auto &entry=out.medium[out.media++];entry.id=m.id;entry.flags=m.flags;Text(entry.name,m.name);}
         }

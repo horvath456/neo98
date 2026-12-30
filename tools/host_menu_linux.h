@@ -3,7 +3,9 @@
 // served by the host between guest pumps.
 #pragma once
 #include "host_menu.h"
+#include "host_send_key.h"
 #include "host_refresh.h"
+#include "host_soundfont.h"
 #include "host_gtk_linux.h"
 #include <SDL.h>
 #include <deque>
@@ -72,9 +74,13 @@ inline bool Perform(const char *name, const char *path)
     else if (action == "network") { request.action = Action::Network; request.value = !linux_state.online; }
     else if (action == "network-wifi") { request.action = Action::Wifi; request.value = !linux_state.wifi; }
     else if (action == "microphone") { request.action = Action::Microphone; request.value = !linux_state.microphone; }
+    else if (action == "soundfont" || action == "soundfont-none") request.action = Action::SoundFont;
+    else if (action == "soundfont-included") { request.action = Action::SoundFont; path = HostSoundFont::IncludedName; }
+    else if (action == "extra-soundfont" || action == "extra-soundfont-none") request.action = Action::ExtraSoundFont;
     else if (action == "update") request.action = Action::Update;
     else if (action == "update-automatic") { request.action = Action::UpdateAutomatic; request.value = !linux_state.update_automatic; }
     else if (action == "ctrl-alt-delete") request.action = Action::CtrlAltDelete;
+    else if (HostSendKey::Find(action.c_str()) >= 0) { request.action = Action::SendKey; request.value = HostSendKey::Find(action.c_str()); }
     else if (action == "seamless") request.action = Action::Seamless;
     else if (action == "seamless-taskbar") request.action = Action::SeamlessTaskbar;
     else if (action == "seamless-windows") request.action = Action::SeamlessWindows;
@@ -98,9 +104,10 @@ inline std::string Describe()
 {
     return "File/open\nFile/quit\nEdit/cut\nEdit/copy\nEdit/paste\n"
            "Machine/pause\nMachine/pause-unfocused\nMachine/reboot\nMachine/reboot-safe\nMachine/report\nMachine/ctrl-alt-delete\n"
+           "Machine/send-ctrl-break\nMachine/send-pause\nMachine/send-insert\nMachine/send-scroll-lock\nMachine/send-f11\nMachine/send-f12\n"
            "Machine/state-save\nMachine/state-load\nMachine/states\n"
            "File/dos-settings\n"
-           "Machine/mouse-release\nMachine/wheel-focus\nMachine/microphone\nView/seamless\nView/seamless-taskbar\n"
+           "Machine/mouse-release\nMachine/wheel-focus\nMachine/microphone\nMachine/soundfont-none\nMachine/soundfont-included\nMachine/soundfont\nMachine/extra-soundfont-none\nMachine/extra-soundfont\nView/seamless\nView/seamless-taskbar\n"
            "View/seamless-windows\nView/seamless-icons\nView/seamless-dock\nView/fullscreen\n"
            "View/scale1\nView/scale2\nView/refresh-60\nView/refresh-monitor\nDrives/drive-d\nDrives/cdrom\nDrives/eject\n"
            "Drives/com1\nDrives/com2\nDrives/com3\nDrives/com4\nNetwork/network\nNetwork/network-listen\nNetwork/network-wifi\n"

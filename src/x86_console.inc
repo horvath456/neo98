@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "gdi.h"
-#ifdef NEO98_NO_UNICORN
+// The terminal of neo98-cli, which only Linux has: on x64 without Unicorn, on
+// ARM64 with it.
+#if defined(NEO98_NO_UNICORN) || defined(__linux__)
+#define NEO98_HOST_CONSOLE
+#endif
+#ifdef NEO98_HOST_CONSOLE
 namespace {
 Application::ConsoleOutput host_console_output = nullptr;
 const Application *host_console_ended[64] = {};
@@ -36,6 +41,12 @@ struct Application::ConsoleState {
                 for(unsigned col=0;cells&&col<w&&col<width;++col)p[row*w+col]=cells[row*width+col];
             delete[] cells;cells=p;width=w;height=h;
             if(x>=w)x=w-1;if(y>=h)y=h-1;return true;
+        }
+        // The window goes with a cursor that leaves it above or below.
+        void Follow(){
+            const int rows=window[3]-window[1],at=int(y);
+            if(at>window[3]){window[3]=short(at);window[1]=short(at-rows);}
+            else if(at<window[1]){window[1]=short(at);window[3]=short(at+rows);}
         }
         void Put(unsigned char ch){
             if(mode&1){
@@ -120,7 +131,7 @@ bool Application::ConsoleText(unsigned row,char *out,unsigned size) const{
     out[n]=0;return true;
 }
 void Application::FreeConsoleState(){
-#ifdef NEO98_NO_UNICORN
+#ifdef NEO98_HOST_CONSOLE
     for (auto *&entry : host_console_ended) if (entry == this) entry = nullptr;
 #endif
     if(console){
@@ -134,12 +145,12 @@ void Application::FreeConsoleState(){
 unsigned Application::ConsoleInputSpace() const { return console ? 256 - console->input_count : 256 - input_count; }
 unsigned Application::ConsoleCodePage() { InitializeNls(); return system_locale.oem; }
 void Application::EndConsoleInput() {
-#ifdef NEO98_NO_UNICORN
+#ifdef NEO98_HOST_CONSOLE
     for (auto *&entry : host_console_ended) if (!entry || entry == this) { entry = this; break; }
 #endif
 }
 bool Application::ConsoleReady() const {return !console||console->input_count!=0||console->pending_lf
-#ifdef NEO98_NO_UNICORN
+#ifdef NEO98_HOST_CONSOLE
     ||HostConsoleEnded(this)
 #endif
     ;}
@@ -283,7 +294,7 @@ unsigned Application::ConsoleApi(ApiName name,const unsigned *a){
                 }
             }
             if(text&&done&&(!(c.input_mode&2)||done==a[2])){Write32(a[3],done);return 1;}
-#ifdef NEO98_NO_UNICORN
+#ifdef NEO98_HOST_CONSOLE
             if (HostConsoleEnded(this) && !c.input_count) { Write32(a[3], done); return 1; }
 #endif
             threads[current_thread].block=9;Suspend(Idle);
@@ -315,7 +326,7 @@ unsigned Application::ConsoleApi(ApiName name,const unsigned *a){
     const int x=static_cast<short>(a[1]),y=static_cast<short>(a[1]>>16);
     switch (name.id)
     {
-    API_CASE("SetConsoleCursorPosition"){if(x<0||y<0||unsigned(x)>=s.width||unsigned(y)>=s.height)return bad(87);s.x=x;s.y=y;return 1;}
+    API_CASE("SetConsoleCursorPosition"){if(x<0||y<0||unsigned(x)>=s.width||unsigned(y)>=s.height)return bad(87);s.x=x;s.y=y;s.Follow();return 1;}
     API_CASE("SetConsoleScreenBufferSize"){if(x<=s.window[2]||y<=s.window[3])return bad(87);return s.Resize(x,y)?1:bad(87);}
     API_CASE("SetConsoleWindowInfo"){
         short rect[4];if(!virtual_memory.Access(a[2],8,false)||!Read(a[2],rect,8))return bad(87);
@@ -327,10 +338,11 @@ unsigned Application::ConsoleApi(ApiName name,const unsigned *a){
         if(a[2]>0x100000||!virtual_memory.Access(a[1],a[2],false)||(a[3]&&!output(a[3],4)))return bad(87);
         unsigned char buffer[1024];for(unsigned i=0;i<a[2];){unsigned n=a[2]-i;if(n>sizeof buffer)n=sizeof buffer;Read(a[1]+i,buffer,n);for(unsigned j=0;j<n;++j)s.Put(buffer[j]);
             if(log&&trace_calls){char line[2070];strcpy(line,"CONSOLE_WRITE data=");const char*hex="0123456789abcdef";unsigned offset=unsigned(strlen(line));for(unsigned j=0;j<n;++j){line[offset++]=hex[buffer[j]>>4];line[offset++]=hex[buffer[j]&15];}line[offset]=0;log(line);}
-#ifdef NEO98_NO_UNICORN
+#ifdef NEO98_HOST_CONSOLE
             if(host_console_output) { InitializeNls(); host_console_output(buffer,n,a[0]==standard_handles[2],system_locale.oem); }
 #endif
             i+=n;}
+        s.Follow();
         if(a[3])Write32(a[3],a[2]);return 1;
     }
     API_CASE("ReadConsoleOutputA") API_CASE("WriteConsoleOutputA"){
@@ -384,6 +396,92 @@ void Application::ConsoleKey(unsigned key,unsigned character,bool down,unsigned 
     memcpy(record+16,&modifiers,4);
     memcpy(console->input[console->input_count++],record,20);
 }
+// --- The console of a program at the MS-DOS Prompt -----------------------
+// Windows 98 runs a console program that DOS starts in the DOS box: the box's
+// screen and keyboard are its console. The process of the window has the
+// console, the program inherits it, and src/x86_dos_vm.cpp carries screen and
+// keys between it and the DOS machine.
+bool Application::OpenConsoleScreen(const DosVm::ConsoleScreen &from,const char *title){
+    FreeConsoleState();
+    const unsigned unused[1]={};
+    if(!from.columns||!from.rows||!ConsoleApi("AllocConsole",unused))return false;
+    auto &s=console->screens[0];
+    if(!s.Resize(from.columns,from.rows)){FreeConsoleState();return false;}
+    for(unsigned i=0;i<from.columns*from.rows;++i)
+        s.cells[i]={(unsigned short)(from.cells[i]&255),(unsigned short)(from.cells[i]>>8)};
+    s.x=from.column<s.width?from.column:s.width-1;s.y=from.row<s.height?from.row:s.height-1;
+    s.output_column=s.x;
+    if(s.cells[s.y*s.width+s.x].attribute)s.attribute=s.cells[s.y*s.width+s.x].attribute;
+    const short window[]={0,0,short(s.width-1),short(s.height-1)};memcpy(s.window,window,sizeof window);
+    snprintf(console->title,sizeof console->title,"%s",title);
+    for(unsigned h:standard_handles)if(auto *entry=console->Find(h))entry->inherit=true;
+    return true;
+}
+// The window of the active screen buffer, up to 80 columns and 50 rows.
+void Application::ConsoleScreenNow(DosVm::ConsoleScreen &out,char *title,unsigned capacity) const{
+    out=DosVm::ConsoleScreen();
+    if(!console)return;
+    snprintf(title,capacity,"%s",console->title);
+    const auto &s=console->screens[console->active];
+    if(!s.cells)return;
+    const int left=s.window[0],top=s.window[1];
+    const int columns=s.window[2]-left+1,rows=s.window[3]-top+1;
+    if(columns<=0||rows<=0)return;
+    out.columns=columns<80?columns:80;out.rows=rows<50?rows:50;
+    for(unsigned row=0;row<out.rows;++row)for(unsigned col=0;col<out.columns;++col){
+        const auto &cell=s.cells[(top+row)*s.width+left+col];
+        out.cells[row*out.columns+col]=(unsigned short)((cell.character&255)|cell.attribute<<8);}
+    const int x=int(s.x)-left,y=int(s.y)-top;
+    const bool there=x>=0&&y>=0&&x<int(out.columns)&&y<int(out.rows);
+    out.column=there?unsigned(x):0;out.row=there?unsigned(y):0;
+    // The height of the cursor in the eight lines of INT 10h.
+    unsigned lines=(s.cursor_size*8+50)/100;if(!lines)lines=1;
+    out.start=there&&s.cursor_visible?8-lines:0x20;out.end=there&&s.cursor_visible?7:0;
+}
+bool Application::TakeConsoleKey(unsigned &key,unsigned &scan,bool &extended,bool &down){
+    while(console&&console->input_count){
+        unsigned char record[20];memcpy(record,console->input[0],20);
+        memmove(console->input,console->input+1,(--console->input_count)*20);
+        if(record[0]!=1)continue;
+        key=record[10]|record[11]<<8;scan=record[12]|record[13]<<8;
+        extended=(record[17]&1)!=0;down=record[4]!=0;
+        return true;
+    }
+    return false;
+}
+unsigned Application::ConsoleKeyRoom() const {return console?256-console->input_count:0;}
+bool Application::ConsoleProcessesInput() const {return console&&(console->input_mode&1);}
+// Ctrl+C (0) and Break (1) go to every console program of this console. A
+// program without a handler ends with STATUS_CONTROL_C_EXIT; the handlers run
+// on a thread of their own, the last one first (GenerateConsoleCtrlEvent).
+// When the window closes (2) the handlers may still save something; the
+// program ends after them whatever they answer.
+void Application::ConsoleControlAll(unsigned event,bool terminate){
+    for(auto *process:session_processes)
+        if(process&&process!=this&&console&&process->console==console&&process->image.Subsystem()==3&&
+           process->state!=Exited&&process->state!=Failed){
+            if(terminate&&!process->console_ctrl_count)process->TerminateSelf(0xc000013a);else process->ConsoleControl(event);
+        }
+}
+void Application::ConsoleControl(unsigned event){
+    if(!event&&console_ignore_ctrl_c)return;
+    if(!console_ctrl_count){TerminateSelf(0xc000013a);return;}
+    struct Binding{unsigned p=User::CurrentProcess(),t=User::CurrentThread();~Binding(){User::BindTask(p,t);}} binding;
+    User::BindTask(process_id,ThreadId());
+    if(!threads[current_thread].context||!Check(cpu->Restore(threads[current_thread].context)))return;
+    const unsigned args[]={0,0,ConsoleControlThread,event,0,0};
+    if(const unsigned handle=CreateThread(args))ThreadApi("CloseHandle",&handle);
+}
+void Application::RunConsoleControlThread(){
+    const unsigned a[]={Read32(Register(Reg::Esp)+4),0};
+    if(a[0]==2){
+        unsigned handlers[32],i=console_ctrl_count;memcpy(handlers,console_ctrl_handlers,i*4);
+        while(i&&state!=Exited&&state!=Failed&&!Call(handlers[--i],a,1));
+        if(state!=Exited&&state!=Failed)TerminateSelf(0xc000013a);
+    }
+    else ConsoleApi("GenerateConsoleCtrlEvent",a);
+    if(state!=Failed&&state!=Exited)threads[current_thread].done=true;
+}
 unsigned long long Application::ConsoleFrameHash() const { return console ? console->frame_hash : 0; }
 const unsigned *Application::ConsolePixels(){
     // A display in low power or off shows black until the next input.
@@ -391,7 +489,7 @@ const unsigned *Application::ConsolePixels(){
     // A console executable may also own a GUI (NFS II uses DirectDraw).
     // Follow the same focus rule as RawKey, and let an exclusive display
     // take over even before its window has received keyboard focus.
-    if(!console || User::WindowProcess(User::GetFocus()) || User::ScreenModeActive() || User::ExclusiveMode())return nullptr;
+    if(!console || dos_vm || User::WindowProcess(User::GetFocus()) || User::ScreenModeActive() || User::ExclusiveMode())return nullptr;
     // Console executables can also open GUI windows (for example SDL 1.2).
     // Let USER display the visible foreground window instead of covering it
     // with the console's text buffer; retain the text view when it closes.

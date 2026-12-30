@@ -90,7 +90,7 @@ class UnicornCpu final : public Cpu
   public:
     unsigned ImageDataPageSize() const override
     {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__aarch64__)
         return getpagesize() == 16384 ? 16384 : 0;
 #else
         return 0;
@@ -513,7 +513,13 @@ class UnicornCpu final : public Cpu
     }
     unsigned InvalidateCode(unsigned address, unsigned size) override
     {
-        return uc_ctl_remove_cache(uc, address, (unsigned long long)address + size);
+        // One page at a time: Unicorn turns the start into a RAM address once
+        // and counts on from there, which is wrong across its mapped blocks.
+        const unsigned long long end = (unsigned long long)address + size;
+        for (unsigned long long at = address; at < end; at = (at | 0xfff) + 1)
+            if (const unsigned error = uc_ctl_remove_cache(uc, at, (at | 0xfff) + 1 < end ? (at | 0xfff) + 1 : end))
+                return error;
+        return CpuError::Ok;
     }
     unsigned FlushCode() override { return uc_ctl_flush_tb(uc); }
     // Unicorn keeps its RAM blocks to itself.

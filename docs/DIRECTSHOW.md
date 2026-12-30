@@ -68,9 +68,10 @@ host bytes into the guest by itself (`X86::Cpu::MapHost`), and
 | native, Linux x86-64 | the guest's pages are mappings of one memory file | a memory file (`linux_shared_memory.h`) |
 | Unicorn | two regions on the same host bytes | pages of the allocator (a memory file on Linux x86-64) |
 | FEXCore, macOS | its window remaps the host pages (`mach_vm_remap`) | pages of the allocator, aligned to the host's page |
+| FEXCore, Linux ARM64 | its window maps the pages again (`mremap`), which become pages of a memory file first | pages of the allocator, aligned to the host's page |
 | ARM64 processes | its page tables point at the same host pages | pages of the allocator |
 
-FEXCore shares whole host pages, 16 KiB on Apple Silicon: there a ring whose
+FEXCore shares whole host pages, 16 KiB on Apple Silicon and on a Raspberry Pi 5: there a ring whose
 half is not a multiple of four pages cannot be made and code 1 answers -1,
 as the VxD does for what it cannot reserve. QUARTZ.DLL asks only for rings of
 a multiple of the allocation granularity, 64 KiB (it checks the size with

@@ -8,6 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / 'tools'))
 import neo98
+import win98_c
 from native_app import build_host
 SOURCE = r'''
 /* No C library is linked (/nodefaultlib); some clang versions still call
@@ -73,6 +74,7 @@ void mainCRTStartup(void) {
 }
 '''
 def main():
+    system_tree = win98_c.use_pristine()
     out = ROOT / 'build/accelerator-module'; out.mkdir(parents=True, exist_ok=True)
     env = neo98.tool_environment()
     libs=[]
@@ -93,7 +95,9 @@ def main():
     env.update(SDL_VIDEODRIVER='dummy',SDL_AUDIODRIVER='dummy',NEO98_HOST_DEADLINE='10',NEO98_HOST_MENU='8:quit')
     env.pop('NEO98_HOST_INPUT',None);env.pop('NEO98_HOST_SHOT',None)
     with (out/'host.log').open('w') as log:
-        result=subprocess.run([str(host),'-',str(ROOT/'build/generated/notepad-fixedsys.fnt'),'--system-tree','--exe',str(exe),'--quiet'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=30)
+        result=subprocess.run([str(host),'-',str(ROOT/'build/generated/notepad-fixedsys.fnt'),'--exe',str(exe),
+                               # Nothing this run writes reaches the folder that the other tests copy.
+                               '--system-tree',str(system_tree),'--ram-drive','--no-registry-file','--quiet'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=30)
     text=(out/'host.log').read_text()
     assert result.returncode==0 and 'NEO98 HOST exited code=0 ' in text,text[-4000:]
     print('ACCELERATOR MODULE PASS: same resource ID in EXE and original VB DLL, cached handle, full copy, translation with and without Alt, loaded-table lifetime')

@@ -67,13 +67,14 @@ def main():
     def shot(t, name):
         return [f'{t}:shot={out}/{name}.ppm', f'{t}:tops=1']
     steps = ['0:wait=Shell_TrayWnd', '1:dblclick=38,22', '2:wait=CabinetWClass|My Computer',
-             f'3:dblclick={places["caption"]}', r'5:guestopen=C:\WINDOWS\COMMAND.COM', '6:wait=tty',
+             f'3:dblclick={places["caption"]}', '5:idle=1000',  # My Computer has loaded its view
+             r'5:guestopen=C:\WINDOWS\COMMAND.COM', '6:wait=tty',
              *shot(8, 'dos'), '9:click=740,500', *shot(11, 'explorer'),
              '12:keydown=12', '12:key=46', '12:keyup=12', '12:wait=#32768', '13:key=1b',
              f'14:click={places["dos click"]}', *shot(16, 'dos-back'),
              '17:click=740,500', *shot(19, 'explorer-again'), '21:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
-               NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_DEADLINE='60',
+               NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_DEADLINE='120',
                NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_TRACE_CALLS_FROM', 'NEO98_TRACE_PAINT'):
         env.pop(key, None)
@@ -83,7 +84,7 @@ def main():
                 '--system-tree', str(win98_c.use_pristine()), '--drive-c', str(drive),
                 '--registry', str(registry), '--desktop', '800x600', '--exe', r'C:\WINDOWS\EXPLORER.EXE',
                 '--quiet', '--crash-report-dir', str(out / 'reports')], cwd=ROOT, env=env,
-                stdout=log, stderr=subprocess.STDOUT, timeout=90).returncode
+                stdout=log, stderr=subprocess.STDOUT, timeout=150).returncode
         text = (out / 'host.log').read_text(errors='replace')
         checks = {'normal exit': code == 0 and not any(s in text for s in
                   ('CRASHREPORT', 'NEO98 HOST failed', 'timed out', 'deadline reached'))}

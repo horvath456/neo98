@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build the pinned FEXCore for the arm64 hosts, macOS and Linux, with the NEO98 patches.
+"""Build the pinned FEXCore for the ARM64 hosts, macOS and Linux, with the NEO98 patches.
 
 FEXCore is the second x86 engine behind X86::Cpu. This script downloads the revisions pinned in
 fex/dependencies.json into build/fex-host/downloads, checks their sha256,
@@ -9,9 +9,9 @@ and builds only the FEXCore static libraries into build/fex-host/build.
 build/fex-host belongs to the worktree it lies in; it is never shared.
 
 The build is skipped while the stamp matches: same pins, same patches, same
-compatibility headers, same compiler and CMake arguments. The macOS host uses
-it, and the Linux host for 64-bit ARM, which a Linux x64 PC can cross-build
-with NEO98_CROSS=linux-arm64 (docs/LINUX-ARM64.md).
+compatibility headers, same compiler and CMake arguments. The hosts of Linux
+x64 do not use it, but such a PC can cross-build it for 64-bit ARM with
+NEO98_CROSS=linux-arm64 (docs/LINUX-ARM64.md).
 
     build/analysis-venv/bin/python tools/build_fex_host.py [--force] [--jobs N]
 """
@@ -42,20 +42,22 @@ BUILD = OUT / 'build'
 # The libraries a runner links, in link order.
 LIBRARIES = ['FEXCore/Source/libFEXCore.a', 'FEXCore/Source/libFEXCore_Base.a', 'FEXCore/Source/libJemallocDummy.a',
              'External/fmt/libfmt.a', 'External/xxhash/cmake_unofficial/libxxhash.a',
-             'External/SoftFloat-3e/libsoftfloat_3e.a', 'External/cephes/libcephes_128bit.a',
+             # cephes calls SoftFloat, and the linker of Linux reads an archive once.
+             'External/cephes/libcephes_128bit.a', 'External/SoftFloat-3e/libsoftfloat_3e.a',
              'External/tiny-json/libtiny-json.a']
 TARGETS = [path for path in LIBRARIES]
 
 
+MACOS = sys.platform == 'darwin'
+
+
 def compatibility_flags():
-    """Darwin lacks headers that FEXCore includes; Linux has them."""
-    if sys.platform != 'darwin':
-        return []
-    return ['-idirafter', str(COMPAT), '-include', str(COMPAT / 'fex_darwin_prelude.h')]
+    """The Linux headers FEXCore expects, where the system has none."""
+    return ['-idirafter', str(COMPAT), '-include', str(COMPAT / 'fex_darwin_prelude.h')] if MACOS else []
 
 
 def cmake_arguments():
-    linux = sys.platform == 'linux'
+    flags = ' '.join(compatibility_flags())
     return ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF', '-DBUILD_THUNKS=OFF',
             '-DBUILD_FEXCONFIG=OFF', '-DBUILD_FEX_LINUX_TESTS=OFF', '-DBUILD_STEAM_SUPPORT=OFF',
             '-DENABLE_FEX_ALLOCATOR=OFF', '-DENABLE_JEMALLOC_GLIBC_ALLOC=OFF', '-DENABLE_ASSERTIONS=OFF',
@@ -64,14 +66,17 @@ def cmake_arguments():
             # LIBRARIES needs the bundled archives and compile_flags uses their headers.
             '-DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON', '-DCMAKE_DISABLE_FIND_PACKAGE_xxhash=ON',
             '-DCMAKE_DISABLE_FIND_PACKAGE_range-v3=ON', '-DCMAKE_DISABLE_FIND_PACKAGE_unordered_dense=ON',
-            # Tuned for every Apple silicon Mac, not only the one that builds. On
-            # Linux for the Cortex-A53 of the Raspberry Pi 3 and Zero 2 W.
-            '-DTUNE_CPU=' + ('cortex-a53' if linux else 'apple-m1'),
-            *(['-DNEO98_CORE_ONLY=ON'] if linux else []), *cross_arm64.cmake_arguments(),
+            # Tuned for every Apple silicon Mac, not only the one that builds.
+            # On Linux plain ARMv8.0, which the Raspberry Pi 4 has; what the
+            # translated code uses is decided at run time (host_fex_platform.h).
+            # The cross build is for the Cortex-A53 of the Raspberry Pi 3 and Zero 2 W.
+            '-DTUNE_CPU=' + ('apple-m1' if MACOS else 'cortex-a53' if cross_arm64.requested() else 'none'),
             # Plain objects, not LTO bitcode: every runner links FEXCore, and
             # bitcode ties the link to the exact LLVM that compiled it.
             '-DENABLE_LTO=OFF',
-            f'-DCMAKE_CXX_FLAGS={" ".join(compatibility_flags())}']
+            *([f'-DCMAKE_CXX_FLAGS={flags}'] if MACOS else
+              # No C++ module is built, and the scanner for them is a package of its own on Debian.
+              ['-DNEO98_LIBRARY_ONLY=ON', '-DCMAKE_CXX_SCAN_FOR_MODULES=OFF']), *cross_arm64.cmake_arguments()]
 
 
 def include_directories():

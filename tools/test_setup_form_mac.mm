@@ -19,6 +19,23 @@ static void Capture(NSView *view, NSString *path)
     [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
 }
 
+// How much of the bar is drawn in its colour, in percent.
+static int Filled(NSProgressIndicator *bar)
+{
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.8]]; // it glides to its value
+    NSBitmapImageRep *image = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
+    [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:image];
+    const NSInteger y = image.pixelsHigh / 2;
+    NSColor *empty = [image colorAtX:image.pixelsWide - 20 y:y];
+    NSInteger filled = 0;
+    for (NSInteger x = 0; x < image.pixelsWide; ++x)
+    {
+        NSColor *color = [image colorAtX:x y:y];
+        filled += fabs(color.redComponent - empty.redComponent) + fabs(color.blueComponent - empty.blueComponent) > .15;
+    }
+    return int(100 * filled / image.pixelsWide);
+}
+
 int main()
 {
     @autoreleasepool
@@ -107,7 +124,28 @@ int main()
         const NSRect keyFrame = assistant->keyField.frame;
         for (int round = 0; round < 3; ++round)
         {
+            // The setup without QEMU has no screen to show: a small window with a bar that knows how far it is.
+            const CGFloat top = NSMaxY(window.frame);
+            assistant->inMachine = NO;
             [assistant showForm:NO];
+            Check(assistant->previewView.hidden && assistant->isoField.hidden && assistant->logScroll.hidden &&
+                  NSHeight(window.contentView.frame) < 250 && NSMaxY(window.frame) == top, "small progress page, its title bar in place");
+            [assistant line:"setup: installing Windows 98"];
+            [assistant line:"progress: 42"];
+            Check(!assistant->progress.indeterminate && assistant->progress.doubleValue == 42 &&
+                  [assistant->percentLabel.stringValue isEqual:@"42 %"] && !assistant->inMachine &&
+                  [assistant->logView.string rangeOfString:@"progress"].location == NSNotFound, "the percentage goes into the bar, not into the log");
+            Check(abs(Filled(assistant->progress) - 42) <= 2, "the bar is filled as far as it says");
+            if (!round) Capture(window.contentView, @"build/setup-percent.png");
+            [assistant toggleDetails:nil];
+            Check(!assistant->logScroll.hidden && NSMinY(assistant->progress.frame) - NSMaxY(assistant->logScroll.frame) >= 20 &&
+                  NSMinY(assistant->logScroll.frame) - NSMaxY(assistant->cancelButton.frame) >= 20, "the log has its place in the small window");
+            if (!round) Capture(window.contentView, @"build/setup-percent-details.png");
+            [assistant toggleDetails:nil];
+            // It goes on in a QEMU machine.
+            [assistant line:"progress: none"];
+            Check(assistant->inMachine && assistant->progress.indeterminate && !assistant->percentLabel.stringValue.length &&
+                  NSMaxY(window.frame) == top, "the machine's screen has its place, and nothing claims to know how far it is");
             Check(assistant->logScroll.hidden && assistant->isoField.hidden && !assistant->previewView.hidden,
                   "progress page hides form and technical details");
             Check(NSMinY(assistant->progress.frame) - NSMaxY(assistant->previewView.frame) >= 24 &&

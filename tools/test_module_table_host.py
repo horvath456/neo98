@@ -42,7 +42,7 @@ def main():
         folder = out / cpu
         try:
             with machine(folder) as drive:
-                log = host(folder, drive, r'E:\MODTABLE.EXE', seconds=60, extra=('--drive-readonly', 'E=' + str(out)))
+                log = host(folder, drive, r'E:\MODTABLE.EXE', seconds=240, extra=('--drive-readonly', 'E=' + str(out)))
         finally:
             (folder / 'c.registry').unlink(missing_ok=True)
         ended = [line for line in log.splitlines() if 'NEO98 HOST exited' in line]

@@ -45,3 +45,20 @@ void mainCRTStartup(void)
  MSG msg;while(GetMessageA(&msg,0,0,0))DispatchMessageA(&msg);
  ExitProcess(0);
 }
+
+/* The compiler may clear or copy a structure with a call of these. */
+void *memset(void *p, int c, unsigned n)
+{
+    unsigned char *q = p;
+    while (n--)
+        *q++ = (unsigned char)c;
+    return p;
+}
+void *memcpy(void *to, const void *from, unsigned n)
+{
+    unsigned char *q = to;
+    const unsigned char *p = from;
+    while (n--)
+        *q++ = *p++;
+    return to;
+}

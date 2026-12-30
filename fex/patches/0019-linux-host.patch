@@ -1,65 +1,147 @@
+NEO98 links FEXCore alone. On Linux the frontends of FEX (FEXServer,
+FEXInterpreter, binfmt_misc files) would ask for submodules and packages the
+build does not need; NEO98_LIBRARY_ONLY leaves them out, as APPLE does.
+sincos has its glibc name again there. The guest has one processor, number 0,
+on Linux as on macOS, and the guard behind a code buffer is a page of the
+host, whatever its size.
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -617,16 +617,17 @@
+@@ -617,16 +617,16 @@
  add_subdirectory(CodeEmitter/)
  add_subdirectory(FEXCore/)
  
 -if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE)
-+# NEO98: only FEXCore, on Linux too (NEO98_CORE_ONLY); the programs of FEX need far more to build.
-+if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT NEO98_CORE_ONLY)
++if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT NEO98_LIBRARY_ONLY)
    # Binfmt_misc files must be installed prior to Source/ installs
    add_subdirectory(Data/binfmts/)
  endif()
  
 -if (NOT APPLE)
-+if (NOT APPLE AND NOT NEO98_CORE_ONLY)
++if (NOT APPLE AND NOT NEO98_LIBRARY_ONLY)
  add_subdirectory(Source/)
  endif()
  
 -if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE)
-+if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT NEO98_CORE_ONLY)
++if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT NEO98_LIBRARY_ONLY)
    add_subdirectory(Data/AppConfig/)
  endif()
  
 --- a/FEXCore/Source/Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h
 +++ b/FEXCore/Source/Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h
-@@ -373,8 +373,10 @@
+@@ -373,6 +373,8 @@
  #ifdef _WIN32
      sin = ::sin(src);
      cos = ::cos(src);
--#else
-+#elif defined(__APPLE__)
-     __sincos(src, &sin, &cos); // NEO98 spike: Darwin spells glibc sincos as __sincos
-+#else
++#elif !defined(__APPLE__)
 +    sincos(src, &sin, &cos);
+ #else
+     __sincos(src, &sin, &cos); // NEO98 spike: Darwin spells glibc sincos as __sincos
  #endif
-     return VectorScalarF64Pair {sin, cos};
-   }
+--- a/FEXCore/Source/Interface/Core/CPUID.cpp
++++ b/FEXCore/Source/Interface/Core/CPUID.cpp
+@@ -101,9 +101,9 @@
+ } // namespace ProductNames
+ 
+ static uint32_t GetCPUID_Syscall() {
+-  uint32_t CPU {};
+-  FHU::Syscalls::getcpu(&CPU, nullptr);
+-  return CPU;
++  // NEO98: the guest's machine has one processor, whichever core of the host
++  // runs it, and HostFeatures::CPUMIDRs describes that one only.
++  return 0;
+ }
+ 
+ struct CPUFamily {
+--- a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+@@ -280,12 +280,8 @@
+   // Node in x1
+   add(ARMEmitter::Size::i64Bit, ARMEmitter::Reg::r1, ARMEmitter::Reg::rsp, 4);
+ 
+-#ifdef __APPLE__
+-  // NEO98 spike: no Linux getcpu syscall on Darwin, report CPU 0 node 0.
++  // NEO98: the guest's machine has one processor: CPU 0, node 0.
+   str(ARMEmitter::XReg::zr, ARMEmitter::Reg::rsp, 0);
+-#else
+-  svc(0);
+-#endif
+   // On updated signal mask we can receive a signal RIGHT HERE
+ 
+   // Load the values returned by the kernel
 --- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
 +++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
-@@ -126,12 +126,8 @@
+@@ -2,7 +2,6 @@
+ #pragma once
+ #ifdef __APPLE__
+ #include <pthread.h>
+-#include <unistd.h>
+ #endif
+ #include <FEXCore/Utils/CompilerDefs.h>
+ #include <FEXCore/Utils/EnumOperators.h>
+@@ -12,6 +11,7 @@
+ #include <stdlib.h>
+ #include <malloc.h>
+ #include <sys/mman.h>
++#include <unistd.h>
  #else
- #define NEO98_MAP_JIT(Execute) 0
- #endif
--#ifdef __APPLE__
- // NEO98: callers test the result against nullptr, mmap fails with MAP_FAILED.
- #define NEO98_MAPPED(Ptr) ((Ptr) == MAP_FAILED ? nullptr : (Ptr))
--#else
--#define NEO98_MAPPED(Ptr) (Ptr)
--#endif
- inline void* VirtualAlloc(size_t Size, bool Execute = false, bool Commit = true) {
-   return NEO98_MAPPED(FEXCore::Allocator::mmap(nullptr, Size, PROT_READ | PROT_WRITE | (Execute ? PROT_EXEC : 0), MAP_PRIVATE | MAP_ANONYMOUS | NEO98_MAP_JIT(Execute), -1, 0));
+ #define NTDDI_VERSION 0x0A000005
+ #include <memoryapi.h>
+@@ -178,12 +178,12 @@
  }
-@@ -148,6 +144,12 @@
-   NEO98JitWriteScope() { if (Depth++ == 0) pthread_jit_write_protect_np(0); }
-   ~NEO98JitWriteScope() { if (--Depth == 0) pthread_jit_write_protect_np(1); }
- };
-+#else
-+// NEO98: on Linux the pages of translated code are writable and executable at once.
-+struct NEO98JitWriteScope {
-+  NEO98JitWriteScope() {}
-+  ~NEO98JitWriteScope() {}
-+};
- #endif
  
- inline void VirtualFree(void* Ptr, size_t Size) {
+ // NEO98: Size bytes whose last FEX page (4 KiB) is inaccessible, a guard
+-// behind the usable part. Apple silicon has 16 KiB pages and refuses mprotect
+-// on MAP_JIT memory, so the guard there is a PROT_NONE host page mapped over
+-// the tail of a slightly larger reservation, placed so that it begins exactly
+-// FEX_PAGE_SIZE bytes before the end. Returns nullptr when the memory cannot
+-// be had; VirtualFreeWithTailGuard releases it.
+-#ifdef __APPLE__
++// behind the usable part. The pages of the host may be larger (16 KiB on Apple
++// silicon and on a Raspberry Pi 5), where 4 KiB cannot be protected alone, and
++// macOS refuses mprotect on MAP_JIT memory. So the guard is a PROT_NONE host
++// page mapped over the tail of a slightly larger reservation, placed so that
++// it begins exactly FEX_PAGE_SIZE bytes before the end. Returns nullptr when
++// the memory cannot be had; VirtualFreeWithTailGuard releases it.
+ inline size_t NEO98HostPage() {
+   return static_cast<size_t>(getpagesize());
+ }
+@@ -191,13 +191,11 @@
+   const size_t Host = NEO98HostPage();
+   return (Size + Host - 1) / Host * Host + Host;
+ }
+-#endif
+ inline void* VirtualAllocWithTailGuard(size_t Size, bool Execute = false) {
+   constexpr size_t Guard = 4096; // FEXCore::Utils::FEX_PAGE_SIZE
+-#ifdef __APPLE__
+   const size_t Host = NEO98HostPage(), Total = NEO98GuardedBytes(Size);
+   auto* Base = static_cast<uint8_t*>(VirtualAlloc(Total, Execute));
+-  if (!Base) {
++  if (!Base || Base == MAP_FAILED) {
+     return nullptr;
+   }
+   uint8_t* Tail = Base + Total - Host;
+@@ -206,24 +204,13 @@
+     return nullptr;
+   }
+   return Tail + Guard - Size;
+-#else
+-  auto* Ptr = static_cast<uint8_t*>(VirtualAlloc(Size, Execute));
+-  if (Ptr && !VirtualProtect(Ptr + Size - Guard, Guard, ProtectOptions::None)) {
+-    LogMan::Msg::EFmt("Failed to mprotect the guard page of an allocation.");
+-  }
+-  return Ptr;
+-#endif
+ }
+ inline void VirtualFreeWithTailGuard(void* Ptr, size_t Size) {
+-#ifdef __APPLE__
+   // The guard begins FEX_PAGE_SIZE before the end and the reservation Total
+   // bytes before the guard's end.
+   const size_t Total = NEO98GuardedBytes(Size);
+   auto* End = static_cast<uint8_t*>(Ptr) + Size - 4096 + NEO98HostPage();
+   FEXCore::Allocator::munmap(End - Total, Total);
+-#else
+-  FEXCore::Allocator::munmap(Ptr, Size);
+-#endif
+ }
+ 
+ inline void VirtualTHPControl(const void* Ptr, size_t Size, THPControl Control) {

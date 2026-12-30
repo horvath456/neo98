@@ -691,11 +691,14 @@ void MenuBlit(Gdi::HDC target,unsigned bitmap,int x,int y){
 // Popup drawing runs at the menu thread's USER wait, never in Render.
 // A private buffer stays unpublished while WM_DRAWITEM yields or destroys
 // the menu. Render keeps showing the previous complete one.
+bool PopupSlideDue();
 bool PendingPopupPaint(){
  for(const auto&v:popup_views){const auto*w=v.used?Find(v.popup.window):nullptr;
   if(!w||v.painting||!IsVisible(v.popup.window)||!FindMenu(v.popup.menu))continue;
   if((active_thread&&w->thread!=active_thread)||(active_process&&w->process!=active_process))continue;
-  if(v.painted_generation!=dirty.generation)return true;
+  // A frame of the slide that is due wakes the menu's thread, whichever it
+  // is: it composes at its wait, as the dirty screen once made it do.
+  if(v.painted_generation!=dirty.generation||(v.slide&&PopupSlideDue()))return true;
  }return false;
 }
 // "Animate windows, menus and lists" (bit 1 of the preferences mask,
@@ -708,6 +711,15 @@ bool PendingPopupPaint(){
 // off. Measured in Windows 98 SE under QEMU, frame by frame; Windows 95 has
 // no menu animation.
 constexpr unsigned PopupSlideTime=175;
+// The slide shows a frame every 16 ms. PaintPopupMenus once left the screen
+// dirty after each, and whoever composes did so at once: the menu's thread
+// and the host's loop drew 2300 whole screens in the 175 ms of one desktop
+// menu, and on a desktop of 2560 by 1440 nothing else ran meanwhile.
+// shortcut: 60 frames a second whatever the display shows; take the rate
+// of the display when a slide at 120 Hz matters.
+constexpr unsigned PopupSlideFrame=16;
+bool popup_sliding=false;unsigned popup_slide_frame=0;
+bool PopupSlideDue(){return popup_sliding&&MessageClock()-popup_slide_frame>=PopupSlideFrame;}
 void StartPopupSlide(PopupView&v){
  v.slide=0;
  if(!(settings.preferences&2)||!(v.popup.animation&0x3c00)||JournalPlaybackQuiet())return;
@@ -854,8 +866,8 @@ void PaintPopupMenus(){
   Gdi::RestoreDC(screen,saved);
   screen=previous;
  }
- // The next frame goes on with the slide.
- if(sliding)dirty=true;
+ // The next frame goes on with the slide, once it is due (PopupSlideDue).
+ popup_sliding=sliding;popup_slide_frame=MessageClock();
 }
 
 namespace {

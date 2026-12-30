@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """clear prediction addresses without touching four MiB per discard."""
 if __name__ == '__main__':
+    import platform as _platform
     import sys as _sys
-    if _sys.platform != 'darwin':
-        print('SKIP: the Unicorn, FEX and ARM64 engines run on macOS only; Linux runs x86 code natively')  # macOS only; skipped elsewhere
+    if _sys.platform != 'darwin' and _platform.machine() != 'aarch64':
+        print('SKIP: the Unicorn, FEX and ARM64 engines run on ARM64 hosts only; Linux x64 runs x86 code natively')
         _sys.exit(77)
 import subprocess
 from native_app import ROOT

@@ -5,9 +5,10 @@
 // docs/DIRECTSHOW.md).
 //
 // Each engine maps host bytes into the guest by itself. Unicorn points a
-// region at them. FEXCore on macOS remaps the host pages into its window with
-// mach_vm_remap, so the guest offset and the host offset must agree modulo the
-// host's page (16 KiB). The machine of ARM64 processes puts them in its page
+// region at them. FEXCore maps the host pages into its window a second time
+// (tools/host_fex_platform.h; Linux makes them pages of a memory file first),
+// so the guest offset and the host offset must agree modulo the host's page
+// (16 KiB on a Mac and on a Raspberry Pi 5). The machine of ARM64 processes puts them in its page
 // tables. Ordinary pages of the allocator do for all three. They are aligned
 // to the host's page here, and a saved state follows them like any other
 // block of the heap.

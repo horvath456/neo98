@@ -373,7 +373,8 @@ showed the race without the other hook: the new program came in front while
 the starter waited for its second thread, and lost the foreground to the
 starter's window. A process another one has just started waits while the
 thread that started it goes on, until that thread waits for something other
-than the answer of a thread of its own process (`Application::HeldByStarter`);
+than the answer or the end of a thread of its own process
+(`Application::HeldByStarter`);
 the program then comes in front under the hook too. `NEO98_TEST_HOLD_STARTER`
 holds the starter instead and still brings the old order about, as it is
 meant to.

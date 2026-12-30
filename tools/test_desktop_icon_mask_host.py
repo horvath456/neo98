@@ -17,9 +17,10 @@ def main():
         exe.with_suffix('.OUT').unlink(missing_ok=True)
         with machine(out / 'run') as drive:
             host(out / 'run', drive, r'E:\TEST.EXE',
-                 steps=f'2:mask={out}/first.pgm;2:shot={out}/first.ppm;'
+                 # The fixture moves the icon 4 s after its window is there, and removes it after 8 s.
+                 steps=f'0:wait=NEO98MaskShell;2:mask={out}/first.pgm;2:shot={out}/first.ppm;'
                        f'6:mask={out}/moved.pgm;6:shot={out}/moved.ppm;10:mask={out}/empty.pgm',
-                 seconds=12, extra=['--drive', 'E=' + str(exe.parent), '--seamless', '--seamless-icons'])
+                 seconds=12, deadline=90, extra=['--drive', 'E=' + str(exe.parent), '--seamless', '--seamless-icons'])
         rows = [[int(n) for n in line.split()] for line in exe.with_suffix('.OUT').read_text().splitlines()]
         assert len(rows) == 2, rows
         for name, row in zip(('first', 'moved'), rows):

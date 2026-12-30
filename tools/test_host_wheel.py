@@ -81,7 +81,7 @@ def main():
              # its last line, whether "Show" stands before it or above it;
              # points of the window, which opens where USER places a window
              # by default.
-             '2:wait=CabinetWClass', '3:click=36,388@CabinetWClass', '4:idle=3000',
+             '2:wait=CabinetWClass', '2:idle=2000', '3:click=36,388@CabinetWClass', '4:idle=3000',
              '5:click=336,245@CabinetWClass', '6:idle=1000', f'7:shot={shots["before"]}',
              '8:wheel=-3', '9:idle=1000', f'10:shot={shots["after"]}',
              '11:wheel=3', '12:idle=1000', f'13:shot={shots["restored"]}', '13.5:move=336,245@CabinetWClass']

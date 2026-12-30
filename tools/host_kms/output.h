@@ -21,6 +21,8 @@
 #include <xf86drmMode.h>
 #include <drm_fourcc.h>
 #include <gbm.h>
+#include "mode.h"
+#include "scale.h"
 namespace HostKms
 {
 // A picture to draw into: 0x00RRGGBB, `stride` pixels from row to row.
@@ -199,7 +201,8 @@ inline std::vector<unsigned long long> PlaneLayouts(int fd, uint32_t crtc)
 }
 
 // The screen through DRM/KMS: NEO98 is DRM master, finds a connected output,
-// sets its preferred mode (NEO98_KMS_MODE=WIDTHxHEIGHT chooses another) and
+// sets its preferred mode, or a faster one where that has less than 50 Hz
+// (tools/host_kms/mode.h; NEO98_KMS_MODE=WIDTHxHEIGHT[@HERTZ] chooses another), and
 // flips between two dumb buffers. NEO98_KMS_CARD names the card.
 class Drm final : public Output
 {
@@ -255,18 +258,23 @@ class Drm final : public Output
     {
         const char *wanted = getenv("NEO98_KMS_MODE");
         unsigned want_w = 0, want_h = 0;
-        if (wanted) sscanf(wanted, "%ux%u", &want_w, &want_h);
+        double want_hertz = 0;
+        if (wanted) sscanf(wanted, "%ux%u@%lf", &want_w, &want_h, &want_hertz);
         for (int i = 0; i < resources->count_connectors; ++i)
         {
             drmModeConnector *c = drmModeGetConnector(fd, resources->connectors[i]);
             if (!c) continue;
             if (c->connection != DRM_MODE_CONNECTED || !c->count_modes) { drmModeFreeConnector(c); continue; }
-            int pick = 0;
+            std::vector<ScreenMode> modes;
             for (int m = 0; m < c->count_modes; ++m)
             {
-                if (want_w && c->modes[m].hdisplay == want_w && c->modes[m].vdisplay == want_h) { pick = m; break; }
-                if (!want_w && (c->modes[m].type & DRM_MODE_TYPE_PREFERRED)) { pick = m; break; }
+                const auto &x = c->modes[m];
+                const double total = double(x.htotal) * x.vtotal;
+                modes.push_back({x.hdisplay, x.vdisplay, total > 0 ? x.clock * 1000.0 / total : 60.0,
+                                 (x.type & DRM_MODE_TYPE_PREFERRED) != 0, (x.type & DRM_MODE_TYPE_USERDEF) != 0,
+                                 (x.flags & DRM_MODE_FLAG_INTERLACE) != 0});
             }
+            const unsigned pick = PickMode(modes, want_w, want_h, want_hertz);
             mode = c->modes[pick];
             for (int e = 0; e < c->count_encoders && !crtc; ++e)
             {
@@ -484,25 +492,17 @@ inline void DrawKeyed(const Frame &f, const uint32_t *pixels, unsigned pw, unsig
         }
     }
 }
-inline void Draw(const Frame &f, const uint32_t *guest, const Placement &p)
+// exact: no mixed pixels, for a picture with the key colour of DrawKeyed.
+inline void Draw(const Frame &f, const uint32_t *guest, const Placement &p, bool exact = false)
 {
-    // Values of its own: read through the reference, the width kept the compiler
-    // from doing several pixels at a time.
-    const int width = p.width;
-    const bool same = unsigned(width) == p.guest_width;
-    std::vector<unsigned> columns(same ? 0 : size_t(p.width));
-    for (int x = 0; x < p.width && !same; ++x) columns[size_t(x)] = unsigned(int64_t(x) * p.guest_width / p.width);
     for (unsigned y = 0; y < f.height; ++y)
     {
         uint32_t *row = f.pixels + size_t(y) * f.stride;
         if (int(y) < p.y || int(y) >= p.y + p.height) { memset(row, 0, f.width * 4); continue; }
-        const uint32_t *source = guest + size_t(int64_t(int(y) - p.y) * p.guest_height / p.height) * p.guest_width;
         if (p.x > 0) memset(row, 0, size_t(p.x) * 4);
-        uint32_t *to = row + p.x;
-        const unsigned *column = columns.data();
-        if (same) for (int x = 0; x < width; ++x) to[x] = source[x] & 0xffffff;
-        else for (int x = 0; x < width; ++x) to[x] = source[column[x]] & 0xffffff;
         if (p.x + p.width < int(f.width)) memset(row + p.x + p.width, 0, size_t(int(f.width) - p.x - p.width) * 4);
     }
+    if (p.width > 0 && p.height > 0)
+        Enlarge(f.pixels + size_t(p.y) * f.stride + p.x, f.stride, unsigned(p.width), unsigned(p.height), guest, p.guest_width, p.guest_height, exact);
 }
 }

@@ -49,7 +49,11 @@ def main():
     values = win98_first_boot.setup_values(pristine)
     checks[f'setup asks RUNONCE for the restore: WallPaperRestore={values.get("wallpaperrestore")!r}, '
            f'WallPaper={values.get("wallpaper")!r}'] = bool(records)
-    checks['the restore is written into the journal'] = win98_first_boot.apply_wallpaper(pristine, registry)
+    # A drive that setup made since it does this itself has the restore already.
+    empty = out / 'empty.registry'
+    checks['the restore is written into a journal without it'] = win98_first_boot.apply_wallpaper(pristine, empty)
+    checks['the restore is in the journal of the first logon'] = \
+        win98_first_boot.wallpaper_applied(registry) or win98_first_boot.apply_wallpaper(pristine, registry)
     checks['and only once'] = not win98_first_boot.apply_wallpaper(pristine, registry)
     # A journal in which the user chose a wallpaper keeps it.
     chosen = out / 'chosen.registry'

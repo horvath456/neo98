@@ -14,10 +14,11 @@ the app carries a copy of them in `Neo98.app/Contents/Resources`.
 | --- | --- | --- |
 | [FEX](https://github.com/FEX-Emu/FEX) | Translating x86 code to ARM64 | MIT |
 | [Unicorn](https://github.com/unicorn-engine/unicorn), based on [QEMU](https://www.qemu.org) | Running 16-bit code, and as a second CPU backend | GPL-2.0, with parts under LGPL-2.1, BSD and MIT |
-| [DOSBox Pure](https://github.com/schellingb/dosbox-pure) | DOS programs | GPL-2.0-or-later |
+| [DOSBox Pure](https://github.com/schellingb/dosbox-pure) | DOS programs; its TinySoundFont (MIT) plays SoundFonts | GPL-2.0-or-later |
 | [SDL](https://www.libsdl.org) (SDL 3 with sdl2-compat on the Mac, SDL 2.30 in the Linux package) | Window, input, sound and game controllers | zlib |
 | [stb](https://github.com/nothings/stb) | TrueType text in DOS windows and Linux media pictures | MIT |
 | [FreeDOS](https://github.com/FDOS/kernel) boot sector | Starting Windows Setup from CDs that can't boot on their own | GPL-2.0-or-later |
+| [TimGM6mb](https://packages.debian.org/source/sid/timgm6mb-soundfont) by Tim Brechbill | The included SoundFont, a separate file with the instruments for MIDI music | GPL-2.0 |
 
 FEX brings a few libraries of its own:
 [fmt](https://github.com/fmtlib/fmt) (MIT),
@@ -49,6 +50,7 @@ linked into Neo98 and keep their own licenses (copies in `toolkit/licenses`).
 | [QEMU](https://www.qemu.org) `qemu-system-i386`, with [SeaBIOS](https://www.seabios.org) and the VGA BIOS | Running Windows 98 Setup once | GPL-2.0; BIOS images LGPL-3.0 and LGPL-2.1 |
 | [mtools](https://www.gnu.org/software/mtools/) | Writing the FAT disk and boot floppy of Setup | GPL-3.0-or-later |
 | [cabextract](https://www.cabextract.org.uk) with libmspack | Unpacking boot files from the CAB archives on your CD | GPL-3.0-or-later, libmspack LGPL-2.1 |
+| [NASM](https://www.nasm.us) | Assembling the small Windows programs that call Windows' own Setup engine | BSD-2-Clause |
 | [Tesseract](https://github.com/tesseract-ocr/tesseract) with [Leptonica](https://github.com/DanBloomberg/leptonica) and the English model | Reading Setup's dialogs to answer them | Apache-2.0, Leptonica BSD-2-Clause |
 | [Python](https://www.python.org) ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)) | Running the setup assistant | PSF-2.0 |
 
@@ -84,7 +86,7 @@ release.
 
 ## In the Linux version
 
-The Linux version runs x86 code directly on the processor and contains
+The Linux version for PCs runs x86 code directly on the processor and contains
 neither FEX nor Unicorn. For 3D graphics it adds:
 
 | Project | What Neo98 uses it for | License |
@@ -93,10 +95,16 @@ neither FEX nor Unicorn. For 3D graphics it adds:
 | [shaderc](https://github.com/google/shaderc), with [glslang](https://github.com/KhronosGroup/glslang) and [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) | Compiling shaders while a game runs | Apache-2.0, glslang also BSD and MIT |
 
 Apache 2.0 works with the GPL version 3 but not with version 2. Since nothing
-in the Linux package is limited to the GPL version 2, a Linux package with
-shaderc is distributed under the GPL version 3
-([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)). The Mac app contains Unicorn
+that is linked into Neo98 for Linux is limited to the GPL version 2, a Linux
+package with shaderc is distributed under the GPL version 3
+([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)). The programs of the setup
+toolkit and the SoundFont are separate works in the same package and keep
+their own licenses. The Mac app contains Unicorn
 and stays under version 2.
+
+A build for a Raspberry Pi contains FEX and Unicorn, as the Mac app does.
+Unicorn keeps it under version 2, so there is no package of it with shaderc
+([docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md)).
 
 ## In the SDK for ARM64 programs
 

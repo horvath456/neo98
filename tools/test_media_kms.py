@@ -36,9 +36,19 @@ from test_media_center_host import read_png  # noqa: E402
 
 PARTS = ('window',)
 COLOUR = 0x10c0c0
+
+
+def spot(x, y):
+    """A point of an input step from the top left of Media Center's window:
+    USER's counter of default windows decides where that lies, as in
+    tools/test_media_center_host.py."""
+    return f'{x},{y}@NEO98MediaCenter'
+
+
 # Netflix > TV Shows > Stranger Things > Season 1 > the first episode, in
-# the large icon view at its default place (guest coordinates).
-BROWSE = ['3:dblclick=318,170', '5:dblclick=443,170', '7:dblclick=318,170', '9:dblclick=318,170']
+# the large icon view.
+FIRST, SECOND = spot(254, 115), spot(379, 115)
+BROWSE = [f'3:dblclick={FIRST}', f'5:dblclick={SECOND}', f'7:dblclick={FIRST}', f'9:dblclick={FIRST}']
 
 
 def screen(gx, gy):
@@ -94,8 +104,8 @@ def main():
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--only', nargs='+', choices=PARTS)
     args = parser.parse_args()
-    if not native_app.native_x64():
-        raise SystemExit('neo98-kms is a Linux x64 host.')
+    if not native_app.linux_host():
+        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host(host_media=True)
     build_client()
@@ -112,9 +122,9 @@ def main():
 
     for part in args.only or PARTS:
         if part == 'window':
-            steps = ['0:wait=NEO98MediaCenter', *BROWSE, '11:dblclick=318,170', '15:shot={out}/window.png',
-                     '15.5:click=161,87', '16.5:shot={out}/menu.png', '17:key=1b', '17.5:key=1b', '18:drag=300,67,260,97',
-                     '19.5:shot={out}/moved.png', '20:dblclick=470,300', '22:shot={out}/whole.png', '23:key=1b',
+            steps = ['0:wait=NEO98MediaCenter', *BROWSE, f'11:dblclick={FIRST}', '15:shot={out}/window.png',
+                     f'15.5:click={spot(97, 32)}', '16.5:shot={out}/menu.png', '17:key=1b', '17.5:key=1b', f'18:down={spot(236, 12)}', f'18.3:up={spot(196, 42)}',
+                     '19.5:shot={out}/moved.png', f'20:dblclick={spot(406, 245)}', '22:shot={out}/whole.png', '23:key=1b',
                      '24.5:shot={out}/back.png', '25:ctrl=53', '27:shot={out}/stopped.png', '28:quit=1']
             code, text, pictures = run(out, part, steps)
             check('window: the host starts Kodi under its compositor',
@@ -122,7 +132,7 @@ def main():
             check('window: the video plays inside the window', 'NEO98 HOST media screen window' in text and 'screen kodi' not in text)
             window = coloured(pictures['window']) if 'window' in pictures else (0, 0, 0, 0, 0)
             check(f'window: the video shows in the video area only ({window})',
-                  window[0] > 100000 and window[0] < 1280 * 720 // 2 and window[1] > screen(200, 0)[0])
+                  window[0] > 100000 and window[0] < 1280 * 720 // 2 and window[1] > screen(150, 0)[0])
             check('window: the tree beside it shows no video',
                   'window' in pictures and coloured(pictures['window'], (*screen(10, 100), *screen(window[1] / 1.2 - 140, 400)))[0] == 0)
             if 'menu' in pictures and window[0]:

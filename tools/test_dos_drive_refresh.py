@@ -53,6 +53,14 @@ for name, data in entries:
                                                'bb401031c9ba0101be3a01b86c71cd21731583f8027510'
                                                '31dbb459cd2183f8027505b82f4ccd21b8014ccd21')
                                   + b'G:\\ABSENT.BIN\0')
+# AX=7141h with and without wildcard matching on a read-only CD. Return
+# zero on success, the DOS error on carry, or 255 if AH=59h disagrees.
+for name, si, target in [('EXACT', 0, 'DISC.COM'), ('MATCH', 1, 'DISC*.COM'), ('NOMATCH', 1, 'NONE*.COM')]:
+    code = bytes.fromhex(f'be{si:02x}00 b90100 b84171 f9 cd21 7205 b8004c cd21'
+                         ' 50 31db b459 cd21 59 39c8 7402 b0ff b44c cd21')
+    # MOV DX, address of the filename after the code (COM starts at 100h).
+    dx = b'\xba' + (0x100 + 3 + len(code)).to_bytes(2, 'little')
+    (first / (name + '.COM')).write_bytes(dx + code + b'D:\\WIN98\\' + target.encode('ascii') + b'\0')
 (first / 'WAIT.COM').write_bytes(bytes.fromhex('b400cd16b8074ccd21'))
 (first / 'DONE.COM').write_bytes(bytes.fromhex('b82a4ccd21'))
 (second / 'DONE.COM').write_bytes(bytes.fromhex('b82b4ccd21'))
@@ -76,3 +84,4 @@ if result.returncode:
 assert result.returncode == 0, result.returncode
 assert disc.read_bytes() == contents
 assert not (folder / 'WIN98/NEW.TXT').exists()
+assert (folder / 'WIN98/DISC.COM').read_bytes() == entries[0][1]

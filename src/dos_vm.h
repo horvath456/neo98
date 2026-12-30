@@ -93,6 +93,33 @@ struct ClipboardCall
     unsigned capacity = 0;
     unsigned ax = 0, dx = 0, length = 0;
 };
+// A Windows program DOS was asked to run: its DOS path, its command tail and
+// the DOS current directory; `wait` for a console program, which has the DOS
+// screen for its console, with the standard handles DOS has for it (input,
+// output, errors).
+struct StandardHandle
+{
+    enum : unsigned { Closed, Console, File };
+    unsigned kind = Closed;
+    unsigned same = 0;     // the first of the three with the same open file
+    unsigned position = 0; // the place in the file, 0 for a device
+    bool read = false, write = false;
+    char path[270] = {};   // "C:\\OUT.TXT", or the name of a device ("NUL")
+};
+struct WindowsLaunch
+{
+    char program[260] = {}, arguments[128] = {}, directory[260] = {};
+    bool wait = false;
+    StandardHandle standard[3];
+};
+// The screen of such a console: character and attribute words, `columns` to a
+// row, the cell of the cursor and its lines as INT 10h AH=01h counts them
+// (20h hides it, ~0 leaves it as it is).
+struct ConsoleScreen
+{
+    unsigned columns = 0, rows = 0, column = 0, row = 0, start = ~0u, end = 0;
+    unsigned short cells[80 * 50] = {};
+};
 struct Session;
 struct Provider
 {
@@ -143,14 +170,16 @@ struct Provider
     bool (*Illegal)(void *owner, Session *, unsigned &reason, char *place, unsigned capacity) = nullptr;
     // A Windows program DOS was asked to run: Win98 hands a PE or NE image to
     // WINOLDAP and runs it as a Windows process while the DOS side goes on.
-    // Answers one request at a time: the DOS path of the program, its
-    // command tail and the DOS current directory.
-    bool (*WindowsProgram)(void *owner, Session *, char *program, unsigned program_capacity, char *arguments,
-                           unsigned arguments_capacity, char *directory, unsigned directory_capacity, bool &wait) = nullptr;
+    // Answers one request at a time.
+    bool (*WindowsProgram)(void *owner, Session *, WindowsLaunch &launch) = nullptr;
+    // The screen of the console program DOS waits for.
+    void (*ConsoleOutput)(void *owner, Session *, const ConsoleScreen &screen) = nullptr;
     // The end of a Windows program the DOS side waits for: a console program
     // runs inside the DOS box under Win98 and its exit code is the DOS
-    // return code.
-    void (*WindowsProgramDone)(void *owner, Session *, unsigned exit_code) = nullptr;
+    // return code. `interrupted` says that Ctrl+C or Break ended it, and
+    // `positions` has the places in the files of its three standard handles.
+    void (*WindowsProgramDone)(void *owner, Session *, unsigned exit_code, bool interrupted,
+                               const unsigned positions[3]) = nullptr;
     // Paste of the window: OEM text the machine types (fast pasting fills
     // the BIOS keyboard buffer as the program reads, without it the
     // characters come as key presses), any length; CR LF, LF and CR end a
@@ -213,6 +242,7 @@ constexpr unsigned AudioRate = 44100;
 // with a short target of its own (src/dos_vm_sound.h).
 constexpr unsigned AudioQueueFrames = AudioRate / 4;
 // What the loaders hand over here: a.COM, a.BAT, a.PIF, or an MZ file
-// whose header names no PE or NE image. src/x86_dos_vm.cpp.
+// whose header names no PE or NE image, except the NE one of Borland's DOS
+// extender. src/x86_dos_vm.cpp.
 bool IsProgram(const char *name, const void *bytes, unsigned length);
 } // namespace DosVm

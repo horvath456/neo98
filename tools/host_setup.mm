@@ -302,7 +302,7 @@ void AssistantMenu()
   @public
     NSWindow *window;
     NSTextField *isoField, *keyField, *folderField, *toolsLabel, *statusLabel, *messageLabel;
-    NSTextField *titleLabel, *descriptionLabel;
+    NSTextField *titleLabel, *descriptionLabel, *percentLabel;
     NSMutableArray<NSView *> *formViews;
     NSButton *detailsButton;
     BOOL showingForm, showingDetails;
@@ -320,6 +320,7 @@ void AssistantMenu()
     std::string cancelOn, machine;
     std::vector<std::string> opens;
     BOOL headless, success, cancelled, finished, importing;
+    BOOL inMachine; // Setup runs in a QEMU machine, whose screen the progress page shows.
 }
 @end
 
@@ -383,9 +384,11 @@ void AssistantMenu()
     [formViews addObjectsFromArray:[view.subviews subarrayWithRange:NSMakeRange(formStart, view.subviews.count - formStart)]];
     // The progress page shares the window: status line, bar, the lines of setup.
     statusLabel = Label(view, @"", NSMakeRect(24, h - 150, w - 48, 20), 13, true);
-    progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(24, h - 178, w - 48, 16)];
-    progress.indeterminate = YES;
-    [view addSubview:progress];
+    [self bar:YES];
+    percentLabel = Label(view, @"", NSMakeRect(w - 24 - 60, h - 150, 60, 20), 13);
+    percentLabel.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightRegular];
+    percentLabel.textColor = NSColor.secondaryLabelColor;
+    percentLabel.alignment = NSTextAlignmentRight;
     previewView = [[NSImageView alloc] initWithFrame:NSMakeRect(24, 192, w - 48, 364)];
     previewView.imageScaling = NSImageScaleProportionallyUpOrDown;
     previewView.imageAlignment = NSImageAlignCenter;
@@ -429,9 +432,12 @@ void AssistantMenu()
 - (void)showForm:(BOOL)form
 {
     showingForm = form;
-    // An import has no guest screen to show.
-    const CGFloat height = form ? 500 : importing ? (showingDetails ? 350 : 260) : (showingDetails ? 752 : 640);
-    [window setContentSize:NSMakeSize(600, height)];
+    // Only the setup in a machine has a screen to show.
+    const BOOL screen = !form && inMachine;
+    const CGFloat height = form ? 500 : screen ? (showingDetails ? 752 : 640) : (showingDetails ? 420 : 236);
+    NSRect frame = [window frameRectForContentRect:NSMakeRect(0, 0, 600, height)];
+    frame.origin = NSMakePoint(NSMinX(window.frame), NSMaxY(window.frame) - NSHeight(frame)); // the title bar stays
+    [window setFrame:frame display:YES];
     titleLabel.frame = NSMakeRect(24, height - 52, 552, 28);
     descriptionLabel.frame = NSMakeRect(24, height - 100, 552, 34);
     titleLabel.stringValue = Tr(!form && importing ? @"Import Windows 98" : @"Install Windows 98");
@@ -439,16 +445,18 @@ void AssistantMenu()
         ? @"Install from an English, German or Spanish Windows 98 SE full-version ISO, ZIP or 7z. For the Windows of "
           @"an old PC, choose the copy of its drive C: with “Use existing installation…”."
         : importing ? @"Neo98 copies the installation. The original stays as it is."
-                    : @"Windows Setup will restart several times.");
+        : screen ? @"Windows Setup will restart several times."
+                    : @"This usually takes 2 to 4 minutes.");
     for (NSView *view in formViews) view.hidden = !form;
     recheckButton.hidden = !form || MissingTools().empty();
-    statusLabel.frame = NSMakeRect(24, height - 146, 552, 20);
+    statusLabel.frame = NSMakeRect(24, height - 146, 480, 20);
+    percentLabel.frame = NSMakeRect(516, height - 146, 60, 20);
     progress.frame = NSMakeRect(24, height - 170, 552, 16);
     // A 4:3 screen with 24 points between it and the progress bar.
     previewView.frame = NSMakeRect(48, height - 572, 504, 378);
-    logScroll.frame = NSMakeRect(24, 76, 552, 84);
-    statusLabel.hidden = progress.hidden = form;
-    previewView.hidden = form || importing;
+    logScroll.frame = NSMakeRect(24, 76, 552, screen ? 84 : 150);
+    statusLabel.hidden = percentLabel.hidden = progress.hidden = form;
+    previewView.hidden = !screen;
     logScroll.hidden = form || !showingDetails;
     messageLabel.hidden = !form;
     existingButton.hidden = installButton.hidden = !form;
@@ -458,6 +466,27 @@ void AssistantMenu()
     cancelButton.frame = NSMakeRect(form ? 344 : 464, 16, 112, 32);
     if (form) [progress stopAnimation:nil];
     else [progress startAnimation:nil];
+}
+// A bar of its own for each kind: one that has moved stays empty when it is to
+// show a value.
+- (void)bar:(BOOL)moving
+{
+    NSProgressIndicator *old = progress;
+    progress = [[NSProgressIndicator alloc] initWithFrame:old ? old.frame : NSMakeRect(24, 0, 552, 16)];
+    progress.indeterminate = moving;
+    progress.maxValue = 100;
+    progress.hidden = old.hidden;
+    [window.contentView addSubview:progress];
+    [old stopAnimation:nil];
+    [old removeFromSuperview];
+}
+// 0 to 100, or -1 while nobody knows how far it is: the bar only moves then.
+- (void)percent:(int)value
+{
+    if (progress.indeterminate != (value < 0)) [self bar:value < 0];
+    progress.doubleValue = MAX(value, 0);
+    percentLabel.stringValue = value < 0 ? @"" : [NSString stringWithFormat:@"%d %%", value];
+    if (value < 0) [progress startAnimation:nil];
 }
 - (void)toggleDetails:(id)sender
 {
@@ -586,8 +615,10 @@ void AssistantMenu()
         return [self message:"Could not create the folder: " + folder];
     machine = folder;
     importing = YES;
+    inMachine = NO;
     statusLabel.stringValue = Tr(@"Starting the import…");
     [self showForm:NO];
+    [self percent:-1];
     if ([self launch:@[ @"-B", Text(SetupScript("win98_import.py")), Text(source), @"--target", Text(folder + "/C") ]
                  key:nil])
         Say("import started source=" + source + " folder=" + folder);
@@ -625,8 +656,12 @@ void AssistantMenu()
         return [self message:"Could not create the folder: " + folder];
     machine = folder;
     importing = NO;
+    // The app started with --setup-qemu installs in a QEMU machine, as on Linux; without it Windows' own Setup
+    // engine runs in Contents/MacOS/neo98-cli where the app has one (tools/setup_win98.py, tools/direct_setup.py).
+    inMachine = [NSProcessInfo.processInfo.arguments containsObject:@"--setup-qemu"];
     statusLabel.stringValue = Tr(@"Starting installation…");
     [self showForm:NO];
+    [self percent:-1];
     previewDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
     if (![[NSFileManager defaultManager] createDirectoryAtPath:previewDirectory withIntermediateDirectories:NO
             attributes:@{NSFilePosixPermissions: @0700} error:nil])
@@ -634,11 +669,12 @@ void AssistantMenu()
     previewPath = [previewDirectory stringByAppendingPathComponent:@"live.png"];
     previewView.image = nil;
     // The key goes down the pipe and nowhere else.
-    if (![self launch:@[
-            @"-B", Text(SetupScript()), @"--user", @"--iso", Text(iso), @"--target", Text(folder + "/C"), @"--work",
-            Text(WorkDirectory()), @"--key-stdin", @"--preview", previewPath
-        ]
-                  key:keyField.stringValue])
+    NSMutableArray<NSString *> *arguments = [@[
+        @"-B", Text(SetupScript()), @"--user", @"--iso", Text(iso), @"--target", Text(folder + "/C"), @"--work",
+        Text(WorkDirectory()), @"--key-stdin", @"--preview", previewPath
+    ] mutableCopy];
+    if (inMachine) [arguments addObject:@"--qemu"];
+    if (![self launch:arguments key:keyField.stringValue])
         return;
     __weak NEO98Assistant *me = self;
     previewTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *) {
@@ -729,6 +765,19 @@ void AssistantMenu()
 {
     if (line.empty())
         return;
+    // "progress: 42", or "progress: none" when the setup goes on in a QEMU machine.
+    if (!line.compare(0, 10, "progress: "))
+    {
+        Say("progress " + line.substr(10));
+        const bool known = isdigit((unsigned char)line[10]);
+        [self percent:known ? atoi(line.c_str() + 10) : -1];
+        if (!known && !inMachine && !importing)
+        {
+            inMachine = YES;
+            [self showForm:NO];
+        }
+        return;
+    }
     Say("status " + line);
     [logView.textStorage appendAttributedString:[[NSAttributedString alloc]
                                                     initWithString:[Text(line) stringByAppendingString:@"\n"]
@@ -744,7 +793,10 @@ void AssistantMenu()
         const bool time = line.find(" min elapsed, ") != std::string::npos;
         for (NSString *part in time ? [Text(line.substr(7)) componentsSeparatedByString:@", "] : @[ Text(line.substr(7)) ])
             [parts addObject:Tr(part)];
-        statusLabel.stringValue = [parts componentsJoinedByString:@", "];
+        NSString *text = [parts componentsJoinedByString:@", "];
+        if (text.length)
+            text = [[text substringToIndex:1].localizedUppercaseString stringByAppendingString:[text substringFromIndex:1]];
+        statusLabel.stringValue = text;
     }
     if (!cancelOn.empty() && line.find(cancelOn) != std::string::npos)
     {

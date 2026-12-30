@@ -148,6 +148,11 @@ def main():
         checks['the native Wayland host made no X11 window'] = not x.windows(process.pid)
         moving, resting, pictures, rest = [], None, [], None
         if ready:
+            # Weston 10 takes the first position it hears of as its corner and
+            # counts from there: begin in the corner.
+            x.xt.XTestFakeMotionEvent(x.display, -1, origin['x'], origin['y'], 0)
+            x.x.XFlush(x.display)
+            time.sleep(.3)
             move(40)
             time.sleep(.5)
             for i, position in enumerate(POSITIONS):

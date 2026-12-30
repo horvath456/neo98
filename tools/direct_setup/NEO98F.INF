@@ -1,0 +1,6 @@
+[Version]
+Signature="$CHICAGO$"
+[F]
+AddReg=F.reg
+[F.reg]
+HKLM,Software\Microsoft\Windows\CurrentVersion,SetupFlags,1,04,01,00,00

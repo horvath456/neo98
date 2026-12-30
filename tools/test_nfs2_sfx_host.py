@@ -52,12 +52,17 @@ def main():
     log = (out / 'host.log').read_text(errors='replace')
     assert result.returncode == 0 and 'NEO98 HOST exited code=0 ' in log, log[-4000:]
     members = []
+    # The archive spells one folder in several ways (Fedata, FEData), which are
+    # the same on drive C: and not on a file system that tells case apart.
+    folder = drive / 'NFSDEMO'
+    unpacked = {str(p.relative_to(folder)).lower(): p for p in folder.rglob('*') if p.is_file()}
     with zipfile.ZipFile(installer) as archive:
         for info in archive.infolist():
             if info.is_dir():
                 continue
-            path = drive / 'NFSDEMO' / info.filename.replace('\\', '/')
-            data = path.read_bytes()
+            name = info.filename.replace('\\', '/').lower()
+            assert name in unpacked, f'{info.filename} was not unpacked'
+            data = unpacked[name].read_bytes()
             assert len(data) == info.file_size and zlib.crc32(data) == info.CRC, info.filename
             members.append({'name': info.filename, 'bytes': len(data), 'crc32': f'{info.CRC:08x}'})
     assert members

@@ -45,6 +45,7 @@
 #include <thread>
 #include <vector>
 #if defined(__linux__)
+#include <linux/errqueue.h>
 #include <linux/if_link.h>
 #endif
 #if defined(__APPLE__)
@@ -156,6 +157,8 @@ class PosixSockets : public NetHost::Sockets
         const int one = 1;
         setsockopt(fd, IPPROTO_IP, IP_RECVTTL, &one, sizeof one);
         setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &one, sizeof one);
+        // "Time exceeded" and the like come on the error queue (tracert).
+        setsockopt(fd, IPPROTO_IP, IP_RECVERR, &one, sizeof one);
 #endif
         const int id = Keep(fd);
         if (id >= 0) held[id].icmp = true;
@@ -680,8 +683,37 @@ class PosixSockets : public NetHost::Sockets
         header.msg_iovlen = 1;
         header.msg_control = control;
         header.msg_controllen = sizeof control;
-        const ssize_t got = ::recvmsg(Fd(id), &header, host_flags);
-        if (got < 0) return -Map(errno);
+        ssize_t got = ::recvmsg(Fd(id), &header, host_flags);
+        if (got < 0)
+        {
+            // An ICMP error about a request is on the error queue, and only
+            // told as an error of the socket: what the host quotes of the
+            // request, behind the header of the error, as it came in.
+            const int error = errno;
+            unsigned char quoted[1024];
+            vector.iov_base = quoted;
+            vector.iov_len = sizeof quoted;
+            header.msg_controllen = sizeof control;
+            const ssize_t size = ::recvmsg(Fd(id), &header, MSG_ERRQUEUE | MSG_DONTWAIT);
+            if (size < 8) return -Map(error);
+            const sock_extended_err *why = nullptr;
+            for (cmsghdr *c = CMSG_FIRSTHDR(&header); c; c = CMSG_NXTHDR(&header, c))
+                if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_RECVERR) why = (const sock_extended_err *)CMSG_DATA(c);
+            if (!why || why->ee_origin != SO_EE_ORIGIN_ICMP) return -Map(error);
+            const sockaddr_in to = in;
+            memcpy(&in, SO_EE_OFFENDER(why), sizeof in);
+            memset(message, 0, 28);
+            message[0] = why->ee_type;
+            message[1] = why->ee_code;
+            message[8] = 0x45;
+            message[16] = 1;
+            message[17] = IPPROTO_ICMP;
+            memcpy(message + 24, &to.sin_addr, 4);
+            memcpy(message + 28, quoted, (size_t)size);
+            message[32] = (unsigned char)(held[id].icmp_id >> 8);
+            message[33] = (unsigned char)held[id].icmp_id;
+            got = 28 + size;
+        }
         unsigned ttl = 64;
         in_addr destination{};
         destination.s_addr = htonl(INADDR_LOOPBACK);

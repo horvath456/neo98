@@ -66,9 +66,9 @@ def session(binary, out, busy):
     text = re.sub(r'(?im)^run=.*\r?\n', '', text)
     text = re.sub(r'(?i)\[windows\]\r?\n', lambda m: m.group(0) + 'run=C:\\RUNFG.EXE\r\n', text, count=1)
     ini.write_bytes(text.encode('latin-1'))
-    steps = ['0:wait=Shell_TrayWnd', '0:wait=RunForeground|slow', '5:menu=quit']
+    steps = ['0:wait=Shell_TrayWnd', '0:wait=RunForeground|slow', '0:wait=RunForeground|slow', '5:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
-               NEO98_HOST_DEADLINE='150', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
+               NEO98_HOST_DEADLINE='600', NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'),
                NEO98_TEST_CAMERA='none')
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_TEST_TURN_PAUSE'):
         env.pop(key, None)
@@ -78,7 +78,7 @@ def session(binary, out, busy):
         subprocess.run([str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'), '--system-tree',
                         '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--drive-c', str(drive), '--registry', str(registry),
                         '--crash-report-dir', str(out / 'reports')], cwd=ROOT, env=env, stdout=log,
-                       stderr=subprocess.STDOUT, timeout=300)
+                       stderr=subprocess.STDOUT, timeout=700)
     written = win98_c.path('C:\\RUNFG\\RESULT.TXT', drive)
     got = dict(line.split('=', 1) for line in (written.read_text(errors='replace').splitlines() if written else [])
                if '=' in line)

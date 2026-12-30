@@ -87,6 +87,12 @@ lets the user). Connections do not come in, and there is no IPv6.
   ([DOS-WINDOW-MOUSE.md](DOS-WINDOW-MOUSE.md)). It knows no HTTPS: pages
   made for old computers, such as `http://frogfind.com` or
   `http://68k.news`, work.
+  When the first try of a page ends in "Can't open connection" and `R`
+  loads it, the server refused Arachne's request: Arachne 1.99 ends its line
+  `Connection: Keep-Alive` with a line feed alone, which a strict server
+  (`info.cern.ch`, any newer Apache) answers with "400 Bad Request", and a
+  reload leaves the line out. `HTTPKeepAlive No` in `ARACHNE.CFG`, or
+  "Disable KeepAlive" on its network options, leaves it out always.
 - **Terminal programs** (Telix, Telemate, Qmodem): `ATDT host:port` to a
   BBS that is reachable by telnet.
 

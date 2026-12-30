@@ -74,6 +74,18 @@ struct RectRegion
         *this = static_cast<RectRegion&&>(out);
         return true;
     }
+    // Keeps what lies inside `clip`. It never needs more room.
+    void Intersect(const Win98::Rect &clip)
+    {
+        unsigned kept = 0;
+        for (unsigned i = 0; i < count; ++i)
+        {
+            Win98::Rect inside;
+            if (Win98::IntersectRect(&inside, &rectangles[i], &clip))
+                rectangles[kept++] = inside;
+        }
+        count = kept;
+    }
     // Merges neighbours that together are one rectangle: the same columns and
     // touching rows, or the same rows and touching columns. GDI's band code
     // does the same when it combines regions; without it an area invalidated

@@ -375,11 +375,16 @@ unsigned Application::QuartzRingAllocate(unsigned pages)
         // Both halves map the one block, page by page from where they lie in it.
         bool Map(unsigned p, unsigned n, unsigned permissions) override
         {
-            const unsigned rights = app.HostProtection(p, n, permissions & ~(unsigned)Prot::Exec);
+            const unsigned rights = app.HostProtection(p, n, permissions & ~(unsigned)Prot::Exec), first = p;
             while (n)
             {
                 const unsigned at = (p - origin) % bytes, run = n < bytes - at ? n : bytes - at;
-                if (app.cpu->MapHost(p, run, rights, host + at) != CpuError::Ok) return false;
+                if (app.cpu->MapHost(p, run, rights, host + at) != CpuError::Ok)
+                {
+                    // The half that did map would keep the address, and the block after it is freed.
+                    if (p != first) Unmap(first, p - first);
+                    return false;
+                }
                 p += run;
                 n -= run;
             }

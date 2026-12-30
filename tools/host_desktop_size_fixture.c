@@ -43,6 +43,9 @@ API U InvalidateRect(U, const int *, U);
 
 static U red, blue, stage;
 static unsigned char mode[0x94];
+// Where the pointer was clicked last. The window that comes to stand under a
+// resting pointer gets a mouse move of its own, which must not hide "s3 at".
+static int clicked_x = -1, clicked_y = -1;
 static void check(U value, U code) { if (!value) ExitProcess(code); }
 
 static char *number(char *p, int value)
@@ -83,6 +86,7 @@ static U __stdcall proc(U h, U m, U wp, U lp)
         EndPaint(h, &paint);
         return 0;
     }
+    if (m == 0x200 && stage == 3 && x == clicked_x && y == clicked_y) return 0;
     if (m == 0x200 && (stage == 1 || stage == 3)) { title(h, stage == 1 ? "s1 move " : "s3 move ", x, y, 1); return 0; }
     if (m == 0x201 && stage == 1)
     {
@@ -101,6 +105,7 @@ static U __stdcall proc(U h, U m, U wp, U lp)
         check(change(640, 480, 1) == 0, 7905);
         check(GetSystemMetrics(0) == 640 && GetSystemMetrics(1) == 480, 7906);
         stage = 3;
+        clicked_x = x; clicked_y = y;
         MoveWindow(h, 0, 0, 640, 480, 1);
         InvalidateRect(h, 0, 1);
         title(h, "s3 at ", x, y, 1);

@@ -75,7 +75,7 @@ bool Application::WaitObjectReady(unsigned key,unsigned tid){
 }
 bool Application::MultiwaitReady(unsigned index){
  auto&t=threads[index];auto&w=t.multiwait;
- if(w.message&&index==InputThread()&&InputPending())return true; // Drain real input before retesting its queue category.
+ if(w.message&&index==InputThread()&&InputPending(t.id))return true; // Drain real input before retesting its queue category.
  unsigned status=w.message?WaitQueueStatus(index):0;
  bool queue=w.message&&((status|((w.flags&4)?status>>16:0))&w.mask&65535);
  bool all=true;

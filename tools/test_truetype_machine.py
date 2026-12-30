@@ -115,7 +115,7 @@ def build():
                             'src/jit_memory.cpp', 'tools/host_native_cpu.cpp', 'tools/direct_bridge.S')]), '-ldl', '-pthread', '-o', str(binary)],
                        cwd=ROOT, check=True, env=neo98.tool_environment())
         return binary
-    library = ROOT / 'build/unicorn-host/lib/libunicorn.2.dylib'
+    library = ROOT / 'build/unicorn-host/lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
     if not library.exists():
         sys.exit('missing %s; run cmake --build build/unicorn-host/build first' % library)
     subprocess.run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined',

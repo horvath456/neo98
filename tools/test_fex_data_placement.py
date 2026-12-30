@@ -3,9 +3,10 @@
 # Copyright (C) 2026 Andreas Horvath
 """learn accesses independently and retain page rights. Use serial.py."""
 if __name__ == '__main__':
+    import platform as _platform
     import sys as _sys
-    if _sys.platform != 'darwin':
-        print('SKIP: the Unicorn, FEX and ARM64 engines run on macOS only; Linux runs x86 code natively')  # macOS only; skipped elsewhere
+    if _sys.platform != 'darwin' and _platform.machine() != 'aarch64':
+        print('SKIP: the Unicorn, FEX and ARM64 engines run on ARM64 hosts only; Linux x64 runs x86 code natively')
         _sys.exit(77)
 import os
 from pathlib import Path
@@ -32,11 +33,14 @@ if fex:
     flags += build_fex_host.compile_flags()
     sources.append(ROOT / 'tools/host_fex_cpu.cpp')
     extra = list(map(str, build_fex_host.libraries()))
-library = ROOT / 'build/unicorn-host/lib/libunicorn.2.dylib'
+library = ROOT / 'build/unicorn-host/lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
 binary = out / ('test-fex' if fex else 'test-unicorn')
 subprocess.run(['clang++', *flags, *map(str, sources), *extra, str(library),
                 '-Wl,-rpath,' + str(library.parent), '-o', str(binary)],
                cwd=ROOT, env=neo98.tool_environment(), check=True)
+# The stores share a host page of 16 KiB with pages of other rights. A host
+# page of 4 KiB has the rights of its guest page: nothing to learn there.
+learned = 8 if os.sysconf('SC_PAGESIZE') > 4096 else 0
 failed = False
 for mode in [0, 1, 4, 5, 6, 7]:
     result = arm64_run.run([str(binary), str(mode)], timeout=30,
@@ -48,7 +52,7 @@ for mode in [0, 1, 4, 5, 6, 7]:
     # Two stores must learn independently: four faults per store. The old
     # page-wide promotion incorrectly learned both together after four.
     if fex and mode in [0, 4, 5, 6, 7]:
-        passed = passed and counts == [8]
+        passed = passed and counts == [learned]
     print(f'mode={mode} emulations={counts} {"PASS" if passed else "FAIL"}', flush=True)
     failed |= not passed
 if '--bench' in sys.argv:

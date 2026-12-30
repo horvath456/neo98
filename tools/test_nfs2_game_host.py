@@ -43,7 +43,8 @@ def main():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(member))
     steps = [f'18:shot={out}/menu.ppm', '19:move=164,390', '20:down=164,390', '20.4:up=164,390',
-             f'30:shot={out}/race-start.ppm', '35:keydown=26',
+             # A slow machine still shows the flight around the car at 30 s.
+             f'34.5:shot={out}/race-start.ppm', '35:keydown=26',
              f'45:shot={out}/race-driving.ppm', '46:keyup=26', '47:menu=quit']
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_HOST_DEADLINE='90', NEO98_HOST_INPUT=';'.join(steps),

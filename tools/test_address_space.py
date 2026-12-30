@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Test CpuBackend::None and transfer of its address space to Unicorn. Build tools/test_address_space.cpp with AddressSanitizer and UndefinedBehaviorSanitizer, then run it."""
 if __name__ == '__main__':
+    import platform as _platform
     import sys as _sys
-    if _sys.platform != 'darwin':
-        print('SKIP: the Unicorn, FEX and ARM64 engines run on macOS only; Linux runs x86 code natively')  # macOS only; skipped elsewhere
+    if _sys.platform != 'darwin' and _platform.machine() != 'aarch64':
+        print('SKIP: the Unicorn, FEX and ARM64 engines run on ARM64 hosts only; Linux x64 runs x86 code natively')
         _sys.exit(77)
 import subprocess
 import sys
@@ -29,7 +30,7 @@ OUT = ROOT / 'build/native-app'
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    library = ROOT / 'build/unicorn-host/lib/libunicorn.2.dylib'
+    library = ROOT / 'build/unicorn-host/lib' / ('libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2')
     sources = [ROOT / 'tools/test_address_space.cpp', ROOT / 'src/x86_cpu.cpp', ROOT / 'src/x86_cpu_unicorn.cpp', ROOT / 'src/x86_address_space.cpp']
     binary = OUT / 'test-address-space'
     subprocess.run(['clang++', '-std=c++20', '-O1', '-g', '-fsanitize=address,undefined', *map(str, sources),

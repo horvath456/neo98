@@ -41,8 +41,8 @@ def main():
         picture = folder / 'frame.ppm'
         try:
             with machine(folder) as drive:
-                log = host(folder, drive, r'E:\MODE.EXE', seconds=8,
-                           steps=f'3:shot={picture}', extra=('--drive-readonly', 'E=' + str(out)))
+                log = host(folder, drive, r'E:\MODE.EXE', seconds=30,
+                           steps=f'0:wait=LegacyIndexedMode;2:shot={picture}', extra=('--drive-readonly', 'E=' + str(out)))
                 expected = 100 if args.baseline else 0
                 assert f'NEO98 HOST exited code={expected} ' in log, log[-3000:]
                 if not args.baseline:

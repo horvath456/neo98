@@ -37,6 +37,9 @@ struct Disc
     // an implementation keeps no state between two calls. Answers the number
     // of sectors read.
     virtual U ReadAudio(U lba, U sectors, unsigned char *out) = 0;
+    // False while a real drive still has to read this sector: the player waits
+    // for it in silence. Runs on the audio thread.
+    virtual bool Ready(U) { return true; }
 };
 // The disc of a drive letter, or none. A drive without a disc of its own (a
 // mounted directory) is a data disc with no audio.

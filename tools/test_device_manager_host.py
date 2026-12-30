@@ -276,7 +276,8 @@ def check_names(dump, check, label):
 def sheet_steps(script, pages=4):
     """The open sheet page by page with Ctrl+Tab, a dump of each, then Esc."""
     for _ in range(pages):
-        script.add('tops=2', 0.2).add('lists=1', 0.3)
+        # The page is there once the guest rests, however slow the computer is.
+        script.add('idle=100', 0).add('tops=2', 0.2).add('lists=1', 0.3)
         script.add('keydown=a2', 0.1).add('key=09', 0.1).add('keyup=a2', 0.6)
     script.add('key=1b', 1.0)
 

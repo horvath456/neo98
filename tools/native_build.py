@@ -244,7 +244,8 @@ def compile_objects(root, sources_paths, flags, env, cache_dir):
     return [artifact for artifact, _ in results]
 
 
-BRIDGE_FLAGS = ["-std=c++17", "-O1", *(["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-fPIC"])]
+# `char` is unsigned on ARM64 Linux by default and signed everywhere else (native_app.FLAGS).
+BRIDGE_FLAGS = ["-std=c++17", "-O1", *(["-fsigned-char"] if sys.platform != "darwin" else []), *(["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-fPIC"])]
 
 
 def build_bridge(source, output, *, flags=(), root=None):

@@ -106,8 +106,8 @@ def main():
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--only', nargs='+', choices=PARTS)
     args = parser.parse_args()
-    if not native_app.native_x64():
-        raise SystemExit('neo98-kms is a Linux x64 host.')
+    if not native_app.linux_host():
+        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host()
     build_client()
@@ -122,14 +122,19 @@ def main():
         if not condition:
             failed.append(name)
 
-    for part in args.only or PARTS:
+    # The compositor offers dmabufs of a render node; a computer without a GPU
+    # (a virtual machine, a container) has the shared memory alone.
+    gpu = any(Path('/dev/dri').glob('renderD*'))
+    if not gpu:
+        print('the part dmabuf is left out: no render node under /dev/dri', flush=True)
+    for part in args.only or (PARTS if gpu else ('shm',)):
         shm = part == 'shm'
         colours = ('1030d0', 'e0c010') if shm else ('d01010', '10c010')
         text, lines, pictures, code = run(out, part, ['--shm'] if shm else [], colours)
         seen = '\n'.join(lines)
         check(f'{part}: the compositor listens', 'NEO98 HOST compositor socket=' in text)
         check(f'{part}: the client finds every global it needs',
-              'globals compositor=1 xdg=1 dmabuf=4 output=1 seat=1 shm=1' in seat_line(lines))
+              f'globals compositor=1 xdg=1 dmabuf={4 if gpu else 0} output=1 seat=1 shm=1' in seat_line(lines))
         if not shm:
             check(f'{part}: dmabuf feedback names a render node with linear XRGB8888',
                   re.search(r'feedback device=226:\d+ linear-xrgb=1', seen))

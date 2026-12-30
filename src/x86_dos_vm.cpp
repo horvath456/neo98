@@ -438,7 +438,49 @@ bool Application::DosModeBoot() { return dos_mode_boot; }
 const char *Application::DosModeProgram() { return dos_mode_program; }
 const char *Application::DosModeCommand() { return dos_mode_command; }
 
-bool Application::StartDosVm(const unsigned char *font, unsigned font_length, const char *name, const char *command)
+// A console program started with CREATE_NEW_CONSOLE, as SHELL32 starts what
+// the user runs (Start > Run, a double click, a shortcut) and START.EXE does,
+// gets a console window, as WINOLDAP gives it one: the DOS machine of an
+// MS-DOS window runs its file and hands it back as a program of the MS-DOS
+// Prompt (DosVmRunWindowsProgram), with the command line it was given. The
+// process its creator knows is then the window's, which ends with the exit
+// code of the program. The program gets the STARTUPINFO its creator gave and
+// the console Windows 98 gives it, 80 columns and 24 rows (measured in
+// Windows 98 SE, tools/startup_flags_fixture.c); the window has 25 lines, the
+// last one stays empty.
+// A program without a console that starts one without the flag, a Setup its
+// helper, gets the process it asked for and no window: a window too many.
+namespace
+{
+struct DosConsoleStart
+{
+    const Application *app = nullptr;
+    char *line = nullptr; // the command line, and behind its zero lpTitle
+};
+DosConsoleStart dos_console_starts[64];
+char *TakeDosConsoleStart(const Application *app)
+{
+    for (auto &s : dos_console_starts)
+        if (s.app == app)
+        {
+            char *line = s.line;
+            s = DosConsoleStart();
+            return line;
+        }
+    return nullptr;
+}
+}
+unsigned Application::child_creation_flags = 0;
+bool Application::StartsConsoleWindow(const void *image_bytes, unsigned length) const
+{
+    const auto *data = static_cast<const unsigned char *>(image_bytes);
+    const auto *provider = DosVm::Current();
+    if (!parent_process || !(child_creation_flags & 0x10) || (startup_info[11] & 0x100) || !data || length < 0x40 || !provider ||
+        !provider->WindowsProgram || !provider->ConsoleOutput) return false;
+    const unsigned header = data[0x3c] | (unsigned)data[0x3d] << 8 | (unsigned)data[0x3e] << 16 | (unsigned)data[0x3f] << 24;
+    return header < length && length - header > 0x5e && !memcmp(data + header, "PE\0\0", 4) && data[header + 0x5c] == 3 && !data[header + 0x5d];
+}
+bool Application::StartDosVm(const unsigned char *font, unsigned font_length, const char *name, const char *command, bool windows_console)
 {
     const auto *provider = DosVm::Current();
     if (!provider)
@@ -523,7 +565,7 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         // program, unless the program has a PIF of its own that says
         // otherwise: _DEFAULT.PIF and the defaults of PIFMGR are nobody's
         // choice for this program (src/dos_vm.h).
-        if (DosVm::EndsWithProgram() && !(record->flags & Win98PifMgr::RecordFileNamed)) d.launch.close_on_exit = true;
+        if ((windows_console || DosVm::EndsWithProgram()) && !(record->flags & Win98PifMgr::RecordFileNamed)) d.launch.close_on_exit = true;
         d.launch.fullscreen = (Win98PifMgr::Detail::Word(vid) & 0x0100) != 0;
         const unsigned xms_maximum = Win98PifMgr::Detail::Word(mem + 0xe), ems_maximum = Win98PifMgr::Detail::Word(mem + 0xa);
         // XMS "None" leaves the driver with nothing to give, as in Windows.
@@ -645,6 +687,22 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
         char length_check[260];
         if (files.FullPath(directory, length_check) == 0) snprintf(directory, sizeof directory, "%s", length_check);
         else Directory(program, directory);
+    }
+    // The machine only runs the file: the parameters are for Windows.
+    if (windows_console)
+    {
+        parameters[0] = 0;
+        const char *title = initial_title ? initial_title : "";
+        const size_t size = strlen(command ? command : "") + 1, title_size = strlen(title) + 1;
+        for (auto &s : dos_console_starts)
+            if (!s.app)
+            {
+                s.app = this;
+                s.line = new char[size + title_size];
+                memcpy(s.line, command ? command : "", size);
+                memcpy(s.line + size, title, title_size);
+                break;
+            }
     }
     // The DOS spellings. The working directory is the PIF's when it exists,
     // otherwise the program's own.
@@ -2522,17 +2580,241 @@ void Application::DosVmFullscreen(bool on)
     }
 }
 
-// A Windows program DOS was asked to run: the child of this process, started
-// the way WINOLDAP starts it, with the DOS current directory. The DOS side
-// has already gone on; Win98's prompt does not wait either.
-void Application::DosVmRunWindowsProgram(const char *program, const char *arguments, const char *directory, bool wait)
+// The console program DOS waits for, and what connects it to the DOS machine:
+// ping, ipconfig or a compiler at the MS-DOS Prompt. Its console is the text
+// screen as DOS left it, its keys are those of the window, and a standard
+// handle DOS has led into a file (`>`, `>>`, `<`, `|`) is that file. No state
+// can be saved meanwhile (DosUiStateReady), so none of it is in DosVmState.
+namespace
 {
+struct DosConsole
+{
+    const Application *app = nullptr;
+    unsigned files[3] = {}, same[3] = {}; // the handles of redirected files
+    DosVm::ConsoleScreen shown;           // what the machine was given last
+    char title[1024] = {};
+    unsigned start = 0, end = 0;          // the cursor as the console opened
+    bool cursor = false;                  // the program has changed its shape
+    char *paste = nullptr;                // text still to be typed into the console
+    unsigned paste_at = 0;
+    unsigned long long control = 0;       // when it was given Ctrl+C or Break last
+};
+DosConsole dos_consoles[64];
+DosConsole *FindDosConsole(const Application *app)
+{
+    for (auto &c : dos_consoles) if (c.app == app) return &c;
+    return nullptr;
+}
+}
+bool Application::DosConsoleOpen(const DosVm::WindowsLaunch &launch, unsigned rows, unsigned (&handles)[3])
+{
+    auto &d = *dos_vm;
+    const auto *provider = DosVm::Current();
+    DosConsole *link = FindDosConsole(this) ? nullptr : FindDosConsole(nullptr);
+    if (!link || !provider || !provider->ScreenText || !provider->ConsoleOutput) return false;
+    DosVm::ConsoleScreen screen;
+    unsigned start = 0, end = 0, height = 0;
+    if (!provider->ScreenText(provider->owner, d.session, screen.columns, screen.rows, screen.cells, 80 * 50)) screen.columns = 80, screen.rows = 25;
+    if (screen.rows > rows) screen.rows = rows;
+    if (provider->TextCursor) provider->TextCursor(provider->owner, d.session, screen.column, screen.row, start, end, height);
+    if (!OpenConsoleScreen(screen, d.shown_title)) return false;
+    *link = DosConsole();
+    link->app = this;
+    ConsoleScreenNow(link->shown, link->title, sizeof link->title);
+    link->start = link->shown.start;
+    link->end = link->shown.end;
+    link->shown.start = ~0u;
+    link->shown.end = 0;
+    const unsigned security = Allocate(12);
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        const auto &from = launch.standard[i];
+        handles[i] = from.kind == DosVm::StandardHandle::Closed ? 0 : standard_handles[i];
+        link->same[i] = from.same < i ? from.same : i;
+        if (from.kind != DosVm::StandardHandle::File) continue;
+        if (link->same[i] != i) { handles[i] = handles[link->same[i]]; continue; }
+        char path[260];
+        const bool device = from.path[1] != ':';
+        if (device || !DosVmWindowsPath(from.path, path)) snprintf(path, sizeof path, "%.259s", from.path);
+        const unsigned name = String(path);
+        if (!name || !security) continue;
+        Write32(security, 12);
+        Write32(security + 4, 0);
+        Write32(security + 8, 1);
+        const unsigned create[] = {name, (from.read ? 0x80000000u : 0) | (from.write ? 0x40000000u : 0), 3, security, 3, 0, 0};
+        const unsigned file = Api("CreateFileA", create);
+        Free(name);
+        if (log)
+        {
+            char text[400];
+            snprintf(text, sizeof text, "DOSVM standard handle %u file=\"%s\" position=%u handle=%08x error=%u", i, path, from.position,
+                     file, file == ~0u ? last_error : 0);
+            log(text);
+        }
+        if (file == ~0u) continue;
+        const unsigned seek[] = {file, from.position, 0, 0};
+        if (!device) Api("SetFilePointer", seek);
+        handles[i] = link->files[i] = file;
+    }
+    if (security) Free(security);
+    return true;
+}
+// Each turn of the window: the screen of the console to the machine, its
+// title to the window, and the text of a paste into the console.
+void Application::DosConsoleShow()
+{
+    auto &d = *dos_vm;
+    const auto *provider = DosVm::Current();
+    DosConsole *link = FindDosConsole(this);
+    if (!link || !provider || !d.session) return;
+    while (link->paste && ConsoleKeyRoom() >= 2)
+    {
+        const unsigned char c = (unsigned char)link->paste[link->paste_at++];
+        if (!c) { delete[] link->paste; link->paste = nullptr; break; }
+        // CR LF, LF and CR end a line alike.
+        if (c == 10 && link->paste_at > 1 && link->paste[link->paste_at - 2] == 13) continue;
+        const unsigned key = c == 10 ? 13 : c;
+        ConsoleKey(key == 13 ? 13 : 0, key, true, 0, false);
+        ConsoleKey(key == 13 ? 13 : 0, key, false, 0, false);
+    }
+    static DosVm::ConsoleScreen now;
+    char title[sizeof link->title] = {};
+    ConsoleScreenNow(now, title, sizeof title);
+    if (!now.columns) return;
+    if (now.start != link->start || now.end != link->end) link->cursor = true;
+    if (!link->cursor) now.start = ~0u, now.end = 0;
+    if (memcmp(&now, &link->shown, sizeof now))
+    {
+        link->shown = now;
+        provider->ConsoleOutput(provider->owner, d.session, now);
+    }
+    if (strcmp(title, link->title))
+    {
+        snprintf(link->title, sizeof link->title, "%s", title);
+        snprintf(d.shown_title, sizeof d.shown_title, "%s", title);
+        User::SetWindowText(d.window, title);
+    }
+}
+// A key of the window. The machine still gets the release of a key that went
+// down for it, the Enter that started the program first of all.
+bool Application::DosConsoleKey(unsigned vk, unsigned lp, bool down)
+{
+    auto &d = *dos_vm;
+    const unsigned scan = (lp >> 16) & 0xff;
+    const bool extended = (lp >> 24) & 1;
+    if (!FindDosConsole(this) || (!down && scan < 128 && d.keys_down[extended][scan])) return false;
+    const auto held = [&](unsigned key) { const unsigned a[] = {key}; return (Api("GetKeyState", a) & 0x8000) != 0; };
+    // Ctrl+C is a character for a program that reads without
+    // ENABLE_PROCESSED_INPUT; Break never is.
+    if (down && (vk == 3 || (vk == 'C' && held(0x11) && !held(0x12) && ConsoleProcessesInput())))
+    {
+        if (!((lp >> 30) & 1))
+        {
+            FindDosConsole(this)->control = Now();
+            ConsoleControlAll(vk == 3 ? 1 : 0, false);
+        }
+        return true;
+    }
+    unsigned char characters[2] = {};
+    int count = User::TranslateKey(vk, lp, characters);
+    if (count < 0) count = 0; // a dead key waits for the next one
+    if (count && (characters[0] >= 0x80 || characters[1] >= 0x80))
+        if (const unsigned text = Allocate(4))
+        {
+            Store(text, characters, 2);
+            const unsigned convert[] = {text, text, 2};
+            Api("CharToOemBuffA", convert);
+            Read(text, characters, 2);
+            Free(text);
+        }
+    if (count == 2) ConsoleKey(vk, characters[0], down, scan, extended);
+    ConsoleKey(vk, count ? characters[count - 1] : 0, down, scan, extended);
+    return true;
+}
+bool Application::DosConsolePaste(const char *text)
+{
+    DosConsole *link = FindDosConsole(this);
+    if (!link) return false;
+    const unsigned old = link->paste ? (unsigned)strlen(link->paste + link->paste_at) : 0;
+    char *joined = new char[old + strlen(text) + 1];
+    if (old) memcpy(joined, link->paste + link->paste_at, old);
+    strcpy(joined + old, text);
+    delete[] link->paste;
+    link->paste = joined;
+    link->paste_at = 0;
+    return true;
+}
+// The program has ended: its last screen, the places in the files, and the
+// keys it has not read go to DOS (the next command, typed while it ran).
+void Application::DosConsoleEnd(unsigned code)
+{
+    auto &d = *dos_vm;
+    const auto *provider = DosVm::Current();
+    unsigned positions[3] = {};
+    bool interrupted = false;
+    if (DosConsole *link = FindDosConsole(this))
+    {
+        // A program that ends right after Ctrl+C ends by it, also one that
+        // has a word to say first (the statistics of PING).
+        interrupted = code == 0xc000013a || (link->control && Now() - link->control < 2000000);
+        DosConsoleShow();
+        for (unsigned i = 0; i < 3; ++i)
+            if (link->files[i])
+            {
+                const unsigned at[] = {link->files[i], 0, 0, 1}, close[] = {link->files[i]};
+                positions[i] = Api("SetFilePointer", at);
+                if (positions[i] == ~0u) positions[i] = 0;
+                Api("CloseHandle", close);
+                link->files[i] = 0;
+            }
+    }
+    if (provider && provider->WindowsProgramDone && d.session)
+        provider->WindowsProgramDone(provider->owner, d.session, code, interrupted, positions);
+    if (!FindDosConsole(this)) return;
+    unsigned vk = 0, scan = 0;
+    bool extended = false, down = false;
+    while (provider && d.session && TakeConsoleKey(vk, scan, extended, down))
+        if (scan && scan < 128 && (down || d.keys_down[extended][scan]))
+        {
+            provider->Key(provider->owner, d.session, vk, scan, extended, down);
+            d.keys_down[extended][scan] = down;
+            d.keys_down_vk[extended][scan] = vk;
+        }
+    DosConsoleDrop(false);
+    d.shown_title[0] = 0;
+    DosVmTitle();
+}
+void Application::DosConsoleDrop(bool terminate)
+{
+    DosConsole *link = FindDosConsole(this);
+    if (!link) return;
+    if (terminate) ConsoleControlAll(2, true);
+    delete[] link->paste;
+    *link = DosConsole();
+    FreeConsoleState();
+    memset(standard_handles, 0, sizeof standard_handles);
+}
+
+// A Windows program DOS was asked to run: the child of this process, started
+// the way WINOLDAP starts it, with the DOS current directory. For one with
+// windows the DOS side has already gone on; Win98's prompt does not wait
+// either.
+void Application::DosVmRunWindowsProgram(const DosVm::WindowsLaunch &launch)
+{
+    const char *program = launch.program, *arguments = launch.arguments, *directory = launch.directory;
+    const bool wait = launch.wait;
+    unsigned handles[3] = {};
+    char *given = TakeDosConsoleStart(this); // the line of StartDosVm for a console program
+    const char *title = given ? given + strlen(given) + 1 : "";
+    const bool in_box = wait && DosConsoleOpen(launch, given ? 24 : 50, handles);
     char windows_program[260], windows_directory[260], line[600];
     if (!DosVmWindowsPath(program, windows_program)) snprintf(windows_program, sizeof windows_program, "%s", program);
     if (!directory[0] || !DosVmWindowsPath(directory, windows_directory)) snprintf(windows_directory, sizeof windows_directory, "%s", directory);
+    if (given) snprintf(windows_directory, sizeof windows_directory, "%s", files.current);
     if (arguments[0]) snprintf(line, sizeof line, "\"%s\" %s", windows_program, arguments);
     else snprintf(line, sizeof line, "\"%s\"", windows_program);
-    const unsigned text = String(line), dir = windows_directory[0] ? String(windows_directory) : 0;
+    const unsigned text = String(given && *given ? given : line), dir = windows_directory[0] ? String(windows_directory) : 0;
+    const unsigned file = given ? String(program_name) : 0, name = *title ? String(title) : 0;
     const unsigned startup = Allocate(68), information = Allocate(16);
     unsigned result = 0;
     if (text && startup && information)
@@ -2540,8 +2822,20 @@ void Application::DosVmRunWindowsProgram(const char *program, const char *argume
         unsigned char zero[68] = {};
         Store(startup, zero, sizeof zero);
         Write32(startup, 68);
+        // Without STARTF_USESTDHANDLES the program has the standard handles
+        // of the console.
+        if (given)
+        {
+            for (unsigned i = 2; i < 17; ++i) Write32(startup + i * 4, startup_info[i]);
+            Write32(startup + 12, name);
+        }
+        else if (in_box)
+        {
+            Write32(startup + 44, 0x100); // STARTF_USESTDHANDLES
+            for (unsigned i = 0; i < 3; ++i) Write32(startup + 56 + i * 4, handles[i]);
+        }
         Store(information, zero, 16);
-        const unsigned a[] = {0, text, 0, 0, 0, 0, 0, dir, startup, information};
+        const unsigned a[] = {file, text, 0, 0, in_box ? 1u : 0u, 0, 0, dir, startup, information};
         result = ProcessApi("CreateProcessA", a);
         if (result)
         {
@@ -2552,19 +2846,18 @@ void Application::DosVmRunWindowsProgram(const char *program, const char *argume
             else ThreadApi("CloseHandle", process);
         }
     }
-    if (wait && !result && dos_vm && dos_vm->session)
-    {
-        // Win98 reports a program it cannot run; the DOS side gets an error level.
-        const auto *provider = DosVm::Current();
-        if (provider && provider->WindowsProgramDone) provider->WindowsProgramDone(provider->owner, dos_vm->session, 1);
-    }
     if (log)
     {
         char message[800];
         snprintf(message, sizeof message, "DOSVM windows program %s result=%u error=%u", line, result, last_error);
         log(message);
     }
+    // Win98 reports a program it cannot run; the DOS side gets an error level.
+    if (wait && !result && dos_vm && dos_vm->session) DosConsoleEnd(1);
     if (text) Free(text);
+    delete[] given;
+    if (file) Free(file);
+    if (name) Free(name);
     if (dir) Free(dir);
     if (startup) Free(startup);
     if (information) Free(information);
@@ -2768,6 +3061,7 @@ void Application::DosVmExit(unsigned code)
         d.voodoo_time = 0;   // said once
     }
 #endif
+    DosConsoleDrop(true);
     if (d.session)
     {
         const auto *provider = DosVm::Current();
@@ -2816,6 +3110,8 @@ void Application::DosVmShowPicture(const unsigned *pixels, unsigned width, unsig
 void Application::FreeDosVm()
 {
     if (!dos_vm) return;
+    DosConsoleDrop(false);
+    delete[] TakeDosConsoleStart(this);
     delete[] dos_vm->shown;
     dos_vm->shown = nullptr;
     if (dos_vm->session)
@@ -2940,12 +3236,10 @@ bool Application::DosVmService(bool modal)
         const bool pause = !d.background && !d.finished && User::GetForegroundWindow() != d.window;
         if (pause != d.paused) { d.paused = pause; provider->Pause(provider->owner, d.session, pause); }
     }
-    char program[260], arguments[128], directory[260];
-    bool wait = false;
-    while (provider->WindowsProgram && d.session &&
-           provider->WindowsProgram(provider->owner, d.session, program, sizeof program, arguments, sizeof arguments,
-                                    directory, sizeof directory, wait))
-        DosVmRunWindowsProgram(program, arguments, directory, wait);
+    DosVm::WindowsLaunch windows_launch;
+    while (provider->WindowsProgram && d.session && provider->WindowsProgram(provider->owner, d.session, windows_launch))
+        DosVmRunWindowsProgram(windows_launch);
+    if (d.waiting_process) DosConsoleShow();
     DosVm::ClipboardCall clipboard_call;
     if (provider->TakeClipboardCall && provider->AnswerClipboardCall && d.session &&
         provider->TakeClipboardCall(provider->owner, d.session, clipboard_call))
@@ -2968,7 +3262,7 @@ bool Application::DosVmService(bool modal)
             const unsigned close[] = {d.waiting_process};
             ThreadApi("CloseHandle", close);
             d.waiting_process = 0;
-            if (provider->WindowsProgramDone) provider->WindowsProgramDone(provider->owner, d.session, code);
+            DosConsoleEnd(code);
             if (log)
             {
                 char text[120];
@@ -3756,7 +4050,7 @@ void Application::DosVmPaste()
     if (text && text[0])
     {
         DosVmReleaseKeys();
-        provider->PasteText(provider->owner, d.session, text);
+        if (!DosConsolePaste(text)) provider->PasteText(provider->owner, d.session, text);
         if (log)
         {
             char line[80];
@@ -4229,7 +4523,7 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
                         Free(text);
                     }
                     DosVmReleaseKeys();
-                    provider->PasteText(provider->owner, d->session, name);
+                    if (!DosConsolePaste(name)) provider->PasteText(provider->owner, d->session, name);
                     DosVmPasteState();
                 }
             }
@@ -4351,6 +4645,7 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
         }
         if (d && d->session)
         {
+            if (DosConsoleKey(wp, lp, down)) return 0;
             const auto *provider = DosVm::Current();
             if (provider) provider->Key(provider->owner, d->session, wp, scan, extended, down);
             if (scan < 128) { d->keys_down[extended][scan] = down; d->keys_down_vk[extended][scan] = wp; }
@@ -4650,14 +4945,15 @@ bool IsProgram(const char *name, const void *bytes, unsigned length)
     if (data && length >= Win98PifMgr::HeaderBytes + Win98PifMgr::SectionHeader &&
         Win98PifMgr::Detail::SectionName(data + Win98PifMgr::HeaderBytes, "MICROSOFT PIFEX")) return true;
     // An MZ file whose new-executable pointer names no PE or NE header: a
-    // plain DOS program, also a DOS4GW one with an LE/LX image behind the stub.
+    // plain DOS program, also a DOS4GW one with an LE/LX image behind the stub,
+    // and the NE one of Borland's DOS extender.
     if (!data || length < 0x40 || data[0] != 'M' || data[1] != 'Z') return false;
     const unsigned relocation_table = data[0x18] | (unsigned)data[0x19] << 8;
     const unsigned header = data[0x3c] | (unsigned)data[0x3d] << 8 | (unsigned)data[0x3e] << 16 | (unsigned)data[0x3f] << 24;
     if (relocation_table < 0x40) return true; // a header this short has no e_lfanew
     if (header + 4 > length) return true;
     if (data[header] == 'P' && data[header + 1] == 'E' && !data[header + 2] && !data[header + 3]) return false;
-    if (data[header] == 'N' && data[header + 1] == 'E') return false;
+    if (data[header] == 'N' && data[header + 1] == 'E') return Win98Ne::IsDosExtended(bytes, length);
     return true;
 }
 } // namespace DosVm

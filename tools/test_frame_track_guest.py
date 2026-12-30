@@ -82,7 +82,7 @@ def test(source_root=ROOT, build=True):
     # as in the hosts (tools/runner_windows.py).
     windows, font = runner_windows.prepare(OUT)
     if build:
-        result = subprocess.run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
+        result = __import__('test_support').compile_native(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', *_native_app().engine_flags(),
                                  *runner_windows.FLAGS,
                                  str(source), str(source_root / ('src/fiber_x86_64.S' if __import__('platform').machine() == 'x86_64' else 'src/fiber_aarch64.S')),
                                  *[str(source_root / 'src' / f'{s}.cpp') for s in sources],

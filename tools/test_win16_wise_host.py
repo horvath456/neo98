@@ -112,7 +112,7 @@ def main():
     drive, registry = first_logon.clone(out / 'attsetup')
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
-    pristine = win98_c.pristine_folder()
+    pristine = win98_c.use_pristine()
     if not (drive / ATTSETUP / 'ATTSETUP.EXE').is_file():
         __import__('test_support').skip(f'{ATTSETUP}/ATTSETUP.EXE is not on the drive')
     before = digest(drive / ATTSETUP)
