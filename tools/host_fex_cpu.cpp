@@ -134,7 +134,9 @@ bool Debug()
 // machine; like drive C: they are not for passing on.
 void OpenCodeStore(const FEXCore::HostFeatures &features)
 {
-#ifdef __linux__
+    // The identity names the build of the engine a translation belongs to. A
+    // test that compiles this file by itself has none, and no store.
+#if defined(__linux__) && defined(NEO98_FEX_IDENTITY)
     const char *mode = getenv("NEO98_FEX_STORE"), *given = getenv("NEO98_FEX_STORE_DIR");
     if (mode && !strcmp(mode, "0"))
         return;

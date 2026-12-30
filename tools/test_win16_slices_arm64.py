@@ -110,7 +110,9 @@ def main():
         print('SKIP: for 64-bit ARM Linux')
         return 77
     if len(sys.argv) < 3:
-        raise SystemExit(__doc__)
+        print(__doc__)
+        print('SKIP: needs HOST and DRIVE')
+        return 77
     host, source = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     with tempfile.TemporaryDirectory(prefix='neo98-win16-', dir=source.parent) as folder:
         usual = run(host, source, Path(folder), 0)
