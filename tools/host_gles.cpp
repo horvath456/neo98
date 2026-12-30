@@ -150,6 +150,7 @@ struct Texture
     size_t bytes = 0;
     GLenum format = 0, type = 0;
     unsigned long long used = 0;
+    int largest = 0;   // the size the memory of the GPU allows
     Sampler sampler;
 };
 
@@ -435,10 +436,20 @@ class Gles final : public Gpu::Backend
         glGenTextures(1, &texture);
         BindTexture(0, GL_TEXTURE_2D, texture);
         glTexImage2D(GL_TEXTURE_2D, 0, GLint(format), w, h, 0, format, type, nullptr);
+        GLenum error = glGetError();
+        if (error == GL_OUT_OF_MEMORY)
+        {
+            // Textures come again from the guest's bytes.
+            FlushBatch();
+            KeepTextures(0);
+            glFinish();
+            BindTexture(0, GL_TEXTURE_2D, texture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GLint(format), w, h, 0, format, type, nullptr);
+            error = glGetError();
+        }
         for (const auto &p : {std::make_pair(GL_TEXTURE_MIN_FILTER, GL_NEAREST), std::make_pair(GL_TEXTURE_MAG_FILTER, GL_NEAREST),
                               std::make_pair(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), std::make_pair(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)})
             glTexParameteri(GL_TEXTURE_2D, p.first, p.second);
-        const GLenum error = glGetError();
         if (error == GL_NO_ERROR) return texture;
         fprintf(stderr, "OpenGL ES: no %dx%d picture (0x%x)\n", w, h, error);
         DropTextureName(texture);
@@ -920,21 +931,42 @@ class Gles final : public Gpu::Backend
 
     // ---- Textures ------------------------------------------------------
 
-    enum class Pixels { Decoded, Rgb565, Rgb555, Argb1555, Argb4444, Bgr32, Luminance, LuminanceAlpha, Compressed };
+    enum class Pixels { Decoded, Rgb565, Rgb555, Argb1555, Argb4444, Bgr32, Luminance, LuminanceAlpha, Compressed, Unpacked565, Unpacked5551 };
     struct Layout
     {
         Pixels pixels = Pixels::Decoded;
         GLenum format = GL_RGBA, type = GL_UNSIGNED_BYTE;
         unsigned bytes = 4;
     };
+    // Whether a DXT1 picture has pixels to see through.
+    static bool Transparent(const Gpu::Surface &s)
+    {
+        for (int y = 0; s.bits && y < (s.height + 3) / 4; ++y)
+            for (int x = 0; x < (s.width + 3) / 4; ++x)
+            {
+                unsigned short color[2];
+                unsigned pixels;
+                memcpy(color, s.bits + size_t(y) * size_t(s.pitch) + size_t(x) * 8, 4);
+                memcpy(&pixels, s.bits + size_t(y) * size_t(s.pitch) + size_t(x) * 8 + 4, 4);
+                if (color[0] <= color[1] && (pixels & pixels >> 1 & 0x55555555u)) return true;
+            }
+        return false;
+    }
     // The narrowest layout that holds a texture's own bits: less to convert,
     // less to upload, less for the GPU to read.
     Layout LayoutOf(const Gpu::Surface &s) const
     {
         if (s.fourcc)
         {
-            if (!has.s3tc) return {};
             const unsigned version = s.fourcc >> 24;
+            if (!has.s3tc)
+            {
+                // A large one on a GPU with little memory: the two colours of
+                // a DXT1 block have 16 bits anyway.
+                if (version != '1' || s.faces || size_t(s.width) * size_t(s.height) * 4 <= texture_budget / 16 || !texture_budget) return {};
+                if (Transparent(s)) return {Pixels::Unpacked5551, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, 2};
+                return {Pixels::Unpacked565, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 2};
+            }
             return {Pixels::Compressed,
                     GLenum(version == '1' ? GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
                            : version <= '3' ? GL_COMPRESSED_RGBA_S3TC_DXT3_EXT : GL_COMPRESSED_RGBA_S3TC_DXT5_EXT),
@@ -961,6 +993,20 @@ class Gles final : public Gpu::Backend
     {
         if (!s.bits || s.width <= 0 || s.height <= 0 || s.pitch <= 0) return nullptr;
         if (l.pixels == Pixels::Decoded) return Decoder::Decode(s, scratch) ? scratch.data() : nullptr;
+        if (l.pixels == Pixels::Unpacked565 || l.pixels == Pixels::Unpacked5551)
+        {
+            if (!Decoder::Decode(s, scratch)) return nullptr;
+            const bool see_through = l.pixels == Pixels::Unpacked5551;
+            for (size_t i = 0; i < size_t(s.width) * size_t(s.height); ++i)
+            {
+                const unsigned char *in = scratch.data() + i * 4;
+                auto bits = [&](unsigned c, unsigned most) { return (in[c] * most + 127u) / 255u; };
+                const auto v = (unsigned short)(see_through ? bits(0, 31) << 11 | bits(1, 31) << 6 | bits(2, 31) << 1 | unsigned(in[3] >= 128)
+                                                            : bits(0, 31) << 11 | bits(1, 63) << 5 | bits(2, 31));
+                memcpy(scratch.data() + i * 2, &v, 2);
+            }
+            return scratch.data();
+        }
         const bool blocks = l.pixels == Pixels::Compressed;
         const size_t row = blocks ? size_t((s.width + 3) / 4) * l.bytes : size_t(s.width) * l.bytes;
         const int rows = blocks ? (s.height + 3) / 4 : s.height;
@@ -1036,9 +1082,11 @@ class Gles final : public Gpu::Backend
         t.bytes = 0;
     }
     // Room for a new texture: those not used for the longest time go first.
-    void MakeRoom(size_t bytes)
+    // `most` 0: all that the next triangles do not need.
+    void MakeRoom(size_t bytes) { if (texture_budget) KeepTextures(texture_budget > bytes ? texture_budget - bytes : 0); }
+    void KeepTextures(size_t most)
     {
-        while (texture_budget && texture_bytes + bytes > texture_budget)
+        while (texture_bytes > most)
         {
             Texture *oldest = nullptr;
             for (auto &t : textures)
@@ -1078,14 +1126,47 @@ class Gles final : public Gpu::Backend
         }
         // Triangles that wait may use the texture as it was.
         FlushBatch();
+        if (t.surface.width != given.width || t.surface.height != given.height) t.largest = has.size;
+        for (bool cleared = false;;)
+        {
+            const GLenum error = Fill(t, given, levels, most);
+            ++uploads;
+            if (error == GL_NO_ERROR) return &t;
+            DropTexture(t);
+            if (error != GL_OUT_OF_MEMORY) return nullptr;
+            if (!cleared)
+            {
+                // The GPU lets go of a texture when it has drawn with it.
+                KeepTextures(0);
+                glFinish();
+                cleared = true;
+                continue;
+            }
+            t.largest = std::min(t.largest, std::max(given.width, given.height)) / 2;
+            if (t.largest < 64) return nullptr;
+            fprintf(stderr, "OpenGL ES: no memory for a %dx%d texture, %d instead\n", given.width, given.height, t.largest);
+        }
+    }
+    // The bytes of the guest into `t`, no larger than `t.largest`. The result
+    // is an error of OpenGL, GL_INVALID_VALUE for bytes that make no picture.
+    GLenum Fill(Texture &t, const Gpu::Surface &given, unsigned levels, unsigned most)
+    {
+        const unsigned layers = given.faces ? 6 : 1;
         Layout layout = LayoutOf(given);
-        // Too large for the GPU: a smaller level of it, or a smaller picture.
-        const bool shrink = std::max(given.width, given.height) > has.size;
+        // Too large for the GPU or for its memory: a smaller level of it, or a
+        // smaller picture. No texture takes more than a quarter of the memory.
+        int width = given.width, height = given.height;
+        unsigned skipped = 0;
+        for (; std::max(width, height) > t.largest ||
+               (texture_budget && std::max(width, height) > 64 && size_t(width) * size_t(height) * layers * layout.bytes > texture_budget / 4 &&
+                layout.pixels != Pixels::Compressed); ++skipped)
+        {
+            width = std::max(width / 2, 1);
+            height = std::max(height / 2, 1);
+        }
+        const bool shrink = skipped >= levels;
         const bool complete = levels > 1 && levels < most && !has.max_level;
         if (shrink || complete) layout = {};
-        int width = given.width, height = given.height;
-        while (std::max(width, height) > has.size) { width = std::max(width / 2, 1); height = std::max(height / 2, 1); }
-        const unsigned skipped = shrink ? unsigned(std::lround(std::log2(double(std::max(given.width, given.height)) / std::max(width, height)))) : 0;
         const unsigned first = std::min(skipped, levels - 1);
         const GLenum kind = given.faces ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
         const unsigned kept = std::max(levels - first, 1u);
@@ -1142,18 +1223,13 @@ class Gles final : public Gpu::Backend
             }
         }
         if (fresh && kept > 1 && has.max_level) glTexParameteri(kind, GL_TEXTURE_MAX_LEVEL_APPLE, GLint(kept - 1));
-        if (const GLenum error = glGetError(); error != GL_NO_ERROR)
-        {
-            fprintf(stderr, "OpenGL ES: no %dx%d texture (0x%x)\n", width, height, error);
-            good = false;
-        }
+        const GLenum error = glGetError();
+        if (error != GL_NO_ERROR && error != GL_OUT_OF_MEMORY) fprintf(stderr, "OpenGL ES: no %dx%d texture (0x%x)\n", width, height, error);
         t.width = width; t.height = height; t.levels = kept; t.format = layout.format; t.type = layout.type;
         if (fresh) { t.bytes = bytes; texture_bytes += bytes; }
         t.surface = given;
-        t.current = good;
-        ++uploads;
-        if (!good) { DropTexture(t); return nullptr; }
-        return &t;
+        t.current = good && error == GL_NO_ERROR;
+        return t.current ? GL_NO_ERROR : error != GL_NO_ERROR ? error : GL_INVALID_VALUE;
     }
     // The filters and edges of a stage. They belong to the texture in OpenGL
     // ES 2, so triangles that wait with other ones are drawn first.
@@ -1510,11 +1586,45 @@ class Gles final : public Gpu::Backend
         batch.indices.clear();
         batch.count = 0;
     }
+    // Mesa keeps a copy of the vertices until the GPU has drawn them. On a GPU
+    // with little memory only so many wait: 3DMark2001's point sprites are 30
+    // MB of them in each picture.
+    static constexpr size_t VerticesAtOnce = 8u << 20, VerticesWaiting = 16u << 20;
+    struct Sent { EGLSyncKHR fence; size_t bytes; };
+    std::vector<Sent> sent;
+    size_t sent_bytes = 0, unsent_bytes = 0;
+    PFNEGLCREATESYNCKHRPROC create_sync = nullptr;
+    PFNEGLCLIENTWAITSYNCKHRPROC wait_sync = nullptr;
+    PFNEGLDESTROYSYNCKHRPROC destroy_sync = nullptr;
+    void CountVertices(size_t bytes)
+    {
+        if (!texture_budget) return;
+        unsent_bytes += bytes;
+        if (unsent_bytes >= VerticesAtOnce) FlushToGpu();
+    }
+    void FlushToGpu()
+    {
+        const EGLSyncKHR fence = unsent_bytes && create_sync ? create_sync(display, EGL_SYNC_FENCE_KHR, nullptr) : EGL_NO_SYNC_KHR;
+        if (unsent_bytes >= VerticesAtOnce && fence == EGL_NO_SYNC_KHR) glFinish();
+        else glFlush();
+        if (fence != EGL_NO_SYNC_KHR) { sent.push_back({fence, unsent_bytes}); sent_bytes += unsent_bytes; }
+        unsent_bytes = 0;
+        size_t done = 0;
+        for (; done < sent.size(); ++done)
+        {
+            const bool wait = sent_bytes > VerticesWaiting;
+            if (wait_sync(display, sent[done].fence, 0, wait ? EGL_FOREVER_KHR : 0) == EGL_TIMEOUT_EXPIRED_KHR) break;
+            destroy_sync(display, sent[done].fence);
+            sent_bytes -= sent[done].bytes;
+        }
+        sent.erase(sent.begin(), sent.begin() + std::ptrdiff_t(done));
+    }
     void FlushBatch()
     {
         if (!batch.count) return;
         batch.count = 0;   // Submit does not come back here, but its helpers might
         Submit(batch.setup, batch.constants, GL_TRIANGLES, batch.vertices.data(), 0, unsigned(batch.indices.size()), batch.indices.data());
+        CountVertices(batch.vertices.size() + batch.indices.size() * 2);
         ForgetBatch();
     }
     template <class Emit> static void ForTriangles(unsigned primitive, unsigned count, Emit &&emit)
@@ -1568,10 +1678,12 @@ class Gles final : public Gpu::Backend
             });
             if (!wire.empty())
                 Submit(next, next_constants, GL_LINES, vertices + size_t(low) * stride, 0, unsigned(wire.size()), wire.data());
+            CountVertices(size_t(span) * stride + wire.size() * 2);
             return;
         }
         static const GLenum modes[] = {GL_POINTS, GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN};
         Submit(next, next_constants, triangles && fill_mode == 1 ? GL_POINTS : modes[primitive], vertices, first, count, indices);
+        CountVertices(size_t(span) * stride + (indices ? size_t(count) * 2 : 0));
     }
 
     // The D3DRENDERSTATE_ values that are neither the shader's nor the
@@ -1693,6 +1805,8 @@ class Gles final : public Gpu::Backend
         if (display != EGL_NO_DISPLAY)
         {
             eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            for (const Sent &s : sent) destroy_sync(display, s.fence);
+            sent.clear();
             if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context);
             eglTerminate(display);
         }
@@ -1769,7 +1883,9 @@ class Gles final : public Gpu::Backend
         has.bgra = extension("GL_EXT_texture_format_BGRA8888") && extension("GL_EXT_read_format_bgra");
         has.frag_depth = extension("GL_EXT_frag_depth");
         has.derivatives = extension("GL_OES_standard_derivatives");
-        has.s3tc = extension("GL_EXT_texture_compression_s3tc");
+        // Mesa's driver for the VideoCore IV unpacks them, and keeps the packed
+        // ones beside them.
+        has.s3tc = extension("GL_EXT_texture_compression_s3tc") && !strstr(renderer, "VC4");
         has.max_level = extension("GL_APPLE_texture_max_level");
         has.minmax = extension("GL_EXT_blend_minmax");
         has.read_depth = extension("GL_NV_read_depth_stencil");
@@ -1786,6 +1902,13 @@ class Gles final : public Gpu::Backend
         // Mesa's driver for it cuts towards the middle of the viewport.
         grid = strstr(renderer, "VC4") ? 1.0f / float(1 << subpixel_bits) : 0;
         if (has.anisotropy) glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &has.max_anisotropy);
+        if (listed(eglQueryString(display, EGL_EXTENSIONS), "EGL_KHR_fence_sync"))
+        {
+            create_sync = reinterpret_cast<PFNEGLCREATESYNCKHRPROC>(eglGetProcAddress("eglCreateSyncKHR"));
+            wait_sync = reinterpret_cast<PFNEGLCLIENTWAITSYNCKHRPROC>(eglGetProcAddress("eglClientWaitSyncKHR"));
+            destroy_sync = reinterpret_cast<PFNEGLDESTROYSYNCKHRPROC>(eglGetProcAddress("eglDestroySyncKHR"));
+            if (!wait_sync || !destroy_sync) create_sync = nullptr;
+        }
         // Tried on this GPU only. NEO98_GLES_COPY_FROM: how many pixels make
         // the copy worth it, 1 for a test with small pictures.
         shares = strstr(renderer, "VC4") && !listed(without, "EGL_EXT_image_dma_buf_import") && SharedPicture::Available(display);
@@ -2408,7 +2531,7 @@ class Gles final : public Gpu::Backend
     {
         Use use(*this);
         FlushBatch();
-        glFlush();
+        FlushToGpu();
     }
     void Sync(const Gpu::Surface &surface, bool will_write) override
     {
