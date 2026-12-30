@@ -90,6 +90,16 @@ makes neither side fit exactly, as 1194 by 746 on 1792 by 1120 points
 The size the seamless view or `--desktop` gives the desktop comes without
 them.
 
+**View > Keep full screen below the notch** (`fullscreen.below-notch = 1`,
+`--below-notch`) leaves the strip beside the camera housing of a MacBook
+black. The height of the strip is the display's `safeAreaInsets`, and the
+sizes offered are those of the rest: 1728 by 1085 and 1152 by 722 for a strip
+of 32 points. A desktop that has one of the sizes of the whole screen gets the
+same one of the rest at once, and back (`ResizeHostScreen`); another size
+stays and is centred below the strip. The menu has the item only while a
+display with a notch is there or the choice is on. The seamless view is below
+the menu bar anyway. `NEO98_HOST_NOTCH=N` names the height for a test.
+
 ## Display Properties of Windows 95
 
 Its Settings page (`DESKCP16.DLL`) changes a mode at once only when nothing

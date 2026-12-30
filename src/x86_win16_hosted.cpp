@@ -530,7 +530,7 @@ unsigned Application::Win16HostedLibrary(const char *path, unsigned &error, Win1
     if (unsigned result = Win16ReadFile(path, bytes, length)) { f->error = result; return finish(0); }
     f->first = win16.state->module_count;
     auto *module = Win16Place(path, bytes, length, true, f->error);
-    if (!module) { Win16HostedUnwind(f->first); return finish(0); }
+    if (!module) { Win16UnwindLibraries(f->first); return finish(0); }
     f->handle = module->handle;
     const unsigned answer = ContinueWin16HostedLibrary(*f, false);
     return finish(answer);
@@ -542,7 +542,7 @@ unsigned Application::ContinueWin16HostedLibrary(Win16HostedLoadFrame &f, bool r
     if (resumed) ++t.host_resume_at;
     HostedRecord record{*this, kept};
     struct Owner { Win16HostedLoadFrame *frame; bool resumed; ~Owner() { if (resumed && frame->owns) delete frame; } } owner{&f, resumed};
-    auto fail = [&] { Win16HostedUnwind(f.first); return 0u; };
+    auto fail = [&] { Win16UnwindLibraries(f.first); return 0u; };
     if (resumed)
     {
         const bool answer = ResumeInner() != 0;
@@ -578,7 +578,7 @@ unsigned Application::ResumeWin16HostedLibrary(unsigned key)
 // the module and the libraries it loaded for it: without this a library
 // whose initialization failed stayed in the table, half entered, and the next
 // LoadLibrary ran its LibMain after all (MODEM.CPL behind UMDM16).
-void Application::Win16HostedUnwind(unsigned first)
+void Application::Win16UnwindLibraries(unsigned first)
 {
     auto &machine = *win16.state;
     while (machine.module_count > first && state != Failed)

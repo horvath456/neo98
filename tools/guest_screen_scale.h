@@ -92,11 +92,13 @@ inline void WindowForCanvas(int canvas_width, int canvas_height, int scale, int 
 // points: at the largest size that keeps its aspect ratio, centred. In full
 // screen the window covers the whole Mac screen, up to its top edge beside
 // the camera housing of a built-in display, so a canvas of the screen's size
-// fills it exactly.
+// fills it exactly. `top` points at the upper edge stay free: the strip beside
+// that housing, when the person wants the picture below it.
 inline void PictureInWindow(int window_width, int window_height, int canvas_width, int canvas_height, int &x, int &y,
-                            int &width, int &height)
+                            int &width, int &height, int top = 0)
 {
-    int w = window_width, h = window_height;
+    if (top < 0 || top >= window_height) top = 0;
+    int w = window_width, h = window_height - top;
     if (w < 1 || h < 1) { w = canvas_width; h = canvas_height; }
     if (canvas_width > 0 && canvas_height > 0)
     {
@@ -106,7 +108,7 @@ inline void PictureInWindow(int window_width, int window_height, int canvas_widt
             h = (int)((long long)w * canvas_height / canvas_width);
     }
     x = (window_width - w) / 2;
-    y = (window_height - h) / 2;
+    y = top + (window_height - top - h) / 2;
     width = w;
     height = h;
 }

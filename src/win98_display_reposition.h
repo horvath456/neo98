@@ -65,9 +65,16 @@ inline int MonitorOf(const Rect &r, const Rect *old_monitors, unsigned count, in
     }
     return best;
 }
+// Whether the window covers the whole monitor, as USER asks it.
+inline bool Covers(const Rect &window, const Rect &monitor)
+{
+    return W(window.left) <= W(monitor.left) && W(window.top) <= W(monitor.top) &&
+           W(window.right) >= W(monitor.right) && W(window.bottom) >= W(monitor.bottom);
+}
 // The mode of for one window: 2 when state bit 40h of byte +2Fh is
-// set (edges follow the monitor), 1 for a maximized window that covers the
-// old work area (edges follow the work area), else 0 (moved and scaled).
+// set (a window that covers its monitor; edges follow the monitor), 1 for a
+// maximized window that covers the old work area (edges follow the work
+// area), else 0 (moved and scaled).
 constexpr unsigned MoveScaled = 0, MoveWithWork = 1, MoveWithMonitor = 2;
 // USER. `full_screen` is the CDS_FULLSCREEN bit of the change.
 inline Rect Place(const Rect &window, const Rect &old_monitor, const Rect &old_work, const Rect &new_monitor,

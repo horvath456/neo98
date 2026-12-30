@@ -27,6 +27,7 @@ struct Application::ListBox
     int tabs[32] = {};
     unsigned tab_count = 0;
     bool deleting = false, tracking = false;
+    unsigned caret_depth = 0;
     // MakeDragList made it a drag list; a drag of an item is under way.
     bool drag_list = false, dragging = false;
     char **text = nullptr;
@@ -239,9 +240,9 @@ struct Application::ListBox
     }
     struct Hold
     {
-        ListBox &b;
-        explicit Hold(ListBox &p) : b(p) { ++b.active; }
-        ~Hold() { --b.active; }
+        unsigned &depth;
+        explicit Hold(unsigned &counter) : depth(counter) { ++depth; }
+        ~Hold() { --depth; }
     };
     ~ListBox()
     {
@@ -331,7 +332,7 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     if (!ptr)
         return message == 0x81 ? 0 : ~0u;
     auto &b = *ptr;
-    ListBox::Hold hold(b);
+    ListBox::Hold hold(b.active);
     auto refresh = [&]()
     {
         if (b.hwnd)
@@ -339,7 +340,8 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     };
     auto draw_item = [&](unsigned item, unsigned action, bool focus)
     {
-        if(!b.hwnd||item>=b.count||!User::IsVisible(hwnd))return;
+        if (!b.hwnd || item >= b.count || !User::IsVisible(hwnd) || !User::ControlRedrawEnabled(hwnd))
+            return;
         if(User::ScreenLockedElsewhere(process_id,ThreadId())){
             refresh();
             return;
@@ -347,11 +349,18 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         Gdi::RECT client{},row{};User::GetClientRect(hwnd,&client);
         Win98ListBox::Rectangle(b.Layout(),item,row);
         if(row.bottom<=0||row.right<=0||row.top>=client.bottom||row.left>=client.right)return;
-        if(const auto dc=User::GetDC(hwnd)){
-            const int saved=Gdi::SaveDC(dc);
-            if(saved){DrawListBox(hwnd,dc,client,item,action,focus);Gdi::RestoreDC(dc,saved);User::DrawingChanged(dc);}
-            User::ReleaseDC(hwnd,dc);
+        const auto dc = User::GetDC(hwnd);
+        if (!dc) return refresh();
+        const int saved = Gdi::SaveDC(dc);
+        if (saved)
+        {
+            DrawListBox(hwnd, dc, client, item, action, focus);
+            Gdi::RestoreDC(dc, saved);
+            User::DrawingChanged(dc);
         }
+        else
+            refresh();
+        User::ReleaseDC(hwnd, dc);
     };
     auto notify = [&](unsigned code)
     {
@@ -462,10 +471,40 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
         refresh();
         return b.count;
     };
+    // During a draw callback the old outline may not exist yet. Let the
+    // outer paint detect the version change and redraw from the final state.
+    auto move_caret = [&](unsigned target)
+    {
+        const unsigned old = b.caret, top = b.first, version = b.version;
+        ListBox::Hold guard(b.caret_depth);
+        b.caret = target;
+        b.Ensure(target);
+        if (b.caret_depth > 1)
+        {
+            if (old != b.caret || top != b.first)
+                ++b.version;
+            return;
+        }
+        auto stale = [&] { return version != b.version || top != b.first; };
+        if (stale()) return refresh();
+        if (!b.hwnd || old == target || User::GetFocus() != hwnd) return;
+        draw_item(old, 4, false);
+        if (b.hwnd && !stale() && b.caret == target && User::GetFocus() == hwnd)
+            draw_item(target, 4, true);
+        if (stale()) refresh();
+    };
     auto choose = [&](unsigned i, bool keyboard)
     {
         if (i >= b.count)
             return;
+        if (keyboard && b.Multiple() && (b.style & 8) && !(b.style & 0x800))
+        {
+            ++b.version;
+            move_caret(i);
+            if (b.hwnd && (b.style & 1))
+                notify(1);
+            return;
+        }
         unsigned before = b.current;
         const unsigned version = b.version;
         const bool focused = User::GetFocus() == hwnd;
@@ -992,9 +1031,7 @@ unsigned Application::ListBoxMessage(unsigned hwnd, unsigned message, unsigned w
     case 0x19e:
         if (wp >= b.count)
             return ~0u;
-        b.caret = wp;
-        b.Ensure(wp);
-        refresh();
+        move_caret(wp);
         return 0;
     case 0x19f:
         return b.caret;
@@ -1413,14 +1450,20 @@ void Application::DrawListBox(unsigned hwnd, Gdi::HDC dc, const Gdi::RECT &bound
     if (!ptr)
         return;
     auto &b = *ptr;
-    ListBox::Hold hold(b);
+    ListBox::Hold hold(b.active);
+    ListBox::Hold guard(b.caret_depth);
     unsigned version = b.version;
     Gdi::SelectObject(dc, b.font ? b.font : system);
     auto brush = [&](unsigned color) { return Api("GetSysColorBrush", &color); };
     auto color = [&](unsigned index) { return Api("GetSysColor", &index); };
-    unsigned args[] = {dc, hwnd};
     const unsigned combo = ComboOfList(hwnd);
-    unsigned background = action==4 ? 0 : SendFromNative(combo ? combo : (User::Parent(hwnd)?User::Parent(hwnd):User::Owner(hwnd)), 0x134, args[0], args[1]);
+    auto draw_owner = [&]()
+    {
+        if (combo) return combo;
+        const unsigned parent = User::Parent(hwnd);
+        return parent ? parent : User::Owner(hwnd);
+    };
+    unsigned background = action == 4 ? 0 : SendFromNative(draw_owner(), 0x134, dc, hwnd);
     if (!b.hwnd)
         return;
     if (version != b.version)
@@ -1431,6 +1474,8 @@ void Application::DrawListBox(unsigned hwnd, Gdi::HDC dc, const Gdi::RECT &bound
     if (!background)
         background = brush(5);
     if(item==~0u)Gdi::FillRect(dc, &bounds, background);
+    // Some Win16 owners only draw the caret when itemAction is exactly ODA_FOCUS.
+    const bool full_owner_focus = b.Owner() && item == ~0u && focus;
     auto s = b.Layout();
     for (unsigned i = item==~0u?b.first:item; i < b.count && b.hwnd && (item==~0u||i==item); ++i)
     {
@@ -1445,11 +1490,17 @@ void Application::DrawListBox(unsigned hwnd, Gdi::HDC dc, const Gdi::RECT &bound
             continue;
         int saved = Gdi::SaveDC(dc);
         if (!saved)
+        {
+            if (item != ~0u) User::InvalidateRect(hwnd, nullptr, false);
             return;
+        }
         // Owner-draw callbacks receive the client's clip, not an item clip.
         if (!b.Owner()) Gdi::IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
+        const unsigned recipient = b.Owner() ? draw_owner() : 0;
+        const bool item_focus = focus && User::GetFocus() == hwnd && i == b.caret &&
+                                !(full_owner_focus && Win16IsMark(User::Procedure(recipient)));
         unsigned state = (b.Selected(i) ? 1 : 0) | (!User::IsEnabled(hwnd) ? 4 : 0) |
-                         ((focus && User::GetFocus() == hwnd && i == b.caret) ? 16 : 0);
+                         (item_focus ? 16 : 0);
         if (b.Owner())
         {
             unsigned values[] = {2,
@@ -1468,10 +1519,11 @@ void Application::DrawListBox(unsigned hwnd, Gdi::HDC dc, const Gdi::RECT &bound
             if (!p)
             {
                 Gdi::RestoreDC(dc, saved);
+                if (item != ~0u) User::InvalidateRect(hwnd, nullptr, false);
                 return;
             }
             Store(p, values, sizeof values);
-            SendFromNative(combo ? combo : (User::Parent(hwnd)?User::Parent(hwnd):User::Owner(hwnd)), 0x2b, values[1], p);
+            SendFromNative(recipient, 0x2b, values[1], p);
             Free(p);
         }
         else
@@ -1547,6 +1599,8 @@ void Application::DrawListBox(unsigned hwnd, Gdi::HDC dc, const Gdi::RECT &bound
             return;
         }
     }
+    if (full_owner_focus && b.caret < b.count && User::GetFocus() == hwnd && Win16IsMark(User::Procedure(draw_owner())))
+        DrawListBox(hwnd, dc, bounds, b.caret, 4, true);
     // WS_BORDER and WS_EX_CLIENTEDGE belong to WM_NCPAINT. Drawing them
     // here overwrites the first and last item inside the client rectangle.
 }

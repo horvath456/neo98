@@ -104,6 +104,15 @@ sorts "n with tilde" as a letter after "n". `LCMapStringA` with
 locales of code page 1252, so its keys sort as `CompareStringA` does; the keys
 of the pairs follow from that record and were not measured in Windows 98 SE.
 
+`lstrcmpA` and `lstrcmpiA` compare by the same order: KERNEL32 answers what
+`CompareStringA` says for the system's locale (`NORM_IGNORECASE` for the
+second), less 2. A small letter comes before its capital there, letters go
+by the alphabet and a hyphen counts last; the bytes say otherwise in each
+case. No string is error 87 and -2, one that cannot be read error 87 and
+-1. The `SETUPAPI.DLL` in the DirectX 7 package keeps the names of an INF
+sorted with the one and searches them with the other, and copied nothing
+while the port compared bytes (`tools/test_lstrcmp_host.py`).
+
 ## Code pages
 
 `EnumSystemCodePagesA` takes the code pages out of the registry too: the

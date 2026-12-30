@@ -170,7 +170,7 @@ def main():
     win16_fixture.assemble(ROOT / 'tools/strings_win16_fixture.asm', out / 'STR16.EXE', 'STR16',
                            neo98.tool_environment(), modules=('KERNEL', 'USER'), stack=0x2000)
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{pristine}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     shutil.copyfile(out / 'STR16.EXE', drive / 'STR16.EXE')

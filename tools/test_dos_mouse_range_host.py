@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import CLONE  # noqa: E402
 
 LEFT, TOP = 6, 53       # the picture in its window (class tty): frame, caption, toolbar
 # Text of 80 by 25 cells, 8 by 12 pixels each on the screen, 8 by 8 to the mouse.
@@ -44,7 +45,7 @@ def main():
     out.mkdir(parents=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{win98_c.use_pristine()}/.', str(drive)], check=True)
+    subprocess.run([*CLONE, f'{win98_c.use_pristine()}/.', str(drive)], check=True)
     subprocess.run(['nasm', '-f', 'bin', '-o', str(drive / 'RANGE.COM'),
                     str(ROOT / 'tools/dos_mouse_range_fixture.asm')], check=True)
     (drive / 'GRAPHICS.BAT').write_bytes(b'@C:\\RANGE.COM G\r\n')

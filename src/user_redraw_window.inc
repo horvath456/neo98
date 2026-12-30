@@ -164,6 +164,14 @@ struct RedrawEnvironment
             // or copy to the whole window. Never turn it into no damage.
             else if(!(flags&Win98RedrawWindow::Invalidate)){error_code=8;return;}
         }
+        // Validating the whole window drops the update region as it is, once the
+        // window is owed no WM_NCPAINT any more; before that only its client area
+        // goes. A region can reach beyond the client area: Deus Ex takes the frame
+        // off its window and makes it smaller while it is invalid. Its WM_PAINT is
+        // ValidateRect alone, and what was left of the region brought that message
+        // again without end.
+        if((flags&Win98RedrawWindow::Validate)&&hrgn==Win98RedrawWindow::WholeWindow&&!w->frame_message_owed)
+        {w->update.Clear();w->erase_pending=false;w->frame_update.Clear();w->frame_update_pending=false;}
         const bool erase = (flags & Win98RedrawWindow::Erase) != 0;
         const auto client = Client(*w);
         for (unsigned i = 0; i < count; ++i)

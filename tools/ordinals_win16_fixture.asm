@@ -254,7 +254,7 @@ code_start:
         API 2, 415
         mov [menu], ax
         KEEPNZ
-        mov [item + 20], word mtext
+        mov word [item + 20], mtext
         mov [item + 22], ds
         push word [menu]
         push word 0
@@ -263,7 +263,7 @@ code_start:
         push word item
         API 2, 441
         KEEP
-        mov [iback + 20], word mbuffer
+        mov word [iback + 20], mbuffer
         mov [iback + 22], ds
         push word [menu]
         push word 0

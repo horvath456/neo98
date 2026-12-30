@@ -59,7 +59,7 @@ def test(source_root=ROOT):
  # because both parts write into the drive (ShellIconCache, SHELL32.DLL).
  import win98_c
  pristine=win98_c.use_pristine();shell32=win98_c.path('C:\\WINDOWS\\SYSTEM\\SHELL32.DLL',pristine);drive=OUT/'c'
- assert not pristine.is_symlink();shutil.rmtree(drive,ignore_errors=True);subprocess.run(['cp','-a','--reflink=auto',str(pristine),str(drive)],check=True)
+ assert not pristine.is_symlink();shutil.rmtree(drive,ignore_errors=True);subprocess.run([*__import__('test_support').CLONE,str(pristine),str(drive)],check=True)
  win98_c.path('C:\\WINDOWS\\SYSTEM\\SHELL32.DLL',drive).unlink()
  try:run=subprocess.run([str(binary),str(exe),str(_runner_font()),str(shell32),str(OUT/'icons32.ppm'),str(OUT/'icons40.ppm')],env=dict(env,NEO98_RUNNER_DRIVE=str(drive)),capture_output=True,text=True)
  finally:shutil.rmtree(drive,ignore_errors=True)

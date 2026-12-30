@@ -26,9 +26,6 @@ one.
 from __future__ import annotations
 if __name__ == '__main__':
     import shutil as _shutil, sys as _sys
-    if _sys.platform != 'linux':
-        print('SKIP: the test runs the Linux host')
-        _sys.exit(77)
     if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture is built with it; docs/BUILDING.md
         print('SKIP: needs i686-w64-mingw32-gcc')
         _sys.exit(77)
@@ -59,6 +56,12 @@ if os.sysconf('SC_PAGE_SIZE') > 4096:
     EXPECTED['ring1'] = '1,4,0,0,0,1,0'
 
 
+# A host with larger pages (16 KiB on ARM64 Macs and the Raspberry Pi 5) cannot
+# show one page of 4 KiB twice; Neo98 refuses the rings that would need it.
+if os.sysconf('SC_PAGE_SIZE') > 4096:
+    EXPECTED.update(ring1='1,4,0,0,0,1,0', ring4='1,4,0,0,0,1,0')
+
+
 def host(binary, out, name, drive, steps, options):
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_KEYMAP='US',
                NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_DEADLINE='90')
@@ -80,7 +83,7 @@ def state_case(out, binary):
     folder.mkdir(parents=True)
     drive, state = folder / 'c', folder / 'machine.state'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     if win98_c.journal(pristine).is_file():
@@ -113,7 +116,7 @@ def main():
         passed, what = state_case(out, binary)
         checks[f'a ring of 16 pages after a saved state is loaded: one memory, freed ({what})'] = passed
     else:
-        print('skip state: needs an X server (xvfb-run) and a host that saves', flush=True)
+        print('skip state: needs the Linux host with an X server (xvfb-run) that saves', flush=True)
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)
     print(f'quartz vxd host: {sum(checks.values())} of {len(checks)} checks passed')

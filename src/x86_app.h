@@ -322,6 +322,10 @@ class Application final : private Pe32::AddressSpace
     // in full screen): the guest may choose it, and the registry stores it
     // like any other. Ignored while SetHostDisplay holds a size.
     static void OfferHostScreen(int width, int height);
+    // The same when the screen changes its size while Windows runs (View >
+    // Keep full screen below the notch): a desktop that has one of the sizes
+    // offered for the old screen gets the same one of the new screen.
+    static void ResizeHostScreen(int old_width, int old_height, int width, int height);
     static bool HostDisplayPending();
     // A window of the guest the user picked on the Mac (Mission Control, the
     // window menu): it comes to the foreground on the same kind of thread.
@@ -604,6 +608,18 @@ private:
     // The gate for software interrupts of the 32-bit guest, in
     // src/x86_interrupts.cpp.
     static void GuestInterrupt(Cpu &, unsigned number, void *context);
+    // TIB+20h. On Windows 98 this is not the process id of NT: KERNEL32 puts
+    // the thread's debug buffer there when it hands a thread to the debugger
+    // of its process, and zero stays everywhere else. SafeDisc reads it. An ARM64 process has the TIB of its own system.
+    unsigned TibDebugContext(unsigned teb) const { return Arm64Process() ? process_id : debugger_process ? teb + 0xf00 : 0; }
+    // The interrupt table a program can read and change
+    // (src/x86_interrupt_table.inc), and the thread that took itself to ring
+    // 0 through it.
+    unsigned ring0_thread = 0;
+    bool interrupt_reported = false;
+    void InitializeInterruptTable();
+    bool ChangedInterruptHandler(unsigned vector);
+    bool Ring0Instruction();
     // Port input of the guest, src/x86_app.cpp. The refresh rate is the one the
     // display driver of this port reports for its modes.
     PcVga::Device *vga = nullptr;
@@ -957,6 +973,7 @@ private:
     bool AddSliceHook();
     void ArmSlice();
     bool SliceEveryBlock();
+    bool LeftHandlerFrames();
     static void Slice(Cpu &, unsigned address, void *context);
     bool Dispatch();
     // The gate of an import on the positive list carries its own return
@@ -1677,7 +1694,7 @@ private:
     bool dci_frame_access = false;
     unsigned long long dci_frame_time = 0;   // one clock for the whole display
     static inline unsigned paced_frame_serial = 0;
-    void PaceFrame();                        // src/x86_ddraw_driver.cpp
+    void PaceFrame(unsigned periods = 1);    // src/x86_ddraw_driver.cpp
     unsigned DciEndAccess(unsigned surface);
     unsigned DciDestroySurface(unsigned surface);
     unsigned DirectDrawVxdControl(const unsigned *);
@@ -1846,6 +1863,7 @@ private:
     unsigned GlideApi(unsigned ordinal, const unsigned *args);
     void GlideRelease();
     void GlideStateSync();   // before a saved state: src/x86_glide.cpp
+    void GlideReadScreen();  // writes the bytes of a picture shown without a copy
     bool GlideRegistryString(const char *value, char *out, unsigned capacity);
     // src/x86_glide_page.inc: GLIDEPAG.DLL, the page "Glide" of the display
     // properties, a shell extension of DESK.CPL. Its entries take the route
@@ -1874,7 +1892,7 @@ private:
     const HalVertexShader *HalVertexShaderOf(HalContext &);
     const HalVertexShader *HalVertexShaderOf(HalContext &, unsigned handle);
     unsigned HalElementsOf(const HalVertexShader &, HalElement *elements);
-    bool HalGatherInputs(HalContext &, const HalElement *elements, unsigned count, unsigned first, unsigned vertices,
+    bool HalGatherInputs(HalContext &, const HalElement *elements, unsigned count, unsigned offset, unsigned vertices,
                          unsigned vertex_base, unsigned &slots);
     bool HalPackDeclaration(const HalElement *elements, unsigned count, bool pretransformed, unsigned vertices, unsigned slots,
                             unsigned &fvf, unsigned &stride);
@@ -2563,6 +2581,7 @@ private:
     // signature behind the records of EnumFontFamilies.
     bool win16_font_extended = false;
     unsigned Win16HookCallback(unsigned procedure, unsigned code, unsigned wparam, unsigned lparam);
+    unsigned Win16NextHook(unsigned hook, unsigned code, unsigned wparam, unsigned lparam);
     unsigned Win16Far(unsigned flat);
     void Win16NoteFarAlias(unsigned flat, unsigned far_pointer);
     unsigned Win16RememberFar(unsigned far_pointer);
@@ -2769,14 +2788,17 @@ private:
                              unsigned owner, unsigned procedure, unsigned parameter, bool modal);
     unsigned Win16DialogIndirect(unsigned instance, unsigned address, unsigned size, unsigned owner,
                                  unsigned procedure, unsigned parameter, bool modal);
-    bool Win16EnterLibrary(Win16Module &);
-    bool Win16LibraryEntryPoint(Win16Module &);
+    // With `refused`, a library that answers 0 sets it and ends only the
+    // LoadLibrary that asked for it, not the program.
+    bool Win16EnterLibrary(Win16Module &, bool *refused);
+    bool Win16LibraryEntryPoint(Win16Module &, bool *refused);
+    bool Win16LibraryRefused(const char *text, bool *refused);
     // FreeLibrary: KRNL386, the WEP call and the removal of
     // DelModule.
     bool Win16FreeLibrary(unsigned word);
     bool Win16CallExit(Win16Module &);
     Win16Module *Win16NextLibrary(Win16Module &, bool *seen);
-    bool Win16EnterLibraries(Win16Module &);
+    bool Win16EnterLibraries(Win16Module &, bool *refused = nullptr);
     bool Win16EnterLibraries();
 
   public:
@@ -2880,7 +2902,7 @@ private:
     bool Win16SlThunk(const Win16Frame &frame, unsigned &result, unsigned &words);
     unsigned Win16HostedProcedure(unsigned module, unsigned ordinal);
     unsigned Win16HostedLoad(const char *path);
-    void Win16HostedUnwind(unsigned first);
+    void Win16UnwindLibraries(unsigned first);
     bool Win16HostedModule(unsigned handle);
     unsigned Win16HostedOrdinal(unsigned handle, const char *name);
     unsigned Win16HostedInstance(unsigned module);
@@ -3327,7 +3349,8 @@ private:
     struct CharacterTypeEnvironment;
     unsigned StringTypeApi(const unsigned *args);
     unsigned CharacterCaseApi(ApiName,const unsigned*);
-    unsigned CompareStringApi(const unsigned*);
+    // fault: for lstrcmp, whose original catches a string that cannot be read.
+    unsigned CompareStringApi(const unsigned*, bool *fault = nullptr);
     unsigned CharacterApi(unsigned, const unsigned *);
     unsigned WideStringApi(ApiName, const unsigned *);
     struct FindEnvironment;
@@ -3687,7 +3710,7 @@ private:
     void FreeSentMessages();
     unsigned ThreadApi(ApiName, const unsigned *);
     unsigned KernelAsyncApi(ApiName, const unsigned *);
-    unsigned ThreadContext(unsigned index, unsigned context, unsigned flags, bool set);
+    unsigned ThreadContext(unsigned index, unsigned context, unsigned flags, bool set, Application *caller = nullptr);
     void ContinueContext(unsigned context);
     bool EnqueueApc(unsigned,unsigned,const unsigned *,unsigned,unsigned);
     bool DeliverApcs();
@@ -4108,6 +4131,9 @@ private:
         bool calling_exception_handler = false;
         unsigned handler_frame[32] = {}, handler_frames = 0, abandon_from = ~0u;
         unsigned abandoned_callbacks = 0;
+        // The blocks Slice has seen one by one since the last step of an
+        // exception, a handler called or RtlUnwind done (SliceEveryBlock).
+        unsigned watched_blocks = 0;
     };
     struct Thread
     {

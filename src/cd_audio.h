@@ -40,6 +40,15 @@ struct Disc
     // False while a real drive still has to read this sector: the player waits
     // for it in silence. Runs on the audio thread.
     virtual bool Ready(U) { return true; }
+    // One sector for the driver request READ LONG: the 2048 bytes of its data,
+    // or all 2352 as they lie on the disc.
+    enum class Sector
+    {
+        Read,
+        Bad,    // the disc has the sector, but its checksum is wrong
+        Missing // no such sector, or not in this form
+    };
+    virtual Sector ReadSector(U, bool /*raw*/, unsigned char * /*out*/) { return Sector::Missing; }
 };
 // The disc of a drive letter, or none. A drive without a disc of its own (a
 // mounted directory) is a data disc with no audio.

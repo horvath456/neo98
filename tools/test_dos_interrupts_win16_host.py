@@ -618,7 +618,7 @@ def run(binary, out, pristine, program, skip):
     drive = out / 'c'
     shutil.rmtree(drive, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{pristine}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     shutil.copyfile(program, drive / 'INTS16.EXE')

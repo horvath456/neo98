@@ -58,11 +58,18 @@ struct Application::ExceptionEnvironment {
   if(proc==ExceptionGuardHandler+16){if(!(Read(record+4)&6))return 1;dispatcher=Read(frame+8);return 3;}
   if(proc==ExceptionGuardHandler){unsigned lease=app.Allocate(4);if(!lease){app.Fail("SEH dispatcher allocation failed");return 1;}Write(lease,0);unsigned result=Win98Exceptions::Nested(*this,record,frame,lease);dispatcher=Read(lease);app.Free(lease);return result;}
   // Match 's linked guard and cdecl four-argument handler call.
-  const unsigned sp=app.Register(Reg::Esp),guard=sp-12,previous=Head();
-  if(guard<StackBottom()||!app.virtual_memory.Access(guard,12,true)){app.Fail("SEH guard exceeds guest stack");return 1;}
+  // KERNEL32 calls the handler from a function of its own, whose frame EBP
+  // points to: the saved EBP, the return address, then the record, the frame,
+  // the context, the dispatcher's word and the handler; its guard lies right
+  // below. The handler of Borland's C++ runtime (C++Builder) takes its four
+  // arguments from there, at EBP+8 to EBP+14h, not from its own stack.
+  const unsigned sp=app.Register(Reg::Esp),kernel_frame=sp-28,guard=kernel_frame-12,previous=Head();
+  if(guard<StackBottom()||!app.virtual_memory.Access(guard,40,true)){app.Fail("SEH guard exceeds guest stack");return 1;}
   unsigned lease=app.Allocate(4);if(!lease){app.Fail("SEH dispatcher allocation failed");return 1;}Write(lease,0);
   Write(guard,previous);Write(guard+4,ExceptionGuardHandler+(unwinding?16:0));Write(guard+8,frame);Write(app.Teb(),guard);
   unsigned args[]={record,frame,context,lease};bool left=false;
+  const unsigned caller_ebp=app.Register(Reg::Ebp),caller[]={caller_ebp,0,record,frame,context,lease,proc};
+  app.Store(kernel_frame,caller,sizeof caller);app.Register(Reg::Ebp,kernel_frame);app.Register(Reg::Esp,guard);
   // A handler of the search may leave its frame behind, whether a fault or
   // RaiseException brought the guest here: it unwinds and jumps into its own
   // code, and the kernel frames below it stay on the stack it jumped over.
@@ -74,6 +81,7 @@ struct Application::ExceptionEnvironment {
   // the plain callback frame.
   app.ExceptionState().calling_exception_handler=!unwinding;
   unsigned result=app.Call(proc,args,4,nullptr,&left);
+  if(!left){app.Register(Reg::Ebp,caller_ebp);app.Register(Reg::Esp,sp);}
   // unlinks its guard only when the handler returns. A handler that
   // left leaves the chain to the code it continued in, which has unwound it
   // already (RtlUnwind) or restored its own frame; the head the guard saved
@@ -151,6 +159,8 @@ unsigned Application::ExceptionApi(ApiName name,const unsigned*a)
  if(result==Win98Exceptions::Continue&&e.Alive()){
   ContinueContext(context);
  }
+ // The jump out of the handler follows; Slice watches for it (SliceEveryBlock).
+ if(unwind)ExceptionState().watched_blocks=0;
  Free(lease);return 0;
 }
 void Application::InstallThreadStartHandler(unsigned teb,unsigned frame)

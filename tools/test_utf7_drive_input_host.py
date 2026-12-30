@@ -84,7 +84,7 @@ def main():
                     '-march=pentium', '-mno-sse', '-mno-mmx', '-Wl,--major-subsystem-version,4',
                     '-lkernel32', '-luser32', '-lgdi32', '-ladvapi32', '-o', str(program)], check=True)
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{pristine}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     shutil.copyfile(program, drive / 'UDI.EXE')

@@ -26,6 +26,7 @@
 #include "host_dos_vm.h"
 #include "host_soundfont.h"
 #include "host_pacing.h"
+#include "host_picture.h"
 #include "host_hang.h"
 #include "host_mouse_buttons.h"
 #include "host_wheel.h"
@@ -341,6 +342,23 @@ static int desktop_w = 0, desktop_h = 0;
 // screen.
 static bool canvas_crop = false;
 static int canvas_crop_x = 0, canvas_crop_y = 0;
+// View > Keep full screen below the notch: the strip beside the camera housing
+// stays black, and the size offered for full screen is the rest of the screen.
+static bool below_notch = false;
+static int NotchStrip(SDL_Window *window)
+{
+    if (!below_notch) return 0;
+    // Every mouse event asks; the display changes far less often.
+    static int known = 0, known_display = -1;
+    static Uint32 asked = 0;
+    const int display = std::max(0, window ? SDL_GetWindowDisplayIndex(window) : 0);
+    if (display == known_display && SDL_GetTicks() - asked < 1000) return known;
+    SDL_Rect bounds{0, 0, 0, 0};
+    known = SDL_GetDisplayBounds(display, &bounds) == 0 ? HostMenu::NotchHeight(bounds.x, bounds.y) : 0;
+    known_display = display;
+    asked = SDL_GetTicks();
+    return known;
+}
 struct Layout
 {
     SDL_Rect guest{0, 0, 800, 600}; // window coordinates
@@ -359,9 +377,10 @@ static Layout LayoutFor(SDL_Window *window, SDL_Renderer *renderer)
     }
     // In full screen the window covers the whole screen (StartVideo), so the
     // canvas of the size the Mac offers for full screen (FullscreenArea)
-    // fills it exactly.
+    // fills it exactly, below the notch if the person wants that.
+    const int top = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? NotchStrip(window) : 0;
     GuestScreenScale::PictureInWindow(layout.window_w, layout.window_h, canvas_w, canvas_h, layout.guest.x,
-                                      layout.guest.y, layout.guest.w, layout.guest.h);
+                                      layout.guest.y, layout.guest.w, layout.guest.h, top);
     return layout;
 }
 // Window point to canvas pixel; false outside the guest area.
@@ -416,7 +435,8 @@ static SDL_Rect UsableArea(SDL_Window *window)
 }
 // The desktop size that fills the screen in full screen, one canvas pixel
 // per point: the whole display, up to its top edge beside the camera housing
-// of a built-in display (StartVideo). The display driver offers it as a
+// of a built-in display (StartVideo), or up to the lower edge of that housing
+// (below_notch). The display driver offers it as a
 // mode, 1470x956 on a 13-inch MacBook Air. NEO98_HOST_SCREEN stands in for
 // the display in the tests.
 static SDL_Rect FullscreenArea(SDL_Window *window)
@@ -426,6 +446,7 @@ static SDL_Rect FullscreenArea(SDL_Window *window)
     if (SDL_GetDisplayBounds(display < 0 ? 0 : display, &bounds) != 0) bounds = {0, 0, 0, 0};
     if (const char *screen = getenv("NEO98_HOST_SCREEN"); screen && *screen)
         sscanf(screen, "%dx%d", &bounds.w, &bounds.h);
+    if (const int top = NotchStrip(window); top > 0 && top < bounds.h) { bounds.y += top; bounds.h -= top; }
     return bounds;
 }
 static void WindowSizeFor(SDL_Window *window, int scale, int &width, int &height)
@@ -1269,7 +1290,7 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     static const char *const with_value[] = {"--exe", "--command", "--scale", "--drive", "--drive-readonly", "--drive-below", "--cdrom",
                                              "--drive-c", "--registry", "--clock", "--crash-report-dir", "--printer-output",
                                              "--native-module", "--seed-manifest", "--desktop", "--refresh-rate", "--directory", "--net-listen", "--soundfont", "--soundfont-extra"};
-    static const char *const flags[] = {"--fullscreen", "--seamless", "--seamless-no-taskbar", "--seamless-taskbar", "--seamless-layer", "--seamless-icons", "--seamless-no-dock", "--offline", "--wifi", "--no-microphone", "--pause-unfocused", "--quiet", "--pacing", "--ram-drive", "--safe-mode",
+    static const char *const flags[] = {"--fullscreen", "--below-notch", "--seamless", "--seamless-no-taskbar", "--seamless-taskbar", "--seamless-layer", "--seamless-icons", "--seamless-no-dock", "--offline", "--wifi", "--no-microphone", "--pause-unfocused", "--quiet", "--pacing", "--ram-drive", "--safe-mode",
                                         "--no-registry-file", "--host-clock"};
     for (size_t i = 0; i < given.size(); ++i) {
         // The machine of a game machine is its own folder; --machine beside
@@ -1312,6 +1333,7 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
                                   "--crash-report-dir", HostSettings::LogDirectory() + "/crash-reports",
                                   "--printer-output", game ? HostSettings::MachinePrintDirectory(game_machine_folder) : HostSettings::PrintDirectory(machine)};
     if (settings.fullscreen) line.push_back("--fullscreen");
+    if (settings.below_notch) line.push_back("--below-notch");
     if (settings.refresh != HostRefresh::Usual) line.insert(line.end(), {"--refresh-rate", HostRefresh::Text(settings.refresh)});
     // A desktop size of its own and the seamless view exclude each other:
     // the seamless desktop has the size of the Mac's screen.
@@ -1711,7 +1733,7 @@ int main(int real_argc, char **real_argv)
     if (HostSettings::AppMode(real_argc, real_argv)) {
         if (real_argc > 1 && (!strcmp(real_argv[1], "--help") || !strcmp(real_argv[1], "-h"))) {
             printf("Neo98: without arguments, starts the machine from %s.\n"
-                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --refresh-rate HZ|monitor --soundfont FILE.SF2 --soundfont-extra FILE.SF2 --fullscreen --offline --net-listen ADDRESS\n"
+                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --refresh-rate HZ|monitor --soundfont FILE.SF2 --soundfont-extra FILE.SF2 --fullscreen --below-notch --offline --net-listen ADDRESS\n"
                    "          --drive X=FOLDER --cdrom PATH --registry FILE --clock FILE --host-clock\n"
                    "Game machines: --game-machine NAME|FOLDER, --game-machine-create PROGRAM [--game-machine-name NAME]\n"
                    "          [--game-machine-arguments TEXT], --game-machine-list, --game-machine-delete NAME,\n"
@@ -1847,7 +1869,7 @@ int main(int real_argc, char **real_argv)
         fprintf(stderr, "usage: neo98-host EXE FONT [DLL...] [--native-module NAME]... [--seed-manifest FILE]... "
                         "[--command LINE] [--scale N] [--desktop WxH] [--refresh-rate HZ|monitor] [--soundfont FILE.SF2] [--soundfont-extra FILE.SF2] [--quiet] [--crash-report-dir DIR] "
                         "[--drive-c DIR] [--drive X=DIR]... [--drive-readonly X=DIR]... [--cdrom DIR] [--ram-drive] [--pacing] "
-                        "[--printer-output DIR] [--fullscreen] [--offline] [--net-listen ADDRESS] [--seamless] [--seamless-taskbar] [--seamless-layer] [--seamless-icons] [--seamless-no-dock]\n");
+                        "[--printer-output DIR] [--fullscreen] [--below-notch] [--offline] [--net-listen ADDRESS] [--seamless] [--seamless-taskbar] [--seamless-layer] [--seamless-icons] [--seamless-no-dock]\n");
         return 2;
     }
     const char *command = nullptr;
@@ -2058,6 +2080,7 @@ int main(int real_argc, char **real_argv)
             continue;
         }
         if (!strcmp(argv[i], "--fullscreen")) { fullscreen = true; continue; }
+        if (!strcmp(argv[i], "--below-notch")) { below_notch = true; continue; }
         if (!strcmp(argv[i], "--seamless")) { seamless = true; continue; }
         if (!strcmp(argv[i], "--seamless-no-taskbar")) { seamless_taskbar = false; continue; }
         if (!strcmp(argv[i], "--seamless-taskbar")) { seamless_taskbar = true; continue; }
@@ -2441,10 +2464,13 @@ int main(int real_argc, char **real_argv)
         fflush(stdout);
     };
     follow_monitor(refresh != HostRefresh::Usual);
-    if (HostMenu::Install()) {
+    // A host that only makes a picture for another program has no menu; in
+    // the sandbox of a screen saver AppKit would end it here.
+    if (!HostPicture::Wanted() && HostMenu::Install()) {
         HostSeamless::WatchScroll();
         menu_state.scale = scale;
         menu_state.fullscreen = fullscreen;
+        menu_state.below_notch = below_notch;
         menu_state.seamless = seamless;
         menu_state.seamless_taskbar = seamless_taskbar;
         menu_state.seamless_windows = seamless_windows;
@@ -2743,6 +2769,7 @@ int main(int real_argc, char **real_argv)
         menu_state.seamless_icons = seamless_icons;
         menu_state.wheel_focus = wheel_focus;
         menu_state.fullscreen = fullscreen;
+        menu_state.below_notch = below_notch;
         HostMenu::Update(menu_state);
     };
     // A thread that waits for messages takes the new desktop size the next
@@ -3263,6 +3290,7 @@ int main(int real_argc, char **real_argv)
     auto view_changed = [&]() {
         menu_state.scale = scale;
         menu_state.fullscreen = fullscreen;
+        menu_state.below_notch = below_notch;
         menu_state.seamless = seamless;
         HostMenu::Update(menu_state);
         const auto layout = LayoutFor(window, renderer);
@@ -3438,6 +3466,7 @@ int main(int real_argc, char **real_argv)
         if (!app_mode) return;
         settings.scale = scale;
         settings.fullscreen = fullscreen;
+        settings.below_notch = below_notch;
         settings.refresh = refresh;
         settings.seamless = seamless || seamless_after_safe_mode;
         settings.seamless_taskbar = seamless_taskbar;
@@ -3685,6 +3714,7 @@ int main(int real_argc, char **real_argv)
         if (app_mode) make.source = settings;
         make.source.scale = scale;
         make.source.fullscreen = fullscreen;
+        make.source.below_notch = below_notch;
         make.source.refresh = refresh;
         make.source.seamless = seamless;
         make.source.seamless_windows = seamless_windows;
@@ -4727,6 +4757,19 @@ int main(int real_argc, char **real_argv)
                 fflush(stdout);
                 remember();
                 break;
+            case HostMenu::Action::BelowNotch: {
+                const SDL_Rect before = FullscreenArea(window);
+                below_notch = !below_notch;
+                RemoveFlag("--below-notch");
+                if (below_notch) host_arguments.push_back("--below-notch");
+                const SDL_Rect now = FullscreenArea(window);
+                X86::Application::ResizeHostScreen(before.w, before.h, now.w, now.h);
+                nudge();
+                printf("NEO98 HOST below notch=%d screen=%dx%d\n", below_notch ? 1 : 0, now.w, now.h);
+                view_changed();
+                remember();
+                break;
+            }
             case HostMenu::Action::Fullscreen:
                 if (zoomed) { zoom_end("menu"); break; }
                 if (seamless) {
@@ -4768,7 +4811,8 @@ int main(int real_argc, char **real_argv)
             case HostMenu::Action::InsertCdrom: {
                 // A folder, NRG or CUE sheet goes to the drive as it is; any other
                 // file is a disk image for hdiutil, and its mount point becomes
-                // the drive.
+                // the drive. An ISO file macOS does not mount goes to the drive as
+                // it is too, as at a start with that disc (issue #146).
                 struct stat info = {};
                 if (stat(request.path.c_str(), &info) != 0) {
                     printf("NEO98 HOST cdrom %s: not found\n", request.path.c_str());
@@ -4782,14 +4826,21 @@ int main(int real_argc, char **real_argv)
                 bool owned_mount = false;
                 if (!S_ISDIR(info.st_mode) && !native) {
                     std::string error;
-                    if (!HostMenu::Attach(request.path.c_str(), mounted, owned_mount, error)) {
+                    if (HostMenu::Attach(request.path.c_str(), mounted, owned_mount, error)) {
+                        printf("NEO98 HOST hdiutil %s %s -> %s\n", owned_mount ? "attach" : "reuse", request.path.c_str(), mounted.c_str());
+                        drive = mounted;
+                    } else {
                         printf("NEO98 HOST hdiutil attach %s failed: %s\n", request.path.c_str(), error.c_str());
+                        HostCdImage::Image probe;
+                        std::string unread;
+                        const bool readable = HostCdImage::IsImage(drive) && probe.Open(drive.c_str(), unread);
+                        if (!unread.empty()) printf("NEO98 HOST cdrom %s: %s\n", drive.c_str(), unread.c_str());
                         fflush(stdout);
-                        HostMenu::Notice("Could not mount CD-ROM", ("The CD was not changed.\n\n" + error).c_str());
-                        break;
+                        if (!readable) {
+                            HostMenu::Notice("Could not mount CD-ROM", ("The CD was not changed.\n\n" + error).c_str());
+                            break;
+                        }
                     }
-                    printf("NEO98 HOST hdiutil %s %s -> %s\n", owned_mount ? "attach" : "reuse", request.path.c_str(), mounted.c_str());
-                    drive = mounted;
                 }
                 // The same image again answers the mount point it already has.
                 const char *previous = getenv(AttachedEnv);
@@ -5309,6 +5360,8 @@ int main(int real_argc, char **real_argv)
         // until a visible top-level window of that class and title exists;
         // waitchild=CLASS|TITLE also searches visible child controls, for
         // wizard pages that keep the same top-level caption throughout.
+        // waitfile=PATH waits until that file of the Mac exists, which a
+        // program under test writes at its end.
         // idle=MS waits until every turn of the last MS
         // milliseconds ended with no runnable thread anywhere, and
         // menu=ITEM runs an item of the menu bar (menu=quit ends the host).
@@ -5345,6 +5398,7 @@ int main(int real_argc, char **real_argv)
                         Step s{strtod(item.c_str(), nullptr), item.substr(colon + 1, equals - colon - 1), 0, 0, "", item};
                         const std::string value = item.substr(equals + 1);
                         if (s.action == "wheel" || s.action == "scroll" || s.action == "shot" || s.action == "type" || s.action == "menu" || s.action == "open" || s.action == "guestopen" || s.action == "pbtext" || s.action == "pbfiles" || s.action == "pbimage" || s.action == "pbdump" || s.action == "button" || s.action == "mask" || s.action == "choose" || s.action == "dock-restore" || s.action == "close" || s.action == "touch" || s.action == "touchcancel" || s.action == "state" || s.action == "wstate") s.path = value;
+                        else if (s.action == "waitfile") s.path = value;
                         else if (s.action == "wait" || s.action == "waitchild") {
                             // wait=x,y,rrggbb waits for a pixel, wait=CLASS|TITLE for a window.
                             char colour[16] = {};
@@ -5370,7 +5424,7 @@ int main(int real_argc, char **real_argv)
             while (running && !state_job.active && !state_start.waiting && !state_start.settling && next_step < steps.size() &&
                    real - paused >= steps[next_step].seconds) {
                 const Step &s = steps[next_step];
-                if (s.action == "wait" || s.action == "waitchild" || s.action == "idle" || s.action == "pixel") {
+                if (s.action == "wait" || s.action == "waitchild" || s.action == "waitfile" || s.action == "idle" || s.action == "pixel") {
                     bool met = false;
                     if (waiting_since < 0) waiting_since = real;
                     if (s.action == "wait" || s.action == "waitchild") {
@@ -5395,6 +5449,9 @@ int main(int real_argc, char **real_argv)
                             };
                             met = find(find, 0, 0);
                         }
+                    } else if (s.action == "waitfile") {
+                        struct stat info;
+                        met = !stat(s.path.c_str(), &info);
                     } else if (s.action == "pixel") {
                         int fw = 800, fh = 600;
                         const auto *frame = frame_pixels(a, fw, fh);
@@ -6539,6 +6596,8 @@ int main(int real_argc, char **real_argv)
             immediate = !seamless && !overlay_on && !zoomed && !machine_paused;
 #endif
             const auto *pixels = frame_pixels(a, frame_w, frame_h, &text_view, immediate);
+            if (pixels) HostPicture::Show(pixels, frame_w, frame_h);
+            if (HostPicture::Abandoned()) { printf("NEO98 HOST picture: the viewer has gone\n"); fflush(stdout); running = false; }
             // Alt+Enter or "Full screen" of a DOS window in the seamless
             // view: that window alone over the display, and back.
             unsigned asked = 0;
@@ -7053,6 +7112,8 @@ int main(int real_argc, char **real_argv)
             // Without a screen nobody can close the window, and the deadline
             // of a run counts here as well.
             if (const char *video = SDL_GetCurrentVideoDriver(); video && !strcmp(video, "dummy")) running = false;
+            // Nor does a viewer get to see one.
+            if (HostPicture::Wanted()) running = false;
             // MS-DOS mode ends with its program (`exit`, `win`): Windows
             // boots again, as WIN.COM starts it.
             if (X86::Application::DosModeBoot()) {

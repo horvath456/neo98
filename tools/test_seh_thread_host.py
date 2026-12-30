@@ -98,6 +98,11 @@ def main():
                 assert not drive.is_symlink()
                 if drive.exists():
                     shutil.rmtree(drive)
+    # The suite runs this file without options: the other regression follows.
+    if not args.baseline and not args.nonlocal_regression:
+        engines = [option for engine in args.cpu or () for option in ('--cpu', engine)]
+        subprocess.run([sys.executable, __file__, '--nonlocal', '--host', str(args.host), *engines],
+                       check=True, stdin=subprocess.DEVNULL)
 
 
 if __name__ == '__main__':

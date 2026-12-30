@@ -37,6 +37,13 @@ inline Panel &PanelMode()
     static Panel panel;
     return panel;
 }
+// The panel's size with `halves` half points per pixel: 2 is the panel itself.
+// Even sizes keep one and a half points whole.
+inline void PanelSize(int panel_width, int panel_height, int halves, int &width, int &height)
+{
+    width = halves == 2 ? panel_width : panel_width * 2 / halves & ~1;
+    height = halves == 2 ? panel_height : panel_height * 2 / halves & ~1;
+}
 // A panel that is not square is offered upright and lying, as the driver of
 // a display that can be turned does.
 constexpr U FixedModes = 14, PanelModes = 16;
@@ -69,12 +76,13 @@ inline const Mode *Table(U &count)
         if (modes[i].width == panel.height && modes[i].height == panel.width) turned = false;
     for (U i = 0; turned && i < 4; ++i) modes[count++] = {panel.height, panel.width, depths[i]};
     // One and a half and two points per pixel, three and four device pixels
-    // on a Retina screen. Even sizes keep one and a half points whole;
-    // a desktop below 800x600 is too small for many windows.
+    // on a Retina screen; a desktop below 800x600 is too small
+    // for many windows.
     for (U halves = 3; panel.scaled && halves <= 4; ++halves)
     {
-        const unsigned short width = (unsigned short)(panel.width * 2 / halves & ~1u);
-        const unsigned short height = (unsigned short)(panel.height * 2 / halves & ~1u);
+        int w = 0, h = 0;
+        PanelSize(panel.width, panel.height, int(halves), w, h);
+        const unsigned short width = (unsigned short)w, height = (unsigned short)h;
         bool offered = width >= 800 && height >= 600;
         for (U i = 0; i < count; ++i)
             if (modes[i].width == width && modes[i].height == height) offered = false;

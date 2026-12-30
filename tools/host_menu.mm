@@ -25,7 +25,7 @@ bool own_application = false;
 // A test answers the open panel with this path instead of a person.
 std::string panel_answer;
 bool panel_answered = false;
-NSMenuItem *com_items[4], *cdrom_info, *drive_info, *eject_item, *scale_items[2], *fullscreen_item, *reboot_item, *mouse_item, *online_item, *pause_item, *pause_unfocused_item, *state_line, *state_save_item, *state_load_item, *state_list_item, *state_info,
+NSMenuItem *com_items[4], *cdrom_info, *drive_info, *eject_item, *scale_items[2], *fullscreen_item, *notch_item, *reboot_item, *mouse_item, *online_item, *pause_item, *pause_unfocused_item, *state_line, *state_save_item, *state_load_item, *state_list_item, *state_info,
     *network_info, *soundfont_none_item, *soundfont_included_item, *soundfont_item, *extra_soundfont_none_item, *extra_soundfont_item, *listen_item, *wifi_item, *microphone_item, *seamless_item, *seamless_taskbar_item, *seamless_windows_item,
     *seamless_icons_item, *seamless_dock_item, *wheel_focus_item, *update_item, *update_automatic_item;
 NSMenu *windows_menu, *refresh_menu;
@@ -35,6 +35,22 @@ std::vector<std::pair<unsigned, std::string>> listed_windows;
 // The menu bar shows in full screen (FullScreenMenuBar) until a choice in it.
 bool full_screen_menu = false;
 bool online_state = true, listen_lan = false, wifi_state = false, microphone_state = true, update_automatic_state = true;
+
+int ScreenNotch(NSScreen *screen)
+{
+    if (@available(macOS 12.0, *))
+        return int(ceil(screen.safeAreaInsets.top));
+    return 0;
+}
+bool AnyNotch()
+{
+    if (const char *named = getenv("NEO98_HOST_NOTCH"); named && *named)
+        return atoi(named) > 0;
+    for (NSScreen *screen in NSScreen.screens)
+        if (ScreenNotch(screen) > 0)
+            return true;
+    return false;
+}
 
 void Push(HostMenu::Action action, int value = 0, const std::string &path = std::string())
 {
@@ -158,6 +174,8 @@ std::string com_endpoints[4];
         Push(Action::RefreshRate, (int)item.tag);
     else if ([name isEqualToString:@"fullscreen"])
         Push(Action::Fullscreen);
+    else if ([name isEqualToString:@"below-notch"])
+        Push(Action::BelowNotch);
     else if ([name isEqualToString:@"seamless"])
         Push(Action::Seamless);
     else if ([name isEqualToString:@"seamless-taskbar"])
@@ -623,6 +641,8 @@ bool Install()
         [view addItem:[NSMenuItem separatorItem]];
         fullscreen_item = Item(view, @"Fullscreen", @"fullscreen", @"f",
                                NSEventModifierFlagCommand | NSEventModifierFlagControl);
+        notch_item = Item(view, @"Keep full screen below the notch", @"below-notch", nil);
+        notch_item.toolTip = Tr(@"Leaves the strip beside the camera black, so the notch covers nothing of Windows.");
         // The windows of the guest beside the windows of the Mac.
         seamless_item = Item(view, @"Seamless", @"seamless", @"s",
                              NSEventModifierFlagCommand | NSEventModifierFlagControl);
@@ -712,6 +732,9 @@ void Update(const State &state)
         scale_items[1].state = state.scale == 2 && windowed ? NSControlStateValueOn : NSControlStateValueOff;
         UpdateRefresh(state.refresh, state.monitor_refresh);
         fullscreen_item.state = state.fullscreen ? NSControlStateValueOn : NSControlStateValueOff;
+        // Only a Mac that has a notch needs the choice.
+        notch_item.hidden = !state.below_notch && !AnyNotch();
+        notch_item.state = state.below_notch ? NSControlStateValueOn : NSControlStateValueOff;
         seamless_item.state = state.seamless ? NSControlStateValueOn : NSControlStateValueOff;
         seamless_taskbar_item.state = state.seamless_taskbar ? NSControlStateValueOn : NSControlStateValueOff;
         seamless_windows_item.state = state.seamless_windows ? NSControlStateValueOn : NSControlStateValueOff;
@@ -825,6 +848,22 @@ void FullScreenBars(bool fullscreen)
 void FullScreenMenuBar()
 {
     full_screen_menu = !full_screen_menu;
+}
+
+int NotchHeight(int x, int y)
+{
+    if (const char *named = getenv("NEO98_HOST_NOTCH"); named && *named)
+        return atoi(named);
+    @autoreleasepool
+    {
+        for (NSScreen *screen in NSScreen.screens)
+        {
+            const CGRect bounds = CGDisplayBounds([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]);
+            if (int(bounds.origin.x) == x && int(bounds.origin.y) == y)
+                return ScreenNotch(screen);
+        }
+    }
+    return 0;
 }
 
 void Pump()

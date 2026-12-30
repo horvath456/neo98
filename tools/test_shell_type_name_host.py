@@ -65,7 +65,7 @@ def without_shell(line):
 def run(binary, out, pristine, explorer):
     drive = out / 'c'
     shutil.rmtree(drive, ignore_errors=True)
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{pristine}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     subprocess.run(['i686-w64-mingw32-gcc', '-Os', str(ROOT / 'tools/shell_type_name_fixture.c'), '-ffreestanding',

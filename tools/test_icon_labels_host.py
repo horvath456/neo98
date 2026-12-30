@@ -23,10 +23,6 @@ Services" and "Dial-Up Networking" in two, "Inbox", "Recycle Bin",
 
     build/analysis-venv/bin/python tools/test_icon_labels_host.py [--no-build] [--kms KMS]
 """
-import sys as _sys
-from test_support import skip as _skip
-if _sys.platform != 'linux':
-    _skip('this test requires the Linux host')
 import argparse
 import os
 import shutil

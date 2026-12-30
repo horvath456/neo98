@@ -60,7 +60,7 @@ def main():
     out.mkdir(parents=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{pristine}/.', str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), out / 'c.registry')
     (drive / 'MEAS').mkdir(exist_ok=True)

@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import CLONE  # noqa: E402
 
 BREAK = ['menu=send-ctrl-break']
 HELD = ['keydown=a2', 'key=13', 'keyup=a2']         # Ctrl held, Pause pressed
@@ -66,7 +67,7 @@ def main():
     out.mkdir(parents=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{win98_c.use_pristine()}/.', str(drive)], check=True)
+    subprocess.run([*CLONE, f'{win98_c.use_pristine()}/.', str(drive)], check=True)
     subprocess.run(['nasm', '-f', 'bin', '-o', str(drive / 'BREAK.COM'),
                     str(ROOT / 'tools/dos_break_fixture.asm')], check=True)
     (drive / 'ENDLESS.BAT').write_bytes(b'@echo off\r\n:again\r\necho again\r\ngoto again\r\n')

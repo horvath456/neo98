@@ -3386,6 +3386,15 @@ unsigned Application::NewImport(const char *dll, const char *name, unsigned argc
         hole.route = RouteUnbound;
     }
     auto &item = imports[slot];
+    // An import that is bound already stays as it is: a program may ask
+    // wglGetProcAddress for a function again. Its gate can carry the return of
+    // the fast way (ArmFastGate), which finds no handler without the route.
+    if (slot < import_count && item.route != RouteUnbound && item.argc == argc && !strcmp(item.dll, dll) &&
+        !strcmp(item.name, name))
+    {
+        item.header_only = false;
+        return Gates + 16 * slot;
+    }
     Copy(item.dll, dll, sizeof item.dll);
     Copy(item.name, name, sizeof item.name);
     item.argc = argc;
@@ -3420,12 +3429,40 @@ bool Application::AddSliceHook()
     budget_slices = counted;
     return Check(error);
 }
-// While the frame of an exception handler is open, Slice has to see every
-// block, so the budget is one block; that costs what the block hook cost, and
-// only then.
+// While the frame of an exception handler is open, Slice sees every block, so
+// that the frame ends as soon as the guest has jumped out of the handler; the
+// budget is one block then, which costs what the block hook cost.
+// A handler leaves within a few blocks of RtlUnwind, but not every one takes
+// its stack along: the runtime of Watcom C jumps into the __except block with
+// the stack pointer where the handler had it, and only the return of the
+// function that caught the exception puts it back. Need for Speed III
+// catches one in the function that then runs the whole game, and stopped
+// after each of its blocks from there on. So the watch ends after a number of
+// blocks. From then on the frame is found left at the next look of Slice or
+// after the next call, a little later, as on the native engine, which has no
+// block hook.
 bool Application::SliceEveryBlock()
 {
-    return ExceptionState().handler_frames && ExceptionState().abandon_from == ~0u;
+    constexpr unsigned watch = 4096;
+    return ExceptionState().handler_frames && ExceptionState().abandon_from == ~0u &&
+           ExceptionState().watched_blocks < watch;
+}
+// Whether the guest has jumped out of exception handlers whose frames are
+// still open: its stack is above their marks. Names the first of them, and the
+// loops of these frames end before anything else is done (Call).
+bool Application::LeftHandlerFrames()
+{
+    auto &exceptions = ExceptionState();
+    if (!exceptions.handler_frames || exceptions.abandon_from != ~0u)
+        return false;
+    const unsigned esp = Register(Reg::Esp);
+    unsigned left = exceptions.handler_frames;
+    while (left && esp > exceptions.handler_frame[left - 1])
+        --left;
+    if (left == exceptions.handler_frames)
+        return false;
+    exceptions.abandon_from = left;
+    return true;
 }
 // NEO98_TEST_WIN16_BLOCKS=N, for tools/test_win16_slices_arm64.py: the turn of
 // 16-bit code ends after every N blocks. The number of these stops is printed
@@ -3451,7 +3488,10 @@ void Application::ArmSlice()
     constexpr unsigned check_blocks = 256;
     const unsigned limit = Win16TestBlocks() && Win16InstructionSlice() ? Win16TestBlocks() : SliceBlocks;
     const unsigned remaining = limit > slice_blocks ? limit - slice_blocks : 1;
-    slice_armed = SliceEveryBlock() ? 1 : (remaining > check_blocks ? check_blocks : remaining);
+    const bool every = SliceEveryBlock();
+    if (every)
+        ++ExceptionState().watched_blocks;
+    slice_armed = every ? 1 : (remaining > check_blocks ? check_blocks : remaining);
     cpu->Budget((int)slice_armed - 1);
 }
 // Unicorn calls this before a translated block: before each one as a block
@@ -3508,19 +3548,10 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
     // callback is one of them: a handler that returns normally arrives there
     // with its stack already above the mark, which is not a frame the guest
     // left behind. The gate hook stops the run there anyway.
-    if (a.ExceptionState().handler_frames && a.ExceptionState().abandon_from == ~0u &&
-        !(address >= Gates && address < Gates + GateRegionBytes))
+    if (!(address >= Gates && address < Gates + GateRegionBytes) && a.LeftHandlerFrames())
     {
-        const unsigned esp = a.Register(Reg::Esp);
-        unsigned left = a.ExceptionState().handler_frames;
-        while (left && esp > a.ExceptionState().handler_frame[left - 1])
-            --left;
-        if (left != a.ExceptionState().handler_frames)
-        {
-            a.ExceptionState().abandon_from = left;
-            cpu.Stop();
-            return;
-        }
+        cpu.Stop();
+        return;
     }
     a.slice_blocks += a.slice_armed;
     // The native engine asks here for each tick of its timer and before each
@@ -3563,26 +3594,18 @@ void Application::Slice(Cpu &cpu, unsigned address, void *context)
 void Application::Gate(Cpu &cpu, unsigned address, void *context)
 {
     auto &a = *static_cast<Application *>(context);
-    // The native engine has no block hook (Slice), so the first sign that an
-    // exception handler left through a non-local jump is the next gate the
+    // The native engine has no block hook (Slice), and the others look at every
+    // block only for a while (SliceEveryBlock), so the first sign that an
+    // exception handler left through a non-local jump can be the next gate the
     // guest reaches, often the next RaiseException. Serving that call here
     // would nest each such round in the frame of the one before; the stop
     // ends the abandoned frames first, and the gate runs again from the
     // outer frame. A return through the Callback gate stands above its mark
     // and is the handler's own.
-    if (cpu.Backend() == CpuBackend::Native && a.ExceptionState().handler_frames &&
-        a.ExceptionState().abandon_from == ~0u && address != Callback)
+    if (address != Callback && a.LeftHandlerFrames())
     {
-        const unsigned esp = a.Register(Reg::Esp);
-        unsigned left = a.ExceptionState().handler_frames;
-        while (left && esp > a.ExceptionState().handler_frame[left - 1])
-            --left;
-        if (left != a.ExceptionState().handler_frames)
-        {
-            a.ExceptionState().abandon_from = left;
-            cpu.Stop();
-            return;
-        }
+        cpu.Stop();
+        return;
     }
     // 16-bit code that a program wrote over a gate runs in place of the
     // function, as it does over the code of USER in Windows.
@@ -3958,6 +3981,7 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
         (unsigned long long)(Win16LdtBytes - 1) | ((unsigned long long)(Win16LdtBase & 0xffffff) << 16) |
             (0x82ull << 40) | ((unsigned long long)(Win16LdtBase >> 24) << 56)};
     Store(SystemPageBase, descriptors, sizeof descriptors);
+    if (!arm64) InitializeInterruptTable();
     DescriptorTable gdt;
     gdt.base = SystemPageBase;
     gdt.limit = (3 + ThreadCapacity) * 8 - 1;
@@ -3982,7 +4006,7 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
     // read that pointer, so static TLS needs nothing else in the TIB.
     Write32(teb + 0x2c, teb + 0x88);
     threads[0].id=AllocateThreadIdentity();if(!threads[0].id){Fail("Global thread identity capacity exhausted");return false;}
-    Write32(teb + 0x20,process_id);Write32(teb + 0x24, threads[0].id);
+    Write32(teb + 0x20, TibDebugContext(teb));Write32(teb + 0x24, threads[0].id);
     threads[0].app = this;
 
     threads[0].keyboard_layout = keyboard_layout_state.entries[0].layout;
@@ -4055,7 +4079,11 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
     // program gives counter 2 of the 8253 a divisor over 42h and 43h and opens
     // the gate in 61h, which is what USER does for MessageBeep too.
     Check(cpu->SetPortHooks(GuestPortInput, GuestPortOutput, this));
-    Register(Reg::Esp, 0x0fffe000);
+    // Windows 98 enters a program with ESP at 0065FE3C, 452 bytes under the
+    // end of a page. SafeDisc reads ESP of the game it created suspended and
+    // refuses to go on when less than half of the page lies under it.
+    constexpr unsigned first_esp = 0x0fffee3c;
+    Register(Reg::Esp, first_esp);
     if (!arm64 && !Win16Process()) InstallThreadStartHandler(teb, 0x0ffff000);
     static_assert(ProcessExitGate == Exit, "the return stub of KERNEL32 leads to the exit gate");
     // Win98 enters a program from BaseProcessStart in KERNEL32, so the return
@@ -4063,7 +4091,7 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
     // page of KERNEL32 the gate itself stays the return address.
     // The return stub in the header page of KERNEL32 is x86 code; an ARM64
     // program returns into the exit gate itself.
-    Write32(0x0fffe000, !arm64 && virtual_memory.Access(Win98KernelBase + ProcessReturnOffset, 5, false)
+    Write32(first_esp, !arm64 && virtual_memory.Access(Win98KernelBase + ProcessReturnOffset, 5, false)
                             ? Win98KernelBase + ProcessReturnOffset : Exit);
     Register(Reg::Eip, image.Entry());
     Register(Reg::Eflags, 2);
@@ -5602,7 +5630,10 @@ unsigned Application::Call(unsigned procedure, const unsigned *arguments, unsign
             Register(Reg::Ebp, sp);
     }
     if (handler)
+    {
         ExceptionState().handler_frame[ExceptionState().handler_frames++] = sp;
+        ExceptionState().watched_blocks = 0;
+    }
     // A saved state takes this frame up again only when nothing of it is
     // left to do but to put the registers back (Application::ResumeCall).
     const bool plain = !registers && !handler && !task_flat.saved && !hosted_flat.switched && !Win16Process();
@@ -8869,15 +8900,26 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(lstrcmpA)
     API(lstrcmpiA)
     {
-        // KERNEL32/: compare directly from guest memory.
-        // Valid strings have no staging-buffer length limit. The SBCS
-        // insensitive branch folds ASCII to uppercase before comparison.
+        // KERNEL32 answers CompareStringA of the system's locale less 2: a small
+        // letter comes before its capital, a hyphen counts last. SETUPAPI finds
+        // the sections and keys of an INF only in that order. No string is error
+        // 87 and -2, and one that cannot be read -1.
         const bool insensitive=API_IS(name,"lstrcmpiA");
-        if(!a[0]||!a[1])return a[0]?1:a[1]?~0u:0;
+        if(!a[0]||!a[1]){last_error=87;return ~1u;}
+        if(InitializeNls()){
+            const unsigned compare[]={system_locale.system,insensitive?1u:0u,a[0],~0u,a[1],~0u};
+            bool fault=false;
+            const unsigned order=CompareStringApi(compare,&fault);
+            if(state==Failed)return 0;
+            if(fault){last_error=87;return ~0u;}
+            return order-2;
+        }
+        // Before the tables are loaded KERNEL32 compares the bytes, the
+        // insensitive one with a to z as capitals.
         unsigned x=a[0],y=a[1];
         for (;;) {
             unsigned char left=0,right=0;
-            if(!Read(x,&left,1)||!Read(y,&right,1))return 0;
+            if(!Read(x,&left,1)||!Read(y,&right,1)){last_error=87;return ~0u;}
             if(insensitive){
                 if(left>='a'&&left<='z')left-=32;
                 if(right>='a'&&right<='z')right-=32;

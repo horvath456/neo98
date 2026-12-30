@@ -57,7 +57,7 @@ CASES = ('child', 'thread', 'explorer')
 def fresh(source, drive):
     shutil.rmtree(drive, ignore_errors=True)
     win98_c.journal(drive).unlink(missing_ok=True)
-    subprocess.run(['cp', '-a', '--reflink=auto', str(source), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(source), str(drive)], check=True)
     if win98_c.journal(source).is_file():
         shutil.copy2(win98_c.journal(source), win98_c.journal(drive))
 

@@ -9,6 +9,8 @@ USER moves the sizable window in proportion both times (,
 MulDiv with rounding, checked against the original by
 tools/test_display_reposition_original.py) and leaves the tool window and the
 maximized window alone.
+A popup that covers the monitor follows it to 1024x768, as USER does with its
+full-screen windows; one with a caption and no sizing border does not.
 
     build/analysis-venv/bin/python tools/test_display_reposition_native.py
 """
@@ -32,10 +34,15 @@ IMPORTS = {
                'GetWindowRect': 8, 'PeekMessageA': 20, 'DispatchMessageA': 4, 'EnumDisplaySettingsA': 12,
                'ChangeDisplaySettingsA': 8},
 }
+# 800x600 -> 1024x768: 481 + MulDiv(481, 224, 800) = 616, 381 + MulDiv(381,
+# 168, 600) = 488.
 # 800x600 -> 640x480: left 480 + MulDiv(480, -160, 800) = 385, top 380 +
 # MulDiv(380, -120, 600) = 305; back: 385 + MulDiv(385, 160, 640) = 481, 305 +
 # MulDiv(305, 120, 480) = 381. The size stays 250x150.
-SIZABLE = {'before': (480, 380, 730, 530), 'small': (385, 305, 635, 455), 'back': (481, 381, 731, 531)}
+SIZABLE = {'before': (480, 380, 730, 530), 'small': (385, 305, 635, 455), 'back': (481, 381, 731, 531),
+           'large': (616, 488, 866, 638)}
+FULL = {'before': (0, 0, 800, 600), 'large': (0, 0, 1024, 768)}
+CAPTION = {'before': (0, 0, 800, 600), 'large': (0, 0, 800, 600)}
 
 
 def build_fixture(out, env):
@@ -75,9 +82,10 @@ def main():
         seen[(stage, name)] = tuple(int(v) for v in values)
     summary = next((l for l in text.splitlines() if l.startswith('PROBE started=')), '')
     failures = []
-    for stage, want in SIZABLE.items():
-        if seen.get((stage, 'sizable')) != want:
-            failures.append(f'sizable {stage}: {seen.get((stage, "sizable"))}, expected {want}')
+    for name, stages in (('sizable', SIZABLE), ('full', FULL), ('caption', CAPTION)):
+        for stage, want in stages.items():
+            if seen.get((stage, name)) != want:
+                failures.append(f'{name} {stage}: {seen.get((stage, name))}, expected {want}')
     for name in ('tool', 'maximized'):
         before = seen.get(('before', name))
         for stage in ('small', 'back'):

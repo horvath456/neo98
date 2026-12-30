@@ -8,6 +8,7 @@
 #include "gdi_truetype.h"
 #include <cstdlib>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -55,6 +56,20 @@ int main()
     unsigned short gamma[768];
     for (unsigned c = 0; c < 3; ++c) for (unsigned v = 0; v < 256; ++v) gamma[c * 256 + v] = v * 128;
     User::SetGammaRamp(gamma); assert(!User::DeferScreenRead());
+    // A host that applies a gamma takes a ramp that is a gamma curve; this one
+    // is not, and a curve needs such a host.
+    static float host_gamma = 0;
+    User::SetHostGammaProvider([](float value) { host_gamma = value; });
+    assert(host_gamma == 1 && !User::DeferScreenRead());
+    unsigned short curve[768];
+    for (unsigned c = 0; c < 3; ++c) for (unsigned v = 0; v < 256; ++v)
+        curve[c * 256 + v] = (unsigned short)(std::pow(v / 255.0, 1 / 1.5) * 65535 + .5);
+    User::SetGammaRamp(curve); assert(User::DeferScreenRead() && std::fabs(host_gamma - 1.5f) < .02f);
+    curve[2 * 256 + 60] += 2000;   // one channel leaves the curve
+    User::SetGammaRamp(curve); assert(!User::DeferScreenRead() && host_gamma == 1);
+    curve[2 * 256 + 60] -= 2000; User::SetHostGammaProvider(nullptr);
+    User::SetGammaRamp(curve); assert(!User::DeferScreenRead());
+    User::SetGammaRamp(gamma);
     frame = reinterpret_cast<const unsigned *>(User::Pixels());
     assert((frame[0] & 0xffffff) == 0x7f0000);
     for (unsigned c = 0; c < 3; ++c) for (unsigned v = 0; v < 256; ++v) gamma[c * 256 + v] = v * 257;

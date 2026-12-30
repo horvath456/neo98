@@ -237,7 +237,7 @@ def run(out, binary, only=None):
     tree, drive, other = out / 'tree', out / 'c', out / 'd'
     for folder in (tree, drive, other):
         shutil.rmtree(folder, ignore_errors=True)
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{win98_c.use_pristine()}/.', str(tree)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{win98_c.use_pristine()}/.', str(tree)], check=True)
     drive.mkdir()
     # D: a plain host directory, which DOSBox's drive keeps (long names too).
     other.mkdir()
@@ -268,6 +268,8 @@ def run(out, binary, only=None):
 
 
 def main():
+    # Windows 98 was measured on German time; the host turns UTC into the time of its own zone (71A7h).
+    os.environ['TZ'] = 'Europe/Berlin'
     out = neo98.output_directory('dos-dpmi-api')
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)

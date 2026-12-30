@@ -51,7 +51,7 @@ def main():
     (out/'results.json').unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='neo98 desktop $ % ',dir=out) as temporary, game_cleanup(Path(temporary)):
         folder=Path(temporary); drive=folder/'C'
-        subprocess.run(['cp','-a','--reflink=auto',str(source),str(drive)],check=True)
+        subprocess.run([*__import__('test_support').CLONE,str(source),str(drive)],check=True)
         settings=folder/'settings.ini';settings.write_text('open.ask = 1\n')
         env=dict(os.environ,NEO98_WIN98_ROOT=str(drive),NEO98_SETTINGS_FILE=str(settings),
             XDG_DATA_HOME=str(folder/'data'),SDL_AUDIODRIVER='dummy',NEO98_CLIPBOARD='private',NEO98_LOG_TO_FILE='0')

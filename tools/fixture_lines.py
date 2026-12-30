@@ -17,6 +17,7 @@ from pathlib import Path
 
 import neo98
 from native_app import ROOT, build_host
+from test_support import CLONE
 import win98_c
 
 FLAGS = ['-Os', '-ffreestanding', '-fno-builtin', '-nostartfiles', '-nostdlib', '-Wl,-e,_mainCRTStartup', '-mwindows',
@@ -37,7 +38,7 @@ def run(name: str, fixture: str, exe: str, output: str, *, arguments: str = '', 
     out.mkdir(parents=True)
     binary = ROOT / 'build/native-app/neo98-host' if no_build else build_host()
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*CLONE, f'{pristine}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     journal = out / 'c.registry'

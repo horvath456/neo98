@@ -166,13 +166,15 @@ unsigned Application::DciBeginAccess(unsigned surface, int x, int y, int dx, int
 // like a Sleep. There is one clock, because there is one display: the DCI
 // path, the Flip of the DirectDraw HAL and a whole-frame Unlock of the visible
 // surface all pass through here.
-void Application::PaceFrame()
+// periods: a picture for so many pictures of the display. They count from the
+// picture before, not from now: one that comes later than that waits no more.
+void Application::PaceFrame(unsigned periods)
 {
     // Benchmark opt-in. Normal runs retain the display clock because some
     // games advance animations once per frame rather than by elapsed time.
     if (getenv("NEO98_UNCAPPED")) return;
     ++paced_frame_serial;
-    const unsigned long long period = RefreshMicroseconds(), now = Now();
+    const unsigned long long period = RefreshMicroseconds() * periods, now = Now();
     if (getenv("NEO98_TRACE_PACING"))
         fprintf(stderr, "PACE now=%llu previous=%llu presents=%u thread=%u\n", now, dci_frame_time,
                 hal_presents, current_thread);

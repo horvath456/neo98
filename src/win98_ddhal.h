@@ -259,6 +259,7 @@ constexpr U TextureOpValue = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 |
                            | 0x20000 | 0x40000 | 0x80000 | 0x100000   // MODULATEALPHA_ADDCOLOR.. MODULATEINVCOLOR_ADDALPHA
                            | 0x200000 | 0x400000                      // BUMPENVMAP, BUMPENVMAPLUMINANCE
                            | 0x800000;                                 // DOTPRODUCT3
+constexpr U TextureOpBump = 0x200000 | 0x400000;                 // the two of them
 constexpr U Stages = 8, MaxAnisotropyValue = 16;
 // D3DSTENCILCAPS_KEEP, ZERO, REPLACE, INCRSAT, DECRSAT, INVERT, INCR, DECR.
 constexpr U StencilValue = 0xff;

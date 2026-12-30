@@ -261,12 +261,50 @@ void Context::Close(Host &host)
 void Context::StateSync()
 {
     if (!open) return;
+    // Sync ends the batch of the backend.
+    EndBatch();
     gpu.Sync(color[0].surface, false);
     gpu.Sync(color[1].surface, false);
     if (!depth_bytes.empty()) gpu.SyncDepth(depth);
 }
 
 void Context::PresentFront(Host &host)
+{
+    Buffer &b = FrontBuffer();
+    if (host.Show(b.surface, width, height, gamma_linear ? 1.0f : gamma_value))
+    {
+        last_present = host.Microseconds();
+        front_dirty = false;
+        return;
+    }
+    PictureOfFront();
+    const unsigned *full = b.pixels.data();
+    if (!gamma_linear && (target_width != width || target_height != height))
+    {
+        shown.resize(b.pixels.size());
+        for (size_t i = 0; i < shown.size(); ++i) shown[i] = Corrected(b.pixels[i]);
+        full = shown.data();
+    }
+    host.Present(picture.data(), width, height, full, target_width, target_height);
+    last_present = host.Microseconds();
+    front_dirty = false;
+}
+
+void Context::ReadFront(Host &host)
+{
+    if (!open) return;
+    EndBatch();
+    PictureOfFront();
+    host.Fill(picture.data(), width, height);
+}
+
+unsigned Context::Corrected(unsigned c) const
+{
+    return (c & 0xff000000u) | unsigned(gamma[(c >> 16) & 255]) << 16 | unsigned(gamma[(c >> 8) & 255]) << 8 | gamma[c & 255];
+}
+
+// The front buffer at the program's resolution, as the monitor shows it.
+void Context::PictureOfFront()
 {
     Buffer &b = FrontBuffer();
     gpu.Sync(b.surface, false);
@@ -278,24 +316,8 @@ void Context::PresentFront(Host &host)
         unsigned *out = picture.data() + size_t(y) * size_t(width);
         for (int x = 0; x < width; ++x) out[x] = row[x * k + half];
     }
-    const unsigned *full = b.pixels.data();
     if (!gamma_linear)
-    {
-        auto correct = [&](unsigned c) {
-            return (c & 0xff000000u) | unsigned(gamma[(c >> 16) & 255]) << 16 | unsigned(gamma[(c >> 8) & 255]) << 8 |
-                   gamma[c & 255];
-        };
-        for (unsigned &c : picture) c = correct(c);
-        if (target_width != width || target_height != height)
-        {
-            shown.resize(b.pixels.size());
-            for (size_t i = 0; i < shown.size(); ++i) shown[i] = correct(b.pixels[i]);
-            full = shown.data();
-        }
-    }
-    host.Present(picture.data(), width, height, full, target_width, target_height);
-    last_present = host.Microseconds();
-    front_dirty = false;
+        for (unsigned &c : picture) c = Corrected(c);
 }
 
 // The gamma table of the Voodoo 3 driver (glide3x h3 minihwc hwcGammaRGB,
@@ -304,6 +326,7 @@ void Context::PresentFront(Host &host)
 void Context::SetGamma(float value, Host &host)
 {
     gamma_linear = true;
+    gamma_value = value;
     for (unsigned x = 0; x < 256; ++x)
     {
         gamma[x] = (unsigned char)std::min(255.0f, std::pow(x / 255.0f, 1.0f / value) * 255.0f + 0.5f);
@@ -356,7 +379,8 @@ void Context::Swap(unsigned interval, Host &host)
     Evict();
     // The wait for the vertical blank comes last: the thread may sleep in
     // it when the process ends, and the context is gone when it wakes.
-    for (unsigned i = 0; i < interval && i < 4; ++i) host.Pace();
+    // The interval counts from the swap before this one, as the card does.
+    if (interval) host.Pace(std::min(interval, 4u));
 }
 
 void Context::Clear(unsigned color_value, unsigned alpha, unsigned depth_value)

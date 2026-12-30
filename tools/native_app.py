@@ -139,7 +139,7 @@ def has_fex():
 
 
 def fiber_source():
-    return ROOT / ('src/fiber_x86_64.S' if native_x64() else 'src/fiber_aarch64.S')
+    return ROOT / ('src/fiber_x86_64.S' if platform.machine() == 'x86_64' and not cross_arm64.requested() else 'src/fiber_aarch64.S')
 
 
 def runtime_sources():
@@ -273,7 +273,7 @@ def sign_for_hypervisor(binary):
 
 def arm64_objects(flags, cache):
     """The machine of ARM64 processes on macOS and its framework."""
-    if sys.platform != 'darwin':
+    if sys.platform != 'darwin' or platform.machine() != 'arm64':
         return [], []
     from native_build import compile_objects
     objects = compile_objects(ROOT, [ROOT / 'tools/host_arm64_cpu.cpp'], flags, neo98.tool_environment(), cache)
@@ -933,7 +933,16 @@ def build_kms_host(*, vulkan=None, host_media=None):
     host_media: build host media in (with_host_media), as build_host does.
     vulkan: as build_host, Vulkan unless NEO98_WITH_VULKAN=0; the cross build
     has no Vulkan, its boards have no GPU for it (docs/LINUX-ARM64.md). They
-    draw with OpenGL ES (with_gles)."""
+    draw with OpenGL ES (with_gles).
+
+    On the Mac: neo98-host behind a launcher that takes the options of
+    neo98-kms (tools/kms_on_mac.py), for the host tests."""
+    if sys.platform == 'darwin':
+        build_host(host_media=host_media)
+        launcher = ROOT / 'build/native-app/neo98-kms'
+        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{ROOT}/tools/kms_on_mac.py" "$@"\n')
+        launcher.chmod(0o755)
+        return launcher
     if not linux_host():
         raise RuntimeError('neo98-kms is built for Linux')
     os.environ['PATH'] = neo98.tool_environment()['PATH']

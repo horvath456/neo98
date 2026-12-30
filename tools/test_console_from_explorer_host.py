@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
 import win98_c  # noqa: E402
+from test_support import CLONE  # noqa: E402
 
 FOLDER = 'C:\\Program Files\\Console Test'
 LINE = f'"{FOLDER}\\CONS.EXE" line C:\\LINE.TXT a "b  c" >d %PATH%'
@@ -49,7 +50,7 @@ def main():
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive = out / 'c'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*CLONE, f'{pristine}/.', str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     subprocess.run(['i686-w64-mingw32-gcc', '-Os', str(ROOT / 'tools/dos_console_fixture.c'), '-nostartfiles',

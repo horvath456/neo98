@@ -978,8 +978,9 @@ class NativeCpu : public Cpu
     // UMIP prevents legacy ring-3 reads of CPU status on current Linux.
     // Windows 98 DLLs use SMSW to check that the FPU is enabled. The thread
     // pool of .NET tells the processors apart by the address SGDT stores.
-    // SGDT and SIDT answer what Linux and FEX answer a program there: a table
-    // of no entries at an address no program can reach.
+    // SGDT answers what Linux and FEX answer a program there: a table of no
+    // entries at an address no program can reach. SIDT names the table of
+    // src/x86_interrupt_table.inc.
     bool SystemStatusInstruction()
     {
         const unsigned ip = InstructionAddress();
@@ -1007,8 +1008,9 @@ class NativeCpu : public Cpu
         unsigned char stored[6] = {(unsigned char)value, (unsigned char)(value >> 8)};
         if (table)
         {
-            const unsigned base = kind ? 0xffff0000u : 0xfffe0000u;
-            stored[0] = stored[1] = 0;
+            const unsigned base = kind ? GuestIdtBase : 0xfffe0000u, limit = kind ? GuestIdtLimit : 0;
+            stored[0] = (unsigned char)limit;
+            stored[1] = (unsigned char)(limit >> 8);
             memcpy(stored + 2, &base, 4);
         }
         if (mode == 3)

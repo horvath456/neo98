@@ -1025,8 +1025,12 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
         // Win9x also accepts the executable's procedure for a global hook.
         // Its global chain is local to this loaded image; DLL hooks below
         // retain the session-wide module-loading route.
-        const bool executable_global=!a[3]&&a[2]==image.Base();
-        if (!a[3]&&!executable_global)
+        // So does a 16-bit library's hook for all tasks: the library and its
+        // data are those of this process. QTIM.DLL of QuickTime for Windows
+        // 2.x sets a WH_CALLWNDPROC for all tasks to follow the windows its
+        // movies play in, and refuses its start without it.
+        const bool process_global=!a[3]&&(a[2]==image.Base()||Win16IsMark(a[1]));
+        if (!a[3]&&!process_global)
         {
             // A hook for all threads of the session. Its procedure lives in
             // a DLL (ERROR_HOOK_NEEDS_HMOD), which every process of the
@@ -1075,7 +1079,7 @@ unsigned Application::HookApi(ApiName name, const unsigned *a)
         // A 16-bit hook procedure arrives as the mark of its far pointer
         // (Win16Procedure, src/win16_user.cpp), not as an executable flat
         // address; Application::Call enters it through Win16HookCallback.
-        if (!executable_global && (!task || threads[task - 1].done))
+        if (!process_global && (!task || threads[task - 1].done))
         {
             // A thread of another process, or none at all: Windows 98 answers
             // 0 for that and leaves the last error alone (measured).

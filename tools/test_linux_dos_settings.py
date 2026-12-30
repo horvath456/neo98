@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 import neo98
 from native_app import ROOT
+if not sys.platform.startswith('linux'):
+    __import__('test_support').skip('drives the Linux window under X11')
 from linux_x11_test import X11
 import win98_c
 
@@ -19,7 +21,7 @@ import win98_c
 def main():
     root = win98_c.use_pristine(); out = ROOT / 'build/native-linux/dos-settings-test'; out.mkdir(parents=True, exist_ok=True)
     machine = out / ('machine-' + str(os.getpid()))
-    subprocess.run(['cp','-a','--reflink=auto',str(root),str(machine)],check=True)
+    subprocess.run([*__import__('test_support').CLONE,str(root),str(machine)],check=True)
     programs = out / 'programs'; programs.mkdir(exist_ok=True)
     (programs / 'HELLO.COM').write_bytes(bytes.fromhex('b400cd16b8004ccd21'))
     helper_source = out / 'create.cpp'

@@ -163,7 +163,7 @@ def main():
         # A C: of its own, so the run never goes to the user's running NEO98.
         pristine = win98_c.use_pristine()
         own = run / 'c'
-        subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(pristine), str(own)] if sys.platform == 'darwin' else ['cp', '-a', '--reflink=auto', str(pristine), str(own)], check=True)
+        subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(pristine), str(own)] if sys.platform == 'darwin' else [*__import__('test_support').CLONE, str(pristine), str(own)], check=True)
         shutil.copy(win98_c.journal(pristine), str(own) + '.registry')
         line = [str(ROOT / 'build/native-app/neo98-host')]
         if sys.platform == 'darwin':

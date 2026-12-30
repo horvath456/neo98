@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* D3DFMT_L8, D3DFMT_A8L8 and D3DFMT_A8 of Direct3D 9: grey is the same in the
+/* D3DFMT_L8, D3DFMT_A8L8, D3DFMT_A8 and D3DFMT_L16 of Direct3D 9: grey is the same in the
    three colours, alpha alone is black. ZDoom keeps its picture in a dynamic
    texture of D3DFMT_L8 and ends without it. Each texture is drawn over a blue
    picture, once as it is and once blended by its alpha. All of it once with
@@ -27,15 +27,20 @@ static DWORD pixel(IDirect3DSurface9 *copy, unsigned x)
     IDirect3DSurface9_UnlockRect(copy);
     return value;
 }
-static void pictures(IDirect3DDevice9 *dev, IDirect3DSurface9 *target, IDirect3DSurface9 *copy, const char *processing)
+static void pictures(IDirect3DDevice9 *dev, IDirect3DSurface9 *target, IDirect3DSurface9 *copy, int hardware)
 {
+    const char *const processing = hardware ? "hardware" : "software";
     static const struct { D3DFORMAT format; const char *name; unsigned bytes, texel; } formats[] = {
-        {D3DFMT_L8, "L8", 1, 0x80}, {D3DFMT_A8L8, "A8L8", 2, 0x40c0}, {D3DFMT_A8, "A8", 1, 0x60}};
+        {D3DFMT_L8, "L8", 1, 0x80}, {D3DFMT_A8L8, "A8L8", 2, 0x40c0}, {D3DFMT_A8, "A8", 1, 0x60},
+        {D3DFMT_L16, "L16", 2, 0xa0a0}};
     static const struct { float x, y, z, w, u, v; } corners[4] = {
         {0, 0, .5f, 1, 0, 0}, {64, 0, .5f, 1, 1, 0}, {0, 64, .5f, 1, 0, 1}, {64, 64, .5f, 1, 1, 1}};
     /* The left half is in front of the near plane, where nothing is shown. */
     static const struct { float x, y, z; DWORD colour; } slope[4] = {
         {-1, 1, -1, 0xff00ff00}, {1, 1, 1, 0xff00ff00}, {-1, -1, -1, 0xff00ff00}, {1, -1, 1, 0xff00ff00}};
+    static const struct { float x, y, z, w; DWORD colour; float u, v; } larger[4] = {
+        {0, 0, .5f, 1, 0xffff0000, 0, 0}, {64, 0, .5f, 1, 0xffff0000, 1, 0},
+        {0, 64, .5f, 1, 0xffff0000, 0, 1}, {64, 64, .5f, 1, 0xffff0000, 1, 1}};
     IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, FALSE);
     IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE);
     IDirect3DDevice9_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE);
@@ -46,7 +51,7 @@ static void pictures(IDirect3DDevice9 *dev, IDirect3DSurface9 *target, IDirect3D
     IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
     IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
     IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX1);
-    for (unsigned i = 0; i < 3; ++i)
+    for (unsigned i = 0; i < sizeof formats / sizeof formats[0]; ++i)
         for (unsigned managed = 0; managed < 2; ++managed)
         {
             IDirect3DTexture9 *map; D3DLOCKED_RECT locked;
@@ -74,6 +79,35 @@ static void pictures(IDirect3DDevice9 *dev, IDirect3DSurface9 *target, IDirect3D
             IDirect3DTexture9_Release(map);
         }
     IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, FALSE);
+    if (hardware)
+    {
+        /* 3DMark03 has noise in a volume of D3DFMT_L16. The second slice is
+           the bright one, and a flat picture shows the middle of it. */
+        static const struct { float x, y, z, w, u, v, r; } slice[4] = {
+            {0, 0, .5f, 1, 0, 0, .75f}, {64, 0, .5f, 1, 1, 0, .75f}, {0, 64, .5f, 1, 0, 1, .75f}, {64, 64, .5f, 1, 1, 1, .75f}};
+        IDirect3DVolumeTexture9 *volume; D3DLOCKED_BOX box;
+        const HRESULT hr = IDirect3DDevice9_CreateVolumeTexture(dev, 32, 32, 2, 1, 0, D3DFMT_L16, D3DPOOL_MANAGED, &volume, 0);
+        if (FAILED(hr)) line("%s volume none %08x", processing, hr);
+        else
+        {
+            check(IDirect3DVolumeTexture9_LockBox(volume, 0, &box, 0, 0), 30);
+            for (unsigned z = 0; z < 2; ++z)
+                for (unsigned y = 0; y < 32; ++y)
+                    for (unsigned x = 0; x < 32; ++x)
+                        *(WORD *)((char *)box.pBits + z * box.SlicePitch + y * box.RowPitch + x * 2) = z ? 0xc0c0 : 0x2020;
+            check(IDirect3DVolumeTexture9_UnlockBox(volume, 0), 31);
+            check(IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)volume), 32);
+            IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0));
+            check(IDirect3DDevice9_Clear(dev, 0, 0, D3DCLEAR_TARGET, 0xff0000ff, 0, 0), 33);
+            check(IDirect3DDevice9_BeginScene(dev), 34);
+            check(IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, slice, sizeof slice[0]), 35);
+            check(IDirect3DDevice9_EndScene(dev), 36);
+            check(IDirect3DDevice9_GetRenderTargetData(dev, target, copy), 37);
+            line("%s volume %06x", processing, pixel(copy, 32));
+            IDirect3DDevice9_SetTexture(dev, 0, 0);
+            IDirect3DVolumeTexture9_Release(volume);
+        }
+    }
     IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
     IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZ | D3DFVF_DIFFUSE);
     check(IDirect3DDevice9_Clear(dev, 0, 0, D3DCLEAR_TARGET, 0xff0000ff, 0, 0), 20);
@@ -82,6 +116,15 @@ static void pictures(IDirect3DDevice9 *dev, IDirect3DSurface9 *target, IDirect3D
     check(IDirect3DDevice9_EndScene(dev), 23);
     check(IDirect3DDevice9_GetRenderTargetData(dev, target, copy), 24);
     line("%s clipped %06x %06x", processing, pixel(copy, 16), pixel(copy, 48));
+    /* Vertices of 28 bytes after some of 20. The runtime puts both in one
+       buffer, so the second ones begin at no multiple of their own size. */
+    IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    check(IDirect3DDevice9_Clear(dev, 0, 0, D3DCLEAR_TARGET, 0xff0000ff, 0, 0), 25);
+    check(IDirect3DDevice9_BeginScene(dev), 26);
+    check(IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, larger, sizeof larger[0]), 27);
+    check(IDirect3DDevice9_EndScene(dev), 28);
+    check(IDirect3DDevice9_GetRenderTargetData(dev, target, copy), 29);
+    line("%s larger %06x %06x", processing, pixel(copy, 16), pixel(copy, 48));
 }
 void mainCRTStartup(void)
 {
@@ -99,7 +142,7 @@ void mainCRTStartup(void)
         check(IDirect3DDevice9_CreateRenderTarget(dev, 64, 64, D3DFMT_A8R8G8B8, 0, 0, FALSE, &target, 0), 2);
         check(IDirect3DDevice9_CreateOffscreenPlainSurface(dev, 64, 64, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &copy, 0), 3);
         check(IDirect3DDevice9_SetRenderTarget(dev, 0, target), 4);
-        pictures(dev, target, copy, hardware ? "hardware" : "software");
+        pictures(dev, target, copy, hardware);
         IDirect3DSurface9_Release(copy); IDirect3DSurface9_Release(target); IDirect3DDevice9_Release(dev);
     }
     line("end");

@@ -263,8 +263,28 @@ static std::string NormalMachine(int argc, char **argv)
     return LinuxHost::MachineFolder();
 }
 
-static int RunHost(int argc, char **argv)
+// As on macOS: GTK, Pango and GLib keep threads of their own to the end, and a
+// DOS machine may keep its own. The destructors of the static objects and of
+// the libraries would take away what those still use. Leave without them.
+// LinuxHost::Session::Stop has written the files; the registry is written
+// here, as the handler of RegistryFile did at exit. The helper processes end
+// with this one (PR_SET_PDEATHSIG, tools/host_native_cpu.cpp).
+static void LeaveAtOnce(int code, void *)
 {
+    Registry::Flush();
+    if (RenderProfile::Enabled()) RenderProfile::Counters().Report();
+    fflush(nullptr);
+    _exit(code);
+}
+
+// All of the host stands in main itself: a saved state of Windows names the
+// static objects of main by their symbols (main::clipboard), and another
+// function around them would make the states of older versions unreadable.
+int main(int argc, char **argv)
+{
+    // The first object of main goes last, after all others of main; what it
+    // registers then runs before every destructor of a static object.
+    struct Leaving { ~Leaving() { on_exit(LeaveAtOnce, nullptr); } } leaving;
     if (const int code = HostUpdate::Command(argc, argv, HostMachineState::Engines()); code >= 0) return code;
     // The game machines and their states from the command line, as on
     // macOS; no machine runs for these.
@@ -537,11 +557,14 @@ static int RunHost(int argc, char **argv)
     }
     bool scanout_enabled = vulkan_desktop;
     if (vulkan_desktop)
+    {
         User::SetHostScanoutProvider(&scanout_enabled, [](void *context, const unsigned char *bits, bool read) {
             if (read) { HostVulkan::ReadScanout(bits); return true; }
             return *static_cast<bool *>(context) && HostVulkan::CanPresent(bits);
         });
-    struct VulkanEnd { ~VulkanEnd() { User::SetHostScanoutProvider(nullptr, nullptr); HostVulkan::Detach(); } } vulkan_end;
+        User::SetHostGammaProvider(HostVulkan::SetGamma);
+    }
+    struct VulkanEnd { ~VulkanEnd() { User::SetHostScanoutProvider(nullptr, nullptr); User::SetHostGammaProvider(nullptr); HostVulkan::Detach(); } } vulkan_end;
 #endif
 #ifdef NEO98_WITH_HOST_MEDIA
     media.show_screen = [](unsigned to) { LinuxGtk::Yield(to == HM_SCREEN_KODI); };
@@ -2392,6 +2415,7 @@ static int RunHost(int argc, char **argv)
                 fprintf(stderr, "NEO98 Vulkan presentation leaves for Kodi's video\n");
                 scanout_enabled = vulkan_desktop = false;
                 User::SetHostScanoutProvider(nullptr, nullptr);
+                User::SetHostGammaProvider(nullptr);
                 HostVulkan::Detach();
                 display_dirty = true;
             }
@@ -2423,6 +2447,7 @@ static int RunHost(int argc, char **argv)
                     fprintf(stderr, "NEO98 Vulkan presentation falls back to CPU image\n");
                     scanout_enabled = vulkan_desktop = false;
                     User::SetHostScanoutProvider(nullptr, nullptr);
+                    User::SetHostGammaProvider(nullptr);
                     HostVulkan::Detach();
                 }
             }
@@ -2670,20 +2695,4 @@ static int RunHost(int argc, char **argv)
     // program returned or where it stopped (a fault box ends a program with
     // the code of the fault). The exit line above says which.
     return 0;
-}
-
-int main(int argc, char **argv)
-{
-    const int code = RunHost(argc, argv);
-    // As on macOS: GTK, Pango and GLib keep threads of their own to the end,
-    // and a DOS machine may keep its own. The destructors of the static
-    // objects and of the libraries would take away what those still use.
-    // Leave without them. LinuxHost::Session::Stop has written the files; the
-    // registry is written here, as the handler of RegistryFile did at exit.
-    // The helper processes end with this one (PR_SET_PDEATHSIG,
-    // tools/host_native_cpu.cpp).
-    Registry::Flush();
-    if (RenderProfile::Enabled()) RenderProfile::Counters().Report();
-    fflush(nullptr);
-    _exit(code);
 }

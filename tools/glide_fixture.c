@@ -33,6 +33,12 @@ API U TranslateMessage(const void *);
 API U DispatchMessageA(const void *);
 API void PostQuitMessage(int);
 API short GetAsyncKeyState(int);
+#ifdef DIRECT
+API int ShowCursor(int);
+#endif
+#ifndef GAMMA
+#define GAMMA 1.0f
+#endif
 #ifdef FRAMETIMES
 #include "pause_frame_times.h"
 #endif
@@ -358,6 +364,7 @@ static void scene(void)
 
     /* 8: green written through the linear frame buffer into the back buffer. */
     lfb.size = sizeof lfb;
+#ifndef DIRECT
     if (!grLfbLock(LFB_WRITE, BUFFER_BACK, LFB_565, ORIGIN_UPPER_LEFT, 0, &lfb)) fail(8);
     number("stride", lfb.stride);
     for (y = 0; y < 100; ++y)
@@ -366,6 +373,7 @@ static void scene(void)
         for (x = 0; x < 100; ++x) row[x + (U)cell_x(8)] = 0x07e0;
     }
     if (!grLfbUnlock(LFB_WRITE, BUFFER_BACK)) fail(9);
+#endif
 }
 
 static U window_proc(U hwnd, U message, U wparam, U lparam)
@@ -412,7 +420,12 @@ void mainCRTStartup(void)
     number("open", 1);
     /* The Voodoo 3 driver opens with gamma 1.3; the colours below are the
        frame buffer's own. */
-    grGammaCorrectionValue(1.0f);
+    grGammaCorrectionValue(GAMMA);
+#ifdef DIRECT
+    /* Without the pointer of Windows, and without the patch written through
+       the frame buffer, the picture can go to the screen as it is. */
+    ShowCursor(0);
+#endif
     load_textures();
     grCullMode(0);
 

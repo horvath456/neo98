@@ -144,7 +144,7 @@ def prepare(drive):
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     flags = ['-Os', '-nostartfiles', '-nostdlib', '-Wl,-e,_mainCRTStartup', '-mwindows', '-luser32', '-lkernel32']

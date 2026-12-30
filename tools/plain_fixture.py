@@ -44,7 +44,7 @@ def drive_for(out: Path) -> Path:
     pristine = win98_c.use_pristine()
     drive = out / 'c'
     shutil.rmtree(drive, ignore_errors=True)
-    copy = ['cp', '-c', '-R', '-p'] if sys.platform == 'darwin' else ['cp', '-a', '--reflink=auto']
+    copy = ['cp', '-c', '-R', '-p'] if sys.platform == 'darwin' else [*__import__('test_support').CLONE]
     subprocess.run([*copy, str(pristine.resolve()), str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')

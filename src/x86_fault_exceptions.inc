@@ -173,6 +173,11 @@ bool Application::GuestFault(unsigned code)
     // fiber, exactly as the RaiseException entry does.
     if (!threads[current_thread].fiber || !threads[current_thread].fiber->Active())
         return false;
+    // The code behind an exception handler that left through a non-local jump
+    // faults, and no gate or block hook has ended the frame of that handler
+    // yet. It ends first; the instruction runs and faults again after that.
+    if (code && LeftHandlerFrames())
+        return true;
     if (!code && pending_exception.valid)
     {
         const unsigned raised = pending_exception.code;
@@ -180,6 +185,8 @@ bool Application::GuestFault(unsigned code)
         return DispatchGuestException(raised, raised == 0x80000004u ? 1u : 3u, 0, 0, 0, nullptr);
     }
     pending_exception = {};
+    if ((code == CpuError::InvalidInstruction || code == CpuError::Exception) && Ring0Instruction())
+        return true;
     // An opcode the processor does not know is trap 6, the "invalid
     // instruction" of Win98's error box (EXCEPTION_ILLEGAL_INSTRUCTION). Only
     // where a runner provides that box (src/x86_fault_box.inc); elsewhere the

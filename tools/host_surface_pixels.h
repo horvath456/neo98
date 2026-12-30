@@ -4,6 +4,7 @@
 #include "../src/gpu_backend.h"
 #include <cstddef>
 #include <cstring>
+#include <vector>
 namespace HostSurfacePixels
 {
 // The two standard little-endian DirectDraw 32-bit colour layouts. A
@@ -92,9 +93,15 @@ inline void FromBgraDithered(const Gpu::Surface &s, const unsigned *in, bool rgb
             greens[t][v] = (unsigned short)green.Of(v, t);
             blues[t][v] = (unsigned short)blue.Of(v, t);
         }
+    static thread_local std::vector<unsigned> line;
+    line.resize(size_t(s.width));
     for (int y = 0; y < s.height; ++y) {
         unsigned char *row = s.bits + size_t(y) * size_t(s.pitch);
-        const unsigned *src = in + size_t(y) * size_t(s.width);
+        // Not every device has cached memory for the copy: on V3DV (Raspberry
+        // Pi) a processor waits for each single read of it. A whole row at a
+        // time takes the widest reads there are.
+        memcpy(line.data(), in + size_t(y) * size_t(s.width), size_t(s.width) * 4);
+        const unsigned *src = line.data();
         for (int x = 0; x < s.width; ++x) {
             const unsigned p = src[x], t = Bayer[y & 3][x & 3];
             const unsigned pixel = blues[t][(p >> blue_at) & 255] | greens[t][(p >> 8) & 255] |

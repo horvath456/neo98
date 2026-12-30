@@ -8,7 +8,7 @@
 // The drives are the letters Volume::Mount registered as Volume::Cdrom; the
 // audio of a drive comes from its CdAudio::Disc (src/cd_audio.h). The device
 // requests follow the MSCDEX 2.x specification of the CD-ROM device driver
-// interface: IOCTL input (3) and output (12), SEEK (131), PLAY AUDIO (132),
+// interface: IOCTL input (3) and output (12), READ LONG (128), SEEK (131), PLAY AUDIO (132),
 // STOP AUDIO (133) and RESUME AUDIO (136).
 #include "cd_audio.h"
 #include "volume.h"
@@ -22,7 +22,7 @@ namespace
 // The status word of a request header.
 constexpr unsigned Done = 0x0100, Busy = 0x0200, ErrorBit = 0x8000;
 // Device error codes of the status word.
-constexpr unsigned NotReady = 2, UnknownCommand = 3, GeneralFailure = 12;
+constexpr unsigned NotReady = 2, UnknownCommand = 3, SectorNotFound = 8, ReadFault = 11, GeneralFailure = 12;
 // Windows 98's CD-ROM file system answers version 2.95 (025Fh, measured in
 // Windows 98 SE under QEMU; the MSCDEX.EXE of its emergency boot disk is
 // 2.25).
@@ -303,6 +303,36 @@ void Application::MscdexRequest(char letter, unsigned header)
             status = ErrorBit | Done | UnknownCommand;
             break;
         }
+        break;
+    }
+    case 128: // READ LONG: addressing mode, buffer, count, start, data or raw.
+              // The CD library of SafeDisc reads the disc this way and expects
+              // the read errors of its bad sectors.
+    {
+        const unsigned far = Read32(header + 0x0e), sectors = Win16Word(header + 0x12);
+        const unsigned start = Logical(byte_at(header + 0x0d), Read32(header + 0x14));
+        const bool raw = byte_at(header + 0x18) == 1;
+        const unsigned size = raw ? CdAudio::SectorBytes : 2048;
+        const unsigned buffer = (far >> 16) * 16 + (far & 0xffff);
+        unsigned done = 0;
+        if (!disc)
+            status = ErrorBit | Done | (Volume::Mounted(letter) ? GeneralFailure : NotReady);
+        else if (buffer + (unsigned long long)sectors * size > 0x110000)
+            status = ErrorBit | Done | GeneralFailure;
+        else
+            for (; done < sectors; ++done)
+            {
+                unsigned char data[CdAudio::SectorBytes];
+                const auto result = disc->ReadSector(start + done, raw, data);
+                if (result != CdAudio::Disc::Sector::Read)
+                {
+                    status = ErrorBit | Done |
+                             (result == CdAudio::Disc::Sector::Bad ? ReadFault : SectorNotFound);
+                    break;
+                }
+                Store(buffer + done * size, data, size);
+            }
+        Win16Word(header + 0x12, done);
         break;
     }
     case 131: // SEEK: the head goes to the start, playing stops

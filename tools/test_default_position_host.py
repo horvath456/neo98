@@ -23,9 +23,6 @@ STARTF_USEPOSITION and STARTF_USESIZE in CreateProcess.
 from __future__ import annotations
 if __name__ == '__main__':
     import shutil as _shutil, sys as _sys
-    if _sys.platform != 'linux':
-        print('SKIP: this test requires the Linux host')
-        _sys.exit(77)
     if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture is built with it; docs/BUILDING.md
         print('SKIP: needs i686-w64-mingw32-gcc')
         _sys.exit(77)

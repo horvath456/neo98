@@ -42,6 +42,26 @@ sound card, and with the same DLLs on this port.
   hardware is `DSERR_INVALIDCALL`, buffers in software work.
   `tools/test_dsound_voice_capacity_host.py` checks exactly that there.
 
+## A card without bump mapping
+
+The 3D card of this port offers environment bump mapping, which few cards of
+1998 and 1999 did, and a program can fail on the ability alone. The demo of
+Descent 3 (Demo 2) with Direct3D is one: with such a card it draws with a bump
+map it never loaded, and ends with an access violation. The value
+`BumpMapping` in `HKEY_LOCAL_MACHINE\Software\NEO98`, a string `0` (or a
+DWORD 0), takes the two bump operations and the formats of bump maps from
+what the card says it can do:
+
+    REGEDIT4
+
+    [HKEY_LOCAL_MACHINE\Software\NEO98]
+    "BumpMapping"="0"
+
+It counts for every program of the drive C: and from the next start of Neo98
+on, because the display driver tells its abilities once for the whole
+session. Without the value, or with any other, bump mapping is there. Test:
+`tools/test_bump_mapping_setting_host.py`.
+
 ## The pitch of a display mode
 
 `IDirectDraw::GetDisplayMode` answers the `lPitch` of the mode table, and

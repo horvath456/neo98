@@ -17,6 +17,8 @@ without a Dock icon. One run covers every item:
   the guest side is tools/test_media_change_guest.py).
 - An ISO image: hdiutil attaches it read-only, the mount point becomes the
   disc; Eject empties the drive and detaches the image.
+- An ISO file with whole CD sectors, of which macOS mounts nothing: Neo98
+  reads it itself (issue #146).
 - Drive D: with a folder: D: is that folder, a CD-ROM then takes E:.
 - Network > Internet connected pulls the network cable; the menu shows it,
   a restart keeps it (--offline), the item plugs it in again.
@@ -24,7 +26,7 @@ without a Dock icon. One run covers every item:
 
     build/analysis-venv/bin/python tools/test_host_menu_guest.py [--no-build] [--no-images]
 
---no-images skips the three hdiutil checks when mounting images is forbidden.
+--no-images skips the four hdiutil checks when mounting images is forbidden.
 
 Results in build/host-menu/results.json.
 """
@@ -48,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import neo98  # noqa: E402
 from native_app import ROOT, build_host  # noqa: E402
+from test_host_cd_bad_sectors import raw_image  # noqa: E402
 
 
 def main():
@@ -66,6 +69,9 @@ def main():
     if images:
         subprocess.run(['hdiutil', 'makehybrid', '-quiet', '-iso', '-joliet', '-default-volume-name', 'NEO98MENU',
                         '-o', str(iso), str(source)], check=True)
+    raw = out / 'neo98raw.iso'
+    if images:
+        raw.write_bytes(raw_image(iso.read_bytes(), -1, -1))
     drive_d = out / 'drive-d'
     drive_d.mkdir()
     (drive_d / 'DATEN.TXT').write_text('D:\r\n')
@@ -80,7 +86,7 @@ def main():
         '1:network-online', '1:describe',
         f'1:cdrom-insert={cd}',
         # The folder is the disc of D:.
-        '2:describe', f'1:cdrom-insert={iso}',
+        '2:describe', f'1:cdrom-insert={raw}', f'1:cdrom-insert={iso}',
         # The image is the disc.
         '2:cdrom-eject',
         # The drive is empty.
@@ -94,6 +100,7 @@ def main():
     ]
     if not images:
         steps.remove(f'1:cdrom-insert={iso}')
+        steps.remove(f'1:cdrom-insert={raw}')
     # A screen that holds the 1600x1200 window of scale 2 (the window is
     # fitted to the usable area of the Mac screen).
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', NEO98_HOST_MENU=';'.join(steps), NEO98_HOST_SCREEN='2560x1600')
@@ -154,6 +161,8 @@ def main():
     mount = attach and attach[2]
     if images:
         check('ISO attached through hdiutil', attach and attach[1] == str(iso))
+        check('an ISO file macOS refuses is read by Neo98', f'NEO98 HOST hdiutil attach {raw} failed: ' in log
+              and ('D', 'cdrom', str(raw)) in drives and 'HOST notice Could not mount' not in log)
         check('image mount point as CD-ROM', mount and ('D', 'cdrom', mount) in drives)
         check('image detached on eject', mount and f'NEO98 HOST hdiutil detach {mount} (ejected)' in log
               and not Path(mount).exists())

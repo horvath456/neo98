@@ -378,6 +378,12 @@ class Backend
     // A host can display the resident image without reading its guest bytes.
     // This is only a readiness query; Sync still supplies all CPU readers.
     virtual bool CanScanout(const unsigned char *) const { return false; }
+    // The bytes at `screen` show `picture`, brightened by `gamma`, and are not
+    // written: the monitor gets the GPU's picture. Whoever wants the bytes has
+    // `read` write them. True while CanScanout(screen) is; a null picture ends
+    // it, and so does Release of the picture.
+    virtual bool ShowAs(const unsigned char * /*screen*/, const Surface * /*picture*/, float /*gamma*/,
+                        void (* /*read*/)(void *), void * /*context*/) { return false; }
     // The colours a 16-bit picture had before Sync dithered it into its bytes:
     // rows of `width` pixels, red in the lowest byte, and the values written.
     // They stay valid until the next call of the backend.

@@ -335,7 +335,7 @@ unsigned Application::Win16SystemOrdinal(const char *module, const char *name)
         {"COMMCTRL", "DPA_InsertPtr", 334},     {"COMMCTRL", "DPA_SetPtr", 335},
         {"COMMCTRL", "DPA_DeletePtr", 336},     {"COMMCTRL", "DPA_DeleteAllPtrs", 337},
         {"COMMCTRL", "DPA_Sort", 338},          {"COMMCTRL", "DPA_Search", 339},
-        {"DISPLAY", "ValidateMode", 700},
+        {"DISPLAY", "SetPaletteTranslate", 24}, {"DISPLAY", "ValidateMode", 700},
     };
     // Named KRNL386 entry points served by these gates. Exclude __AHSHIFT,
     // __AHINCR and __WINFLAGS because they are constants, not callable
@@ -2636,6 +2636,15 @@ bool Application::Win16Call(Import &item, const Win16Frame &frame, unsigned &res
         return Win16VersionCall(ordinal, frame, result, words);
     if (Same(item.dll, "TOOLHELP"))
         return Win16ToolhelpCall(ordinal, frame, result, words);
+    if (Same(item.dll, "DISPLAY") && ordinal == 24)
+    {
+        // SetPaletteTranslate(lpIndexes): the table between the colours of
+        // GDI and those of the card. QuickTime 2.1 for Windows calls the
+        // driver with a null one, the identity, before it draws a frame with
+        // BitBlt; GDI is the driver here and has no such table.
+        words = 2;
+        return true;
+    }
     if (Same(item.dll, "DISPLAY") && ordinal == 700)
     {
         // ValidateMode(lpValMode) of a Windows 95 display driver, which the
@@ -3196,6 +3205,7 @@ unsigned Application::Win16LoadNamedLibrary(const char *name)
             }
         }
     }
+    const unsigned first = win16.state->module_count;
     Win16Module *module = Win16Place(full, bytes, length, true, error);
     if (!module)
         return error < 32 ? error : 11u;
@@ -3203,7 +3213,12 @@ unsigned Application::Win16LoadNamedLibrary(const char *name)
     // toolkit loads five libraries, and MSSHLSTF, whose LibMain had not run,
     // had no instance to load its texts with ("Out Of Memory").
     const unsigned handle = module->handle;
-    return Win16EnterLibraries(*module) ? handle : 0;
+    bool refused = false;
+    if (Win16EnterLibraries(*module, &refused))
+        return handle;
+    if (refused)
+        Win16UnwindLibraries(first);
+    return refused ? 2u : 0u;
 }
 // FindResource, LoadResource, LockResource, FreeResource and SizeofResource on
 // the NE resource table. A resource handle of this port is an index into the
@@ -3786,6 +3801,54 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         Win16Word(buffer + 16, Register(Reg::Ss));
         return true;
     }
+    case 108: // SwitchStackTo(segment, bottom, top): the caller goes on with a
+              // stack in a data segment it names, with its local variables
+              // copied there and BP at the bottom. The words 2 and 4 of the
+              // segment (INSTANCEDATA) keep the old stack, whose last
+              // argument word keeps the old BP. QTIM.DLL of QuickTime for
+              // Windows 2.x makes itself room this way.
+    {
+        words = 3;
+        const unsigned segment = frame.Word(2), bottom = frame.Word(1), top = frame.Word(0);
+        const unsigned old_ss = Register(Reg::Ss), after = ((Register(Reg::Esp) & 0xffff) + 4 + 6) & 0xffff;
+        const unsigned old_bp = Register(Reg::Ebp) & 0xffff, locals = old_bp > after ? old_bp - after : 0;
+        const unsigned from = Win16Linear(old_ss, 0), to = Win16Linear(segment, 0);
+        if (!to || locals > bottom)
+            return true;
+        Win16Word(from + ((after - 2) & 0xffff), old_bp);
+        Win16Word(to + 2, (after - 2) & 0xffff);
+        Win16Word(to + 4, old_ss);
+        Win16Word(to + 10, top);
+        Win16Word(to + 12, bottom);
+        Win16Word(to + 14, bottom);
+        for (unsigned at = locals; at >= 2; at -= 2)
+            Win16Word(to + bottom - at, Win16Word(from + old_bp - at));
+        Win16Word(to + bottom, 0);
+        Register(Reg::Ebp, bottom);
+        machine.throw_pending = 1;
+        machine.throw_ss = segment;
+        machine.throw_sp = bottom - locals;
+        machine.throw_cs = frame.cs;
+        machine.throw_ip = frame.ip;
+        return true;
+    }
+    case 109: // SwitchStackBack(): back to the stack SwitchStackTo left
+    {
+        words = 0;
+        const unsigned here = Win16Linear(Register(Reg::Ss), 0);
+        const unsigned old_sp = Win16Word(here + 2), old_ss = Win16Word(here + 4), old = Win16Linear(old_ss, 0);
+        if (!old_ss || !old)
+            return true;
+        Win16Word(here + 2, 0);
+        Win16Word(here + 4, 0);
+        Register(Reg::Ebp, Win16Word(old + old_sp));
+        machine.throw_pending = 1;
+        machine.throw_ss = old_ss;
+        machine.throw_sp = (old_sp + 2) & 0xffff;
+        machine.throw_cs = frame.cs;
+        machine.throw_ip = frame.ip;
+        return true;
+    }
     case 56: // Throw(buffer, value): the longjmp. Windows 98 loads SS and SP from
              // the buffer, puts BP, SI, DI and DS back, writes the saved far
              // address into the frame it just rebuilt and leaves through the
@@ -3889,6 +3952,15 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
             if (!result)
                 if (const Application *other = Win16ForeignProgram(bare))
                     result = Win16ForeignModule(*other);
+            // KRNL386 knows two modules of Windows 3.1 that Win98 does not
+            // have: MSDOS answers 1 and TIMER the code segment of the
+            // caller. QuickTime 2.1 for Windows asks for TIMER.DRV when it
+            // starts and tests the handle with VERR in each of its timer
+            // callbacks; without one no movie moved.
+            if (!result && Same(bare, "MSDOS"))
+                result = 1;
+            if (!result && Same(bare, "TIMER"))
+                result = frame.cs;
         }
         return true;
     }
@@ -4219,8 +4291,19 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         words = 0;
         const unsigned in_ax = Register(Reg::Eax) & 0xffff, in_bx = Register(Reg::Ebx) & 0xffff,
                        in_cx = Register(Reg::Ecx) & 0xffff, in_dx = Register(Reg::Edx) & 0xffff;
+        const unsigned in_cs = Register(Reg::Cs), in_ip = Register(Reg::Eip);
         const bool answered = Win16DosCall(result);
         result = (result & 0xffff) | (Register(Reg::Edx) & 0xffff) << 16;
+        // The end of a task with TOOLHELP notifications goes on at a gate of
+        // its own (Win16ToolhelpExit), and this call does not come back.
+        if (answered && in_ax >> 8 == 0x4c && state != Exited && (Register(Reg::Cs) != in_cs || Register(Reg::Eip) != in_ip))
+        {
+            machine.throw_pending = 1;
+            machine.throw_ss = Register(Reg::Ss);
+            machine.throw_sp = Register(Reg::Esp) & 0xffff;
+            machine.throw_cs = Register(Reg::Cs);
+            machine.throw_ip = Register(Reg::Eip);
+        }
         if (log && trace_calls)
         {
             char text[160];

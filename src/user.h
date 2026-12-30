@@ -616,6 +616,7 @@ bool LastMessageHardware();
 unsigned DefaultMessage(HWND, unsigned message, unsigned wparam, unsigned lparam);
 void SetRedrawVisible(HWND, bool on);
 void SetControlRedraw(HWND, bool on);
+bool ControlRedrawEnabled(HWND);
 void SetModifiers(bool shift, bool control);
 unsigned Modifiers();
 unsigned GetKeyState(unsigned);
@@ -968,7 +969,9 @@ bool ScanoutScreen();      // Scan out the application or exclusive-mode surface
 // The scanout start defaults to screen memory. A DirectDraw HAL flip selects
 // the back buffer instead, as a display card changes its start address. See
 // src/x86_ddhal.cpp.
-void SetScanout(const unsigned char *bits, int stride);
+// With flips_only nothing but the driver writes them, and it calls
+// ScreenChanged for every new picture (Glide): ScanoutScreen has nothing to do.
+void SetScanout(const unsigned char *bits, int stride, bool flips_only = false);
 void ResetScanout();
 // Restore scanout to the screen surface, copying the last displayed pixels so
 // the image remains unchanged.
@@ -989,6 +992,11 @@ void HostOutput(int &width, int &height);
 // identity ramp needs no work.
 void SetGammaRamp(const unsigned short *ramp);
 void GammaRamp(unsigned short *ramp);
+// A host whose GPU shows the application's picture can apply the ramp there:
+// a ramp that is a gamma curve reaches it as that gamma, 1 for the identity.
+// Pictures under any other ramp are read back, as they are without a provider.
+using HostGamma = void (*)(float gamma);
+void SetHostGammaProvider(HostGamma provider);
 bool Dirty();
 unsigned FrameSerial();
 void DrawingChanged(Gdi::HDC); // Direct drawing updates pixels without requesting scene repaint.

@@ -11,12 +11,8 @@ its parent then finds the screen and the mode of the registry at the host's
 
     build/analysis-venv/bin/python tools/test_host_size_mode_host.py [--no-build]
 """
-import sys as _sys
-from test_support import skip as _skip
-if _sys.platform != 'linux':
-    _skip('this test requires the Linux host')
 if __name__ == '__main__':
-    import shutil as _shutil
+    import shutil as _shutil, sys as _sys
     _missing = [_t for _t in ['i686-w64-mingw32-gcc'] if not _shutil.which(_t)]
     if _missing:  # this test builds its fixture with them; docs/BUILDING.md
         print('SKIP: needs ' + ', '.join(_missing))
@@ -50,8 +46,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--no-build', action='store_true')
     args = parser.parse_args()
-    if not native_app.linux_host():
-        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host()
     shutil.rmtree(WORK, ignore_errors=True)
@@ -63,7 +57,7 @@ def main():
                    env=neo98.tool_environment(), check=True, stdin=subprocess.DEVNULL)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     journal = win98_c.journal(pristine)
     if journal.is_file():
         shutil.copy2(journal, win98_c.journal(drive))

@@ -131,6 +131,22 @@ class DirectSetupTest(unittest.TestCase):
             registry['hkey_users\\.default\\control panel\\international'] = {}
             self.assertEqual(finish.keyboard(registry, flat, system), '')
 
+    def test_keyboard_of_the_locale_is_installed(self):
+        sys.path.insert(0, str(direct_setup.SCRIPTS / 'tools'))
+        import collections
+        import direct
+        class Empty:
+            name = 'empty.inf'
+            def items(self, section): return []
+        for locale in ('L0409', 'L0407', 'L080A'):
+            plan = direct.Plan.__new__(direct.Plan)
+            plan.setup, plan.infs = Empty(), collections.defaultdict(Empty)
+            plan.sections, plan.missing, plan.files, plan.ldid = [], [], {}, {11: 'WINDOWS/SYSTEM', 25: 'WINDOWS'}
+            with patch.dict(os.environ, NEO98_DIRECT_LOCALE=locale):
+                plan.select()
+            self.assertIn('KEYBOARD_0000' + locale[1:], [section for _, section in plan.sections])
+            self.assertEqual(setup_win98.LANGUAGES[{'L0409': 'EN', 'L0407': 'DE', 'L080A': 'ES'}[locale]]['keyboard'], 'KEYBOARD_0000' + locale[1:])
+
     def test_refused_key_is_exit_code_3_and_keeps_the_tree_before_the_key(self):
         with tempfile.TemporaryDirectory() as temporary:
             result, _, finish, _ = self.setup(temporary, installed=False)

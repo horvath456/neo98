@@ -70,6 +70,10 @@ struct CpuFault
         ReadProtected, WriteProtected, FetchProtected
     };
 };
+// What SIDT stores in every 32-bit program: a table a program can read, as on
+// Windows 98 (src/x86_interrupt_table.inc). The FEX patch 0020 holds the same
+// two numbers.
+constexpr unsigned GuestIdtBase = 0x71e01000, GuestIdtLimit = 256 * 8 - 1;
 // GDTR and LDTR. The selector and the access flags matter for LDTR only.
 struct DescriptorTable
 {

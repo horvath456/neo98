@@ -17,7 +17,7 @@ def _native_app():
     return _native_app
 
 P=Path(__file__).resolve();ROOT=next(p for p in P.parents if(p/'neo98.py').exists()and(p/'build/analysis-venv').exists());sys.path.insert(0,str(ROOT));import neo98;sys.path.insert(0,str(P.parent));import runner_windows
-parser=argparse.ArgumentParser();parser.add_argument('--source-root',type=Path,default=P.parents[1]);parser.add_argument('--out',type=Path,required=True);parser.add_argument('--objects',type=Path);parser.add_argument('--rebuild-affected',action='store_true');args=parser.parse_args();RUN=args.source_root.resolve();OUT=args.out.resolve();OUT.mkdir(parents=True,exist_ok=True);OBJECTS=args.objects.resolve() if args.objects else Path(_native_app().object_directory(content=True))
+parser=argparse.ArgumentParser();parser.add_argument('--source-root',type=Path,default=P.parents[1]);parser.add_argument('--out',type=Path,default=ROOT/'build/kernel-exceptions-guest');parser.add_argument('--objects',type=Path);parser.add_argument('--rebuild-affected',action='store_true');args=parser.parse_args();RUN=args.source_root.resolve();OUT=args.out.resolve();OUT.mkdir(parents=True,exist_ok=True);OBJECTS=args.objects.resolve() if args.objects else Path(_native_app().object_directory(content=True))
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();env=neo98.tool_environment();env['UBSAN_OPTIONS']='halt_on_error=1:print_stacktrace=1';FLAGS=['-std=c++17','-O1','-g','-fsanitize=address,undefined', *_native_app().engine_flags(),*runner_windows.FLAGS];GUEST=OUT;GUEST.mkdir(exist_ok=True);windows,font=runner_windows.prepare(OUT);env.update(windows)
 def run(name,args):
  p=subprocess.run(list(map(str,args)),env=env,capture_output=True,text=True);(GUEST/(name+'.log')).write_text(p.stdout+p.stderr)

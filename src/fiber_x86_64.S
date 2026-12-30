@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SysV x86_64 cooperative contexts. Slots 10, 11 and 12 retain the frame,
 // continuation and stack conventions used by Fiber::SavedFrame.
+#ifdef __APPLE__
+#define SYM(name) _##name
+#else
+#define SYM(name) name
+#endif
 .text
 .p2align 4
-.globl neo98_switch_context
+.globl SYM(neo98_switch_context)
+#ifdef __ELF__
 .type neo98_switch_context,@function
-neo98_switch_context:
+#endif
+SYM(neo98_switch_context):
     movq %rbx, 0(%rdi)
     movq %r12, 8(%rdi)
     movq %r13, 16(%rdi)
@@ -28,14 +35,22 @@ neo98_switch_context:
     ldmxcsr 176(%rsi)
     fldcw 184(%rsi)
     jmp *88(%rsi)
+#ifdef __ELF__
 .size neo98_switch_context,.-neo98_switch_context
+#endif
 .p2align 4
-.globl neo98_fiber_entry
+.globl SYM(neo98_fiber_entry)
+#ifdef __ELF__
 .type neo98_fiber_entry,@function
-neo98_fiber_entry:
+#endif
+SYM(neo98_fiber_entry):
     subq $8, %rsp
     movq %rbx, %rdi
-    call neo98_fiber_run
+    call SYM(neo98_fiber_run)
     ud2
+#ifdef __ELF__
 .size neo98_fiber_entry,.-neo98_fiber_entry
+#endif
+#ifdef __ELF__
 .section .note.GNU-stack,"",@progbits
+#endif

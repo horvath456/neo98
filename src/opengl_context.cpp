@@ -1371,6 +1371,52 @@ static void Assemble(Context::State &s)
 // ===========================================================================
 // Pixel transfer: images in client memory, unpacked into RGBA floats.
 
+// The types of GL_EXT_packed_pixels: a whole pixel in one byte, short or int,
+// its first component in the highest bits.
+struct PackedPixel
+{
+    unsigned bytes = 0, components = 0;   // 0: not one of these types
+    unsigned bits[4] = {};
+};
+static PackedPixel PackedType(U type)
+{
+    switch (type)
+    {
+    case 0x8032: return {1, 3, {3, 3, 2, 0}};      // UNSIGNED_BYTE_3_3_2
+    case 0x8033: return {2, 4, {4, 4, 4, 4}};      // UNSIGNED_SHORT_4_4_4_4
+    case 0x8034: return {2, 4, {5, 5, 5, 1}};      // UNSIGNED_SHORT_5_5_5_1
+    case 0x8035: return {4, 4, {8, 8, 8, 8}};      // UNSIGNED_INT_8_8_8_8
+    case 0x8036: return {4, 4, {10, 10, 10, 2}};   // UNSIGNED_INT_10_10_10_2
+    default: return {};
+    }
+}
+// Whether a type goes with a format: a packed one has as many components.
+static bool TypeFits(U format, U type)
+{
+    const PackedPixel packed = PackedType(type);
+    if (!packed.bytes) return true;
+    return packed.components == 3 ? format == E::Rgb : format == E::Rgba || format == E::Bgra;
+}
+static void ReadPacked(const PackedPixel &packed, const unsigned char *p, bool swap, float *values)
+{
+    U pixel = 0;
+    for (unsigned i = 0; i < packed.bytes; ++i) pixel |= U(p[i]) << 8 * (swap ? packed.bytes - 1 - i : i);
+    unsigned shift = packed.bytes * 8;
+    for (unsigned k = 0; k < packed.components; ++k)
+    {
+        const U most = (1u << packed.bits[k]) - 1;
+        shift -= packed.bits[k];
+        values[k] = float((pixel >> shift) & most) / float(most);
+    }
+}
+static void WritePacked(const PackedPixel &packed, unsigned char *p, bool swap, const float *values)
+{
+    U pixel = 0;
+    for (unsigned k = 0; k < packed.components; ++k)
+        pixel = pixel << packed.bits[k] | U(Clamp01(values[k]) * float((1u << packed.bits[k]) - 1) + 0.5f);
+    for (unsigned i = 0; i < packed.bytes; ++i) p[i] = (unsigned char)(pixel >> 8 * (swap ? packed.bytes - 1 - i : i));
+}
+
 // The bytes an image of the given shape occupies under the unpack state.
 static size_t ImageBytes(const Client &c, int width, int height, U format, U type, bool pack = false)
 {
@@ -1381,6 +1427,7 @@ static size_t ImageBytes(const Client &c, int width, int height, U format, U typ
     const int skip_pixels = pack ? c.pack_skip_pixels : c.unpack_skip_pixels;
     size_t row;
     if (type == E::Bitmap) row = size_t((row_length + 7) / 8);
+    else if (const unsigned bytes = PackedType(type).bytes) row = size_t(row_length) * bytes;
     else
     {
         int components = 1;
@@ -1413,8 +1460,9 @@ static bool UnpackImage(Guest &g, const Client &c, U address, int width, int hei
     default: components = 1; break;
     }
     const int row_length = c.unpack_row_length > 0 ? c.unpack_row_length : width;
+    const PackedPixel packed = PackedType(type);
     const unsigned size = type == E::Bitmap ? 0 : TypeBytes(type);
-    size_t row_bytes = type == E::Bitmap ? size_t((row_length + 7) / 8) : size_t(row_length) * components * size;
+    size_t row_bytes = type == E::Bitmap ? size_t((row_length + 7) / 8) : size_t(row_length) * (packed.bytes ? packed.bytes : components * size);
     row_bytes = (row_bytes + c.unpack_alignment - 1) / c.unpack_alignment * c.unpack_alignment;
     std::vector<unsigned char> row(row_bytes + 16);
     for (int y = 0; y < height; ++y)
@@ -1432,6 +1480,11 @@ static bool UnpackImage(Guest &g, const Client &c, U address, int width, int hei
                 const unsigned char byte = row[size_t(sx / 8)];
                 const int bit = c.unpack_lsb_first ? (byte >> (sx & 7)) & 1 : (byte >> (7 - (sx & 7))) & 1;
                 values[0] = float(bit);
+            }
+            else if (packed.bytes)
+            {
+                const size_t off = size_t(sx) * packed.bytes;
+                if (off + packed.bytes <= row_bytes) ReadPacked(packed, row.data() + off, c.unpack_swap, values);
             }
             else
                 for (int k = 0; k < components; ++k)
@@ -2294,6 +2347,7 @@ void Executor::Clear(U mask)
 // Texture images.
 void Executor::TexImage(U target, int level, U internal, int width, int height, int border, U format, U type, U pixels)
 {
+    if (!TypeFits(format, type)) { s.Error(E::InvalidOperation); return; }
     if (target == 0x8063 || target == 0x8064)
     {
         // A proxy: the checks of a real upload, the pixels untouched.
@@ -2334,6 +2388,7 @@ void Executor::TexImage(U target, int level, U internal, int width, int height, 
 
 void Executor::TexSubImage(U target, int level, int x0, int y0, int width, int height, U format, U type, U pixels)
 {
+    if (!TypeFits(format, type)) { s.Error(E::InvalidOperation); return; }
     TextureObject *t = s.Bound(target);
     if (!t || level < 0 || level >= TextureObject::MaxLevels) { s.Error(E::InvalidValue); return; }
     auto &l = t->levels[level];
@@ -2386,6 +2441,7 @@ void Executor::CopyTexImage(U target, int level, U internal, int x, int y, int w
 // fragment tests.
 void Executor::DrawPixels(int width, int height, U format, U type, U pixels)
 {
+    if (!TypeFits(format, type)) { s.Error(E::InvalidOperation); return; }
     if (!a.raster_valid || width <= 0 || height <= 0 || s.render_mode != E::Render) return;
     if (format == E::StencilIndex || format == E::DepthComponent) return;
     std::vector<float> rgba;
@@ -2422,6 +2478,7 @@ void Executor::DrawPixels(int width, int height, U format, U type, U pixels)
 
 void Executor::ReadPixels(int x, int y, int width, int height, U format, U type, U pixels)
 {
+    if (!TypeFits(format, type)) { s.Error(E::InvalidOperation); return; }
     if (width <= 0 || height <= 0 || !pixels) return;
     auto &source = s.ReadTarget();
     s.Touch(source, false);
@@ -2435,10 +2492,11 @@ void Executor::ReadPixels(int x, int y, int width, int height, U format, U type,
     }
     const auto &c = s.client;
     const int row_length = c.pack_row_length > 0 ? c.pack_row_length : width;
-    const unsigned size = TypeBytes(type);
-    size_t row_bytes = size_t(row_length) * components * size;
+    const PackedPixel packed = PackedType(type);
+    const unsigned size = TypeBytes(type), pixel_bytes = packed.bytes ? packed.bytes : components * size;
+    size_t row_bytes = size_t(row_length) * pixel_bytes;
     row_bytes = (row_bytes + c.pack_alignment - 1) / c.pack_alignment * c.pack_alignment;
-    std::vector<unsigned char> row(size_t(width) * components * size);
+    std::vector<unsigned char> row(size_t(width) * pixel_bytes);
     for (int r = 0; r < height; ++r)
     {
         const int sy = y + r;
@@ -2467,6 +2525,11 @@ void Executor::ReadPixels(int x, int y, int width, int height, U format, U type,
             case E::DepthComponent: values[0] = 1.0f; break;
             default: memcpy(values, px, 16); break;
             }
+            if (packed.bytes)
+            {
+                WritePacked(packed, row.data() + size_t(col) * pixel_bytes, c.pack_swap, values);
+                continue;
+            }
             for (int k = 0; k < components; ++k)
             {
                 unsigned char *d = row.data() + (size_t(col) * components + k) * size;
@@ -2483,7 +2546,7 @@ void Executor::ReadPixels(int x, int y, int width, int height, U format, U type,
                 }
             }
         }
-        g.Write(pixels + U(size_t(r + c.pack_skip_rows) * row_bytes + size_t(c.pack_skip_pixels) * components * size),
+        g.Write(pixels + U(size_t(r + c.pack_skip_rows) * row_bytes + size_t(c.pack_skip_pixels) * pixel_bytes),
                 row.data(), U(row.size()));
     }
 }
@@ -2628,7 +2691,7 @@ U Executor::CallList(U list)
             const Client saved = s.client;
             s.client.unpack_alignment = 1;
             s.client.unpack_row_length = s.client.unpack_skip_rows = s.client.unpack_skip_pixels = 0;
-            s.client.unpack_lsb_first = false;
+            s.client.unpack_lsb_first = s.client.unpack_swap = false;
             inner.Run(cmd.slot, cmd.args);
             s.client = saved;
         }
@@ -3484,6 +3547,26 @@ U Executor::Run(U slot, const U *w)
         if (!t || level < 0 || level >= TextureObject::MaxLevels) return 0;
         const auto &l = t->levels[level];
         const U format = w[2], type = w[3];
+        if (!TypeFits(format, type)) { s.Error(E::InvalidOperation); return 0; }
+        if (const PackedPixel packed = PackedType(type); packed.bytes)
+        {
+            const auto &c = s.client;
+            const int row_length = c.pack_row_length > 0 ? c.pack_row_length : l.width;
+            const size_t row_bytes = (size_t(row_length) * packed.bytes + c.pack_alignment - 1) / c.pack_alignment * c.pack_alignment;
+            std::vector<unsigned char> row(size_t(l.width) * packed.bytes);
+            for (int y = 0; y < l.height; ++y)
+            {
+                for (int x = 0; x < l.width; ++x)
+                {
+                    const U p = l.texels[size_t(y) * l.width + x];
+                    float values[4] = {((p >> 16) & 255) / 255.0f, ((p >> 8) & 255) / 255.0f, (p & 255) / 255.0f, (p >> 24) / 255.0f};
+                    if (format == E::Bgra) std::swap(values[0], values[2]);
+                    WritePacked(packed, &row[size_t(x) * packed.bytes], c.pack_swap, values);
+                }
+                g.Write(w[4] + U(size_t(y + c.pack_skip_rows) * row_bytes + size_t(c.pack_skip_pixels) * packed.bytes), row.data(), U(row.size()));
+            }
+            return 0;
+        }
         if (type != E::UnsignedByte) return 0;
         const int components = format == E::Rgba || format == E::Bgra ? 4 : format == E::Rgb || format == E::Bgr ? 3 : format == E::LuminanceAlpha ? 2 : 1;
         std::vector<unsigned char> out(size_t(l.width) * l.height * components);
@@ -3866,12 +3949,15 @@ unsigned Context::Call(unsigned slot, const unsigned *args, Guest &guest)
                 // The unpack state of now goes with it: keep it by value.
                 Command state_cmd;
                 (void)state_cmd;
-                if (s.client.unpack_alignment != 1 || s.client.unpack_row_length || s.client.unpack_skip_rows ||
-                    s.client.unpack_skip_pixels || s.client.unpack_lsb_first)
+                // A type that does not fit its format stays: the replay reports it.
+                const unsigned type_arg = slot == S::DrawPixels ? 3 : slot == S::TexImage1D ? 6 : slot == S::TexSubImage1D ? 5 : 7;
+                if ((s.client.unpack_alignment != 1 || s.client.unpack_row_length || s.client.unpack_skip_rows ||
+                     s.client.unpack_skip_pixels || s.client.unpack_lsb_first || s.client.unpack_swap) &&
+                    (slot == S::Bitmap || TypeFits(args[type_arg - 1], args[type_arg])))
                 {
                     // Repack into alignment 1 without skips.
                     std::vector<unsigned char> repacked;
-                    const int w_ = slot == S::Bitmap || slot == S::DrawPixels ? int(args[0]) : int(args[3]);
+                    const int w_ = slot == S::Bitmap || slot == S::DrawPixels ? int(args[0]) : int(args[slot == S::TexSubImage2D ? 4 : 3]);
                     const int h_ = slot == S::Bitmap || slot == S::DrawPixels ? int(args[1]) : slot == S::TexImage2D || slot == S::TexSubImage2D ? int(args[slot == S::TexImage2D ? 4 : 5]) : 1;
                     const U fmt = slot == S::Bitmap ? E::ColorIndex : slot == S::DrawPixels ? args[2] : slot == S::TexImage1D ? args[5] : slot == S::TexImage2D ? args[6] : slot == S::TexSubImage1D ? args[4] : args[6];
                     const U type = slot == S::Bitmap ? E::Bitmap : slot == S::DrawPixels ? args[3] : slot == S::TexImage1D ? args[6] : slot == S::TexImage2D ? args[7] : slot == S::TexSubImage1D ? args[5] : args[7];

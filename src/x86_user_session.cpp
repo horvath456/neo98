@@ -4,6 +4,7 @@
 // segment:offset, because USER32 only thunks them down to the 16-bit side.
 #include "x86_app.h"
 #include "win98_broadcast.h"
+#include "win98_display_modes.h"
 #include "win98_display_reposition.h"
 #include "user_settings.h"
 #include <stdlib.h>
@@ -774,13 +775,13 @@ void Application::GuestRegistryWrite(unsigned key, const char *name)
         settings == key)
         guest_display_size_written = true;
 }
-void Application::StoredDisplayMode(int &width, int &height, int &depth)
+// The mode HKCC\Display\Settings names, whether the display offers it or not.
+static bool NamedDisplayMode(int &width, int &height, int &depth)
 {
-    width = int(NativeWidth); height = int(NativeHeight); depth = int(NativeDepth);
     auto &registry = Registry::System();
     unsigned key = Registry::Missing;
     bool created = false;
-    if (registry.Open(registry.roots[CurrentConfigRoot], DisplaySettingsKey, false, key, created)) return;
+    if (registry.Open(registry.roots[CurrentConfigRoot], DisplaySettingsKey, false, key, created)) return false;
     auto text = [&](const char *name, char *out, unsigned capacity) {
         const Registry::Value *value = nullptr;
         if (registry.Query(key, name, value) || !value || !value->data || !value->size) return false;
@@ -796,16 +797,20 @@ void Application::StoredDisplayMode(int &width, int &height, int &depth)
         return digits ? v : -1;
     };
     char resolution[32] = {}, bits[16] = {};
-    if (!text("Resolution", resolution, sizeof resolution) || !text("BitsPerPixel", bits, sizeof bits)) return;
+    if (!text("Resolution", resolution, sizeof resolution) || !text("BitsPerPixel", bits, sizeof bits)) return false;
     const char *p = resolution;
-    const int w = number(p);
+    width = number(p);
     while (*p == ' ') ++p;
-    if (*p++ != ',') return;
-    const int h = number(p);
+    if (*p++ != ',') return false;
+    height = number(p);
     p = bits;
-    const int d = number(p);
-    if (!User::ScreenModeSupported(w, h, d)) return;
-    width = w; height = h; depth = d;
+    depth = number(p);
+    return true;
+}
+void Application::StoredDisplayMode(int &width, int &height, int &depth)
+{
+    if (NamedDisplayMode(width, height, depth) && User::ScreenModeSupported(width, height, depth)) return;
+    width = int(NativeWidth); height = int(NativeHeight); depth = int(NativeDepth);
 }
 void Application::SetHostDisplay(int width, int height, bool apply)
 {
@@ -821,6 +826,35 @@ void Application::SetHostDisplay(int width, int height, bool apply)
 void Application::OfferHostScreen(int width, int height)
 {
     if (!host_own_width) User::SetScreenPanel(width, height, true);
+}
+void Application::ResizeHostScreen(int old_width, int old_height, int width, int height)
+{
+    OfferHostScreen(width, height);
+    int w = 0, h = 0, depth = 0;
+    if (!NamedDisplayMode(w, h, depth)) return;
+    for (int halves = 2; halves <= 4; ++halves)
+    {
+        int from_width = 0, from_height = 0, to_width = 0, to_height = 0;
+        Win98DisplayModes::PanelSize(old_width, old_height, halves, from_width, from_height);
+        if (w != from_width || h != from_height) continue;
+        Win98DisplayModes::PanelSize(width, height, halves, to_width, to_height);
+        // Too small for a desktop now, and not offered: the whole screen.
+        if (halves > 2 && (to_width < 800 || to_height < 600)) { to_width = width; to_height = height; }
+        auto &registry = Registry::System();
+        unsigned key = Registry::Missing;
+        bool created = false;
+        if (registry.Open(registry.roots[CurrentConfigRoot], DisplaySettingsKey, true, key, created)) return;
+        char resolution[32];
+        const unsigned size = unsigned(snprintf(resolution, sizeof resolution, "%d,%d", to_width, to_height)) + 1;
+        if (registry.Set(key, "Resolution", 1, resolution, size)) return;
+        // A program in a mode of its own keeps it, and so does a desktop in
+        // the size of the host's (the seamless view); both come back to the
+        // new size.
+        int now_width = 0, now_height = 0, now_depth = 0;
+        User::ScreenMode(now_width, now_height, now_depth);
+        if (!host_own_width && now_width == w && now_height == h) host_display_pending = true;
+        return;
+    }
 }
 void Application::HostDisplay(int &width, int &height)
 {
@@ -1149,10 +1183,14 @@ unsigned Application::ApplyDisplayMode(int width, int height, int depth, unsigne
 // border units times SM_CXBORDER and SM_CYBORDER); one that covered the old
 // work area follows the work area's edges. The changed ones move in one
 // DeferWindowPos batch with SWP_NOZORDER|SWP_NOACTIVATE.
-// Not built: the state bit 40h of byte +2Fh (mode 2, edges follow the
-// monitor) is a mark of USER's own full-screen tracking that NEO98
-// has no counterpart of, so every window starts in mode 0; the monitor
-// handle at +54h does not exist here.
+// A window that covers its monitor is a full-screen one, and its edges follow
+// the monitor: Descent 3 opens a popup of the size of the desktop, changes
+// the mode for its OpenGL and never sizes the window itself. USER marks such
+// a window whenever a window is placed (not for child and tool windows); here
+// the rectangle before the change answers.
+// A window as large as the new screen or larger stays (R::MonitorOf).
+// Not built: the mark of a window that shrank since, from the whole monitor
+// to no less than the work area; the monitor handle at +54h does not exist here.
 void Application::RepositionTopLevel(const Win98DisplayReposition::Rect &old_monitor,
                                      const Win98DisplayReposition::Rect &old_work, bool full_screen)
 {
@@ -1199,6 +1237,8 @@ void Application::RepositionTopLevel(const Win98DisplayReposition::Rect &old_mon
         if ((style & 0x01000000) && R::W(old_work.right - old_work.left) <= R::W(window.right - window.left) &&
             R::W(old_work.bottom - old_work.top) <= R::W(window.bottom - window.top))
             mode = R::MoveWithWork;
+        else if (!(style & 0x01000000) && R::Covers(window, old_monitor))
+            mode = R::MoveWithMonitor;
         const R::Rect placed = R::Place(window, old_monitor, old_work, new_monitor, new_work, full_screen, mode, style);
         if (R::Equal(placed, window)) continue;
         unsigned *p = positions[moves++];

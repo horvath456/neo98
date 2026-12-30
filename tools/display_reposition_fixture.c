@@ -6,7 +6,9 @@
  * bottom right of 800x600, a tool window (never moved) and a
  * maximized window (as large as the new screen, left alone ). The
  * program changes to 640x480 with flags 0, reads the three rectangles, goes
- * back with ChangeDisplaySettings(NULL, 0) and reads them again. Every
+ * back with ChangeDisplaySettings(NULL, 0) and reads them again. Then two
+ * popups of 800x600 at 0,0 see a change to 1024x768: the edges of the bare one
+ * follow the monitor, the one with a caption and no sizing border stays. Every
  * rectangle goes out as "REPOS <stage> <name> left top right bottom". */
 typedef unsigned U;
 #define API __declspec(dllimport) __stdcall
@@ -91,6 +93,19 @@ void mainCRTStartup(void)
     report("back", "sizable", sizable);
     report("back", "tool", tool);
     report("back", "maximized", maximized);
+    const U full = CreateWindowExA(0, "ReposWindow", "Full", 0x90080000u, 0, 0, 800, 600, 0, 0, klass[4], 0);
+    const U caption = CreateWindowExA(0, "ReposWindow", "Caption", 0x90c80000u, 0, 0, 800, 600, 0, 0, klass[4], 0);
+    if (!full || !caption) ExitProcess(7);
+    pump();
+    report("before", "full", full);
+    report("before", "caption", caption);
+    *(U *)(mode + 108) = 1024;
+    *(U *)(mode + 112) = 768;
+    if (ChangeDisplaySettingsA(mode, 0) != 0) ExitProcess(8);
+    pump();
+    report("large", "full", full);
+    report("large", "caption", caption);
+    report("large", "sizable", sizable);
     ExitProcess(0);
 }
 

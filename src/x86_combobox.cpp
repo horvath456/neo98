@@ -317,7 +317,12 @@ unsigned Application::ComboBoxMessage(unsigned hwnd,unsigned message,unsigned wp
   b->Invalidate();return 0;}
  // The combobox keeps its own no-redraw flag for WM_SETREDRAW; WS_VISIBLE stays.
  case 0xb:User::SetControlRedraw(hwnd,wp!=0);return 0;
- case 5:{if(!b->layout&&!b->building){Gdi::RECT r{};User::GetClientRect(hwnd,&r);s.width=r.right-r.left;b->Layout();}return 0;}
+ // A box made higher than its selection field gives the rest to its list, as
+ // at its creation, and stays as high as the field; a lower one keeps the
+ // list it has. QuickTime 6.5 makes its box 20 pixels high and sets 300 when
+ // the lines are in it.
+ case 5:{if(!b->layout&&!b->building){Gdi::RECT r{};User::GetClientRect(hwnd,&r);s.width=r.right-r.left;
+  if(r.bottom>int(s.height+6))s.list_height=r.bottom-s.height-6;b->Layout();}return 0;}
  // USER: a combobox with an edit field hands the focus on; the edit
  // reports EN_SETFOCUS, and that runs the focus helper, which selects
  // the whole text of the edit (EM_SETSEL 0,-1), marks the focus and sends

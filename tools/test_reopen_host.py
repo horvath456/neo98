@@ -39,7 +39,7 @@ table with LAR. Checked for each: every round answered without error; the
 count after the last round is the one after the second (the first round
 loads what stays loaded, the second shows what a round costs when it does,
 and at most one more where the sound thread got its 16-bit stack later);
-and the memory of the host (resident pages, /proc/PID/smaps_rollup) after the
+and the memory of the host (resident pages) after the
 last round is within a few megabytes of the one after the second.
 
 FEX does not know LAR, so where it is the engine the programs run on Unicorn.
@@ -47,9 +47,6 @@ FEX does not know LAR, so where it is the engine the programs run on Unicorn.
     build/analysis-venv/bin/python tools/test_reopen_host.py [--no-build] [--keep] [--rounds N] [mode ...]
 """
 import sys as _sys
-from test_support import skip as _skip
-if _sys.platform != 'linux':
-    _skip('this test requires the Linux host')
 if __name__ == '__main__':
     import shutil as _shutil
     if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture is built with it; docs/BUILDING.md
@@ -137,6 +134,11 @@ def write_cinepak(path):
 
 
 def resident(pid):
+    if sys.platform == 'darwin':
+        # neo98-kms is a launcher there (tools/kms_on_mac.py): the host is its child.
+        child = subprocess.run(['pgrep', '-P', str(pid)], capture_output=True, text=True).stdout.split()
+        size = subprocess.run(['ps', '-o', 'rss=', '-p', (child or [str(pid)])[0]], capture_output=True, text=True).stdout
+        return int(size or 0) * 1024
     for line in Path(f'/proc/{pid}/smaps_rollup').read_text().splitlines():
         if line.startswith('Rss:'):
             return int(line.split()[1]) * 1024

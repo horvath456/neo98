@@ -87,13 +87,13 @@ Setup asks for the same things as on the Mac: choose your CD image, type in your
 
 **Your files.** Drive C: is an ordinary folder on your Mac, `Neo98/C` in your home folder. Copy programs and files into it with Finder. **Machine → Choose drive D:…** turns any folder into drive D:, also one on a file server you are connected to in Finder. [docs/NETWORK-AND-FILES.md](docs/NETWORK-AND-FILES.md) says more about files and about what works over the network.
 
-**CDs.** Many games want their CD in the drive. Choose **Machine → Mount ISO, CUE, NRG or folder as CD-ROM…**, or double-click the CD image in Finder. On a Mac, the music tracks of a CD in a real drive play as well.
+**CDs.** Many games want their CD in the drive. Choose **Machine → Mount ISO, CUE, NRG or folder as CD-ROM…**, or double-click the CD image in Finder. A game with SafeDisc copy protection needs a BIN/CUE image of its original disc ([docs/COPY-PROTECTION.md](docs/COPY-PROTECTION.md)). On a Mac, the music tracks of a CD in a real drive play as well.
 
 **Music.** Games and MIDI files play their music with simple built-in tones. For real instruments, choose **Machine → MIDI instruments → Included SoundFont**. It works at once, also for music that is playing. **Choose SoundFont…** takes a file of your own (an `.sf2` file, such as the ones for the Sound Blaster AWE32 and AWE64). [docs/MIDI-SOUNDFONTS.md](docs/MIDI-SOUNDFONTS.md) has the details. A DOS game can also have a SoundFont of its own, or a Roland MT-32 or SC-55 if you have their ROM files: [docs/DOS-MIDI.md](docs/DOS-MIDI.md) shows how.
 
 **Seamless mode.** **View → Seamless** hides the Windows desktop and puts every program in its own window.
 
-**Full screen.** **View → Fullscreen** (Control-Command-F) fills the whole screen, up to the camera housing of a MacBook. The menu bar and the Dock stay hidden there, so the top and the bottom of the Windows desktop can be clicked; Control-Shift-M shows the menu bar and hides it again. If the text is too small there, choose a smaller screen area with the shape of your screen in Display Properties, on the Settings page: 1152 by 744 instead of 1728 by 1117, for example.
+**Full screen.** **View → Fullscreen** (Control-Command-F) fills the whole screen, up to the camera housing of a MacBook. The menu bar and the Dock stay hidden there, so the top and the bottom of the Windows desktop can be clicked; Control-Shift-M shows the menu bar and hides it again. If the notch covers something you need, **View → Keep full screen below the notch** leaves the strip beside it black and makes the Windows desktop that much lower. If the text is too small there, choose a smaller screen area with the shape of your screen in Display Properties, on the Settings page: 1152 by 744 instead of 1728 by 1117, for example.
 
 **Refresh rate.** Windows runs at 60 Hz, as games of the time expect. If your monitor shows more, **View → Refresh rate** lets games use it. Set it back to 60 for a game that then runs too fast.
 
@@ -150,6 +150,19 @@ python3 neo98.py app
 ```
 
 This builds `build/Neo98.app`. The first build fetches and compiles a few dependencies, so give it some time.
+
+### macOS on an Intel Mac (experimental)
+
+There is no download for Intel Macs, but Neo98 can be built there. It was tried by a contributor on one Intel Mac and is not part of our tests. It is slower than on Apple silicon, because all Windows programs run on the Unicorn engine, and saved states do not work.
+
+```sh
+brew install llvm lld cmake ninja pkg-config sdl2 qemu mtools cabextract tesseract
+git clone https://github.com/horvath456/neo98.git
+cd neo98
+export NEO98_WITH_FEX=0 NEO98_CPU=unicorn
+export NEO98_DWARFDUMP=/usr/local/opt/llvm/bin/llvm-dwarfdump
+python3 neo98.py app
+```
 
 ### Linux
 

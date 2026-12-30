@@ -171,6 +171,10 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"La misma que la del monitor (%@ Hz)",
         @"Fullscreen" :
             @"Pantalla completa",
+        @"Keep full screen below the notch" :
+            @"Pantalla completa por debajo de la muesca",
+        @"Leaves the strip beside the camera black, so the notch covers nothing of Windows." :
+            @"Deja en negro la franja junto a la cámara, para que la muesca no tape nada de Windows.",
         @"Seamless" :
             @"Modo integrado",
         @"Taskbar in seamless mode" :

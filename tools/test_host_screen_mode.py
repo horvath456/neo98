@@ -22,7 +22,12 @@ stores it with CDS_UPDATEREGISTRY:
   (tools/test_guest_screen_scale_native.cpp has the window of the Mac's
   screen filled exactly; the check is skipped on other hosts);
 - started again on the same C: and registry, the desktop is 1470x956 from the
-  start.
+  start;
+- on the Mac, with a notch of 32 points (NEO98_HOST_NOTCH), View > Keep full
+  screen below the notch makes that desktop 1470x924 at once, the picture
+  stays below the 32 points and the registry holds the new size; chosen again
+  it goes back to 1470x956; a start with --below-notch has 1470x924 from the
+  start and does not offer 1470x956.
 
     build/analysis-venv/bin/python tools/test_host_screen_mode.py [--no-build]
 
@@ -76,11 +81,11 @@ def private_screen(width, height):
     return server, f':{int(number)}'
 
 
-def run(binary, out, name, steps, display=None):
+def run(binary, out, name, steps, display=None, options=(), notch=0):
     env = dict(os.environ, SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT=';'.join(steps),
                NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
     if MAC:
-        env.update(SDL_VIDEODRIVER='dummy', NEO98_HOST_SCREEN='1470x956')
+        env.update(SDL_VIDEODRIVER='dummy', NEO98_HOST_SCREEN='1470x956', NEO98_HOST_NOTCH=str(notch))
     else:
         # The screen is the X server's, not one NEO98_HOST_SCREEN names.
         env.update(SDL_VIDEODRIVER='x11', GDK_BACKEND='x11', DISPLAY=display)
@@ -90,7 +95,7 @@ def run(binary, out, name, steps, display=None):
         env.pop(key, None)
     command = [str(binary), '-', 'C:\\WINDOWS\\FONTS\\VGAFIX.FON', '--system-tree', '--exe', 'C:\\HSMODE.EXE',
                '--quiet', '--drive-c', str(out / 'drive-c'), '--registry', str(out / 'registry'),
-               '--crash-report-dir', str(out / 'reports')]
+               '--crash-report-dir', str(out / 'reports'), *options]
     log_path = out / f'{name}.log'
     with log_path.open('w') as log:
         code = subprocess.run(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -121,6 +126,17 @@ def main():
         registry = (out / 'registry').read_bytes() if (out / 'registry').exists() else b''
         second_code, second = run(binary, out, 'host-2', ['0:wait=|screen 1470x956', '0:idle=500', '1:menu=quit'],
                                   display)
+        notch_code, below, notch_registry, kept_code, kept = 0, '', b'', 0, ''
+        if MAC:
+            notch_code, below = run(binary, out, 'host-3',
+                                    ['0:wait=|screen 1470x956', '0:idle=500', '1:menu=fullscreen', '2:idle=500',
+                                     '3:menu=below-notch', '4:idle=500', '5:menu=below-notch', '6:idle=500',
+                                     '7:menu=below-notch', '8:idle=500', '9:menu=quit'], notch=32)
+            notch_registry = (out / 'registry').read_bytes()
+            kept_code, kept = run(binary, out, 'host-4', ['0:wait=|offered 0 scaled 0 small 0 stored -2 1470x924',
+                                                          '0:idle=500', '1:menu=fullscreen', '2:idle=500',
+                                                          '3:menu=quit'],
+                                  options=['--below-notch'], notch=32)
     finally:
         if server:
             server.terminate()
@@ -140,6 +156,16 @@ def main():
             'input wait=|screen 1470x956 reached' in second
             and re.search(r'^NEO98 HOST canvas 1470x956 ', second, re.M) is not None,
         'the restart ended': second_code == 0,
+        'below the notch the desktop is 1470x924, back to 1470x956, and 1470x924 again':
+            re.findall(r'^NEO98 HOST canvas (\d+x\d+) window=\S+ guest=(\S+)$', below, re.M)[-3:] ==
+            [('1470x924', '0,78,1024x643'), ('1470x956', '0,51,1024x665'), ('1470x924', '0,78,1024x643')]
+            if MAC else None,
+        'the registry holds the size below the notch': b'1470,924' in notch_registry if MAC else None,
+        'a start below the notch has that size and does not offer the whole screen':
+            ('input wait=|offered 0 scaled 0 small 0 stored -2 1470x924 reached' in kept
+             and re.search(r'^NEO98 HOST canvas 1470x924 ', kept, re.M) is not None
+             and ' guest=0,78,1024x643' in kept) if MAC else None,
+        'both ended': notch_code == 0 and kept_code == 0 if MAC else None,
     }
     (out / 'results.json').write_text(json.dumps({'checks': checks}, indent=2) + '\n')
     for name, okay in checks.items():

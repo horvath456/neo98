@@ -73,7 +73,7 @@ def main():
                     '-ffreestanding', '-fno-builtin', '-nostartfiles', '-nostdlib', '-Wl,-e,_mainCRTStartup',
                     '-mwindows', '-luser32', '-lgdi32', '-lkernel32', '-o', str(exe)], check=True)
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{win98_c.FOLDER.resolve()}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{win98_c.FOLDER.resolve()}/.', str(drive)], check=True)
     shutil.copy(exe, drive / 'SBCAP.EXE')
     shots = {name: out / f'{name}.ppm' for name in ('shown', 'inactive', 'hidden')}
     steps = []

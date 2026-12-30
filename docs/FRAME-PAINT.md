@@ -48,6 +48,12 @@ Windows (`ThreadFrame`):
   region is the whole window; the region is deleted after the message
   (`DropFramePaint`) unless the window gave it to `GetDCEx`, which deletes it
   with its DC.
+- `ValidateRect` without a rectangle (and `RedrawWindow` with `RDW_VALIDATE`
+  and neither rectangle nor region) takes the client area out of the update
+  region while the window is owed a `WM_NCPAINT`, and drops the whole region
+  afterwards, also what of it lies beyond a client area that became smaller
+  (`tools/test_validate_whole_host.py`). A game that answers `WM_PAINT` with
+  that call alone would get the message without end otherwise.
 - `DefWindowProc` of `WM_NCPAINT` paints the frame clipped to that region and
   to the visible region (`DefaultFramePaint`); of `WM_NCACTIVATE`, `WM_SETTEXT`
   and `WM_SETICON` the whole frame. The caption of such a window shows active

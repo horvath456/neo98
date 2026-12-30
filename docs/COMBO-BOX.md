@@ -87,6 +87,12 @@ focus stayed inside the box; it closes now unless the focus goes into the
 list. Measured with `tools/sheet_mnemonic_fixture.c`
 ([PROPERTY-SHEET-KEYS.md](PROPERTY-SHEET-KEYS.md)).
 
+A box that is made higher than its field after its creation (`WM_SIZE`) gives
+the rest to its list, as at the creation, and stays as high as the field. The
+settings of QuickTime 6.5 make their box 20 pixels high, put the lines in and
+give it 300 then; Neo98 kept the first size, and the open list was two pixels
+high.
+
 ## The field
 
 A `CBS_DROPDOWN` or `CBS_SIMPLE` box makes its field after its list, through
@@ -107,3 +113,4 @@ field past the hook (`src/x86_combobox.cpp`).
   with MFC's test.
 - `tools/test_cbt_create_host.py`: what a `WH_CBT` hook sees of the list
   and of the field.
+- `tools/test_borland_quicktime_host.py`: a box that is made higher later.

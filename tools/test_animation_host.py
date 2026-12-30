@@ -20,12 +20,8 @@ both run, in neo98-kms at 800 by 600.
 
     build/analysis-venv/bin/python tools/test_animation_host.py [--no-build]
 """
-import sys as _sys
-from test_support import skip as _skip
-if _sys.platform != 'linux':
-    _skip('this test requires the Linux host')
 if __name__ == '__main__':
-    import shutil as _shutil
+    import shutil as _shutil, sys as _sys
     if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture is built with it; docs/BUILDING.md
         print('SKIP: needs i686-w64-mingw32-gcc')
         _sys.exit(77)
@@ -71,15 +67,13 @@ def main():
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--kms', type=Path, default=BINARY)
     args = parser.parse_args()
-    if not native_app.linux_host():
-        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host(vulkan=False)
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     Path(str(drive) + '.clock').unlink(missing_ok=True)

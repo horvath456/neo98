@@ -291,6 +291,74 @@ static void TestBatches(Gpu::Backend &gpu)
     gpu.Release(next.bits, other.size() * sizeof(unsigned));
     gpu.Release(depth.bits, depths.size() * sizeof(unsigned short));
 }
+static long ResidentKib()
+{
+    long kib = 0;
+    char line[256];
+    FILE *status = fopen("/proc/self/status", "r");
+    assert(status);
+    while (fgets(line, sizeof line, status))
+        if (!strncmp(line, "VmRSS:", 6)) kib = atol(line + 6);
+    fclose(status);
+    return kib;
+}
+// The large draw of a scene is not always the same one of the picture. Once
+// every place in the picture kept a buffer as large as the largest draw it
+// ever had, until the GPU of a Raspberry Pi had no memory left (3DMark03).
+// 64 pictures with 2.8 MB of vertices each need no more than a few of them.
+// With a driver whose buffers are not memory of the process only the pictures
+// are checked.
+static void TestDrawMemory(Gpu::Backend &gpu)
+{
+    struct Vertex { float x, y, z, rhw; unsigned color; float pad[2]; };
+    std::vector<unsigned> pixels(64 * 64, 0);
+    Gpu::Surface color;
+    color.bits = reinterpret_cast<unsigned char *>(pixels.data());
+    color.width = color.height = 64;
+    color.pitch = 256;
+    color.bit_count = 32;
+    color.r_mask = 0xff0000;
+    color.g_mask = 0xff00;
+    color.b_mask = 0xff;
+    Gpu::State state;
+    state.viewport_width = state.viewport_height = 64;
+    constexpr unsigned Draws = 64, Large = 99999;
+    std::vector<Vertex> large(Large, Vertex{0, 0, 0, 1, 0, {0, 0}});
+    long before = 0, after = 0;   // the least of eight pictures: a driver has memory of its own
+    for (unsigned picture = 0; picture < Draws; ++picture)
+    {
+        assert(gpu.Begin(color, nullptr));
+        gpu.Clear(1, 0xff0000ff, 1, 0, nullptr, 0, state);
+        for (unsigned i = 0; i < Draws; ++i)
+        {
+            const float x = float(i % 8 * 8), y = float(i / 8 * 8);
+            const unsigned tint = 0xff000000 | (i * 3 + 1) << 16 | (picture + 1) << 8;
+            const Vertex cell[] = {{x, y, 0, 1, tint, {0, 0}}, {x + 16, y, 0, 1, tint, {0, 0}}, {x, y + 16, 0, 1, tint, {0, 0}}};
+            const bool heavy = i == picture;
+            if (heavy) memcpy(large.data(), cell, sizeof cell);
+            Gpu::Draw draw;
+            draw.primitive = Gpu::TriangleList;
+            draw.fvf = 0x144;
+            draw.stride = sizeof(Vertex);
+            draw.vertices = reinterpret_cast<const unsigned char *>(heavy ? large.data() : cell);
+            draw.vertex_count = heavy ? Large : 3;
+            draw.primitive_count = draw.vertex_count / 3;
+            gpu.Draw(draw, state);
+        }
+        gpu.End();
+        gpu.Sync(color, false);
+        for (unsigned i = 0; i < Draws; ++i)
+            assert(pixels[(i / 8 * 8 + 1) * 64 + i % 8 * 8 + 1] == ((i * 3 + 1) << 16 | (picture + 1) << 8));
+        if (picture >= 8 && picture < 16)
+            before = picture == 8 ? ResidentKib() : std::min(before, ResidentKib());
+        if (picture >= Draws - 8)
+            after = picture == Draws - 8 ? ResidentKib() : std::min(after, ResidentKib());
+    }
+    const long grown = after - before;
+    printf("draw memory: %ld KiB more after %u pictures\n", grown, Draws);
+    assert(grown < 64 * 1024);
+    gpu.Release(color.bits, pixels.size() * sizeof(unsigned));
+}
 // A depth buffer larger than the target: Direct3D asks only that it covers
 // the target. Giants renders into a 256x256 texture with the depth buffer of
 // the screen attached. The target uses the upper left part of the buffer and
@@ -777,6 +845,7 @@ int main()
     TestClippedSky(*gpu);
     TestAreas(*gpu);
     TestBatches(*gpu);
+    TestDrawMemory(*gpu);
     TestLargerDepth(*gpu);
     TestDepthValues(*gpu);
     TestPackedClip(*gpu);

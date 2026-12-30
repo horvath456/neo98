@@ -66,7 +66,7 @@ def run(binary, out, pristine, program, written_name, deadline):
     """The lines one fixture writes in a run of its own on a copy of drive C:."""
     drive = out / 'c'
     shutil.rmtree(drive, ignore_errors=True)
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{pristine}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     shutil.copyfile(out / program, drive / program)

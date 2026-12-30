@@ -9,6 +9,7 @@
 #include "win98_menu_tracking.h"
 #include "win98_menu_bar_info.h"
 #include "win98_menu_ownerdraw.h"
+#include <cmath>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -6234,6 +6235,11 @@ void SetControlRedraw(HWND h, bool on)
     w->redraw = on;
     if (on) InvalidateRect(h, nullptr, true);
 }
+bool ControlRedrawEnabled(HWND h)
+{
+    const auto *w = Find(h);
+    return w && w->redraw && RedrawChain(h);
+}
 unsigned DefaultMessage(HWND h, unsigned msg, unsigned wp, unsigned lp)
 {
     // DefWindowProc WM_NCHITTEST: the complete frame result set, including the
@@ -7999,14 +8005,22 @@ void PaintControlSurface(HWND h)
     // Windows 98 draws controls over the existing parent client. Unpainted
     // pixels retain the parent image; group boxes leave their interiors
     // untouched.
+    // Consume the listbox update before WM_DRAWITEM. An owner that moves
+    // the caret during painting can invalidate rows we already painted.
+    const bool listbox = w->common == 4;
+    auto consume_update = [](Window &window)
+    {
+        window.needs_paint = false;
+        window.update.Clear();
+        window.erase_pending = false;
+    };
+    if (listbox) consume_update(*w);
     PaintControlContent(h, *w, dc);
     if (auto *again = Find(h))
     {
         again->drawn = true;
         again->painted_generation = generation;
-        again->needs_paint = false;
-        again->update.Clear();
-        again->erase_pending = false;
+        if (!listbox) consume_update(*again);
         // Mark this overlapping control's state as painted. PaintWindow must
         // not repaint it on the next unrelated frame, which would cover the
         // sibling that painted afterwards.

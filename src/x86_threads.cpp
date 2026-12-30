@@ -680,7 +680,7 @@ unsigned Application::CreateThread(const unsigned *a, unsigned crt_start_data)
     Write32(teb + 0x18, teb);
     Write32(teb + 0x1c, 0xffff0001); // Win32 TIB flags and released thunk count
     Write32(teb + 0x2c, teb + 0x88); // TDB constructor : the TLS slots
-    Write32(teb + 0x20,process_id);Write32(teb + 0x24, t.id);
+    Write32(teb + 0x20, TibDebugContext(teb));Write32(teb + 0x24, t.id);
     Write32(teb + 0x30, process_database);
     // Every thread owns its own static TLS blocks. They exist before the first
     // DLL_THREAD_ATTACH notification and before the thread routine starts.

@@ -23,11 +23,8 @@ quiet machine, not for a time.
 
     build/analysis-venv/bin/python tools/test_ancestor_disabled_host.py [--no-build] [--keep] [--kms KMS]
 """
-import sys as _sys
-from test_support import skip as _skip
-if _sys.platform != 'linux':
-    _skip('this test requires the Linux host')
 import shutil as _shutil
+import sys as _sys
 if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture; docs/BUILDING.md
     print('SKIP: needs i686-w64-mingw32-gcc')
     _sys.exit(77)
@@ -68,15 +65,13 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the copy of the drive')
     parser.add_argument('--kms', type=Path, default=BINARY)
     args = parser.parse_args()
-    if not native_app.linux_host():
-        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host()
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     subprocess.run(['i686-w64-mingw32-gcc', str(ROOT / 'tools/ancestor_disabled_fixture.c'), '-nostartfiles',

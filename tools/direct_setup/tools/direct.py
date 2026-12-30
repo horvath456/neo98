@@ -136,11 +136,14 @@ class Plan:
                 # InstallType is a set of bits, one per kind of installation (compact, typical, portable, custom):
                 # Neo98's answer file asks for kind 3, custom, so bit 8. Checked against [OptionalComponents] of SETUPLOG.TXT.
                 if typical and kind.strip().isdigit() and int(kind) & 8: self.install(inf, f[0])
+        # The keyboard is the one of the locale, as in the answer file of the setup in QEMU: MULTILNG.INF writes
+        # Keyboard Layout\Preload, KEYB in AUTOEXEC.BAT and the layout of SYSTEM.CB.
+        locale = os.environ.get('NEO98_DIRECT_LOCALE', 'L0409')
         # What Setup's code picks by itself, not through BaseWinOptions.
         # shortcut: fixed to a clean installation on a machine without network; SETUPLOG.TXT of an installation names them (GenInstall, Winver).
         for name, section in (('predrv.inf', 'AlwaysInstall'), ('predrv.inf', 'CleanInstall'), ('predrv.inf', 'BaseCabInstall'),
                               ('predrv.inf', 'BaseClassWithoutNet'), ('winver.inf', 'winClean'),
-                              ('locale.inf', os.environ.get('NEO98_DIRECT_LOCALE', 'L0409')), ('fonts.inf', 'INSTALL_SMALL_FONTS')):
+                              ('locale.inf', locale), ('multilng.inf', 'KEYBOARD_0000' + locale[1:]), ('fonts.inf', 'INSTALL_SMALL_FONTS')):
             self.install(self.infs[name], section)
         # The network installer NETDI.DLL, as NETLOG.TXT of an installation records it: Dial-Up Adapter, TCP/IP and
         # Microsoft Family Logon, and Winsock from Setup's temporary folder (QueueNdiFileCopy).

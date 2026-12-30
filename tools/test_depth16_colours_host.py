@@ -13,12 +13,8 @@ of every square on the screen, each component within 12 of the colour.
 
     build/analysis-venv/bin/python tools/test_depth16_colours_host.py [--no-build] [--kms KMS]
 """
-import sys as _sys
-from test_support import skip as _skip
-if _sys.platform != 'linux':
-    _skip('this test requires the Linux host')
 if __name__ == '__main__':
-    import shutil as _shutil
+    import shutil as _shutil, sys as _sys
     _missing = [_t for _t in ['i686-w64-mingw32-gcc'] if not _shutil.which(_t)]
     if _missing:  # this test builds its fixture with them; docs/BUILDING.md
         print('SKIP: needs ' + ', '.join(_missing))
@@ -55,8 +51,6 @@ def main():
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--kms', type=Path, default=ROOT / 'build/native-app/neo98-kms')
     args = parser.parse_args()
-    if not native_app.linux_host():
-        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host()
     shutil.rmtree(WORK, ignore_errors=True)
@@ -68,7 +62,7 @@ def main():
                    env=neo98.tool_environment(), check=True, stdin=subprocess.DEVNULL)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     shutil.copyfile(exe, drive / 'DEPTH16.EXE')

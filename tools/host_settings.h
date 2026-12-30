@@ -11,6 +11,7 @@
 // machine = /path/to/Neo98 the machine folder
 // scale = 1 View > Scale
 // fullscreen = 0 View > Fullscreen
+// fullscreen.below-notch = 1 View > Keep full screen below the notch
 // display.refresh = 60 View > Refresh rate; a rate in Hz, or monitor (tools/host_refresh.h)
 // online = 1 Network > Internet connected
 // net.listen = 127.0.0.1 Network > Allow LAN connections; any opens all interfaces
@@ -64,7 +65,7 @@ struct Settings
 {
     std::string machine;
     int scale = 1;
-    bool fullscreen = false, online = true;
+    bool fullscreen = false, below_notch = false, online = true;
     unsigned refresh = HostRefresh::Usual;
     std::string net_listen = "127.0.0.1";
     bool wifi = false;
@@ -246,6 +247,8 @@ inline bool Load(Settings &settings)
             settings.desktop = value;
         else if (name == "fullscreen")
             settings.fullscreen = atoi(value.c_str()) != 0;
+        else if (name == "fullscreen.below-notch")
+            settings.below_notch = atoi(value.c_str()) != 0;
         else if (name == "display.refresh")
             HostRefresh::Parse(value.c_str(), settings.refresh);
         else if (name == "seamless")
@@ -327,6 +330,7 @@ inline bool Save(const Settings &settings)
     fprintf(file, "scale = %d\n", settings.scale);
     if (!settings.desktop.empty()) fprintf(file, "desktop = %s\n", settings.desktop.c_str());
     fprintf(file, "fullscreen = %d\n", settings.fullscreen ? 1 : 0);
+    if (settings.below_notch) fprintf(file, "fullscreen.below-notch = 1\n");
     if (settings.refresh != HostRefresh::Usual) fprintf(file, "display.refresh = %s\n", HostRefresh::Text(settings.refresh).c_str());
     fprintf(file, "seamless = %d\n", settings.seamless ? 1 : 0);
     fprintf(file, "seamless.taskbar = %d\n", settings.seamless_taskbar ? 1 : 0);

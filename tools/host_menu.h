@@ -26,6 +26,7 @@ enum class Action
     ComPort,      // Machine > Serial ports > COMn...; value 1 to 4, path the endpoint (empty: none)
     Scale,        // View > Scale 1x/2x; value 1 or 2
     Fullscreen,   // View > Fullscreen
+    BelowNotch,   // View > Keep full screen below the notch
     RefreshRate,  // View > Refresh rate; value in Hz, 0 for the rate of the monitor (tools/host_refresh.h)
     Seamless, // View > Seamless
     SeamlessTaskbar, // View > Taskbar in seamless mode
@@ -71,7 +72,7 @@ struct State
 {
     int scale = 1;
     unsigned refresh = 60, monitor_refresh = 60; // the chosen refresh rate (0: the monitor's), and the monitor's
-    bool fullscreen = false;
+    bool fullscreen = false, below_notch = false;
     bool seamless = false, seamless_taskbar = false, seamless_windows = true, seamless_icons = false, seamless_dock = true;
     bool wheel_focus = false;
     // The windows of the guest that have no Mac window of their own in the
@@ -131,6 +132,11 @@ void FullScreenBars(bool fullscreen);
 // Ctrl+Shift+M in full screen, as on Linux: the menu bar shows, and hides
 // again with the key once more, a choice in it, or the end of full screen.
 void FullScreenMenuBar();
+// The height in points of the strip beside the camera housing (the notch) at
+// the top of the display whose upper left corner is x, y in the coordinates of
+// SDL_GetDisplayBounds; 0 for a display without one. NEO98_HOST_NOTCH=N names
+// it for a test.
+int NotchHeight(int x, int y);
 // The next queued request, oldest first.
 bool Next(Request &request);
 // Queues a request the host makes itself (a disc image opened in the Finder).

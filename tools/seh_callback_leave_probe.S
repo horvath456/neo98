@@ -7,6 +7,8 @@
 .globl _seh_raise_round
 .globl _seh_raise_resume
 .globl _seh_raise_longjmp
+.globl _seh_raise_low_round
+.globl _seh_raise_lowjmp
 _seh_raise_round:
  pushl %ebp
  movl %esp,%ebp
@@ -33,4 +35,29 @@ _seh_raise_resume:
 _seh_raise_longjmp:
  movl _seh_raise_state+4,%ebp
  movl _seh_raise_state,%esp
+ jmp _seh_raise_resume
+/* The same round with the exit of the Watcom C runtime: it takes EBP back but
+   leaves ESP where the handler had it, runs the loop of _seh_raise_blocks
+   blocks there, and only then leaves the function. */
+_seh_raise_low_round:
+ pushl %ebp
+ movl %esp,%ebp
+ pushl %ebx
+ pushl %esi
+ pushl %edi
+ movl %ebp,_seh_raise_state+4
+ pushl $0
+ pushl $0
+ pushl $0
+ pushl $0xe1230010
+ calll *__imp__RaiseException@16
+ movl $22858,%eax
+ jmp 6b
+_seh_raise_lowjmp:
+ movl _seh_raise_state+4,%ebp
+ movl _seh_raise_blocks,%ecx
+7:
+ decl %ecx
+ jnz 7b
+ leal -12(%ebp),%esp
  jmp _seh_raise_resume

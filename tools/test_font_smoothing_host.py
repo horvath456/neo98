@@ -31,9 +31,6 @@ no grey level anywhere before.
 from __future__ import annotations
 if __name__ == '__main__':
     import shutil as _shutil, sys as _sys
-    if _sys.platform != 'linux':
-        print('SKIP: this test requires the Linux host')
-        _sys.exit(77)
     if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture is built with it; docs/BUILDING.md
         print('SKIP: needs i686-w64-mingw32-gcc')
         _sys.exit(77)
@@ -76,7 +73,7 @@ def main():
     out.mkdir(parents=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{pristine}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     if win98_c.journal(pristine).is_file():

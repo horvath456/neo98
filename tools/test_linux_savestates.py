@@ -15,6 +15,8 @@ sys.path.insert(1, str(Path(__file__).resolve().parent))
 import neo98
 from native_app import ROOT
 import win98_c
+if not sys.platform.startswith('linux'):
+    __import__('test_support').skip('drives the Linux window under X11')
 
 
 def ini(path):
@@ -31,7 +33,7 @@ def main():
     out = ROOT / 'build/native-linux/savestates'
     out.mkdir(parents=True, exist_ok=True)
     source = out / ('source-' + str(os.getpid()))
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(source)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(source)], check=True)
     (source / win98_c.PRISTINE_MANIFEST).unlink(missing_ok=True)
     game = source / 'SSGAME'
     for part in ('SUB', 'OTHER', 'FIND'):
@@ -145,6 +147,10 @@ int main(int argc, char **argv) {
     assert machine[:4] == b'A98Z', machine[:4]
     machine = zlib.decompress(machine[12:])
     assert b'__ZZN3X8611Application' in machine and b'__ZZ4mainEN' not in machine, 'the state names a lambda of main()'
+    # It names the static objects of main() too. They have to stay in main() and
+    # keep their names, or no state of an older NEO98 loads any more.
+    for name in (b'__ZZ4mainE9clipboard', b'__ZZ4mainE11session_end'):
+        assert name in binary.with_name('neo98-host.layout').read_bytes(), f'{name.decode()} is gone: older states name it'
     # Capture the actual GTK list, restricted to this process's windows.
     from linux_x11_test import X11
     x = X11()

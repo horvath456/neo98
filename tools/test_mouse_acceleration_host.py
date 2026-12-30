@@ -28,7 +28,7 @@ pointer leave the screen; every number is the same as in Windows now.
 import sys as _sys
 from test_support import skip as _skip
 if _sys.platform != 'linux':
-    _skip('this test requires the Linux host')
+    _skip('needs neo98-kms: a host with a window tells Windows where the pointer rests, over the first movement')
 if __name__ == '__main__':
     import shutil as _shutil
     if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture is built with it; docs/BUILDING.md
@@ -147,7 +147,7 @@ def main():
     WORK.mkdir(parents=True)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     Path(str(drive) + '.clock').unlink(missing_ok=True)

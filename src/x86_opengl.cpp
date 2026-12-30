@@ -277,7 +277,7 @@ class OpenGLGuest final : public OpenGL::Guest
         unsigned &slot = strings[name - 0x1f00];
         if (!slot)
         {
-            static const char *const texts[] = {"NEO98", "NEO98 ICD", "1.1.0", "GL_EXT_bgra GL_EXT_compiled_vertex_array GL_ARB_multitexture"};
+            static const char *const texts[] = {"NEO98", "NEO98 ICD", "1.1.0", "GL_EXT_bgra GL_EXT_compiled_vertex_array GL_ARB_multitexture GL_EXT_packed_pixels"};
             char renderer[160];
             const char *text = texts[name - 0x1f00];
             if (name == 0x1f01 && Application::gpu_backend)
@@ -309,7 +309,11 @@ void Application::OpenGLStateSync()
         if (context) context->StateSync();
 }
 
-// The client area of a window, the size the buffers of a context follow.
+// The client area of a window, the size the buffers of a context follow. One
+// that covers the screen and goes on past its edges has buffers of the size of
+// the screen: OpenGL counts from the bottom of the window, which nobody sees.
+// The demo of Descent 3 makes a window of the size of the desktop, then sets a
+// smaller mode and leaves the window as it is, as Windows 98 does as well.
 static void ClientSize(unsigned hwnd, int &width, int &height)
 {
     Gdi::RECT r{};
@@ -318,6 +322,15 @@ static void ClientSize(unsigned hwnd, int &width, int &height)
     {
         width = r.right - r.left;
         height = r.bottom - r.top;
+        int screen_width = 0, screen_height = 0, screen_depth = 0;
+        User::ScreenMode(screen_width, screen_height, screen_depth);
+        Gdi::RECT client{};
+        if (width >= screen_width && height >= screen_height && User::ClientScreenRect(hwnd, &client) &&
+            client.left == 0 && client.top == 0)
+        {
+            width = screen_width;
+            height = screen_height;
+        }
     }
 }
 
@@ -353,7 +366,7 @@ void Application::OpenGLPresent(unsigned hwnd, const OpenGL::Picture &picture)
     const bool fullscreen = screen_depth == 32 &&
         picture.width == screen_width && picture.height == screen_height &&
         User::IsVisible(hwnd) && User::ClientScreenRect(hwnd, &client) &&
-        client.left == 0 && client.top == 0 && client.right == screen_width && client.bottom == screen_height &&
+        client.left == 0 && client.top == 0 && client.right >= screen_width && client.bottom >= screen_height &&
         Gdi::GetClipBox(dc, &clip) == 2 && clip.left == 0 && clip.top == 0 &&
         clip.right == picture.width && clip.bottom == picture.height;
     if (fullscreen)

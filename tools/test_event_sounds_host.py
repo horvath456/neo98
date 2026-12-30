@@ -47,12 +47,8 @@ closed with Enter by the input script:
 
     build/analysis-venv/bin/python tools/test_event_sounds_host.py [--no-build] [--keep] [--kms KMS]
 """
-import sys as _sys
-from test_support import skip as _skip
-if _sys.platform != 'linux':
-    _skip('this test requires the Linux host')
 if __name__ == '__main__':
-    import shutil as _shutil
+    import shutil as _shutil, sys as _sys
     if not _shutil.which('i686-w64-mingw32-gcc') or not _shutil.which('nasm'):  # the fixtures; docs/BUILDING.md
         print('SKIP: needs i686-w64-mingw32-gcc and nasm')
         _sys.exit(77)
@@ -108,8 +104,6 @@ def main():
     parser.add_argument('--kms', type=Path, default=BINARY)
     parser.add_argument('--host', type=Path, default=HOST, help='the windowed host, for the fault box')
     args = parser.parse_args()
-    if not native_app.linux_host():
-        raise SystemExit('neo98-kms is a Linux host.')
     if not args.no_build:
         native_app.build_kms_host(vulkan=False)
         native_app.build_host(vulkan=False)
@@ -117,7 +111,7 @@ def main():
     WORK.mkdir(parents=True)
     drive = WORK / 'c'
     pristine = win98_c.use_pristine()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), win98_c.journal(drive))
     subprocess.run(['i686-w64-mingw32-gcc', '-Os', str(ROOT / 'tools/event_sound_fixture.c'), '-nostartfiles',

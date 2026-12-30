@@ -354,6 +354,10 @@ class UnicornCpu final : public Cpu
         error = uc_reg_read(uc, UC_X86_REG_EAX, &value);
         if (error)
             return error;
+        uc_x86_mmr interrupts = {0, GuestIdtBase, GuestIdtLimit, 0};
+        error = uc_reg_write(uc, UC_X86_REG_IDTR, &interrupts);
+        if (error)
+            return error;
         if (const auto registers = Extensions().registers)
         {
             uint64_t *where = nullptr;

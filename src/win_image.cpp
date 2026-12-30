@@ -40,16 +40,16 @@ bool Image::DecodeIcon(const unsigned char *p, unsigned size, unsigned cx,
   if (offset > size || h * pitch > size - offset ||
       h * mask_pitch > size - offset - h * pitch)
     return false;
-  auto *pixels=static_cast<unsigned*>(malloc(cx*cy*sizeof(unsigned))),*and_mask=static_cast<unsigned*>(malloc(cx*cy*sizeof(unsigned)));
+  auto *pixels=static_cast<unsigned*>(malloc(w*h*sizeof(unsigned))),*and_mask=static_cast<unsigned*>(malloc(w*h*sizeof(unsigned)));
   if(!pixels||!and_mask){free(pixels);free(and_mask);failure=8;return false;}
-  for (unsigned y = 0; y < cy; ++y)
-    for (unsigned x = 0; x < cx; ++x) {
-      unsigned sx = x * w / cx, sy = h - 1 - y * h / cy;
+  for (unsigned y = 0; y < h; ++y)
+    for (unsigned x = 0; x < w; ++x) {
+      const unsigned sy = h - 1 - y;
       const auto *row = p + offset + sy * pitch;
       unsigned value = 0;
       if (bpp <= 8) {
-        unsigned bit = sx * bpp, index = (row[bit / 8] >> (8 - bpp - bit % 8)) &
-                                         ((1u << bpp) - 1);
+        unsigned bit = x * bpp, index = (row[bit / 8] >> (8 - bpp - bit % 8)) &
+                                        ((1u << bpp) - 1);
         if (index >= colors) {
           free(pixels);
           free(and_mask);
@@ -57,12 +57,12 @@ bool Image::DecodeIcon(const unsigned char *p, unsigned size, unsigned cx,
         }
         const auto *entry=p+header+index*palette_entry;value=entry[0]|unsigned(entry[1])<<8|unsigned(entry[2])<<16;
       } else {
-        row += sx * (bpp / 8);
+        row += x * (bpp / 8);
         value = row[0] | (unsigned)row[1] << 8 | (unsigned)row[2] << 16;
       }
-      pixels[y * cx + x] = value;
-      and_mask[y * cx + x] =
-          (p[offset + h * pitch + sy * mask_pitch + sx / 8] & (128 >> (sx & 7)))
+      pixels[y * w + x] = value;
+      and_mask[y * w + x] =
+          (p[offset + h * pitch + sy * mask_pitch + x / 8] & (128 >> (x & 7)))
               ? 0xffffffffu
               : 0;
     }
@@ -70,12 +70,16 @@ bool Image::DecodeIcon(const unsigned char *p, unsigned size, unsigned cx,
   free(mask);
   color = pixels;
   mask = and_mask;
-  width = cx;
-  height = cy;
+  width = w;
+  height = h;
   monochrome = bpp == 1;
   failure=0;
-  return true;
+  return (cx == w && cy == h) || Copy(*this, cx, cy);
 }
+// USER stretches the mask of an icon with BLACKONWHITE: where a smaller image
+// puts several pixels into one, that one is opaque as soon as one of them was.
+// The colour comes from such a pixel here, so that no thin line of a 32x32
+// icon is lost at 16x16: the check boxes of QuickTime 6.5 are drawn that way.
 bool Image::Copy(const Image &other, unsigned cx, unsigned cy) {
   failure=13;
   if (!other.color || !other.mask)
@@ -90,7 +94,18 @@ bool Image::Copy(const Image &other, unsigned cx, unsigned cy) {
   if(!pixels||!and_mask){free(pixels);free(and_mask);failure=8;return false;}
   for (unsigned y = 0; y < cy; ++y)
     for (unsigned x = 0; x < cx; ++x) {
-      unsigned i = y * other.height / cy * other.width + x * other.width / cx;
+      const unsigned left = x * other.width / cx, top = y * other.height / cy;
+      unsigned i = top * other.width + left;
+      if (other.mask[i]) {
+        const unsigned right = (x + 1) * other.width / cx, bottom = (y + 1) * other.height / cy;
+        for (unsigned row = top, found = 0; row < bottom && !found; ++row)
+          for (unsigned column = left; column < right; ++column)
+            if (!other.mask[row * other.width + column]) {
+              i = row * other.width + column;
+              found = 1;
+              break;
+            }
+      }
       pixels[y * cx + x] = other.color[i];
       and_mask[y * cx + x] = other.mask[i];
     }

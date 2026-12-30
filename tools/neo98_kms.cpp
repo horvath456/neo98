@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <poll.h>
 #include <thread>
+#include <utility>
 namespace
 {
 volatile sig_atomic_t interrupted = 0;
@@ -169,13 +170,14 @@ int main(int argc, char **argv)
         if (!direct) return;
         direct = false;
         User::SetHostScanoutProvider(nullptr, nullptr);
+        User::SetHostGammaProvider(nullptr);
         HostVulkan::Detach();
     };
     if (direct)
         User::SetHostScanoutProvider(nullptr, [](void *, const unsigned char *bits, bool read) {
             if (read) { HostVulkan::ReadScanout(bits); return true; }
             return HostVulkan::CanPresent(bits);
-        });
+        }), User::SetHostGammaProvider(HostVulkan::SetGamma);
     struct DirectEnd { decltype(leave_direct) &leave; ~DirectEnd() { leave(); } } direct_end{leave_direct};
 #endif
 
@@ -231,6 +233,9 @@ int main(int argc, char **argv)
     // which goes back to Kodi once the flip away from it is done.
     unsigned screen_serial = 0, release_serial = 0;
     unsigned long long direct_frames = 0;
+    // The GPU's picture on the screen: the guest's may be looked at many times
+    // before it draws the next one, and each time costs the GPU a whole screen.
+    unsigned long long direct_serial = 0;
     const void *last_console = nullptr;
     auto last_present = std::chrono::steady_clock::now() - std::chrono::seconds(1);
     auto render = [&](bool force) {
@@ -282,14 +287,22 @@ int main(int argc, char **argv)
         compositor.Configure(frame.width, frame.height);
 #ifdef NEO98_WITH_VULKAN
         // The GPU's picture itself. A screenshot needs it in memory.
+        const unsigned long long on_screen = std::exchange(direct_serial, 0);
         if (direct && !pixels && areas.empty() && (!force || output->FrontHasBuffers()) && User::DeferScreenRead())
         {
+            const unsigned long long serial = HostVulkan::PictureSerial(User::ScanoutBits());
+            if (!force && serial && serial == on_screen && now - last_present < std::chrono::seconds(1))
+            {
+                direct_serial = serial;
+                return;
+            }
             HostVulkan::ScreenBuffer drawn;
             if (HostVulkan::Draw(User::ScanoutBits(), {placement.x, placement.y, placement.width, placement.height}, width, height, drawn) &&
                 output->PresentBuffer({HostKms::Output::Gpu, drawn.fd, drawn.offset, drawn.stride, drawn.width, drawn.height, DRM_FORMAT_XRGB8888, drawn.modifier}))
             {
                 if (screen_serial) { release_serial = screen_serial; screen_serial = 0; }
                 last_present = now;
+                direct_serial = serial;
                 ++direct_frames;
                 return;
             }

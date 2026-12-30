@@ -141,7 +141,7 @@ def long_text():
 def run(out, binary, keymap):
     drive = out / 'c'
     shutil.rmtree(drive, ignore_errors=True)
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{win98_c.use_pristine()}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{win98_c.use_pristine()}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     shutil.copy(out / 'DOSPASTE.EXE', drive / 'DOSPASTE.EXE')

@@ -139,6 +139,12 @@ int main()
         // A wide canvas in a narrow window: bars above and below.
         GuestScreenScale::PictureInWindow(800, 600, 1470, 956, x, y, w, h);
         assert(x == 0 && y == 40 && w == 800 && h == 520);
+        // Below a notch of 32 points: the size of the rest fills the rest,
+        // another one is centred in it.
+        GuestScreenScale::PictureInWindow(1470, 956, 1470, 924, x, y, w, h, 32);
+        assert(x == 0 && y == 32 && w == 1470 && h == 924);
+        GuestScreenScale::PictureInWindow(1470, 956, 1024, 768, x, y, w, h, 32);
+        assert(x == 119 && y == 32 && w == 1232 && h == 924);
     }
 
     printf("GUEST SCREEN SCALE native 800x600 is the identity, Moorhuhn's 640x480 "

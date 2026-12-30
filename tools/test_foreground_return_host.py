@@ -95,7 +95,7 @@ def run(binary, name, variables):
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{pristine}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     if win98_c.journal(pristine).is_file():

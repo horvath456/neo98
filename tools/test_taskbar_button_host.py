@@ -44,9 +44,6 @@ gave the box no WS_EX_CONTEXTHELP and the window of 3.10 the edge.
 from __future__ import annotations
 if __name__ == '__main__':
     import shutil as _shutil, sys as _sys
-    if _sys.platform != 'linux':
-        print('SKIP: this test requires the Linux host')
-        _sys.exit(77)
     if not _shutil.which('i686-w64-mingw32-gcc'):  # the fixture is built with it; docs/BUILDING.md
         print('SKIP: needs i686-w64-mingw32-gcc')
         _sys.exit(77)

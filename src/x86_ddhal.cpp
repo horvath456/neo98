@@ -94,6 +94,7 @@ const D3DFormat d3d_formats[] = {
     {28, Surface3D},                                                        // A8
     {50, Surface3D},                                                        // L8
     {51, Surface3D},                                                        // A8L8
+    {Direct3DState::Grey16FourCC, Surface3D},                               // L16
     {60, Op::Texture | Op::BumpMap},                                        // V8U8
     {61, Op::Texture | Op::BumpMap},                                        // L6V5U5
     {62, Op::Texture | Op::BumpMap},                                        // X8L8V8U8
@@ -109,6 +110,14 @@ const D3DFormat d3d_formats[] = {
     {63, Op::Texture | Op::BumpMap},                                        // Q8W8V8U8
 };
 constexpr unsigned D3DFormatCount = sizeof d3d_formats / sizeof d3d_formats[0];
+// The format with this number among those the driver offers, null past the last.
+const D3DFormat *OfferedFormat(unsigned number, bool signed_bytes, bool bump_mapping)
+{
+    for (unsigned i = 0; i < D3DFormatCount - (signed_bytes ? 0 : 1); ++i)
+        if ((bump_mapping || !(d3d_formats[i].operations & Op::BumpMap)) && !number--)
+            return &d3d_formats[i];
+    return nullptr;
+}
 
 // The pixel format of the display in a mode: masks of the DIB engine, 5-5-5
 // at sixteen bits (src/win98_display_modes.h).
@@ -131,6 +140,8 @@ Format FormatOf(const unsigned char *pf)
     if (f.flags & H::PixelFormat::FourCCFlag) f.fourcc = get(H::PixelFormat::FourCC);
     if ((f.flags & H::PixelFormat::FourCCFlag) && f.fourcc == Direct3DState::SignedBytesFourCC)
         return Direct3DState::signed_bytes_format;
+    if ((f.flags & H::PixelFormat::FourCCFlag) && f.fourcc == Direct3DState::Grey16FourCC)
+        return Direct3DState::grey16_format;
     // One mask is enough for DDPF_LUMINANCE, and DDPF_ALPHA has only a depth.
     if (f.flags & H::PixelFormat::Luminance) f.g = f.b = f.r;
     if (f.flags & H::PixelFormat::Alpha) f.r = f.g = f.b = 0, f.a = f.bits < 32 ? (1u << f.bits) - 1 : ~0u;
@@ -301,6 +312,7 @@ struct Application::DirectDrawHal
     unsigned info = 0, driver_callbacks = 0, surface_callbacks = 0, palette_callbacks = 0;
     unsigned misc2 = 0, callbacks3 = 0, d3d_callbacks = 0, global = 0, extended = 0;
     unsigned texture_list = 0, z_list = 0, modes = 0, heaps = 0;
+    bool bump_mapping = true;
     unsigned far_driver_callbacks = 0, far_surface_callbacks = 0, far_palette_callbacks = 0;
     unsigned far_modes = 0, far_heaps = 0, fourcc_list = 0, far_fourcc = 0, texture_formats = 0;
     unsigned mode_count = 0, objects = 0, driver_info_gate = 0;
@@ -648,14 +660,30 @@ bool Application::HalCreateDriverObject()
     // The texture formats and the Z formats.
     for (unsigned i = 0; i < CompressedFormatCount; ++i)
         Write32(h.fourcc_list + i * 4, texture_formats[TextureFormatCount - CompressedFormatCount + i].fourcc);
-    for (unsigned i = 0; i < h.texture_formats; ++i)
+    // HKLM\Software\NEO98\BumpMapping: "0" (or a DWORD 0) takes bump mapping
+    // from the abilities of the card (docs/DIRECTX-VERSIONS.md). Read here,
+    // because the tables are made once and serve every program of the session.
     {
+        Registry::Store &store = Registry::System();
+        unsigned neo = Registry::Missing;
+        bool created = false;
+        const Registry::Value *value = nullptr;
+        h.bump_mapping = !(!store.Open(store.roots[2], "Software\\NEO98", false, neo, created) &&
+                           !store.Query(neo, "BumpMapping", value) && value && value->data && value->size &&
+                           ((value->type == 1 && value->data[0] == '0') ||
+                            ((value->type == 3 || value->type == 4) && !value->data[0])));
+    }
+    const unsigned known_formats = h.texture_formats;
+    h.texture_formats = 0;
+    for (unsigned i = 0; i < known_formats; ++i)
+    {
+        if (!h.bump_mapping && (texture_formats[i].flags & H::PixelFormat::BumpDuDv)) continue;
         unsigned char desc[SurfaceDescSize] = {};
         desc[0] = SurfaceDescSize;
         desc[4] = SurfaceDescFlags & 255; desc[5] = (SurfaceDescFlags >> 8) & 255;
         PutFormat(desc + 0x48, texture_formats[i]);
         desc[0x68] = H::DDSCAPS_TEXTURE & 255; desc[0x69] = (H::DDSCAPS_TEXTURE >> 8) & 255;
-        Store(h.texture_list + i * SurfaceDescSize, desc, SurfaceDescSize);
+        Store(h.texture_list + h.texture_formats++ * SurfaceDescSize, desc, SurfaceDescSize);
     }
     for (unsigned i = 0; i < ZFormatCount; ++i)
     {
@@ -730,7 +758,9 @@ bool Application::HalCreateDriverObject()
         memcpy(&bits, &one, 4);
         Write32(e + H::ExtendedCaps::StencilCaps, H::ExtendedCaps::StencilValue);
         Write32(e + H::ExtendedCaps::FVFCaps, H::ExtendedCaps::Stages);   // eight texture coordinate sets
-        Write32(e + H::ExtendedCaps::TextureOpCaps, gpu_backend->Limit(Gpu::Backend::Capability::TextureOps, H::ExtendedCaps::TextureOpValue));
+        Write32(e + H::ExtendedCaps::TextureOpCaps,
+                gpu_backend->Limit(Gpu::Backend::Capability::TextureOps, H::ExtendedCaps::TextureOpValue) &
+                    ~(h.bump_mapping ? 0u : H::ExtendedCaps::TextureOpBump));
         Write32(e + H::ExtendedCaps::MaxTextureBlendStages, H::ExtendedCaps::Stages | (H::ExtendedCaps::Stages << 16));
         Write32(e + H::ExtendedCaps::MaxActiveLights, H::DeviceDesc::MaxLights);
         memcpy(&bits, &big, 4);
@@ -1240,11 +1270,16 @@ unsigned Application::HalMapFunction(const HalDeclaration9 &declaration, const H
     for (unsigned &u : usage_of) u = ~0u;
     // The dcl instructions stand at the start: the instruction, the usage
     // token (usage in bits 0 to 4, index in 16 to 19), the input register.
+    // The constants a shader brings along (def, defi, defb) stand there too,
+    // before, between or after them: some shaders of 3DMark03 begin with one.
     for (unsigned at = 1; at + 2 < function.count;)
     {
         const unsigned token = function.tokens[at];
         if ((token & 0xffff) == 0xfffe) { at += 1 + ((token >> 16) & 0x7fff); continue; }
-        if ((token & 0xffff) != 31) break;
+        const unsigned opcode = token & 0xffff;
+        if (opcode == 81 || opcode == 48) { at += 6; continue; }   // def, defi: the register and four values
+        if (opcode == 47) { at += 3; continue; }                   // defb: the register and one value
+        if (opcode != 31) break;
         const unsigned usage = function.tokens[at + 1], reg = function.tokens[at + 2];
         if ((((reg >> 28) & 7) | ((reg >> 8) & 0x18)) == 1 && (reg & 0x7ff) < 16)
             usage_of[reg & 0x7ff] = (usage & 31) | (((usage >> 16) & 15) << 8);
@@ -1354,7 +1389,7 @@ unsigned Application::HalElementsOf(const HalVertexShader &shader, HalElement *e
 // The input registers of a draw: for every vertex, each element out of its
 // stream (a buffer, or the vertices of this call) as four floats, registers
 // without an element (0, 0, 0, 1).
-bool Application::HalGatherInputs(HalContext &c, const HalElement *elements, unsigned count, unsigned first, unsigned vertices,
+bool Application::HalGatherInputs(HalContext &c, const HalElement *elements, unsigned count, unsigned offset, unsigned vertices,
                                   unsigned vertex_base, unsigned &slots)
 {
     auto &h = *ddhal;
@@ -1397,7 +1432,11 @@ bool Application::HalGatherInputs(HalContext &c, const HalElement *elements, uns
         }
         // Include every declared attribute of the last vertex, too. A fixed
         // 32-byte tail omitted Halo's blend data in its 68-byte vertices.
-        const unsigned long long from = (unsigned long long)first * stride;
+        // The offset counts bytes of stream 0 and need not be a multiple of
+        // its stride: the runtime puts the vertices it clipped itself behind
+        // those of another size. The other streams follow by whole vertices.
+        const unsigned first = c.streams[0].stride ? offset / c.streams[0].stride : 0;
+        const unsigned long long from = s ? (unsigned long long)first * stride : c.streams[0].stride ? offset : 0;
         const unsigned long long length = (unsigned long long)(vertices - 1) * stride + extent;
         if (!address || from > ~0u - address || length > ~0u ||
             (size != ~0u && (from > size || length > size - from)) ||
@@ -2188,6 +2227,7 @@ unsigned Application::HalCreateSurface(unsigned data)
             if (Read32(gbl + H::SurfaceGlobal::PixelFormat + H::PixelFormat::Flags) & H::PixelFormat::FourCCFlag)
                 fourcc = Read32(gbl + H::SurfaceGlobal::PixelFormat + H::PixelFormat::FourCC);
             if (fourcc == Direct3DState::SignedBytesFourCC) { fourcc = 0; bits = 32; }
+            if (fourcc == Direct3DState::Grey16FourCC) { fourcc = 0; bits = 16; }
         }
         const unsigned size = Read32(gbl + H::SurfaceGlobal::Height);
         const unsigned w = size >> 16, h = size & 0xffff;
@@ -2464,15 +2504,18 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     }
     if (type == I::GetFormatCount)
     {
-        Write32(out + I::Payload, D3DFormatCount - (gpu_backend->SignedByteTextures() ? 0 : 1));
+        unsigned number = 0;
+        while (OfferedFormat(number, gpu_backend->SignedByteTextures(), ddhal->bump_mapping)) ++number;
+        Write32(out + I::Payload, number);
         return expected;
     }
     if (type == I::GetFormat)
     {
         // DD_GETFORMATDATA: the index, then the DDPIXELFORMAT to fill.
         const unsigned index = Read32(out + I::Payload);
-        if (index >= D3DFormatCount - (gpu_backend->SignedByteTextures() ? 0 : 1)) return 0;
-        unsigned pf[8] = {H::PixelFormat::Size, H::D3DFormatFlag, d3d_formats[index].format, 0, d3d_formats[index].operations, 0, 0, 0};
+        const D3DFormat *offered = OfferedFormat(index, gpu_backend->SignedByteTextures(), ddhal->bump_mapping);
+        if (!offered) return 0;
+        unsigned pf[8] = {H::PixelFormat::Size, H::D3DFormatFlag, offered->format, 0, offered->operations, 0, 0, 0};
         Store(out + I::Payload + 4, pf, sizeof pf);
         return expected;
     }
@@ -3713,11 +3756,11 @@ unsigned Application::HalDrawPrimitives2(unsigned data)
             // The streams of the declaration into input registers, from the
             // vertex the offset names in stream 0 on.
             unsigned slots = 0;
-            bool gathered = HalGatherInputs(c, layout, layout_count, stride ? offset / stride : 0, vertices, vertex_base, slots);
+            bool gathered = HalGatherInputs(c, layout, layout_count, offset, vertices, vertex_base, slots);
             if (!gathered && widened)
             {
                 declared_range();
-                gathered = HalGatherInputs(c, layout, layout_count, stride ? offset / stride : 0, vertices, vertex_base, slots);
+                gathered = HalGatherInputs(c, layout, layout_count, offset, vertices, vertex_base, slots);
             }
             if (!gathered) return false;
             d.shader_inputs = function;

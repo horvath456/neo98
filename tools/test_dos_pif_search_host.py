@@ -74,7 +74,7 @@ def main():
                     '-ffreestanding', '-fno-builtin', '-nostartfiles', '-nostdlib', '-Wl,-e,_mainCRTStartup',
                     '-mwindows', '-luser32', '-lkernel32', '-lgdi32', '-o', str(out / 'PIFSRCH.EXE')], check=True)
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{win98_c.use_pristine()}/.', str(drive)], check=True)
+    subprocess.run([*__import__('test_support').CLONE, f'{win98_c.use_pristine()}/.', str(drive)], check=True)
     if drive.is_symlink():
         raise SystemExit(f'{drive} is a link')
     (drive / 'MEAS' / 'START').mkdir(parents=True, exist_ok=True)

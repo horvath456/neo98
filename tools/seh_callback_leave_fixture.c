@@ -67,8 +67,39 @@ static int nested_return(struct Record*r,struct Registration*f,U*c,U*d){
  ++nested_returns;
  return 0;
 }
+/* a handler that leaves like the runtime of Watcom C, without its
+   stack: the function that caught the exception goes on below the dispatch,
+   for as long as it likes (Need for Speed III runs the whole game there).
+   The blocks it runs then may not cost more than others, and each round still
+   gives its level back. */
+API U GetTickCount(void);
+extern U seh_raise_low_round(void);extern void seh_raise_lowjmp(void);U seh_raise_blocks;
+static int raise_low(struct Record*r,struct Registration*f,U*c,U*d){
+ (void)c;(void)d;
+ if(r->code!=0xe1230010)return 1;
+ RtlUnwind(f,0,0,0);
+ seh_raise_lowjmp();
+ return 22851; /* not reached */
+}
+static U low_round(U blocks){
+ struct Registration g;U before=head();link(&g,raise_low);seh_raise_blocks=blocks;
+ U code=seh_raise_low_round();
+ check(head()==(U)&g,22862);unlink(&g);check(head()==before,22863);
+ return code;
+}
+static void __attribute__((noinline)) low_rounds(void){
+ enum{Blocks=30000000};
+ U start=GetTickCount(),left=Blocks;
+ __asm__ volatile("1: decl %0\n jnz 1b":"+r"(left)::"cc");
+ U plain=GetTickCount()-start;
+ for(U i=0;i<40;++i)check(!low_round(1+i*300),22864);
+ start=GetTickCount();check(!low_round(Blocks),22865);
+ U low=GetTickCount()-start;
+ check(low<plain*6+600,22866);
+}
 void mainCRTStartup(void){
  const char*command=GetCommandLineA();for(;*command;++command)if(*command=='!'){RaiseException(0xe123dead,0,0,0);ExitProcess(22899);}
+ low_rounds();
  U previous=head();
  for(U i=0;i<40;++i){U value=CallWindowProcA(raise_window,0,0x400,i,0);check(value==0x5eb00000u+i,value<0x10000?value:22854);}
  check(raise_calls==40&&pass_calls==40,22855);check(head()==previous,22856);

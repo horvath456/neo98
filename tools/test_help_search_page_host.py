@@ -17,9 +17,6 @@ under the tab control's later paint.
 from __future__ import annotations
 if __name__ == '__main__':
     import sys as _sys
-    if _sys.platform != 'linux':
-        print('SKIP: this test requires the Linux host')
-        _sys.exit(77)
 
 import re
 import sys

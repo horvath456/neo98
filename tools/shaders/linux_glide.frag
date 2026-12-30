@@ -22,6 +22,37 @@ layout(std140,binding=1) uniform GlideUniforms {
     vec4 fog_table[16];
 } u;
 layout(location=0) out vec4 color;
+// The modes of the pixel pipeline are constants of the Vulkan pipeline: the
+// compiler keeps what a draw uses, instead of every pixel choosing among all of
+// it. In the order of Vulkan::GlideModes.
+layout(constant_id=0) const uint color_function=0u;
+layout(constant_id=1) const uint color_factor=0u;
+layout(constant_id=2) const uint color_local=0u;
+layout(constant_id=3) const uint color_other=0u;
+layout(constant_id=4) const uint alpha_function=0u;
+layout(constant_id=5) const uint alpha_factor=0u;
+layout(constant_id=6) const uint alpha_local=0u;
+layout(constant_id=7) const uint alpha_other=0u;
+layout(constant_id=8) const uint tmu0_rgb_function=0u;
+layout(constant_id=9) const uint tmu0_rgb_factor=0u;
+layout(constant_id=10) const uint tmu0_invert=0u;
+layout(constant_id=11) const uint tmu0_textured=0u;
+layout(constant_id=12) const uint tmu0_alpha_function=0u;
+layout(constant_id=13) const uint tmu0_alpha_factor=0u;
+layout(constant_id=14) const uint tmu0_mipmapped=0u;
+layout(constant_id=15) const uint tmu1_rgb_function=0u;
+layout(constant_id=16) const uint tmu1_rgb_factor=0u;
+layout(constant_id=17) const uint tmu1_invert=0u;
+layout(constant_id=18) const uint tmu1_textured=0u;
+layout(constant_id=19) const uint tmu1_alpha_function=0u;
+layout(constant_id=20) const uint tmu1_alpha_factor=0u;
+layout(constant_id=21) const uint tmu1_mipmapped=0u;
+layout(constant_id=22) const uint color_invert=0u;
+layout(constant_id=23) const uint alpha_invert=0u;
+layout(constant_id=24) const uint key_and_mask=0u;
+layout(constant_id=25) const uint alpha_test=0u;
+layout(constant_id=26) const uint fog_mode=0u;
+layout(constant_id=27) const uint depth_mode=0u;
 float saturate(float v) { return clamp(v, 0.0, 1.0); }
 vec3 saturate(vec3 v) { return clamp(v, 0.0, 1.0); }
 vec4 saturate(vec4 v) { return clamp(v, 0.0, 1.0); }
@@ -78,15 +109,15 @@ bool glide_compare(uint function, float a, float b)
 }
 
 // One TMU: its texel as local, the TMU above it as other.
-vec4 glide_tmu(uint i, vec3 tex, vec4 upstream,
+vec4 glide_tmu(uint i, uvec4 rgb_mode, uvec4 alpha_mode, vec3 tex, vec4 upstream,
                         sampler2DArray t)
 {
     vec4 texel = vec4(0.0);
     float lod = 0.0;
-    if (u.tmu_rgb[i].w != 0 && tex.z != 0.0)
+    if (rgb_mode.w != 0 && tex.z != 0.0)
     {
         const vec2 uv = tex.xy / tex.z * u.tex_scale[i].xy;
-        if (u.tmu_alpha[i].w != 0)
+        if (alpha_mode.w != 0)
         {
             // The card chose the level at the program's resolution; the
             // target has 2^w times as many pixels in each direction.
@@ -98,14 +129,14 @@ vec4 glide_tmu(uint i, vec3 tex, vec4 upstream,
     }
     const float detail = clamp((u.detail[i].x - lod * 4.0) * exp2(u.detail[i].y) / 255.0, 0.0, u.detail[i].z);
     const float fraction = fract(lod);
-    const vec3 rgb_factor = glide_factor(u.tmu_rgb[i].y, texel.rgb, upstream.a, texel.a, vec3(detail), vec3(fraction));
-    const float alpha_factor = glide_factor(u.tmu_alpha[i].y, vec3(texel.a), upstream.a, texel.a, vec3(detail), vec3(fraction)).x;
-    vec3 rgb = glide_function(u.tmu_rgb[i].x, rgb_factor, texel.rgb, upstream.rgb, texel.a);
-    float alpha = glide_function(u.tmu_alpha[i].x, vec3(alpha_factor), vec3(texel.a), vec3(upstream.a), texel.a).x;
+    const vec3 rgb_factor = glide_factor(rgb_mode.y, texel.rgb, upstream.a, texel.a, vec3(detail), vec3(fraction));
+    const float alpha_factor = glide_factor(alpha_mode.y, vec3(texel.a), upstream.a, texel.a, vec3(detail), vec3(fraction)).x;
+    vec3 rgb = glide_function(rgb_mode.x, rgb_factor, texel.rgb, upstream.rgb, texel.a);
+    float alpha = glide_function(alpha_mode.x, vec3(alpha_factor), vec3(texel.a), vec3(upstream.a), texel.a).x;
     rgb = saturate(rgb);
     alpha = saturate(alpha);
-    if ((u.tmu_rgb[i].z & 1u) != 0u) rgb = 1.0 - rgb;
-    if ((u.tmu_rgb[i].z & 2u) != 0u) alpha = 1.0 - alpha;
+    if ((rgb_mode.z & 1u) != 0u) rgb = 1.0 - rgb;
+    if ((rgb_mode.z & 2u) != 0u) alpha = 1.0 - alpha;
     return vec4(rgb, alpha);
 }
 
@@ -127,37 +158,39 @@ void main()
     const vec4 iterated = saturate(diffuse / 255.0);
     const float z = clamp(depth, 0.0, 65535.0);
     // TMU 1 has nothing above it; TMU 0 takes its output as other.
-    const vec4 upstream = glide_tmu(1u, texcoord[1].xyz, vec4(0.0), images[1]);
-    const vec4 texture = glide_tmu(0u, texcoord[0].xyz, upstream, images[0]);
+    const vec4 upstream = glide_tmu(1u, uvec4(tmu1_rgb_function, tmu1_rgb_factor, tmu1_invert, tmu1_textured),
+                                    uvec4(tmu1_alpha_function, tmu1_alpha_factor, 0u, tmu1_mipmapped), texcoord[1].xyz, vec4(0.0), images[1]);
+    const vec4 texture = glide_tmu(0u, uvec4(tmu0_rgb_function, tmu0_rgb_factor, tmu0_invert, tmu0_textured),
+                                    uvec4(tmu0_alpha_function, tmu0_alpha_factor, 0u, tmu0_mipmapped), texcoord[0].xyz, upstream, images[0]);
     // GR_COMBINE_LOCAL_ and _OTHER_ of both FBI units.
     // Local 2 is the override of fbzColorPath: the top bit of the texture
     // alpha picks the constant.
-    const vec3 color_local = u.color.z == 1 ? u.constant_color.rgb
-                             : u.color.z == 2 ? (texture.a >= 0.5 ? u.constant_color.rgb : iterated.rgb) : iterated.rgb;
-    const vec3 color_other = u.color.w == 1 ? texture.rgb : u.color.w == 2 ? u.constant_other.rgb : iterated.rgb;
-    const float alpha_local = u.alpha.z == 1 ? u.constant_color.a : u.alpha.z == 2 ? floor(z / 256.0) / 255.0 : iterated.a;
-    const float alpha_other = u.alpha.w == 1 ? texture.a : u.alpha.w == 2 ? u.constant_other.a : iterated.a;
+    const vec3 local_rgb = color_local == 1 ? u.constant_color.rgb
+                             : color_local == 2 ? (texture.a >= 0.5 ? u.constant_color.rgb : iterated.rgb) : iterated.rgb;
+    const vec3 other_rgb = color_other == 1 ? texture.rgb : color_other == 2 ? u.constant_other.rgb : iterated.rgb;
+    const float local_alpha = alpha_local == 1 ? u.constant_color.a : alpha_local == 2 ? floor(z / 256.0) / 255.0 : iterated.a;
+    const float other_alpha = alpha_other == 1 ? texture.a : alpha_other == 2 ? u.constant_other.a : iterated.a;
     // The alpha mask drops a pixel whose alpha other input has a clear low bit.
-    if ((u.flags.z & 2) != 0 && (uint(round(alpha_other * 255.0)) & 1) == 0) discard;
+    if ((key_and_mask & 2) != 0 && (uint(round(other_alpha * 255.0)) & 1) == 0) discard;
     // The chroma key compares the colour other input, in eight bits.
-    if ((u.flags.z & 1) != 0)
+    if ((key_and_mask & 1) != 0)
     {
-        const uvec3 c = uvec3(round(color_other * 255.0));
+        const uvec3 c = uvec3(round(other_rgb * 255.0));
         const uint key = u.flags.w;
         if (c.r == ((key >> 16) & 255) && c.g == ((key >> 8) & 255) && c.b == (key & 255)) discard;
     }
-    const vec3 color_factor = glide_factor(u.color.y, color_local, alpha_other, alpha_local, vec3(texture.a), texture.rgb);
-    vec3 rgb = saturate(glide_function(u.color.x, color_factor, color_local, color_other, alpha_local));
-    const float alpha_factor = glide_factor(u.alpha.y, vec3(alpha_local), alpha_other, alpha_local, vec3(texture.a), vec3(texture.a)).x;
-    float alpha = saturate(glide_function(u.alpha.x, vec3(alpha_factor), vec3(alpha_local), vec3(alpha_other), alpha_local).x);
-    if (u.flags.x != 0) rgb = 1.0 - rgb;
-    if (u.flags.y != 0) alpha = 1.0 - alpha;
+    const vec3 rgb_factor = glide_factor(color_factor, local_rgb, other_alpha, local_alpha, vec3(texture.a), texture.rgb);
+    vec3 rgb = saturate(glide_function(color_function, rgb_factor, local_rgb, other_rgb, local_alpha));
+    const float factor_alpha = glide_factor(alpha_factor, vec3(local_alpha), other_alpha, local_alpha, vec3(texture.a), vec3(texture.a)).x;
+    float alpha = saturate(glide_function(alpha_function, vec3(factor_alpha), vec3(local_alpha), vec3(other_alpha), local_alpha).x);
+    if (color_invert != 0) rgb = 1.0 - rgb;
+    if (alpha_invert != 0) alpha = 1.0 - alpha;
     // The alpha test, in eight bits against the reference.
-    if (!glide_compare(u.tests.x, round(alpha * 255.0), float(u.tests.y))) discard;
+    if (!glide_compare(alpha_test, round(alpha * 255.0), float(u.tests.y))) discard;
     const float wdepth = glide_wdepth(specular.x);
     // Fog: GR_FOG_WITH_ITERATED_ALPHA 1, _WITH_TABLE 2, _WITH_ITERATED_Z 3;
     // GR_FOG_MULT2 leaves the colour out, GR_FOG_ADD2 the fog colour.
-    const uint fog = u.tests.z;
+    const uint fog = fog_mode;
     if ((fog & 0xff) == 4)
     {
         // The constant fog of fogMode: the fog colour itself.
@@ -180,7 +213,7 @@ void main()
     }
     color = vec4(saturate(rgb), alpha);
     // GR_DEPTHBUFFER_ZBUFFER 1, _WBUFFER 2, and the two compare-to-bias modes.
-    const uint mode = u.tests.w;
+    const uint mode = depth_mode;
     const float value = (mode == 2 || mode == 4) ? wdepth : z;
     gl_FragDepth = clamp(value + float(u.depth.x), 0.0, 65535.0) / 65535.0;
 }

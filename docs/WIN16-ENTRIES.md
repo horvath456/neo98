@@ -545,3 +545,28 @@ so a copy of a code selector stayed code and could not be written through.
 `tools/test_win16_ordinals_host.py` patches `GetTimerResolution` through
 KERNEL.170 and `lstrlen` through KERNEL.177, calls both, puts the bytes back
 and calls them again.
+
+## What QuickTime 2.1 for Windows asks for
+
+- `GetModuleHandle("TIMER")` answers the code segment of the caller and
+  `GetModuleHandle("MSDOS")` 1. Windows 98 has neither module; KRNL386 keeps
+  the two names of Windows 3.1 for programs that look for them (segment 2,
+  1D3Ah). The timer callback of QTIM.DLL tests the handle with `VERR` and does
+  nothing without one, so a movie opened and never moved.
+- `SwitchStackTo(segment, bottom, top)` and `SwitchStackBack()` (KERNEL.108
+  and 109): the caller goes on with a stack in a block of its own, with its
+  local variables copied there, and comes back.
+- DISPLAY.24 `SetPaletteTranslate`: QTIM.DLL calls the driver itself before it
+  draws a frame. GDI is the driver here and has no such table.
+- A library whose `LibEntry` answers zero ends the `LoadLibrary` that asked
+  for it with 2, not the program. QTIM.DLL tries every component in the
+  system directory this way.
+- A task that asked TOOLHELP for notifications may end through DOS (INT 21h
+  function 4Ch, KERNEL.102), as QTNOTIFY.EXE does.
+- `CallNextHookEx` from one 16-bit hook to the next hands the 16-bit record
+  on as it is, and a hook for all tasks is one for this process
+  (HOOK-TYPES.md).
+
+`tools/test_quicktime_win16_host.py` (`tools/quicktime_win16_fixture.asm`)
+asks all of it; the answers of `GetModuleHandle` are those of the code of
+KRNL386.EXE in Windows 98 SE.

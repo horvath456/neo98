@@ -6,11 +6,6 @@
 The program loads 48 DLLs and walks three module snapshots; each must name
 all of them. A snapshot list of a fixed size was written past its end.
 """
-if __name__ == '__main__':
-    import sys as _sys
-    if not _sys.platform.startswith('linux'):
-        print('SKIP: runs its fixture on the Linux command-line host')  # Linux only; skipped elsewhere
-        _sys.exit(77)
 from pathlib import Path
 import subprocess
 import sys
@@ -19,8 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tools'))
 import neo98
-import native_app
-import win98_c
+import console_result  # noqa: E402
 
 
 def main():
@@ -44,19 +38,13 @@ def main():
     subprocess.run([*compile_flags, '-o', str(out / 'program.obj')], env=env, check=True)
     subprocess.run([*link_flags, '/entry:mainCRTStartup', '/subsystem:console', '/fixed', str(out / 'program.obj'), *libraries,
                     '/out:' + str(out / 'MODULES.EXE')], env=env, check=True)
-    binary = ROOT / 'build/native-app/neo98-cli'
-    if not binary.exists():
-        binary = native_app.build_fast('neo98_cli.cpp', 'neo98-cli')
     stage = out / 'drive'
     stage.mkdir(exist_ok=True)
     (stage / 'MODULES.EXE').write_bytes((out / 'MODULES.EXE').read_bytes())
     for number in range(48):
         (stage / f'M{number:02}.DLL').write_bytes((out / 'M.DLL').read_bytes())
-    result = subprocess.run([str(binary), '--drive-c', str(win98_c.use_pristine()), '--drive', 'E=' + str(stage),
-                             '--exe', 'E:\\MODULES.EXE', '--ram-drive', '--no-registry-file'],
-                            env=env, input=b'', capture_output=True, timeout=60)
-    (out / 'host.log').write_bytes(result.stdout + result.stderr)
-    assert result.returncode == 7, (result.returncode, result.stderr.decode(errors='replace')[-600:])
+    code, text = console_result.run(out, stage, 'MODULES.EXE', env)
+    assert code == 7, (code, text[-600:])
     print('TOOLHELP MODULES PASS: three snapshots each list all 48 loaded libraries')
 
 

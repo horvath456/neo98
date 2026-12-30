@@ -69,11 +69,13 @@ class Image final : public Volume::Backend, public CdAudio::Disc
                 return false;
         }
         else
-            tracks.push_back({1, false, 0, 0, 0, 0, 2048});
+            tracks.push_back({1, false, 0, 0, 0, 0, Raw(0) ? 2352u : 2048u});
         if (!Place(error))
             return false;
         if (!ReadVolume())
             return Fail(error, "the data track has no ISO 9660 volume descriptor");
+        Node mark;
+        safedisc = Walk("D:\\00000001.TMP", mark) && !mark.directory;
         udf_active = udf.Open([this](U sector, unsigned char *out, U inside, U bytes) {
             return ReadData(sector, out, inside, bytes);
         });
@@ -112,6 +114,21 @@ class Image final : public Volume::Backend, public CdAudio::Disc
         const auto size = (unsigned long long)t.length * t.sector_bytes;
         return offset <= size && bytes <= size - offset &&
                pread(files[t.file].handle, out, bytes, off_t(t.offset + offset)) == ssize_t(bytes);
+    }
+    Sector ReadSector(U lba, bool raw, unsigned char *out) override
+    {
+        const TrackRecord *t = TrackOf(lba);
+        if (!t || (raw ? t->sector_bytes != CdAudio::SectorBytes : t->audio))
+            return Sector::Missing;
+        unsigned char whole[CdAudio::SectorBytes];
+        const U sector = lba - t->start;
+        if (!ReadRaw(*t, sector, whole, t->sector_bytes, 0))
+            return Sector::Missing;
+        const bool full = t->sector_bytes == CdAudio::SectorBytes;
+        if (!t->audio && full && !Intact(whole))
+            return Sector::Bad;
+        memcpy(out, whole + (raw || !full ? 0 : whole[15] == 2 ? 24 : 16), raw ? CdAudio::SectorBytes : 2048);
+        return Sector::Read;
     }
     U ReadAudio(U lba, U sectors, unsigned char *out) override
     {
@@ -177,6 +194,21 @@ class Image final : public Volume::Backend, public CdAudio::Disc
         if (size > node.size - offset)
             size = node.size - offset;
         auto *out = static_cast<unsigned char *>(buffer);
+        // A cooked track has no headers between sectors. Read a whole
+        // request at once if even its last byte is on this track. On a
+        // short read use the sector loop to report the same partial count.
+        if (size > 2048)
+        {
+            const auto *track = DataTrack();
+            const U last = (offset + size - 1) / 2048;
+            if (track && track->sector_bytes == 2048 && node.extent < track->length &&
+                last < track->length - node.extent &&
+                ReadRaw(*track, node.extent + offset / 2048, out, size, offset % 2048))
+            {
+                done = size;
+                return 0;
+            }
+        }
         while (done < size)
         {
             const U at = offset + done, sector = node.extent + at / 2048, inside = at % 2048;
@@ -235,7 +267,7 @@ class Image final : public Volume::Backend, public CdAudio::Disc
     U lead_out = 0, volume_blocks = 0, serial = 0;
     Node root_node;
     HostUdf::Volume udf;
-    bool udf_active = false, joliet = false;
+    bool udf_active = false, joliet = false, safedisc = false;
     std::string label, description;
 
     static bool Fail(std::string &error, const std::string &text)
@@ -254,6 +286,14 @@ class Image final : public Volume::Backend, public CdAudio::Disc
         file.bytes = end < 0 ? 0 : (unsigned long long)end;
         files.push_back(file);
         return true;
+    }
+    // Whether a file starts with the sync pattern of a whole CD sector: an ISO
+    // file can hold the sectors as the disc has them, 2352 bytes each.
+    bool Raw(U file) const
+    {
+        unsigned char sync[12];
+        return pread(files[file].handle, sync, sizeof sync, 0) == ssize_t(sizeof sync) &&
+               !memcmp(sync, "\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0", sizeof sync);
     }
     // Nero stores big-endian byte ranges in a chunk list after the disc.
     // NERO and NER5 point to that list with 32 and 64 bits respectively.
@@ -466,26 +506,61 @@ class Image final : public Volume::Backend, public CdAudio::Disc
         const unsigned long long at = t.offset + (unsigned long long)sector * t.sector_bytes + inside;
         return pread(file.handle, out, bytes, off_t(at)) == ssize_t(bytes);
     }
+    const TrackRecord *DataTrack() const
+    {
+        for (const auto &track : tracks)
+            if (!track.audio)
+                return &track;
+        return nullptr;
+    }
+    // Whether the data of a raw sector matches the checksum (EDC) stored in it.
+    // A sector that was unreadable on the original disc is in a BIN too, with
+    // data that does not match; a drive reports a read error for it, and
+    // SafeDisc looks for that error. Only its discs are checked, told by the
+    // file they all have: an image somebody has changed (a translation, say)
+    // often keeps the old checksums, and its files have to stay readable. A
+    // checksum of zero, from a tool that writes none, counts as good.
+    bool Intact(const unsigned char *sector) const
+    {
+        if (!safedisc)
+            return true;
+        static const struct Table
+        {
+            U value[256];
+            Table()
+            {
+                for (U i = 0; i < 256; ++i)
+                {
+                    U v = i;
+                    for (U bit = 0; bit < 8; ++bit)
+                        v = v >> 1 ^ (v & 1 ? 0xd8018001u : 0);
+                    value[i] = v;
+                }
+            }
+        } table;
+        const bool second = sector[15] == 2; // MODE2 form 1 starts at its subheader
+        if (second ? (sector[18] & 0x20) != 0 : sector[15] != 1)
+            return true; // form 2 and mode 0 carry no data checksum we need
+        const U from = second ? 16 : 0, to = second ? 2072 : 2064, stored = Le32(sector + to);
+        U edc = 0;
+        for (U i = from; i < to; ++i)
+            edc = edc >> 8 ^ table.value[(edc ^ sector[i]) & 255];
+        return !stored || edc == stored;
+    }
     // 2048 user bytes of a data sector: behind the 16-byte header of a MODE1
     // raw sector, the 24-byte header of a MODE2 form 1 sector.
     bool ReadData(U sector, unsigned char *out, U inside, U bytes) const
     {
-        const TrackRecord *t = nullptr;
-        for (const auto &track : tracks)
-            if (!track.audio)
-            {
-                t = &track;
-                break;
-            }
+        const auto *t = DataTrack();
         if (!t || sector >= t->length)
             return false;
         U header = 0;
         if (t->sector_bytes == 2352)
         {
-            unsigned char mode = 1;
-            if (!ReadRaw(*t, sector, &mode, 1, 15))
+            unsigned char whole[2352];
+            if (!ReadRaw(*t, sector, whole, safedisc ? sizeof whole : 16, 0) || !Intact(whole))
                 return false;
-            header = mode == 2 ? 24 : 16;
+            header = whole[15] == 2 ? 24 : 16;
         }
         return ReadRaw(*t, sector, out, bytes, header + inside);
     }

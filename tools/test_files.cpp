@@ -160,6 +160,41 @@ int main()
         U id; assert(!volume.Lookup(destination, id) && !volume.Get(id)->size);
     }
     {
+        // A large copy still goes through the file service. Lock the last
+        // byte, then retry: no partial file, and no missing or padded tail.
+        Store volume;
+        Session copy(volume), owner(volume);
+        const char *source = "C:\\source.bin", *target = "C:\\target.bin";
+        constexpr U length = 256 * 1024 + 17;
+        auto *payload = new unsigned char[length];
+        for (U i = 0; i < length; ++i) payload[i] = (i + (i >> 12)) & 255;
+        assert(!volume.Seed(source, payload, length));
+        assert(!owner.Open(source, 3, 3, 3, 0, h, status));
+        const TimeStamp stamp = {0x2a61, 0x43c0, 0};
+        assert(!owner.SetTime(h, 2, stamp));
+        assert(!volume.Attributes(source, 0x21));
+        assert(!owner.Lock(h, length - 1, 1, false));
+        assert(copy.Copy(source, target, true) == 33);
+        U id;
+        assert(volume.Lookup(target, id) == 2);
+        assert(!owner.Close(h));
+
+        // Each write updates metadata and reports a size change. Check
+        // batching without relying on a stopwatch or an exact block size.
+        U writes = 0;
+        assert(volume.AddObserver(&writes, [](void *count, U, U changes) {
+            if (changes & ChangeSize) ++*static_cast<U *>(count);
+        }));
+        assert(!copy.Copy(source, target, true));
+        volume.RemoveObserver(&writes);
+        assert(writes && writes <= length / (32 * 1024) + 1);
+        assert(!volume.Lookup(target, id));
+        const auto *node = volume.Get(id);
+        assert(node->size == length && !memcmp(node->data, payload, length));
+        assert(node->attributes == 0x21 && node->times[2].date == stamp.date && node->times[2].time == stamp.time);
+        delete[] payload;
+    }
+    {
         // Disk full must delete a failed destination and release both handles;
         // the same operation succeeds after space becomes available.
         Store volume;

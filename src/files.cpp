@@ -1539,16 +1539,24 @@ U Session::Copy(const char *source, const char *destination, bool fail_if_exists
     if (error) return error;
     error = Open(to, 2, 0, fail_if_exists ? 1 : 2, node.attributes, output, status);
     if (!error) {
-        // Block by block, so a copy never needs the whole file in memory.
-        unsigned char buffer[8192];
+        // Each write also updates the volume metadata and notifies watchers.
+        // Batch large copies without growing the guest thread's host stack.
+        // Small files and allocation failures keep the original 8 KiB path.
+        unsigned char local[8192];
+        constexpr U limit = 128 * 1024;
+        const U wanted = node.size < limit ? node.size : limit;
+        unsigned char *large = wanted > sizeof local ? AcquireBuffer(wanted) : nullptr;
+        unsigned char *buffer = large ? large : local;
+        const U block = large ? wanted : U(sizeof local);
         for (U remaining = node.size; remaining && !error;) {
-            U want = remaining < sizeof buffer ? remaining : U(sizeof buffer), got = 0, done = 0;
+            U want = remaining < block ? remaining : block, got = 0, done = 0;
             error = Read(input, buffer, want, got);
             if (!error && !got) error = 1117;
             if (!error) error = Write(output, buffer, got, done);
             if (!error && done != got) error = 112;
             if (!error) remaining -= got;
         }
+        ReleaseBuffer(large);
         // 1E1: Get/SetFileTime with only lpLastWriteTime non-null.
         if (!error) error = SetTime(output, 2, node.times[2]);
         Close(output);
