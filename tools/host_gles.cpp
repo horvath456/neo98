@@ -212,6 +212,7 @@ class Gles final : public Gpu::Backend
     std::vector<Framebuffer> framebuffers;
     Gpu::Surface bound[8];
     bool textured[8] = {};
+    unsigned fresh_texture = 0;   // stages set since the last triangle that read them
 
     struct TextureKey
     {
@@ -1176,6 +1177,11 @@ class Gles final : public Gpu::Backend
         Gpu::Surface &source = bound[stage];
         Gpu::Surface given = source;
         given.color_key = source.color_key && keyed;
+        // The picture being drawn as a texture: what it showed when the
+        // texture was set. Programs leave it set without reading it, so this
+        // waits for a triangle that does.
+        const bool fresh = fresh_texture >> stage & 1;
+        fresh_texture &= ~(1u << stage);
         GLuint texture = 0;
         Sampler *sampler = nullptr;
         Resolved out;
@@ -1186,7 +1192,12 @@ class Gles final : public Gpu::Backend
                 for (auto &held : colors)
                 {
                     Color &c = *held;
-                    if (&c == target || !c.dirty || c.surface.bits != (level ? image.levels[level - 1].bits : image.bits)) continue;
+                    if (!c.dirty || c.surface.bits != (level ? image.levels[level - 1].bits : image.bits)) continue;
+                    if (&c == target)
+                    {
+                        if (fresh) Download(c);
+                        continue;
+                    }
                     if (!given.faces && !given.level_count && !given.color_key && !given.fourcc && !given.bump && !given.indexed &&
                         c.width == given.width && c.height == given.height && SameLayout(c.surface, given))
                     {
@@ -1921,19 +1932,7 @@ class Gles final : public Gpu::Backend
         textured[stage] = s != nullptr;
         if (!s) return;
         bound[stage] = *s;
-        // A part of the picture being drawn: the texture is what it shows now.
-        if (!target || !target->dirty) return;
-        for (unsigned face = 0; face < (s->faces ? 6u : 1u); ++face)
-        {
-            const Gpu::Surface &image = s->faces ? s->faces[face] : *s;
-            bool inside = image.bits == target->surface.bits;
-            for (unsigned level = 0; level < std::min(image.level_count, Gpu::Surface::MaxLevels); ++level)
-                inside |= image.levels[level].bits == target->surface.bits;
-            if (!inside) continue;
-            Use use(*this);
-            Download(*target);
-            return;
-        }
+        fresh_texture |= 1u << stage;
     }
     void Draw(const Gpu::Draw &draw, const Gpu::State &state) override
     {

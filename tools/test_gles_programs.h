@@ -143,7 +143,9 @@ template <class Random> class ProgramMaker
             {
                 const bool before = i && std::any_of(values.begin(), values.end(), [&](const Value &v) { return v.type == T && v.number == i - 1; });
                 const bool bump = i && bumps >> (i - 1) & 1;
-                const unsigned what = random.Below(before ? 9 : 3);
+                unsigned what = random.Below(before ? 9 : 3);
+                // Two coordinates: no direction, which a cube would want.
+                if (cubes >> i & 1 && (what == 3 || what == 4 || what == 6)) what = 1;
                 float bound = signed_bound(i);
                 if (what == 0) continue;
                 if (what == 2 && random.OneIn(3)) { Op(65, {To(T, i)}); continue; }
@@ -153,7 +155,6 @@ template <class Random> class ProgramMaker
                 else if (what == 4) Op(70, {To(T, i), From(T, i - 1)});
                 else if (what == 5 && minor > 1) Op(82, {To(T, i), From(T, i - 1)});
                 else if (what == 6 && minor > 1) Op(83, {To(T, i), From(T, i - 1)});
-                // Two coordinates: no direction, which a cube would want.
                 else if (what == 7 && i < 3 && !(cubes >> (i + 1) & 1))
                 {
                     Op(71, {To(T, i), From(T, i - 1, 0xe4, 4)});
