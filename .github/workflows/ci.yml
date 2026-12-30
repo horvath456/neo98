@@ -1,6 +1,10 @@
 name: CI
+# A branch with a pull request is tested by the pull request alone, and a tag
+# by the branch it stands on: every run needs one of GitHub's few Macs. Any
+# other branch: gh workflow run ci.yml --ref BRANCH
 on:
   push:
+    branches: [main, 'integration/**']
   pull_request:
   workflow_dispatch:
 permissions:

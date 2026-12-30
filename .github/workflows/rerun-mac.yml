@@ -1,0 +1,36 @@
+name: Start Mac jobs again
+# GitHub ends a job that found no free Mac for 15 minutes, and the run counts
+# as failed. This starts just those jobs again, up to five attempts in all. A
+# job that ran and failed is left alone. Nothing of the tested branch runs here.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+permissions:
+  actions: write
+  checks: read
+jobs:
+  rerun:
+    name: Jobs without a runner
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Start them again
+        run: |
+          jobs=$(gh api --paginate "$RUN/attempts/$ATTEMPT/jobs" \
+            -q '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and (.steps | length) == 0) | "\(.id) \(.check_run_url)"')
+          while read -r id check; do
+            [ -n "$id" ] || continue
+            if gh api "$check/annotations" -q '.[].message' | grep -q 'not acquired by Runner'; then
+              echo "Job $id found no runner in attempt $ATTEMPT"
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$id/rerun"
+              # One call starts a new attempt of the run; a second one would
+              # be refused while it runs.
+              break
+            fi
+          done <<< "$jobs"
