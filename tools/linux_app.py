@@ -163,7 +163,9 @@ def package(no_build=False, *, release=False, image=False):
     if not no_build:
         build_host(vulkan=os.environ.get('NEO98_WITH_VULKAN', '1') == '1')
         build_fast('neo98_cli.cpp', 'neo98-cli')
-        build_kms_host(vulkan=os.environ.get('NEO98_WITH_VULKAN', '1') == '1')
+        # libjpeg has another name on every distribution, and a PC packs the
+        # pictures for a browser quickly without it.
+        build_kms_host(vulkan=os.environ.get('NEO98_WITH_VULKAN', '1') == '1', with_jpeg=False)
     from check_release_embedded import check_dependencies
     for name in ('neo98-host', 'neo98-cli', 'neo98-kms'):
         binary = ROOT / 'build/native-app' / name

@@ -12,9 +12,11 @@
 #include "vulkan_texture.h"
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 // The same pictures of either renderer (tools/test_gles.py).
 #ifdef NEO98_TEST_GLES
@@ -963,8 +965,7 @@ static void TestScreenPicture(Gpu::Backend &gpu)
             state.render[26] = dither;
             unsigned long long serial = 0, last = 0;
             assert(!HostGles::Picture(s.bits, W, H, serial));
-            for (const bool second : {false, true})
-            {
+            auto paint = [&](bool second) {
                 assert(gpu.Begin(s, nullptr));
                 draw.primitive = second ? Gpu::TriangleList : Gpu::TriangleStrip;
                 draw.vertices = reinterpret_cast<const unsigned char *>(second ? small : quad);
@@ -972,8 +973,26 @@ static void TestScreenPicture(Gpu::Backend &gpu)
                 draw.primitive_count = second ? 1 : 2;
                 gpu.Draw(draw, state);
                 gpu.End();
+            };
+            // Without a wait for the GPU: it says so until it is done.
+            auto progress = HostGles::Progress::Newest;
+            auto soon = [&] {
+                const unsigned *now = nullptr;
+                for (unsigned i = 0; !now && i < 20000; ++i)
+                {
+                    now = HostGles::Picture(s.bits, W, H, serial, &progress);
+                    if (progress != HostGles::Progress::Underway) break;
+                    assert(!now);
+                    std::this_thread::sleep_for(std::chrono::microseconds(100));
+                }
+                return now;
+            };
+            for (const bool second : {false, true})
+            {
+                paint(second);
                 assert(HostGles::CanPresent(s.bits) == (bits != 565));
-                const unsigned *now = HostGles::Picture(s.bits, W, H, serial);
+                const unsigned *now = second ? soon() : HostGles::Picture(s.bits, W, H, serial);
+                assert(progress == HostGles::Progress::Newest);
                 assert((now != nullptr) == (bits != 565));
                 if (!now) continue;
                 const std::vector<unsigned> picture(now, now + size_t(W) * H);
@@ -992,6 +1011,19 @@ static void TestScreenPicture(Gpu::Backend &gpu)
                 for (size_t i = 0; i < want.size(); ++i) differ += ((want[i] ^ picture[i]) & 0xffffff) != 0 || picture[i] >> 24;
                 if (differ) fprintf(stderr, "screen picture: %u bits, dither %d, %u pixels differ\n", bits, dither, differ);
                 assert(!differ);
+            }
+            // The guest paints while the GPU still copies the picture before.
+            paint(false);
+            if (bits != 565 && !HostGles::Picture(s.bits, W, H, serial, &progress))
+            {
+                assert(progress == HostGles::Progress::Underway);
+                paint(true);
+                assert(soon() && progress == HostGles::Progress::Older && serial > last);
+                const unsigned long long older = serial;
+                assert(soon() && progress == HostGles::Progress::Newest && serial > older);
+                paint(false);
+                assert(!HostGles::Picture(s.bits, W, H, serial, &progress) && HostGles::Picture(s.bits, W, H, serial));
+                assert(soon());
             }
             gpu.Release(s.bits, bytes.size() * 4);
             assert(!HostGles::Picture(s.bits, W, H, serial));

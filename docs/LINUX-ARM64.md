@@ -229,7 +229,8 @@ The first line runs the tests of the two engines. This shows whether the
 programs compute the right things; it says nothing about their speed.
 `tools/test_win16_slices_arm64.py` checks 16-bit code on the board itself.
 `tools/test_kms_web_host.py` checks the desktop in the browser, on the PC: every
-pixel the browser has must be the one the host shows.
+pixel the browser has must be the one the host shows. `tools/test_kms_web.py`
+checks moving and still photos there and needs no Windows.
 
 ## Running it on a Raspberry Pi
 
@@ -238,7 +239,7 @@ the Pi and unpack the package:
 
 ```sh
 tar xf neo98-linux-arm64.tar.gz
-sudo apt install --no-install-recommends libsdl2-2.0-0 libinput10 libdrm2 libgbm1 libegl1 libgles2 libwayland-server0 libglib2.0-0
+sudo apt install --no-install-recommends libsdl2-2.0-0 libinput10 libdrm2 libgbm1 libegl1 libgles2 libwayland-server0 libglib2.0-0 libjpeg62-turbo
 sudo usermod -aG video,render,input $USER    # then log in again
 ```
 
@@ -284,4 +285,14 @@ keep it inside the home network or a VPN.
 
 Only the changed parts of the picture are sent, by a thread of its own
 (`tools/host_kms/web.h`). Windows never waits for the network: pictures the
-browser has no room for are left out.
+browser has no room for are left out. What has few colours arrives as it is.
+Moving parts with many colours, such as a game, are sent as JPEG, and pixel for
+pixel once they stand still. On a slow network JPEG gets coarser by itself.
+`NEO98_KMS_WEB_QUALITY` is the best quality it may have (1 to 100, normally 85);
+0 sends every pixel as it is.
+
+A picture of a game with 800 x 600 pixels is 100 KB as JPEG and takes a Pi Zero
+2 W 16 ms; exact it is 1 MB and takes 230 ms. The GPU copies its picture for the
+browser while the game goes on. In the first level of Wonderland, over the
+Pi's WLAN, Chrome shows 27 to 30 pictures a second at 2.5 to 3 MB a second,
+and the game itself reaches about 37. Without a browser it is about 54.

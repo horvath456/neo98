@@ -36,7 +36,7 @@ SUITE = 'bookworm'
 KEYRINGS = ('/usr/share/keyrings/debian-archive-keyring.gpg', '/usr/share/keyrings/debian-archive-keyring.pgp')
 WANTED = ('libc6-dev', 'libstdc++-12-dev', 'linux-libc-dev', 'zlib1g-dev', 'libsdl2-dev', 'libdrm-dev', 'libinput-dev',
           'libudev-dev', 'libgbm-dev', 'libwayland-dev', 'libegl-dev', 'libgles-dev', 'libgdk-pixbuf-2.0-dev',
-          'libglib2.0-dev', 'libgtk-3-dev')
+          'libglib2.0-dev', 'libgtk-3-dev', 'libjpeg62-turbo-dev')
 # Programs, services and data of the target that neither a compiler nor a
 # linker reads.
 LEFT_OUT = re.compile(r'^(adduser|adwaita-icon-theme|bash|binutils.*|bsdutils|ca-certificates|cmake|coreutils|cpp.*|dash|'

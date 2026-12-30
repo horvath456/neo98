@@ -23,7 +23,7 @@ Raspberry Pi Zero 2 W, which a PC builds for, see [LINUX-ARM64.md](LINUX-ARM64.m
 ```sh
 sudo apt install git make patch clang llvm lld libsdl2-dev libgtk-3-dev cmake \
     ninja-build python3-venv pkg-config zlib1g-dev xwayland \
-    libdrm-dev libinput-dev libudev-dev \
+    libdrm-dev libinput-dev libudev-dev libjpeg-dev \
     libvulkan-dev libshaderc-dev glslang-tools mesa-vulkan-drivers \
     qemu-system-x86 mtools cabextract tesseract-ocr curl
 git clone https://github.com/horvath456/neo98.git

@@ -6,6 +6,10 @@
 // The guest never waits for the network. A thread of its own compares,
 // compresses and sends; the host hands it a picture only when the browser has
 // room for one, and pictures in between are left out.
+// What a program paints with few colours goes out as it is. Packing a picture
+// of a game that way takes a Raspberry Pi Zero 2 W 230 ms and leaves 1 MB, as
+// JPEG 16 ms and 100 KB: so tiles like a photo are JPEG while they change, and
+// follow as they are once they stand still.
 // Whoever knows the key in the address (NEO98_KMS_WEB_KEY, otherwise made at
 // the start) sees and controls Windows. The connection is not encrypted: it
 // belongs into the home network or an SSH tunnel.
@@ -15,6 +19,8 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <csetjmp>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +39,9 @@
 #include <unistd.h>
 #include <vector>
 #include <zlib.h>
+#ifdef NEO98_WITH_JPEG
+#include <jpeglib.h>
+#endif
 namespace HostKms
 {
 class Web
@@ -74,7 +83,10 @@ class Web
         short Events() const { return short(POLLIN | (out.empty() ? 0 : POLLOUT)); }
     };
     struct Event { enum Kind { Key, Pointer, Wheel } kind; int a, b, c; };
-    static constexpr unsigned Credits = 2, Visitors = 8;
+    // Pictures on their way to the browser at a time, and one less on a slow
+    // network, where each more is a picture that is seen later.
+    static constexpr unsigned Credits = 3, Visitors = 8;
+    static constexpr unsigned StillMs = 400, SlowMs = 150;
 
     int listener = -1, wake = -1;
     std::string key;
@@ -88,6 +100,7 @@ class Web
     std::vector<uint32_t> handed;
     unsigned handed_w = 0, handed_h = 0;
     unsigned char handed_bands[256] = {};
+    bool handed_whole = false;       // the next one brings every pixel again: `handed` may be anything until then
     bool fresh = false;
     unsigned char pending[256] = {}; // host thread: bands `handed` has not yet
     bool foreign = true;             // host thread: `handed` shows other pixels than the published ones
@@ -102,7 +115,61 @@ class Web
     std::vector<Peer> visitors;
     bool down[256] = {};
     z_stream packer{};
-    std::vector<unsigned char> raw, changed; // changed: the tiles of one band
+    std::vector<unsigned char> raw;
+    // For every tile of the picture.
+    enum : unsigned char { Same, Flat, Photo };
+    std::vector<unsigned char> changed, lossy;  // lossy: the browser has it as JPEG
+    std::vector<unsigned> touched;              // when it was sent last, in ms
+    unsigned across = 0, down_tiles = 0, lossy_tiles = 0;
+    std::vector<unsigned> underway;             // when the pictures without an answer left
+    unsigned last_picture = 0;                  // when something had changed, in ms
+    unsigned lag = 0;                           // ms from sending a picture to the browser's answer
+    int best = 85, quality = 85;                // of JPEG; 0: every pixel as it is
+    std::string photos;                         // the JPEG pictures of a message
+    static unsigned Now()
+    {
+        return unsigned(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+#ifdef NEO98_WITH_JPEG
+    struct Failure { jpeg_error_mgr manager; jmp_buf back; };
+    // A part of `sent` behind the others in `photos`: x y as 16-bit numbers,
+    // the size as a 32-bit one, the file.
+    bool Jpeg(unsigned x, unsigned y, unsigned w, unsigned h)
+    {
+        jpeg_compress_struct c{};
+        Failure failure;
+        unsigned char *bytes = nullptr;
+        unsigned long size = 0;
+        c.err = jpeg_std_error(&failure.manager);
+        failure.manager.error_exit = [](j_common_ptr info) { longjmp(reinterpret_cast<Failure *>(info->err)->back, 1); };
+        if (setjmp(failure.back)) { jpeg_destroy_compress(&c); free(bytes); return false; }
+        jpeg_create_compress(&c);
+        jpeg_mem_dest(&c, &bytes, &size);
+        c.image_width = w; c.image_height = h;
+        c.input_components = 4; c.in_color_space = JCS_EXT_BGRX;
+        jpeg_set_defaults(&c);
+        jpeg_set_quality(&c, quality, TRUE);
+        c.dct_method = JDCT_IFAST;
+        jpeg_start_compress(&c, TRUE);
+        while (c.next_scanline < h)
+        {
+            JSAMPROW rows[16];
+            unsigned count = 0;
+            for (; count < 16 && c.next_scanline + count < h; ++count)
+                rows[count] = reinterpret_cast<JSAMPROW>(&sent[size_t(y + c.next_scanline + count) * width + x]);
+            jpeg_write_scanlines(&c, rows, count);
+        }
+        jpeg_finish_compress(&c);
+        jpeg_destroy_compress(&c);
+        for (const unsigned v : {x, y}) { photos.push_back(char(v)); photos.push_back(char(v >> 8)); }
+        for (unsigned shift = 0; shift < 32; shift += 8) photos.push_back(char(size >> shift));
+        photos.append(reinterpret_cast<char *>(bytes), size);
+        free(bytes);
+        return true;
+    }
+#else
+    bool Jpeg(unsigned, unsigned, unsigned, unsigned) { return false; }
+#endif
 
     static const char *Page();
 
@@ -118,6 +185,10 @@ class Web
         Put({Event::Pointer, -1, -1, 0});
         credits = 0;
         sent_w = sent_h = 0;
+        lossy_tiles = 0;
+        underway.clear();
+        quality = best;
+        lag = 0;
     }
     void Frame(unsigned char kind, const void *data, size_t size)
     {
@@ -178,7 +249,16 @@ class Web
         if (n == 3 && p[0] == 1) { down[p[1]] = p[2]; Put({Event::Key, p[1], p[2] != 0, 0}); }
         else if (n == 6 && p[0] == 2) Put({Event::Pointer, p[1] | p[2] << 8, p[3] | p[4] << 8, p[5] & 7});
         else if (n == 2 && p[0] == 3) Put({Event::Wheel, static_cast<signed char>(p[1]), 0, 0});
-        else if (n == 1 && p[0] == 4 && credits < Credits) ++credits;
+        else if (n == 1 && p[0] == 4 && credits < Credits)
+        {
+            ++credits;
+            if (underway.empty()) return;
+            lag = Now() - underway.front();
+            underway.erase(underway.begin());
+            // A network that does not keep up gets smaller pictures.
+            if (lag > 120) quality = std::max(std::min(best, 40), quality - 8);
+            else if (lag < 60) quality = std::min(best, quality + 2);
+        }
     }
     bool Messages()
     {
@@ -201,70 +281,186 @@ class Web
         viewer.in.erase(0, at);
         return true;
     }
-    // The tiles that differ from what the browser has, neighbours joined:
-    // x y width height as 16-bit numbers, then the pixels as RGBA.
+    // Neighbours of the same colour are rare in a photo or a 3D picture.
+    bool LikePhoto(unsigned x, unsigned y, unsigned w, unsigned h) const
+    {
+        unsigned same = 0, all = 0;
+        for (unsigned row = 0; row < h; row += 2)
+        {
+            const uint32_t *p = &handed[size_t(y + row) * width + x];
+            for (unsigned i = 1; i < w; ++i) same += !((p[i] ^ p[i - 1]) & 0xffffff);
+            all += w - 1;
+        }
+        return same * 2 < all;
+    }
+    void SetLossy(size_t tile, bool on)
+    {
+        lossy_tiles += unsigned(on) - unsigned(lossy[tile]);
+        lossy[tile] = on;
+    }
+    // Tiles beside each other as they are: x y width height as 16-bit
+    // numbers, then the pixels as RGBA.
+    void Exact(unsigned column, unsigned row, unsigned columns)
+    {
+        const unsigned x = column * Tile, y = row * Tile, w = std::min(columns * Tile, width - x), h = std::min(Tile, height - y);
+        for (const unsigned v : {x, y, w, h}) { raw.push_back((unsigned char)v); raw.push_back((unsigned char)(v >> 8)); }
+        size_t at = raw.size();
+        raw.resize(at + size_t(w) * h * 4);
+        for (unsigned line = y; line < y + h; ++line, at += size_t(w) * 4)
+        {
+            const uint32_t *from = &sent[size_t(line) * width + x];
+            auto *to = reinterpret_cast<uint32_t *>(&raw[at]);
+            for (unsigned i = 0; i < w; ++i) to[i] = 0xff000000u | (from[i] & 0xff00) | (from[i] >> 16 & 0xff) | (from[i] & 0xff) << 16;
+        }
+        for (unsigned i = 0; i < columns; ++i) SetLossy(size_t(row) * across + column + i, false);
+    }
+    bool Photograph(unsigned column, unsigned row, unsigned columns, unsigned rows, unsigned now)
+    {
+        const unsigned x = column * Tile, y = row * Tile;
+        if (!Jpeg(x, y, std::min(columns * Tile, width - x), std::min(rows * Tile, height - y))) return false;
+        for (unsigned r = row; r < row + rows; ++r)
+            for (unsigned c = column; c < column + columns; ++c)
+            {
+                const size_t tile = size_t(r) * across + c;
+                SetLossy(tile, true);
+                changed[tile] = Same;
+                touched[tile] = now;
+            }
+        return true;
+    }
+    // Up to `most` tiles that are JPEG in the browser and stand still.
+    void Sharpen(unsigned most, unsigned now)
+    {
+        for (unsigned row = 0; row < down_tiles; ++row)
+            for (unsigned column = 0; column < across; ++column)
+            {
+                const size_t tile = size_t(row) * across + column;
+                unsigned count = 0;
+                while (count < most && column + count < across && lossy[tile + count] && now - touched[tile + count] >= StillMs) ++count;
+                if (count) Exact(column, row, count);
+                if (!(most -= count) || !lossy_tiles) return;
+                column += count;
+            }
+    }
+    // The message for the browser: width and height, the number of JPEG
+    // pictures, these, and the tiles as they are, packed.
+    bool Send(unsigned pictures, unsigned now)
+    {
+        std::vector<unsigned char> packed(6);
+        const unsigned head[] = {width, height, pictures};
+        for (unsigned i = 0; i < 3; ++i) { packed[i * 2] = (unsigned char)head[i]; packed[i * 2 + 1] = (unsigned char)(head[i] >> 8); }
+        packed.insert(packed.end(), photos.begin(), photos.end());
+        if (!raw.empty())
+        {
+            const size_t start = packed.size();
+            packed.resize(start + deflateBound(&packer, uLong(raw.size())));
+            deflateReset(&packer);
+            packer.next_out = packed.data() + start; packer.avail_out = uInt(packed.size() - start);
+            // In pieces, so a click does not wait for a whole picture.
+            for (size_t at = 0; at < raw.size();)
+            {
+                const size_t piece = std::min(raw.size() - at, size_t(256) << 10);
+                packer.next_in = raw.data() + at; packer.avail_in = uInt(piece);
+                at += piece;
+                deflate(&packer, at == raw.size() ? Z_FINISH : Z_NO_FLUSH);
+                if (at < raw.size() && !Messages()) return false;
+            }
+            packed.resize(size_t(packer.next_out - packed.data()));
+        }
+        --credits;
+        underway.push_back(now);
+        Frame(2, packed.data(), packed.size());
+        return true;
+    }
+    // What differs from the picture the browser has.
     bool Picture()
     {
+        const unsigned now = Now();
         const bool whole = sent_w != width || sent_h != height;
-        if (whole) { sent.assign(size_t(width) * height, 0); sent_w = width; sent_h = height; }
-        raw.clear();
-        auto number = [&](unsigned v) { raw.push_back((unsigned char)v); raw.push_back((unsigned char)(v >> 8)); };
-        for (unsigned y = 0; y < height; y += Tile)
+        across = (width + Tile - 1) / Tile; down_tiles = (height + Tile - 1) / Tile;
+        const size_t tiles = size_t(across) * down_tiles;
+        if (whole)
         {
-            const unsigned rows = std::min(Tile, height - y);
-            if (!whole && !handed_bands[std::min(y / Tile, 255u)]) continue;
+            sent.assign(size_t(width) * height, 0); sent_w = width; sent_h = height;
+            lossy.assign(tiles, 0); touched.assign(tiles, now); lossy_tiles = 0;
+        }
+        raw.clear();
+        photos.clear();
+        changed.assign(tiles, whole ? Flat : Same);
+        unsigned photo = 0, left = across, right = 0, top = down_tiles, bottom = 0, any = 0;
+        for (unsigned row = 0; row < down_tiles; ++row)
+        {
+            const unsigned y = row * Tile, rows = std::min(Tile, height - y);
+            if (!whole && !handed_bands[std::min(row, 255u)]) continue;
+            unsigned char *band = &changed[size_t(row) * across];
             // Row by row over the whole width, in the order of the memory:
             // the two pictures are far larger than the cache, and a tile at a
             // time took a quarter of a small processor's work.
-            changed.assign((width + Tile - 1) / Tile, whole);
-            for (unsigned row = y; !whole && row < y + rows; ++row)
+            for (unsigned line = y; !whole && line < y + rows; ++line)
             {
-                const uint32_t *a = &handed[size_t(row) * width], *b = &sent[size_t(row) * width];
+                const uint32_t *a = &handed[size_t(line) * width], *b = &sent[size_t(line) * width];
                 if (!memcmp(a, b, size_t(width) * 4)) continue;
                 for (unsigned x = 0; x < width; x += Tile)
-                    if (!changed[x / Tile] && memcmp(a + x, b + x, std::min(Tile, width - x) * 4)) changed[x / Tile] = 1;
+                    if (!band[x / Tile] && memcmp(a + x, b + x, std::min(Tile, width - x) * 4)) band[x / Tile] = Flat;
             }
-            for (unsigned x = 0; x < width;)
+            for (unsigned column = 0; column < across; ++column)
             {
-                if (!changed[x / Tile]) { x += Tile; continue; }
-                unsigned end = x + Tile;
-                while (end < width && changed[end / Tile]) end += Tile;
-                end = std::min(end, width);
-                number(x); number(y); number(end - x); number(rows);
-                size_t at = raw.size();
-                raw.resize(at + size_t(end - x) * rows * 4);
-                for (unsigned row = y; row < y + rows; ++row)
-                {
-                    const uint32_t *from = &handed[size_t(row) * width + x];
-                    memcpy(&sent[size_t(row) * width + x], from, size_t(end - x) * 4);
-                    auto *to = reinterpret_cast<uint32_t *>(&raw[at]);
-                    for (unsigned i = 0; i < end - x; ++i)
-                        to[i] = 0xff000000u | (from[i] & 0xff00) | (from[i] >> 16 & 0xff) | (from[i] & 0xff) << 16;
-                    at += size_t(end - x) * 4;
-                }
-                x = end;
+                if (!band[column]) continue;
+                ++any;
+                touched[size_t(row) * across + column] = now;
+                const unsigned x = column * Tile, w = std::min(Tile, width - x);
+                if (quality <= 0 || w < 2 || !LikePhoto(x, y, w, rows)) continue;
+                band[column] = Photo;
+                ++photo;
+                left = std::min(left, column); right = std::max(right, column + 1);
+                top = std::min(top, row); bottom = std::max(bottom, row + 1);
             }
+            for (unsigned line = y; !handed_whole && line < y + rows; ++line)
+                for (unsigned column = 0; column < across;)
+                {
+                    unsigned end = column;
+                    while (end < across && band[end]) ++end;
+                    const size_t at = size_t(line) * width + size_t(column) * Tile;
+                    if (end > column) memcpy(&sent[at], &handed[at], (std::min(end * Tile, width) - column * Tile) * size_t(4));
+                    column = end + 1;
+                }
         }
         // Drawn over with the same: nothing to send, the next one may come.
-        if (raw.empty()) return true;
-        std::vector<unsigned char> packed(4 + deflateBound(&packer, uLong(raw.size())));
-        packed[0] = (unsigned char)width; packed[1] = (unsigned char)(width >> 8);
-        packed[2] = (unsigned char)height; packed[3] = (unsigned char)(height >> 8);
-        deflateReset(&packer);
-        packer.next_out = packed.data() + 4; packer.avail_out = uInt(packed.size() - 4);
-        // In pieces, so a click does not wait for a whole picture.
-        for (size_t at = 0; at < raw.size();)
-        {
-            const size_t piece = std::min(raw.size() - at, size_t(256) << 10);
-            packer.next_in = raw.data() + at; packer.avail_in = uInt(piece);
-            at += piece;
-            deflate(&packer, at == raw.size() ? Z_FINISH : Z_NO_FLUSH);
-            if (at < raw.size() && !Messages()) return false;
-        }
-        --credits;
-        Frame(2, packed.data(), size_t(packer.next_out - packed.data()));
-        return true;
+        if (!any) return true;
+        if (handed_whole) std::swap(sent, handed);
+        last_picture = now;
+        unsigned pictures = 0;
+        // Each JPEG costs its tables: a few tiles are quicker as they are, and
+        // one picture around most of a game is quicker than many.
+        if (photo >= 4 && photo * 2 >= (right - left) * (bottom - top)) pictures = Photograph(left, top, right - left, bottom - top, now);
+        else if (photo >= 4)
+            for (unsigned row = top; row < bottom; ++row)
+                for (unsigned column = left; column < right; ++column)
+                {
+                    auto photos_from = [&](unsigned r) {
+                        unsigned count = 0;
+                        while (column + count < right && changed[size_t(r) * across + column + count] == Photo) ++count;
+                        return count;
+                    };
+                    const unsigned columns = photos_from(row);
+                    if (columns < 2) continue;
+                    unsigned rows = 1;
+                    while (row + rows < bottom && photos_from(row + rows) >= columns) ++rows;
+                    pictures += Photograph(column, row, columns, rows, now);
+                }
+        for (unsigned row = 0; row < down_tiles; ++row)
+            for (unsigned column = 0; column < across;)
+            {
+                unsigned end = column;
+                while (end < across && changed[size_t(row) * across + end]) ++end;
+                if (end > column) Exact(column, row, end - column);
+                column = end + 1;
+            }
+        // A few of those that stand still beside what moves.
+        Sharpen(6, now);
+        return Send(pictures, now);
     }
+    bool Room() const { return credits > (lag > SlowMs ? 1u : 0u) && viewer.out.empty(); }
     void Visit(short *events)
     {
         for (size_t i = 0; i < visitors.size(); ++i)
@@ -291,7 +487,7 @@ class Web
         {
             pollfd fds[3 + Visitors] = {{wake, POLLIN, 0}, {listener, POLLIN, 0}, {viewer.fd, viewer.Events(), 0}};
             for (size_t i = 0; i < visitors.size(); ++i) fds[3 + i] = {visitors[i].fd, visitors[i].Events(), 0};
-            if (poll(fds, nfds_t(3 + visitors.size()), -1) < 0)
+            if (poll(fds, nfds_t(3 + visitors.size()), lossy_tiles ? 100 : -1) < 0)
             {
                 if (errno == EINTR) continue;
                 return;
@@ -315,7 +511,7 @@ class Web
                 }
             }
             if (viewer.fd < 0) continue;
-            if (credits && viewer.out.empty())
+            if (Room())
             {
                 bool got = false;
                 {
@@ -323,9 +519,17 @@ class Web
                     if (fresh) { width = handed_w; height = handed_h; fresh = false; got = true; }
                 }
                 if (got && !Picture()) { Drop(); continue; }
+                // Nothing moves any more, though a program may still draw the
+                // same again and again: what is JPEG in the browser as it is.
+                if (const unsigned now = Now(); lossy_tiles && now - last_picture >= StillMs)
+                {
+                    raw.clear(); photos.clear();
+                    Sharpen(64, now);
+                    if (!raw.empty() && !Send(0, now)) { Drop(); continue; }
+                }
             }
             if (!viewer.Flush()) { Drop(); continue; }
-            if (credits && viewer.out.empty())
+            if (Room())
             {
                 std::lock_guard<std::mutex> hold(lock);
                 if (!fresh) wants = true;
@@ -355,6 +559,12 @@ class Web
     bool Start(unsigned port, std::string &error)
     {
         if (const char *given = getenv("NEO98_KMS_WEB_KEY")) key = given;
+        // NEO98_KMS_WEB_QUALITY: 1 to 100 for JPEG, 0 for none.
+        if (const char *given = getenv("NEO98_KMS_WEB_QUALITY")) best = std::clamp(int(strtol(given, nullptr, 10)), 0, 100);
+#ifndef NEO98_WITH_JPEG
+        best = 0;
+#endif
+        quality = best;
         if (key.empty())
         {
             unsigned char bytes[12];
@@ -412,6 +622,7 @@ class Web
                     memcpy(&handed[at], pixels + at, size_t(std::min(Tile, h - y)) * w * 4);
             }
             memcpy(handed_bands, pending, sizeof pending);
+            handed_whole = foreign;
             memset(pending, 0, sizeof pending);
             handed_w = w; handed_h = h;
             fresh = true;
@@ -470,11 +681,20 @@ function fit(){
 }
 addEventListener('resize',fit);
 let chain=Promise.resolve();
-async function draw(buffer){
- const head=new DataView(buffer),w=head.getUint16(0,true),h=head.getUint16(2,true);
- const plain=await new Response(new Blob([new Uint8Array(buffer,4)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+async function unpack(buffer){
+ const head=new DataView(buffer),w=head.getUint16(0,true),h=head.getUint16(2,true),photos=[];
+ let at=6;
+ for(let i=head.getUint16(4,true);i;--i){
+  const x=head.getUint16(at,true),y=head.getUint16(at+2,true),size=head.getUint32(at+4,true);
+  photos.push(createImageBitmap(new Blob([new Uint8Array(buffer,at+8,size)],{type:'image/jpeg'})).then(image=>({x,y,image})));
+  at+=8+size}
+ const plain=at<buffer.byteLength?await new Response(new Blob([new Uint8Array(buffer,at)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer():new ArrayBuffer(0);
+ return{w,h,plain,photos:await Promise.all(photos)};
+}
+function draw({w,h,plain,photos}){
  if(canvas.width!==w||canvas.height!==h||canvas.style.display!=='block'){
   canvas.width=w;canvas.height=h;canvas.style.display='block';note.style.display='none';fit();canvas.focus()}
+ for(const{x,y,image}of photos){paint.drawImage(image,x,y);image.close()}
  const view=new DataView(plain);
  for(let at=0;at<plain.byteLength;){
   const x=view.getUint16(at,true),y=view.getUint16(at+2,true),tw=view.getUint16(at+4,true),th=view.getUint16(at+6,true);
@@ -482,7 +702,9 @@ async function draw(buffer){
   at+=8+tw*th*4}
  send(4);
 }
-socket.onmessage=e=>{chain=chain.then(()=>draw(e.data)).catch(error=>{note.textContent=String(error);socket.close()})};
+// Unpacked side by side, drawn one after another.
+socket.onmessage=e=>{const ready=unpack(e.data);ready.catch(()=>{});
+ chain=chain.then(()=>ready).then(draw).catch(error=>{note.textContent=String(error);socket.close()})};
 const held=new Set();
 function key(e,down){
  const code=usage[e.code];

@@ -15,8 +15,12 @@ Gpu::Backend *Install(bool software);
 // guest's bytes stay as they are; ReadScanout writes them (User::HostScanout).
 // Null where the size or the format does not fit. The pixels are valid until
 // the guest runs again, and `serial` is a new one for every new picture.
+// With `progress` nobody waits for the GPU: Underway (and null) says that it
+// still copies, ask again soon; Older that the guest has a newer picture than
+// this one by now.
+enum class Progress { Newest, Underway, Older };
 Gpu::Backend *Installed();
 bool CanPresent(const unsigned char *bits);
 void ReadScanout(const unsigned char *bits);
-const unsigned *Picture(const unsigned char *bits, int width, int height, unsigned long long &serial);
+const unsigned *Picture(const unsigned char *bits, int width, int height, unsigned long long &serial, Progress *progress = nullptr);
 }

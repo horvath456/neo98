@@ -256,6 +256,7 @@ int main(int argc, char **argv)
     unsigned long long direct_serial = 0;
 #ifdef NEO98_WITH_GLES
     unsigned long long copied_serial = 0;   // the same for one that came through memory
+    auto copy_progress = HostGles::Progress::Newest;
 #endif
     const void *last_console = nullptr;
     auto last_present = std::chrono::steady_clock::now() - std::chrono::seconds(1);
@@ -264,7 +265,11 @@ int main(int argc, char **argv)
         // A picture only the browser sees is put together when the browser
         // has shown the last one, at most sixty times a second. Without a
         // browser a few a second keep the windows Neo98 draws itself painted.
-        if (!force && web.On() && !output->Seen())
+        bool copying = false;
+#ifdef NEO98_WITH_GLES
+        copying = copy_progress == HostGles::Progress::Underway;
+#endif
+        if (!force && !copying && web.On() && !output->Seen())
         {
             static auto last = std::chrono::steady_clock::time_point{};
             const auto time = std::chrono::steady_clock::now();
@@ -279,6 +284,9 @@ int main(int argc, char **argv)
         dirty |= console != last_console || console;
         last_console = console;
         dirty |= web.Behind();
+#ifdef NEO98_WITH_GLES
+        dirty |= std::exchange(copy_progress, HostGles::Progress::Newest) != HostGles::Progress::Newest;
+#endif
         int width = 800, height = 600;
         const uint32_t *pixels = reinterpret_cast<const uint32_t *>(console);
         if (!pixels) User::PixelsSize(width, height);
@@ -337,7 +345,11 @@ int main(int argc, char **argv)
         if (gles_pictures && !pixels && areas.empty() && User::DeferScreenRead())
         {
             unsigned long long serial = 0;
-            pixels = HostGles::Picture(User::ScanoutBits(), width, height, serial);
+            // The GPU copies it while the program goes on. Waiting for that
+            // took a game on a Raspberry Pi Zero 2 W from 50 pictures a second
+            // to 30.
+            pixels = HostGles::Picture(User::ScanoutBits(), width, height, serial, force ? nullptr : &copy_progress);
+            if (copy_progress == HostGles::Progress::Underway) { copied_serial = in_browser; return; }
             from_gpu = pixels != nullptr;
             // A program that computes for a while: the picture is out already.
             if (from_gpu)

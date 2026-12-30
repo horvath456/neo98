@@ -477,11 +477,21 @@ class Gles final : public Gpu::Backend
     const SharedPicture *lent = nullptr;
     unsigned long long lent_serial = 0;
     std::vector<unsigned> shown;
+    // One the GPU still works on.
+    const SharedPicture *coming = nullptr;
+    unsigned long long coming_serial = 0;
+    EGLSyncKHR coming_fence = EGL_NO_SYNC_KHR;
     void TakeBack()
     {
         if (lent) lent->EndRead();
         lent = nullptr;
         lent_serial = 0;
+    }
+    void ForgetComing()
+    {
+        if (coming_fence != EGL_NO_SYNC_KHR) destroy_sync(display, coming_fence);
+        coming_fence = EGL_NO_SYNC_KHR;
+        coming = nullptr;
     }
     GLuint copy_program[CopyingEnd] = {};
     GLuint CopyProgram(Copying how)
@@ -523,6 +533,7 @@ class Gles final : public Gpu::Backend
         {
             const size_t oldest = shared[0]->used < shared[1]->used ? 0 : 1;
             if (lent == shared[oldest].get()) TakeBack();
+            if (coming == shared[oldest].get()) ForgetComing();
             DropTextureName(shared[oldest]->texture);
             shared.erase(shared.begin() + long(oldest));
         }
@@ -542,13 +553,14 @@ class Gles final : public Gpu::Backend
         shared.push_back(std::move(made));
         return shared.back().get();
     }
-    SharedPicture *CopyToShared(Color &c, const int (&r)[4], Copying how)
+    SharedPicture *CopyToShared(Color &c, const int (&r)[4], Copying how, bool finish = true)
     {
         if (!shares) return nullptr;
         SharedPicture *to = SharedOf(c.width, c.height, how >= To565);
         const GLuint program = to ? CopyProgram(how) : 0;
         if (!program) return nullptr;
         if (lent == to) TakeBack();
+        if (coming == to) ForgetComing();
         Sampler plain;
         plain.wrap_s = plain.wrap_t = GL_CLAMP_TO_EDGE;
         plain.mag = plain.min = GL_NEAREST;
@@ -575,7 +587,7 @@ class Gles final : public Gpu::Backend
         }
         gl.arrays = 1;
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        glFinish();
+        if (finish) glFinish();
         return to;
     }
     // The picture of the GPU goes into the guest's bytes.
@@ -1807,6 +1819,7 @@ class Gles final : public Gpu::Backend
             eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             for (const Sent &s : sent) destroy_sync(display, s.fence);
             sent.clear();
+            ForgetComing();
             if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context);
             eglTerminate(display);
         }
@@ -2602,10 +2615,21 @@ class Gles final : public Gpu::Backend
     bool CanScanout(const unsigned char *bits) const override { return ScreenPicture(bits) != nullptr; }
     // Its pixels as the screen wants them, blue in the lowest byte and the
     // highest one 0. They stay valid until the next call of the renderer.
-    const unsigned *Shown(const unsigned char *bits, int w, int h, unsigned long long &serial)
+    const unsigned *Shown(const unsigned char *bits, int w, int h, unsigned long long &serial, Progress *progress)
     {
+        if (progress) *progress = Progress::Newest;
         Color *c = ScreenPicture(bits);
         if (!c || c->width != w || c->height != h || c->surface.width != w || c->surface.height != h) return nullptr;
+        if (progress && coming && coming->width == w && coming->height == h)
+        {
+            if (wait_sync(display, coming_fence, 0, 0) == EGL_TIMEOUT_EXPIRED_KHR) { *progress = Progress::Underway; return nullptr; }
+            TakeBack();
+            lent = coming;
+            serial = lent_serial = coming_serial;
+            ForgetComing();
+            if (serial != c->serial) *progress = Progress::Older;
+            return reinterpret_cast<const unsigned *>(lent->BeginRead());
+        }
         Use use(*this);
         if (c == target) FlushBatch();
         serial = c->serial;
@@ -2614,8 +2638,18 @@ class Gles final : public Gpu::Backend
         TakeBack();
         const bool steps = c->surface.bit_count == 16 && !Dithers(c->surface, c->dither);
         const int whole[4] = {0, 0, w, h};
-        if (const SharedPicture *copy = CopyToShared(*c, whole, steps ? ForScreenSteps : ForScreen); copy && copy->pitch == w * 4)
+        const bool later = progress && create_sync;
+        if (const SharedPicture *copy = CopyToShared(*c, whole, steps ? ForScreenSteps : ForScreen, !later); copy && copy->pitch == w * 4)
         {
+            if (later && (coming_fence = create_sync(display, EGL_SYNC_FENCE_KHR, nullptr)) != EGL_NO_SYNC_KHR)
+            {
+                glFlush();
+                coming = copy;
+                coming_serial = serial;
+                *progress = Progress::Underway;
+                return nullptr;
+            }
+            if (later) glFinish();
             lent = copy;
             lent_serial = serial;
             return reinterpret_cast<const unsigned *>(copy->BeginRead());
@@ -2745,6 +2779,6 @@ void ReadScanout(const unsigned char *bits)
     s.bits = const_cast<unsigned char *>(bits);
     installed->Sync(s, false);
 }
-const unsigned *Picture(const unsigned char *bits, int width, int height, unsigned long long &serial)
-{ return installed ? installed->Shown(bits, width, height, serial) : nullptr; }
+const unsigned *Picture(const unsigned char *bits, int width, int height, unsigned long long &serial, Progress *progress)
+{ return installed ? installed->Shown(bits, width, height, serial, progress) : nullptr; }
 } // namespace HostGles

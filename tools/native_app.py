@@ -926,7 +926,7 @@ def wayland_protocols():
     return out, objects, list(objects)
 
 
-def build_kms_host(*, vulkan=None, host_media=None):
+def build_kms_host(*, vulkan=None, host_media=None, with_jpeg=True):
     """neo98-kms, the Linux host without X11 or GTK: DRM/KMS, libinput and
     SDL for sound only (tools/neo98_kms.cpp).
 
@@ -983,9 +983,22 @@ def build_kms_host(*, vulkan=None, host_media=None):
     if with_gles(True):
         extra += gles_objects(extra)
         cflags += ['-DNEO98_WITH_GLES']
+    jpeg_flags, jpeg_libs = jpeg() if with_jpeg else ([], [])
+    cflags += jpeg_flags
+    libs += jpeg_libs
     extra += dos_vm_objects(FAST_FLAGS, cache)
     cflags += ['-DNEO98_WITH_DOSBOX']
     return build_fast('neo98_kms.cpp', 'neo98-kms', compile_flags=cflags, link_flags=['-lz', *libs], extra_inputs=extra)
+
+
+def jpeg():
+    """The flags for libjpeg-turbo, with which the browser view of neo98-kms
+    sends moving pictures (tools/host_kms/web.h). It does without."""
+    if subprocess.run(['pkg-config', '--exists', 'libjpeg'], env=neo98.tool_environment()).returncode:
+        return [], []
+    flags = {kind: subprocess.check_output(['pkg-config', kind, 'libjpeg'], text=True, env=neo98.tool_environment()).split()
+             for kind in ('--cflags', '--libs')}
+    return ['-DNEO98_WITH_JPEG', *flags['--cflags']], flags['--libs']
 
 
 def linux_gtk_flags():

@@ -20,7 +20,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 
 # Debian's names of the libraries the two programs link.
 PACKAGES = ('libsdl2-2.0-0', 'libinput10', 'libdrm2', 'libgbm1', 'libegl1', 'libgles2', 'libwayland-server0',
-            'libglib2.0-0', 'zlib1g')
+            'libglib2.0-0', 'libjpeg62-turbo', 'zlib1g')
 LAUNCHER = '''#!/bin/sh
 # neo98 [options]        Windows on the screen; start it from a text console.
 # neo98 --web [options]  the same in a web browser of the home network.

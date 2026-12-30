@@ -3,7 +3,7 @@
 """The browser view of neo98-kms (tools/host_kms/web.h).
 
 A client in this file takes the place of the browser: it puts the picture
-together from the tiles the host sends and presses keys and mouse buttons in
+together from the tiles the host sends (tools/test_kms_web.py has more of them) and presses keys and mouse buttons in
 Notepad. The host writes its own picture to a file at the same time
 (shot= of NEO98_HOST_INPUT). Both have to agree in every pixel, so a changed
 part of the screen that was not passed on (User::TakePublishedBands), or a tile
@@ -23,6 +23,7 @@ if _sys.platform != 'linux':
     _skip('this test requires the Linux host')
 import argparse
 import base64
+import io
 import os
 import signal
 import socket
@@ -52,6 +53,7 @@ class Browser:
         self.socket.settimeout(0.02)
         self.data, self.status, self.closed = b'', '', False
         self.rows, self.size, self.history, self.pictures = None, None, [], 0
+        self.photos = self.bytes = 0
         nonce = base64.b64encode(os.urandom(16)).decode()
         self.socket.sendall((f'GET /ws?{key} HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
                              f'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {nonce}\r\n\r\n').encode())
@@ -73,10 +75,22 @@ class Browser:
         self.send(1, usage, 0)
 
     def draw(self, message):
-        width, height = struct.unpack_from('<HH', message)
-        plain = zlib.decompress(message[4:], -15)
+        width, height, photos = struct.unpack_from('<HHH', message)
         if self.size != (width, height):
             self.size, self.rows = (width, height), bytearray(width * height * 4)
+        at = 6
+        for _ in range(photos):
+            from PIL import Image
+            x, y, size = struct.unpack_from('<HHI', message, at)
+            image = Image.open(io.BytesIO(message[at + 8:at + 8 + size])).convert('RGBA')
+            pixels, w = image.tobytes(), image.width
+            for row in range(image.height):
+                start = ((y + row) * width + x) * 4
+                self.rows[start:start + w * 4] = pixels[row * w * 4:(row + 1) * w * 4]
+            at += 8 + size
+        self.photos += photos
+        self.bytes += len(message)
+        plain = zlib.decompress(message[at:], -15) if at < len(message) else b''
         at = 0
         while at < len(plain):
             x, y, w, h = struct.unpack_from('<4H', plain, at)
