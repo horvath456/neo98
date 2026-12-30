@@ -276,7 +276,10 @@ void RandomGlide(Case &c, Case::One &o, Random &random)
     }
     g.constant_color = random.Color(); g.constant_split = random.OneIn(2); g.constant_other = random.Color();
     if (random.OneIn(3)) { g.alpha_test = random.Below(8); g.alpha_reference = random.Below(256); }
-    g.alpha_bit_test = random.OneIn(10);
+    // The lowest bit of an alpha that is interpolated or filtered is rounding.
+    g.alpha_bit_test = random.OneIn(10) && g.alpha_other;
+    if (g.alpha_bit_test)
+        for (auto &t : g.tmu) t.min_bilinear = t.mag_bilinear = false;
     if (random.OneIn(2)) { g.fog_mode = random.Below(5) | (random.OneIn(4) ? 0x100 : 0) | (random.OneIn(4) ? 0x200 : 0); g.fog_color = random.Color(); }
     for (unsigned i = 0; i < 64; ++i) g.fog_table[i] = (unsigned char)std::min(255u, i * 5);
     g.depth_mode = c.with_depth ? random.Below(3) : 0;
@@ -300,6 +303,10 @@ void RandomGlide(Case &c, Case::One &o, Random &random)
         o.glide_vertices.push_back(v);
     }
 }
+// Mesa's software Vulkan (seen with LLVM 20 and 21) makes the colours of a
+// triangle black where the viewport cuts it. The GPU's Vulkan and OpenGL ES on
+// either agree, so only its screen coordinates get the whole picture.
+bool software_vulkan = false;
 void RandomDraw(Case &c, Random &random)
 {
     c.draws.emplace_back();
@@ -315,6 +322,7 @@ void RandomDraw(Case &c, Random &random)
     for (unsigned i = 0; i < sets; ++i) fvf |= (random.OneIn(2) ? 0 : 1 + random.Below(2)) << (16 + 2 * i);
     Say(c, "\n  fvf %x", fvf);
     RandomState(c, o, random);
+    if (software_vulkan && kind == 0) { o.state.viewport_x = o.state.viewport_y = 0; o.state.viewport_width = o.state.viewport_height = Size; }
     RandomStages(c, o, random, sets);
     const auto f = Gpu::VertexLayout::Of(fvf);
     const unsigned stride = f.stride + 4 * random.Below(2);
@@ -569,6 +577,7 @@ int main(int argc, char **argv)
     Gpu::Backend *vulkan = HostVulkan::Install(), *gles = HostGles::Install(true);
     if (!vulkan || !gles) { puts("SKIP: this needs both renderers"); return 77; }
     printf("%s\n%s\n", vulkan->Name(), gles->Name());
+    software_vulkan = strstr(vulkan->Name(), "llvmpipe") != nullptr;
     const unsigned first = argc > 1 ? unsigned(atoi(argv[1])) : 0, count = argc > 2 ? unsigned(atoi(argv[2])) : argc > 1 ? 1 : 400;
     const double allowed = argc > 3 ? atof(argv[3]) / 100 : .03;
     const char *out = getenv("NEO98_GLES_RANDOM_OUT");
