@@ -19,6 +19,25 @@ file that is started. A program started by a batch file (Arachne by
 `ARACHNE.BAT`) runs in the machine of the batch file, so the page belongs
 to the batch file's properties.
 
+### Optional loopback gateway (macOS app)
+
+Quit the app completely. Add `net.gateway_port = PORT` to `settings.ini`,
+using one decimal port from 1 to 65535, then relaunch. The Network menu
+shows the endpoint. Windows TCP clients can reach only `127.0.0.1` on
+that port. Configure the client separately: the host does not provide a
+proxy, redirect traffic or fall back to direct connections.
+
+This mode disables host DNS lookups for guest sockets, UDP traffic, ICMP,
+listeners, Wi-Fi controls, serial forwarding and both DOS providers above,
+even when enabled in a PIF. Game machines inherit the app restriction. A
+conflicting game port, duplicate entry or invalid port value stops startup.
+Remove the entry and relaunch to return to ordinary network controls.
+
+This is a guest socket policy, not a sandbox for the host process or its
+other services. A loopback port does not authenticate a service: another
+process could bind it after the gateway exits. Use independent isolation
+for untrusted guests. Other hosts and older versions may ignore this setting.
+
 ## The modem
 
 A Hayes modem on the chosen COM port (`tools/host_modem.h`, the line of the

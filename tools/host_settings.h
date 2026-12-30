@@ -15,6 +15,7 @@
 // online = 1 Network > Internet connected
 // net.listen = 127.0.0.1 Network > Allow LAN connections; any opens all interfaces
 // net.wifi = 0 Network > Wi-Fi in Windows
+// net.gateway_port = PORT macOS app: restrict guest TCP to one loopback port
 // audio.microphone = 1 Machine > Microphone in Windows
 // audio.soundfont = /path/to.sf2 Machine > MIDI instruments, or "included" for the one Neo98 comes with; without it the built-in tones
 // audio.soundfont.extra = /path/to.sf2 the same menu, the SoundFont of User Bank 1
@@ -67,6 +68,7 @@ struct Settings
     bool fullscreen = false, online = true;
     unsigned refresh = HostRefresh::Usual;
     std::string net_listen = "127.0.0.1";
+    int gateway_port = 0;   // absent: normal networking; negative: invalid setting
     bool wifi = false;
     // Windows sees the microphone of the host as its recording device.
     bool microphone = true;
@@ -221,6 +223,14 @@ inline std::string Trim(const std::string &text)
     return text.substr(from, to - from);
 }
 
+// Zero is reserved for an absent gateway setting, never a parsed value.
+inline int GatewayPort(const std::string &value)
+{
+    if (value.empty() || value.size() > 5 || value.find_first_not_of("0123456789") != std::string::npos) return -1;
+    const int port = atoi(value.c_str());
+    return port > 0 && port <= 65535 ? port : -1;
+}
+
 inline bool Load(Settings &settings)
 {
     settings = Settings();
@@ -264,6 +274,8 @@ inline bool Load(Settings &settings)
             settings.seamless_dock = atoi(value.c_str()) != 0;
         else if (name == "net.listen")
             settings.net_listen = value;
+        else if (name == "net.gateway_port")
+            settings.gateway_port = settings.gateway_port ? -1 : GatewayPort(value);
         else if (name == "net.wifi")
             settings.wifi = atoi(value.c_str()) != 0;
         else if (name == "audio.microphone")
@@ -338,6 +350,7 @@ inline bool Save(const Settings &settings)
     fprintf(file, "online = %d\n", settings.online ? 1 : 0);
     fprintf(file, "net.listen = %s\n", settings.net_listen.c_str());
     fprintf(file, "net.wifi = %d\n", settings.wifi ? 1 : 0);
+    if (settings.gateway_port) fprintf(file, "net.gateway_port = %d\n", settings.gateway_port);
     fprintf(file, "audio.microphone = %d\n", settings.microphone ? 1 : 0);
     if (!settings.soundfont.empty()) fprintf(file, "audio.soundfont = %s\n", settings.soundfont.c_str());
     if (!settings.extra_soundfont.empty()) fprintf(file, "audio.soundfont.extra = %s\n", settings.extra_soundfont.c_str());

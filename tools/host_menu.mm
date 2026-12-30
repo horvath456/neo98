@@ -741,6 +741,7 @@ void Update(const State &state)
         drive_info.title = state.drive_d.empty() ? Tr(d) : [NSString stringWithUTF8String:d.c_str()];
         for (int port = 0; port < 4; ++port)
         {
+            com_items[port].enabled = !state.gateway_port;
             com_endpoints[port] = state.com[port];
             const std::string line = "COM" + std::to_string(port + 1) + ": " +
                                      (state.com[port].empty() ? std::string(Tr(@"disconnected").UTF8String) : state.com[port]) + " …";
@@ -774,6 +775,7 @@ void Update(const State &state)
         state_load_item.enabled = state.states_last;
         state_info.hidden = !state.states || state.states_blocked.empty();
         state_info.title = Tr(state.states_blocked);
+        online_item.enabled = listen_item.enabled = wifi_item.enabled = !state.gateway_port;
         online_state = state.online;
         listen_lan = state.net_listen.compare(0, 4, "127.") != 0;
         listen_item.state = listen_lan ? NSControlStateValueOn : NSControlStateValueOff;
@@ -788,7 +790,8 @@ void Update(const State &state)
         microphone_state = state.microphone;
         microphone_item.state = state.microphone ? NSControlStateValueOn : NSControlStateValueOff;
         const std::string address = state.online && !state.address.empty() ? state.address : Tr(@"disconnected").UTF8String;
-        network_info.title = Tr(@"Network adapter: %@", address);
+        network_info.title = state.gateway_port ? Tr(@"Gateway only: %@", "127.0.0.1:" + std::to_string(state.gateway_port))
+                                                : Tr(@"Network adapter: %@", address);
     }
 }
 

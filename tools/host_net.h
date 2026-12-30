@@ -57,8 +57,11 @@ using NetHost::U;
 class PosixSockets : public NetHost::Sockets
 {
   public:
-    PosixSockets()
+    // A nonzero gateway port is a lifetime restriction, not a cable state.
+    // Only TCP clients of that one IPv4 loopback endpoint are allowed.
+    explicit PosixSockets(U gateway_port = 0) : gateway(gateway_port)
     {
+        if (gateway) { online = false; return; }
         ConfigureListen("127.0.0.1");
         // Runners without a menu (the probe of tools/test_network_cable_guest.py)
         // pull the cable with NEO98_NET_OFFLINE=1; NEO98_NET_CONNECT_TIMEOUT
@@ -78,6 +81,7 @@ class PosixSockets : public NetHost::Sockets
     // Startup: the existing environment override wins over machine/CLI settings.
     bool ConfigureListen(const std::string &policy)
     {
+        if (gateway) return true;
         const char *override = getenv("NEO98_NET_LISTEN");
         return SetListen(override && *override ? override : policy.c_str());
     }
@@ -85,7 +89,7 @@ class PosixSockets : public NetHost::Sockets
     bool SetListen(const char *policy)
     {
         U address;
-        if (!ParseListen(policy, address)) return false;
+        if (!ParseListen(policy, address) || (gateway && address != Loopback)) return false;
         listen_address = address;
         return true;
     }
@@ -124,6 +128,7 @@ class PosixSockets : public NetHost::Sockets
     unsigned connect_timeout = 21;
     void SetOnline(bool on)
     {
+        if (gateway) return;
         if (!on)
         {
             // The host's own addresses stay local while the cable is out.
@@ -143,6 +148,7 @@ class PosixSockets : public NetHost::Sockets
     bool Online() override { return online; }
     int OpenIcmp() override
     {
+        if (gateway) return -NetHost::Access;
         const int fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
         if (getenv("NEO98_TRACE_NET")) fprintf(stderr, "NET ICMP fd=%d errno=%d\n", fd, fd < 0 ? errno : 0);
         if (fd < 0) return -Map(errno);
@@ -171,12 +177,23 @@ class PosixSockets : public NetHost::Sockets
     }
     int Bind(int id, U address, U port) override
     {
+        if (gateway)
+        {
+            // Winsock binds clients to a wildcard before connecting.
+            if (port || (address && address != Loopback)) return -NetHost::Access;
+            address = Loopback;
+        }
         const sockaddr_in in = Address(address, port);
         return Result(::bind(Fd(id), (const sockaddr *)&in, sizeof in));
     }
-    int Listen(int id, int backlog) override { return Result(::listen(Fd(id), backlog > 0 ? backlog : 5)); }
+    int Listen(int id, int backlog) override
+    {
+        if (gateway) return -NetHost::Access;
+        return Result(::listen(Fd(id), backlog > 0 ? backlog : 5));
+    }
     int Accept(int id, U &address, U &port) override
     {
+        if (gateway) return -NetHost::Access;
         sockaddr_in in{};
         socklen_t length = sizeof in;
         const int fd = ::accept(Fd(id), (sockaddr *)&in, &length);
@@ -204,6 +221,7 @@ class PosixSockets : public NetHost::Sockets
     {
         if (id < 0 || (size_t)id >= held.size()) return -NetHost::Invalid;
         auto &h = held[id];
+        if (gateway && (!h.stream || address != Loopback || port != gateway || port > 65535)) return -NetHost::Access;
         h.peer = address;
         h.peer_port = port;
         // A stream to the network without the cable: the SYN goes nowhere.
@@ -219,6 +237,7 @@ class PosixSockets : public NetHost::Sockets
     }
     int Send(int id, const void *data, U bytes, int flags) override
     {
+        if (gateway && !GatewayStream(id)) return -NetHost::Access;
         if (Cut(id))
         {
             if (Held_(id).waiting || Held_(id).timed_out) return -NetHost::NotConnected;
@@ -232,6 +251,7 @@ class PosixSockets : public NetHost::Sockets
     }
     int SendTo(int id, const void *data, U bytes, int flags, U address, U port) override
     {
+        if (gateway) return -NetHost::Access;
         if (!online && !Local(address)) return (int)bytes;   // lost on the wire
 #if defined(__linux__)
         // Linux writes its own identifier into an echo request of a ping
@@ -245,6 +265,7 @@ class PosixSockets : public NetHost::Sockets
     }
     int Receive(int id, void *data, U bytes, int flags, U *address, U *port) override
     {
+        if (gateway && !GatewayStream(id)) return -NetHost::Access;
         if (Cut(id))
             return Held_(id).waiting || Held_(id).timed_out ? -NetHost::NotConnected : -NetHost::WouldBlock;
         if (!online) Drop(id);
@@ -316,6 +337,7 @@ class PosixSockets : public NetHost::Sockets
     }
     int Membership(int id, bool join, U group, U local) override
     {
+        if (gateway) return -NetHost::Access;
         ip_mreq request{};
         request.imr_multiaddr.s_addr = htonl(group);
         request.imr_interface.s_addr = htonl(local);
@@ -440,6 +462,7 @@ class PosixSockets : public NetHost::Sockets
     }
     int Query(const char *name, U address) override
     {
+        if (gateway) return -1;
         std::lock_guard<std::mutex> hold(lock);
         int ticket = -1;
         for (size_t i = 0; i < lookups.size(); ++i)
@@ -492,6 +515,7 @@ class PosixSockets : public NetHost::Sockets
     }
     U Interfaces(NetHost::Interface *out, U capacity) override
     {
+        if (gateway) return 0;  // The guest stack supplies loopback itself.
         ifaddrs *list = nullptr;
         if (getifaddrs(&list)) return 0;
         U count = 0;
@@ -584,11 +608,11 @@ class PosixSockets : public NetHost::Sockets
     }
     bool HostName(char *name, U size) override
     {
-        if (gethostname(name, size)) return false;
+        if (gateway || gethostname(name, size)) return false;
         name[size - 1] = 0;
         return true;
     }
-    U ListenAddress(U address) override { return address ? address : listen_address; }
+    U ListenAddress(U address) override { return address && !gateway ? address : listen_address; }
 
   private:
     struct Answered
@@ -645,7 +669,9 @@ class PosixSockets : public NetHost::Sockets
         name[size - 1] = 0;
         return true;
     }
-    U listen_address = 0x7f000001;
+    static constexpr U Loopback = 0x7f000001;
+    const U gateway;
+    U listen_address = Loopback;
     // The cable, and what each socket has to do with it.
     std::atomic<bool> online{true};
     std::vector<U> own;   // the host's addresses when the cable was pulled
@@ -663,6 +689,11 @@ class PosixSockets : public NetHost::Sockets
     };
     std::vector<Held> held;
     const Held &Held_(int id) const { return held[id]; }
+    bool GatewayStream(int id) const
+    {
+        return id >= 0 && (size_t)id < held.size() && held[id].stream &&
+               held[id].peer == Loopback && held[id].peer_port == gateway;
+    }
 #if defined(__linux__)
     // The whole IP datagram of an answer on a ping socket, as the ICMP socket
     // of macOS and the raw socket of Win98 give it: a 20-byte IPv4 header in
