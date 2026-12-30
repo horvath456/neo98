@@ -392,6 +392,22 @@ unsigned Application::ActivateInQueue(unsigned queue, unsigned hwnd, unsigned fl
     const auto previous = other ? other : environment.Read(q.active).task;
     return Win98Activation::Activate(environment, hwnd, flags, previous);
 }
+// USER begins the deactivation of a queue with WM_CANCELMODE for the window
+// that holds the queue's capture, before WM_NCACTIVATE; DefWindowProc gives
+// the capture back. Without it Explorer's Start menu kept the capture when a
+// folder window that was still loading came to the front over it: every later
+// click on the taskbar went to the closed menu (docs/ACTIVATION-QUEUES.md).
+// Answers false when the program ended meanwhile.
+bool Application::CancelQueueCapture(unsigned queue)
+{
+    if (const unsigned held = User::ThreadCapture(queue))
+    {
+        if (ActivationTrace())
+            fprintf(stderr, "FOREGROUND cancel process=%u thread=%u queue=%u capture=%u\n", ProcessId(), ThreadId(), queue, held);
+        SendActivation(held, 0x1f, 0, 0);
+    }
+    return state != Failed && state != Exited;
+}
 // The event USER posts a queue that another thread took the foreground from
 // (SwitchForeground), read in the queue's own thread: unless the queue is the
 // foreground again, its active window hears WM_NCACTIVATE(FALSE) and
@@ -402,6 +418,8 @@ void Application::DeactivateQueue(unsigned by, unsigned window)
 {
     const unsigned queue = ThreadId();
     if (!queue || User::ForegroundQueue() == queue)
+        return;
+    if (!CancelQueueCapture(queue) || User::ForegroundQueue() == queue)
         return;
     const auto q = User::ThreadActivation(queue);
     const unsigned old = q.active;
@@ -539,6 +557,13 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
     {
         User::WriteActivationQueue(parked);
         User::PostQueueDeactivation(old, target, hwnd);
+    }
+    else if (old && old != target)
+    {
+        if (!CancelQueueCapture(old))
+            return 0;
+        if (User::ForegroundQueue() != target || !User::IsWindow(hwnd))
+            return User::IsWindow(hwnd) ? 1u : 0u;
     }
     // The window is the active one of its queue already (activated there
     // without the foreground): USER sends it WM_NCACTIVATE(TRUE), brings it
@@ -689,6 +714,8 @@ void Application::LeaveForeground(bool any_queue, bool keep_focus)
     if (User::PopupActive() || User::BarModeActive())
         User::EndMenu();
     if (state == Failed || state == Exited || User::ForegroundQueue() != queue)
+        return;
+    if (!CancelQueueCapture(queue) || User::ForegroundQueue() != queue)
         return;
     ActivationEnvironment e(*this);
     const auto before = User::ActivationQueue();

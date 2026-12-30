@@ -16,7 +16,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tools'))
+import cross_arm64
 import neo98
+
+# The programs and objects of this build; a cross build keeps its own.
+OUT = ROOT / ('build/native-app-arm64' if cross_arm64.requested() else 'build/native-app')
 
 sources = ['x86_vga', 'x86_state', 'x86_state_fields', 'x86_state_machine', 'x86_state_resume', 'x86_dx_driver', 'x86_dx_d3d', 'x86_dx_sound', 'arm64_cpu', 'arm64_unwind', 'x86_screen_lock', 'glide_context', 'x86_glide', 'x86_desktop', 'x86_screen_saver', 'x86_winhelp', 'x86_host_open', 'win16_config_manager', 'win16_common_controls', 'win16_property_sheet', 'x86_dinput_vxd', 'x86_dsound_vxd', 'x86_drwatson', 'x86_ndphlpr', 'x86_shrinker_vxd', 'x86_device_change', 'x86_inet16', 'x86_tsp3216s', 'x86_crypto_provider', 'x86_wsock2', 'win16_toolhelp', 'x86_mscdex', 'cd_audio', 'win16_mmthread', 'win16_mmio', 'win16_mmsystem', 'win16_gdi_entries', 'win16_driver', 'win16_capture', 'x86_thunk_hosted', 'x86_mm_driver', 'x86_print_setup', 'x86_print_draw', 'x86_print_shapes', 'x86_print_bitmaps', 'x86_print_document', 'config_manager', 'x86_kernel_lpt', 'x86_print_spool', 'win16_print', 'gdi_truetype', 'truetype_machine', 'opengl_context', 'x86_opengl', 'x86_print_driver', 'x86_win16_hosted', 'x86_user32_gates', 'x86_gdi32_gates', 'x86_comdlg32_completion', 'x86_win_event', 'x86_registry_hives', 'x86_mmio', 'x86_winmm_completion', 'x86_gdi32_completion', 'x86_user32_completion', 'dos_vm_truetype', 'x86_static_control', 'x86_pif_pages', 'x86_pif_options', 'x86_ddhal', 'x86_pifmgr', 'x86_mixer', 'dos_vm', 'dos_voodoo', 'x86_dos_vm', 'x86_census_imports', 'x86_scroll_dc', 'x86_mci', 'sound_synth', 'x86_midi_out', 'x86_dmusic16', 'win16_sound', 'win16_commdlg', 'x86_session_arena', 'x86_interrupts', 'sound_mixer', 'sound_microphone', 'pc_speaker', 'x86_wave_out', 'x86_wave_in', 'ne_loader', 'win16_dos', 'win16_user', 'win16_metafile', 'win16_shell', 'x86_module_image', 'x86_ddraw_driver', 'x86_mm_timer', 'x86_mm_devices', 'x86_advapi_registry', 'x86_advapi_crypto', 'x86_mdi', 'x86_gdi_fonts', 'x86_gdi_device', 'x86_gdi_paths', 'x86_gdi_metafile', 'x86_user_arrange', 'x86_window_exports', 'x86_window_icon', 'x86_window_info', 'x86_dlgdir', 'x86_user_draw_state', 'x86_user_session', 'x86_gdi_imports', 'x86_accelerators', 'x86_keyboard_translate', 'x86_user_regions', 'x86_dde_params', 'x86_user32_imports', 'x86_cursor', 'x86_animation', 'x86_frame_track', 'x86_kernel_ordinals_b', 'x86_kernel_pipes', 'x86_kernel_ordinals_a', 'x86_dde', 'x86_change_notification', 'x86_process_dword', 'x86_local_handles', 'x86_flat_thunk', 'x86_version16', 'x86_ddraw16', 'x86_dciman16', 'x86_dskapi16', 'x86_tooltip', 'x86_updown', 'x86_property_sheet', 'x86_tab', 'x86_message_box', 'x86_crt_output', 'x86_coordinates', 'x86_monitors', 'x86_multiwait', 'x86_font_create', 'x86_caret', 'x86_edit_menu', 'x86_font_charset', 'x86_font_width', 'x86_font_query', 'x86_shell_search', 'x86_shell_path_syntax', 'x86_keyboard_layout', 'x86_profile', 'profile_files', 'x86_menu_tracking', 'x86_common_init', 'x86_shell_registry', 'x86_shell_icons', 'x86_environment', 'x86_pointer_probe', 'x86_clipboard', 'x86_thread_control', 'x86_time', 'x86_kernel_paths', 'x86_thread_crt', 'x86_properties', 'x86_mapping', 'x86_kernel_objects', 'x86_semaphore', 'win98_crt_args', 'x86_args', 'win98_crt_locale', 'x86_locale', 'x86_hooks', 'virtual_memory', 'x86_memory', 'x86_mutex', 'x86_resources', 'x86_datafile', 'x86_critical', 'x86_activation', 'x86_atoms', 'x86_windows', 'x86_shell', 'x86_listbox', 'x86_combobox', 'x86_window_text', 'x86_user', 'win98_parameters', 'x86_gdi', 'x86_modules', 'win98_nls', 'x86_nls', 'win98_find', 'x86_find', 'x86_heap', 'win98_kernel', 'files', 'system_tree', 'volume', 'x86_files', 'win98_paths', 'win98_printf', 'x86_timers', 'win98_strings', 'x86_position', 'registry', 'registry_persist', 'x86_registry', 'x86_status', 'x86_list', 'win98_tree', 'tree_model', 'x86_tree', 'win_image', 'x86_image', 'win98_arrays', 'x86_common', 'win98_crt', 'fiber', 'win98_dialog', 'dialog_template', 'x86_dialog', 'x86_static_tls', 'x86_threads', 'x86_format', 'x86_crt', 'gdi_font_catalog', 'x86_font_catalog', 'x86_cpu_unicorn', 'x86_cpu_dual', 'x86_address_space', 'x86_app', 'crash_report', 'crash_collect', 'win98_exports', 'pe32', 'user', 'user_draw', 'gdi', 'dib_text', 'dibeng', 'win98_rect', 'text_edit', 'x86_cpu']
 
@@ -98,8 +102,24 @@ def unicorn_library():
     return library()
 
 
+def rpath_flags(library):
+    """Where a program looks for Unicorn. On ARM64 relative to itself: beside
+    the build it came from, and in the package for the target
+    (tools/linux_arm64_package.py)."""
+    if linux_arm64():
+        return ['-Wl,-rpath,$ORIGIN/' + os.path.relpath(library.parent, OUT), '-Wl,-rpath,$ORIGIN/../lib/neo98', '-Wl,--as-needed']
+    return ['-Wl,-rpath,' + str(library.parent)]
+
+
 def native_x64():
-    return sys.platform == 'linux' and platform.machine() == 'x86_64'
+    return sys.platform == 'linux' and platform.machine() == 'x86_64' and not cross_arm64.requested()
+
+
+def linux_arm64():
+    """The program is one for 64-bit ARM Linux, built there or on a Linux x64
+    PC with NEO98_CROSS=linux-arm64 (docs/LINUX-ARM64.md). It runs x86 code
+    with FEXCore and Unicorn, as the macOS host does."""
+    return cross_arm64.target_arm64()
 
 
 def fiber_source():
@@ -320,30 +340,31 @@ def host_menu_objects(flags, cache, host_media=False):
 
 def fex_objects(flags, cache):
     """FEXCore behind X86::Cpu, the engine of 32-bit processes on the macOS
-    host (tools/host_fex_cpu.cpp). Always linked on
-    macOS; tools/build_fex_host.py builds the patched libraries the first time.
+    host and on Linux ARM64 (tools/host_fex_cpu.cpp). Always linked
+    there; tools/build_fex_host.py builds the patched libraries the first time.
     NEO98_CPU=unicorn goes back to Unicorn at run time, and NEO98_WITH_FEX=0
     leaves FEXCore out of the link altogether."""
     if native_x64():
         from native_build import compile_objects
         return compile_objects(ROOT, [ROOT / 'tools/host_native_cpu.cpp', ROOT / 'tools/direct_bridge.S'], flags, neo98.tool_environment(), cache)
-    if sys.platform != 'darwin' or os.environ.get('NEO98_WITH_FEX') == '0':
+    if not (sys.platform == 'darwin' or linux_arm64()) or os.environ.get('NEO98_WITH_FEX') == '0':
         return []
     import build_fex_host
     from native_build import compile_objects
     libraries = build_fex_host.libraries()
-    objects = compile_objects(ROOT, [ROOT / 'tools/host_fex_cpu.cpp'], [*flags, *build_fex_host.compile_flags()],
+    objects = compile_objects(ROOT, [ROOT / 'tools/host_fex_cpu.cpp'], [*flags, *build_fex_host.compile_flags(),
+                              f'-DNEO98_FEX_IDENTITY="{build_fex_host.built_identity()}"'],
                               neo98.tool_environment(), cache)
     return [*objects, *libraries]
 
 
 def test_engines():
     """The x86 engines a test runs its checks on, one after the other: FEX
-    and Unicorn on macOS, the native CPU on Linux x64, Unicorn elsewhere. The
+    and Unicorn on macOS and Linux ARM64, the native CPU on Linux x64. The
     names are values of NEO98_CPU (src/x86_cpu.cpp, ProcessCpuBackend)."""
     if native_x64():
         return ('native',)
-    if sys.platform == 'darwin':
+    if sys.platform == 'darwin' or linux_arm64():
         return ('fex', 'unicorn')
     return ('unicorn',)
 
@@ -354,14 +375,14 @@ ENGINE_NAMES = ('fex', 'unicorn', 'native')
 
 def process_engine():
     """The engine a runner built by this module gives a 32-bit process:
-    'fex' on macOS unless NEO98_CPU=unicorn or NEO98_WITH_FEX=0 say
-    otherwise, 'native' on Linux x64 and 'unicorn' on other platforms
+    'fex' on macOS and Linux ARM64 unless NEO98_CPU=unicorn or
+    NEO98_WITH_FEX=0 say otherwise, 'native' on Linux x64
     (src/x86_cpu.h, ProcessCpuBackend)."""
     if native_x64():
         return os.environ.get('NEO98_CPU', 'native')
     if os.environ.get('NEO98_CPU') == 'fex':
         return 'fex'
-    if sys.platform != 'darwin' or os.environ.get('NEO98_CPU') == 'unicorn' or os.environ.get('NEO98_WITH_FEX') == '0':
+    if not (sys.platform == 'darwin' or linux_arm64()) or os.environ.get('NEO98_CPU') == 'unicorn' or os.environ.get('NEO98_WITH_FEX') == '0':
         return 'unicorn'
     return 'fex'
 
@@ -370,7 +391,7 @@ def engine_link_extra():
     """What a test that links its own runner against the sanitized runtime
     objects adds to its link line for the second engine: the FEXCore
     provider and its libraries when fex_objects builds them, else nothing."""
-    return fex_objects(FLAGS, ROOT / 'build/native-app/object-cache')
+    return fex_objects(FLAGS, OUT / 'object-cache')
 
 
 def runtime_names(names):
@@ -405,7 +426,7 @@ def runtime_objects(content=False):
     linked against these objects loads them before it starts a guest."""
     from native_build import compile_objects
     arm64_table()
-    out = ROOT / 'build/native-app'
+    out = OUT
     out.mkdir(exist_ok=True)
     if content:
         import runner_windows
@@ -419,7 +440,7 @@ def object_directory(content=False):
     """The runtime objects under the <source>.cpp.o names the guests link
     against; content as runtime_objects."""
     objects = runtime_objects(content)
-    directory = ROOT / ('build/native-app/objects-content' if content else 'build/native-app/objects')
+    directory = OUT / ('objects-content' if content else 'objects')
     directory.mkdir(parents=True, exist_ok=True)
     for name, artifact in zip([fiber_source().name + '.o'] + [f'{s}.cpp.o' for s in runtime_sources()], objects):
         link = directory / name
@@ -448,7 +469,7 @@ def build_test(source, name, *, prepare_assets=True, dos_vm=False, vulkan=None):
         neo98.dialog_assets();neo98.registry_assets()
         comparison_assets()
         neo98.message_table_assets()
-    out = ROOT / 'build/native-app'
+    out = OUT
     out.mkdir(exist_ok=True)
     binary = out / name
     library = unicorn_library()
@@ -499,6 +520,9 @@ if native_x64():
     # LLVM 18 runs O2 through an explicit pipeline without globalopt.
     # The globals then retain the objects described by their DWARF types.
     STATE_FLAGS = ['-fstandalone-debug', '--neo98-state-layout']
+if linux_arm64():
+    # The programs built for it, neo98-cli and neo98-kms, keep no saved states.
+    STATE_FLAGS = []
 
 
 def state_layout(binary, cache_name='object-cache-fast'):
@@ -512,7 +536,7 @@ def state_layout(binary, cache_name='object-cache-fast'):
     the host without a table: it runs as ever and refuses to save Windows
     programs, with the reason. What is missing goes to
     <binary>.layout-problems; the state tests ask for the table and fail."""
-    env = dict(os.environ, NEO98_STATE_OBJECT_CACHE=str(ROOT / 'build/native-app' / cache_name))
+    env = dict(os.environ, NEO98_STATE_OBJECT_CACHE=str(OUT / cache_name))
     # Of the optimised build only for the frames: who is inlined into whom
     # is the compiler's decision, and the list is that of the build people run.
     found = state_guards(binary, env, frames=cache_name == 'object-cache-fast')
@@ -608,7 +632,7 @@ def build_fast(source, name, *, compile_flags=(), link_flags=(), extra_inputs=()
     # headers of build/generated.
     content = hives_only or source in ('probe_application.cpp', 'test_cursor_bounds.cpp')
     fast_flags = [*FAST_FLAGS, *(['-DNEO98_RUNTIME_CONTENT'] if content else [])]
-    if native_x64():
+    if sys.platform == 'linux':
         os.environ['PATH'] = neo98.tool_environment()['PATH']
     if not content:
         if native_x64():
@@ -618,9 +642,14 @@ def build_fast(source, name, *, compile_flags=(), link_flags=(), extra_inputs=()
         from serialui_assets import generate as serialui_assets
         serialui_assets()
         neo98.marlett_assets(); neo98.user_resource_assets()
+    if not native_x64():
+        # src/x86_cpu_unicorn.cpp includes the pinned Unicorn headers; a
+        # fresh checkout has to import them before the first compile.
+        from unicorn_dependencies import ensure
+        ensure('unicorn')
     from native_build import compile_objects
     export_contract_assets()
-    out = ROOT / 'build/native-app'
+    out = OUT
     out.mkdir(exist_ok=True)
     env = neo98.tool_environment()
     arm64_table()
@@ -648,7 +677,7 @@ def build_fast(source, name, *, compile_flags=(), link_flags=(), extra_inputs=()
         ('.objects.json',) if native_x64() else ())
     with cached_runner(binary, fast_flags, [*stamp_flags(fast_flags), *compile_flags],
                        source, [*metal, library, *extra_inputs],
-                       [*(['-Wl,-rpath,' + str(library.parent)] if library else ['-ldl', '-pthread']),
+                       [*(rpath_flags(library) if library else ['-ldl', '-pthread']),
                         *frameworks, *map(str, objects), *link_flags], env,
                        out / 'object-cache-fast', sidecars) as temporary:
         if temporary is None:
@@ -726,7 +755,7 @@ def build_host(source='neo98_host.cpp', name='neo98-host', replaced=None, saniti
         from native_build import compile_objects
         extra += compile_objects(ROOT, [ROOT / 'tools/host_devices/linux.cpp',
                                         *([ROOT / 'tools/host_media/picture_linux.cpp'] if host_media else [])], [*FAST_FLAGS, *gtk_flags],
-                                 neo98.tool_environment(), ROOT / 'build/native-app/object-cache-fast')
+                                 neo98.tool_environment(), OUT / 'object-cache-fast')
         cflags += media_flags
         if host_media:
             # Kodi draws into a Wayland compositor of the host, and the GPU
@@ -735,11 +764,11 @@ def build_host(source='neo98_host.cpp', name='neo98-host', replaced=None, saniti
             protocols, protocol_objects, _ = wayland_protocols()
             extra += compile_objects(ROOT, [ROOT / 'tools/host_wayland/compositor.cpp', ROOT / 'tools/host_wayland/video.cpp'],
                                      [*FAST_FLAGS, *drm_flags, '-I' + str(protocols)], neo98.tool_environment(),
-                                     ROOT / 'build/native-app/object-cache-fast')
+                                     OUT / 'object-cache-fast')
             extra += [str(o) for o in protocol_objects]
             cflags += drm_flags
             libs += ['-lwayland-server', '-lEGL', '-lGLESv2', '-lgbm', '-ldrm']
-        extra += dos_vm_objects(FAST_FLAGS, ROOT / 'build/native-app/object-cache-fast')
+        extra += dos_vm_objects(FAST_FLAGS, OUT / 'object-cache-fast')
         cflags += ['-DNEO98_WITH_DOSBOX']
         return build_fast('neo98_linux.cpp', name, compile_flags=cflags, link_flags=['-lz', *libs], extra_inputs=extra,
                           replaced=replaced)
@@ -758,7 +787,7 @@ def build_host(source='neo98_host.cpp', name='neo98-host', replaced=None, saniti
         from unicorn_dependencies import ensure
         ensure('unicorn')
     from native_build import compile_objects
-    out = ROOT / 'build/native-app'
+    out = OUT
     out.mkdir(exist_ok=True)
     env = neo98.tool_environment()
     # The host reads the registry from the hives of its drive C: at start
@@ -849,7 +878,7 @@ def wayland_protocols():
     # guard of the saved states could no longer tell which of the reviewed
     # counts of tools/state_frames.py apply.
     objects = [Path(o) for o in compile_objects(ROOT, codes, ['-x', 'c', '-O2', '-fPIC'], env,
-                                                ROOT / 'build/native-app/object-cache-fast')]
+                                                OUT / 'object-cache-fast')]
     return out, objects, list(objects)
 
 
@@ -858,9 +887,13 @@ def build_kms_host(*, vulkan=None, host_media=None):
     SDL for sound only (tools/neo98_kms.cpp).
 
     host_media: build host media in (with_host_media), as build_host does.
-    vulkan: as build_host, Vulkan unless NEO98_WITH_VULKAN=0."""
-    if not native_x64():
-        raise RuntimeError('neo98-kms is built for Linux x64')
+    vulkan: as build_host, Vulkan unless NEO98_WITH_VULKAN=0; never for
+    ARM64, whose renderer nobody has tried there."""
+    if sys.platform != 'linux':
+        raise RuntimeError('neo98-kms is built for Linux')
+    os.environ['PATH'] = neo98.tool_environment()['PATH']
+    if linux_arm64():
+        vulkan = False
     if vulkan is None:
         vulkan = os.environ.get('NEO98_WITH_VULKAN', '1') == '1'
     from build_host_devices import build as build_hardware_manager
@@ -876,11 +909,11 @@ def build_kms_host(*, vulkan=None, host_media=None):
     sdl_flags = subprocess.check_output(['sdl2-config', '--cflags'], text=True).split()
     sdl_libs = subprocess.check_output(['sdl2-config', '--libs'], text=True).split()
     gtk_flags, _ = linux_gtk_flags()
-    drm_flags = subprocess.check_output(['pkg-config', '--cflags', 'libdrm', 'libinput', 'libudev'], text=True).split()
+    drm_flags = subprocess.check_output(['pkg-config', '--cflags', 'libdrm', 'libinput', 'libudev', 'glib-2.0'], text=True).split()
     protocols, protocol_objects, _ = wayland_protocols()
     cflags = [*sdl_flags, *drm_flags]
     libs = [*sdl_libs, '-ldrm', '-linput', '-ludev', '-lwayland-server', '-lEGL', '-lGLESv2', '-lgbm', '-l:libgdk_pixbuf-2.0.so.0', '-lgio-2.0', '-lgobject-2.0', '-lglib-2.0']
-    cache = ROOT / 'build/native-app/object-cache-fast'
+    cache = OUT / 'object-cache-fast'
     if host_media:
         cflags += ['-DNEO98_WITH_HOST_MEDIA']
     extra = compile_objects(ROOT, [ROOT / 'tools/host_devices/linux.cpp', *([ROOT / 'tools/host_media/picture_linux.cpp'] if host_media else [])],
@@ -920,7 +953,7 @@ def vulkan_objects():
     generate()
     return compile_objects(ROOT, [ROOT / 'tools/host_vulkan.cpp', ROOT / 'tools/vulkan_program.cpp',
                                  ROOT / 'src/d3d_shader_msl.cpp'], FAST_FLAGS,
-                           neo98.tool_environment(), ROOT / 'build/native-app/object-cache-fast')
+                           neo98.tool_environment(), OUT / 'object-cache-fast')
 
 
 def build_probe(*, vulkan=False):
@@ -951,7 +984,7 @@ def build_dock_helper(out, env):
 
 
 def test():
-    out=ROOT/'build/native-app';report_path=out/'host-results.json'
+    out=OUT;report_path=out/'host-results.json'
     report_path.unlink(missing_ok=True)
     binary=build_test('test_native_app.cpp','test-native-app')
     exe = ROOT / 'build/programs/NOTEPAD.EXE'

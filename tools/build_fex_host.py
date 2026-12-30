@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build the pinned FEXCore for the macOS arm64 host, with the NEO98 patches.
+"""Build the pinned FEXCore for the arm64 hosts, macOS and Linux, with the NEO98 patches.
 
 FEXCore is the second x86 engine behind X86::Cpu. This script downloads the revisions pinned in
 fex/dependencies.json into build/fex-host/downloads, checks their sha256,
@@ -9,8 +9,9 @@ and builds only the FEXCore static libraries into build/fex-host/build.
 build/fex-host belongs to the worktree it lies in; it is never shared.
 
 The build is skipped while the stamp matches: same pins, same patches, same
-compatibility headers, same compiler and CMake arguments. Only the macOS host
-uses it.
+compatibility headers, same compiler and CMake arguments. The macOS host uses
+it, and the Linux host for 64-bit ARM, which a Linux x64 PC can cross-build
+with NEO98_CROSS=linux-arm64 (docs/LINUX-ARM64.md).
 
     build/analysis-venv/bin/python tools/build_fex_host.py [--force] [--jobs N]
 """
@@ -29,6 +30,9 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tools'))
+import cross_arm64
+
 PINS = ROOT / 'fex/dependencies.json'
 PATCHES = ROOT / 'fex/patches'
 COMPAT = ROOT / 'fex/darwin-compat'
@@ -43,8 +47,15 @@ LIBRARIES = ['FEXCore/Source/libFEXCore.a', 'FEXCore/Source/libFEXCore_Base.a', 
 TARGETS = [path for path in LIBRARIES]
 
 
+def compatibility_flags():
+    """Darwin lacks headers that FEXCore includes; Linux has them."""
+    if sys.platform != 'darwin':
+        return []
+    return ['-idirafter', str(COMPAT), '-include', str(COMPAT / 'fex_darwin_prelude.h')]
+
+
 def cmake_arguments():
-    flags = f'-idirafter {COMPAT} -include {COMPAT / "fex_darwin_prelude.h"}'
+    linux = sys.platform == 'linux'
     return ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF', '-DBUILD_THUNKS=OFF',
             '-DBUILD_FEXCONFIG=OFF', '-DBUILD_FEX_LINUX_TESTS=OFF', '-DBUILD_STEAM_SUPPORT=OFF',
             '-DENABLE_FEX_ALLOCATOR=OFF', '-DENABLE_JEMALLOC_GLIBC_ALLOC=OFF', '-DENABLE_ASSERTIONS=OFF',
@@ -53,12 +64,14 @@ def cmake_arguments():
             # LIBRARIES needs the bundled archives and compile_flags uses their headers.
             '-DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON', '-DCMAKE_DISABLE_FIND_PACKAGE_xxhash=ON',
             '-DCMAKE_DISABLE_FIND_PACKAGE_range-v3=ON', '-DCMAKE_DISABLE_FIND_PACKAGE_unordered_dense=ON',
-            # Tuned for every Apple silicon Mac, not only the one that builds.
-            '-DTUNE_CPU=apple-m1',
+            # Tuned for every Apple silicon Mac, not only the one that builds. On
+            # Linux for the Cortex-A53 of the Raspberry Pi 3 and Zero 2 W.
+            '-DTUNE_CPU=' + ('cortex-a53' if linux else 'apple-m1'),
+            *(['-DNEO98_CORE_ONLY=ON'] if linux else []), *cross_arm64.cmake_arguments(),
             # Plain objects, not LTO bitcode: every runner links FEXCore, and
             # bitcode ties the link to the exact LLVM that compiled it.
             '-DENABLE_LTO=OFF',
-            f'-DCMAKE_CXX_FLAGS={flags}']
+            f'-DCMAKE_CXX_FLAGS={" ".join(compatibility_flags())}']
 
 
 def include_directories():
@@ -68,8 +81,8 @@ def include_directories():
 
 
 def compile_flags():
-    return ['-std=gnu++20', '-DARCHITECTURE_arm64=1', '-DFEX_DISABLE_TELEMETRY=1', '-idirafter', str(COMPAT),
-            '-include', str(COMPAT / 'fex_darwin_prelude.h'), *[f'-I{d}' for d in include_directories()]]
+    return ['-std=gnu++20', '-DARCHITECTURE_arm64=1', '-DFEX_DISABLE_TELEMETRY=1',
+            *compatibility_flags(), *[f'-I{d}' for d in include_directories()]]
 
 
 def compiler_version(env):
@@ -159,6 +172,12 @@ def libraries(force=False, jobs=None):
     stamp.write_text(json.dumps({'identity': want, 'revision': json.loads(PINS.read_text())['fex']['revision']},
                                 indent=1) + '\n')
     return result
+
+
+def built_identity():
+    """What libraries() built last: names the translator whose code the code
+    store keeps (tools/host_fex_cpu.cpp, OpenCodeStore)."""
+    return json.loads((OUT / 'stamp.json').read_text())['identity']
 
 
 def main():

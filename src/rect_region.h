@@ -7,9 +7,12 @@
 struct RectRegion
 {
     static constexpr unsigned Capacity = 64;
-    Win98::Rect small[Capacity] = {};
+    // The count before the rectangles: the scheduler asks a hundred windows
+    // for it at once and reads it in one line of the cache with the other
+    // flags of the window (User::Window).
     Win98::Rect *rectangles = small;
     unsigned count = 0, capacity = Capacity;
+    Win98::Rect small[Capacity] = {};
     RectRegion() = default;
     ~RectRegion(){if(rectangles!=small)delete[] rectangles;}
     RectRegion(const RectRegion &other){*this=other;}

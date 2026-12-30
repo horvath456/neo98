@@ -47,8 +47,8 @@ unsigned char *CriticalChunk(unsigned index, bool create)
         // the start of a block and not one into its middle
         // (src/x86_state_fields.h).
         void *block = nullptr;
-#if defined(__linux__) && defined(__x86_64__)
-        if (ProcessCpuBackend() == CpuBackend::Native)
+#ifdef __linux__
+        if (ProcessCpuMapsFiles())
         {
             block = LinuxSharedMemory::Allocate(Application::CriticalChunkBytes);
             if (!block) return nullptr;

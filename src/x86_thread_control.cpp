@@ -157,9 +157,10 @@ void Application::ScanThreadPriorities()
     ThreadControlEnvironment e(*this);
     // The native ready queue retains Pump's round-robin order. Like VMM's
     // timeout, visit the previous running thread after the other ready threads.
-    for (unsigned n = 0; n < ThreadCapacity; ++n)
+    const unsigned top = ThreadTop();
+    for (unsigned n = 0; n < top; ++n)
     {
-        const unsigned i = (scheduler_cursor + n) % ThreadCapacity;
+        const unsigned i = ThreadInTurn(n, top);
         if (i != current_thread && Runnable(i)) e.ready[e.ready_count++] = i + 1;
     }
     if (Runnable(current_thread)) e.ready[e.ready_count++] = current_thread + 1;

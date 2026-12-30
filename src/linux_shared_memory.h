@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Back host service pages with a file so native guest processes map the
-// same physical bytes, including allocations made after their fork.
+// same physical bytes, including allocations made after their fork, and so
+// FEXCore can map them into both of its views (tools/host_fex_cpu.cpp).
 #pragma once
-#if defined(__linux__) && defined(__x86_64__)
+#ifdef __linux__
 #include <cstdint>
 #include <linux/memfd.h>
 #include <sys/mman.h>

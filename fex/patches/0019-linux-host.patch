@@ -1,0 +1,65 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -617,16 +617,17 @@
+ add_subdirectory(CodeEmitter/)
+ add_subdirectory(FEXCore/)
+ 
+-if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE)
++# NEO98: only FEXCore, on Linux too (NEO98_CORE_ONLY); the programs of FEX need far more to build.
++if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT NEO98_CORE_ONLY)
+   # Binfmt_misc files must be installed prior to Source/ installs
+   add_subdirectory(Data/binfmts/)
+ endif()
+ 
+-if (NOT APPLE)
++if (NOT APPLE AND NOT NEO98_CORE_ONLY)
+ add_subdirectory(Source/)
+ endif()
+ 
+-if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE)
++if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT NEO98_CORE_ONLY)
+   add_subdirectory(Data/AppConfig/)
+ endif()
+ 
+--- a/FEXCore/Source/Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h
++++ b/FEXCore/Source/Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h
+@@ -373,8 +373,10 @@
+ #ifdef _WIN32
+     sin = ::sin(src);
+     cos = ::cos(src);
+-#else
++#elif defined(__APPLE__)
+     __sincos(src, &sin, &cos); // NEO98 spike: Darwin spells glibc sincos as __sincos
++#else
++    sincos(src, &sin, &cos);
+ #endif
+     return VectorScalarF64Pair {sin, cos};
+   }
+--- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
++++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+@@ -126,12 +126,8 @@
+ #else
+ #define NEO98_MAP_JIT(Execute) 0
+ #endif
+-#ifdef __APPLE__
+ // NEO98: callers test the result against nullptr, mmap fails with MAP_FAILED.
+ #define NEO98_MAPPED(Ptr) ((Ptr) == MAP_FAILED ? nullptr : (Ptr))
+-#else
+-#define NEO98_MAPPED(Ptr) (Ptr)
+-#endif
+ inline void* VirtualAlloc(size_t Size, bool Execute = false, bool Commit = true) {
+   return NEO98_MAPPED(FEXCore::Allocator::mmap(nullptr, Size, PROT_READ | PROT_WRITE | (Execute ? PROT_EXEC : 0), MAP_PRIVATE | MAP_ANONYMOUS | NEO98_MAP_JIT(Execute), -1, 0));
+ }
+@@ -148,6 +144,12 @@
+   NEO98JitWriteScope() { if (Depth++ == 0) pthread_jit_write_protect_np(0); }
+   ~NEO98JitWriteScope() { if (--Depth == 0) pthread_jit_write_protect_np(1); }
+ };
++#else
++// NEO98: on Linux the pages of translated code are writable and executable at once.
++struct NEO98JitWriteScope {
++  NEO98JitWriteScope() {}
++  ~NEO98JitWriteScope() {}
++};
+ #endif
+ 
+ inline void VirtualFree(void* Ptr, size_t Size) {

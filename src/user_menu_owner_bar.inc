@@ -45,7 +45,7 @@ unsigned OwnerBarSignature(HWND h,const Window &w,const Win98Menu::Menu &m)
 bool OwnerBarItem(const MenuItem &item){return (item.type&0x100)||item.bitmap==0xffff;}
 // frame: asked by the frame paint of the window's thread, which draws the
 // bar now whatever it drew before.
-bool OwnerBarDue(unsigned slot,bool frame=false)
+bool OwnerBarDue(unsigned slot,bool frame)
 {
     const auto &w=windows[slot];const auto &v=owner_bars[slot];
     if(!w.used||!w.ready||!w.redraw||v.painting)return false;
@@ -56,11 +56,6 @@ bool OwnerBarDue(unsigned slot,bool frame=false)
     if(!frame&&v.window==h&&v.menu==w.menu&&v.signature==OwnerBarSignature(h,w,*m))return false;
     for(unsigned i=0;i<m->count;++i)if(OwnerBarItem(m->items[i]))
         return IsVisible(h)&&!Locked(h);
-    return false;
-}
-bool PendingOwnerBars()
-{
-    for(unsigned i=0;i<window_top;++i)if(TaskSlot(i)&&OwnerBarDue(i))return true;
     return false;
 }
 static bool Meets(const Gdi::RECT &a,const Gdi::RECT &b)

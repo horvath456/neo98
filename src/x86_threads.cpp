@@ -414,17 +414,34 @@ bool Application::HoldsCriticalSection()
             if (p->data.owner == thread) return true;
     return false;
 }
-bool Application::AnyRunnable()
+// The slots of threads the scheduler has to ask: a new thread takes the first
+// free slot (CreateThread), so the slots above the highest one in use are
+// empty until the next thread is made. Every slot is a part of the processor
+// cache of its own, and walking all of them in every process took a twentieth
+// of the time of a Raspberry Pi Zero 2 W.
+unsigned Application::ThreadTop()
 {
-    for (unsigned i = 0; i < ThreadCapacity; ++i)
-        if (Runnable(i)) return true;
+    if (thread_top_of != threads_created)
+    {
+        thread_top = ThreadCapacity;
+        while (thread_top > 1 && !threads[thread_top - 1].fiber) --thread_top;
+        thread_top_of = threads_created;
+    }
+    return thread_top;
+}
+// ready: only the threads that wait for nothing but their turn. They answer
+// without a look at the windows, the timers and the queues.
+bool Application::AnyRunnable(bool ready, const Application *app, unsigned thread)
+{
+    const unsigned top = ThreadTop();
+    for (unsigned i = 0; i < top; ++i)
+        if ((this != app || i != thread) && threads[i].fiber && !threads[i].block == ready && Runnable(i)) return true;
     return false;
 }
+bool Application::AnyRunnable() { return AnyRunnable(true) || AnyRunnable(false); }
 bool Application::AnyRunnableExcept(const Application *app, unsigned thread)
 {
-    for (unsigned i = 0; i < ThreadCapacity; ++i)
-        if ((this != app || i != thread) && Runnable(i)) return true;
-    return false;
+    return AnyRunnable(true, app, thread) || AnyRunnable(false, app, thread);
 }
 bool Application::Runnable(unsigned i)
 {

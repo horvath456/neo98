@@ -458,29 +458,26 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
             return Missing;
         }
         unsigned size = 0, done = 0;
-        unsigned char *data = nullptr;
+        const unsigned char *data = nullptr;
         if (builtin)
         {
             size = done = builtin->size;
-            data = new unsigned char[size];
-            if (data) memcpy(data, builtin->bytes, size);
-            else result = 8;
+            auto *copy = new unsigned char[size];
+            memcpy(copy, builtin->bytes, size);
+            data = copy;
         }
         else
         {
             result = files.Size(handle, size);
             if (!result && !size)
                 result = 193;
-            data = !result ? new unsigned char[size] : nullptr;
-            if (!result && !data)
-                result = 8;
             if (!result)
-                result = files.Read(handle, data, size, done);
+                result = files.Image(handle, size, data, done);
             files.Close(handle);
         }
         if (result || done != size)
         {
-            delete[] data;
+            Files::FreeImage(data);
             last_error = result ? result : 193;
             return Missing;
         }
@@ -492,7 +489,7 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
         {
             unsigned error = 0;
             const unsigned handle = Win16LoadLibrary(path, data, size, error);
-            delete[] data;
+            Files::FreeImage(data);
             if (!handle)
             {
                 last_error = error ? error : 193;
@@ -520,7 +517,7 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
                     format_error=size-nt<248?31:11;
             }
             delete pe;
-            delete[] data;
+            Files::FreeImage(data);
             last_error = format_error;
             return Missing;
         }
@@ -539,7 +536,7 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
                 log(text);
             }
             delete pe;
-            delete[] data;
+            Files::FreeImage(data);
             last_error = 193;
             return Missing;
         }
@@ -548,7 +545,7 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
         if (!HasProcessor() && !AttachProcessor())
         {
             delete pe;
-            delete[] data;
+            Files::FreeImage(data);
             last_error = 8;
             return Missing;
         }
@@ -597,7 +594,7 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
         if (!base)
         {
             delete pe;
-            delete[] data;
+            Files::FreeImage(data);
             last_error = 487;
             return Missing;
         }
@@ -613,7 +610,7 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
             if (!AvailableImageAddress(base, pe->SizeOfImage()))
                 Unmap(base, pe->SizeOfImage());
             delete m.pe;
-            delete[] m.file;
+            Files::FreeImage(m.file);
             m = {};
             last_error = 193;
             return Missing;
@@ -857,6 +854,21 @@ bool Application::ImageFileHeld(const Files::Store &store, unsigned node)
     }
     return false;
 }
+// A saved state has the bytes of every module in it: they come out of the
+// files of drive C: first (Files::Session::Image).
+void Application::CopyImageFiles()
+{
+    const auto own = [](Pe32::Image *pe, const unsigned char *&file) {
+        if (!pe || !Files::ImageInFile(file)) return;
+        auto *copy = new unsigned char[pe->FileSize()];
+        memcpy(copy, file, pe->FileSize());
+        pe->Rebind(copy);
+        Files::FreeImage(file);
+        file = copy;
+    };
+    for (unsigned i = 0; i < module_watermark; ++i) own(modules[i].pe, modules[i].file);
+    for (auto &view : datafiles) own(view.pe, view.file);
+}
 void Application::DeleteModule(unsigned index)
 {
     auto &m = modules[index];
@@ -873,7 +885,7 @@ void Application::DeleteModule(unsigned index)
             Unmap(m.handle, m.pe->SizeOfImage());
         }
         delete m.pe;
-        delete[] m.file;
+        Files::FreeImage(m.file);
     }
     m = {};
     for (unsigned i = 0; i < module_watermark; ++i)

@@ -119,9 +119,11 @@ class Script
     // Returns false when the script asks to quit.
     bool Pump(X86::Application &app, unsigned language, const std::function<bool(const std::string &)> &shot)
     {
+        // Without a step left nobody asks when the session was busy last, and
+        // the answer takes a look at every thread of every process.
+        if (at == steps.size()) return true;
         const auto now = std::chrono::steady_clock::now();
         if (app.SystemRunnable()) busy_at = now;
-        if (at == steps.size()) return true;
         const auto &step = steps[at];
         if (std::chrono::duration<double>(now - start).count() < step.time) return true;
         if (step.action == "wait" || step.action == "idle")

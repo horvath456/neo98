@@ -42,7 +42,14 @@ const char *Application::FailedChild(unsigned index){
     return index<child_error_count&&index<16?child_errors[index]:nullptr;
 }
 // The child table is one flat, process-wide list, so no recursion is needed.
-bool Application::SystemRunnable(){if(AnyRunnable())return true;for(auto &c:children)if(c.used&&!c.done&&c.app&&c.app!=this&&c.app->AnyRunnable())return true;return false;}
+// A program that failed never gets a turn again, whatever its threads wait for.
+bool Application::SystemRunnable(){
+    for(const bool ready:{true,false}){
+        if(state!=Failed&&AnyRunnable(ready))return true;
+        for(auto &c:children)if(c.used&&!c.done&&c.app&&c.app!=this&&c.app->state!=Failed&&c.app->AnyRunnable(ready))return true;
+    }
+    return false;
+}
 // The children that still do the work of this session. A process that called
 // RegisterServiceProcess(0, 1) is none of them: Win98 marks it with bit 8 of
 // its process flags, keeps it out of the task list and lets it outlive the

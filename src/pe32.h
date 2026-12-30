@@ -102,6 +102,10 @@ public:
     U32 SizeOfHeaders() const { return header_size; }
     U32 Entry() const { return entry ? base + entry : 0; }
     const char *Error() const { return error; }
+    // The bytes of the file and the same bytes in another place.
+    const unsigned char *File() const { return bytes; }
+    Size FileSize() const { return length; }
+    void Rebind(const void *file) { bytes = static_cast<const unsigned char *>(file); }
 private:
     const unsigned char *bytes = nullptr;
     Size length = 0;

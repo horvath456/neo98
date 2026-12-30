@@ -386,6 +386,13 @@ std::vector<std::string> Run(Machine &machine, unsigned long long seed, unsigned
     for (unsigned step = 0; step < operations; ++step)
     {
         Operate(machine, step, out);
+#ifndef NEO98_LAYER_BASELINE
+        if (!machine.store->Linked())
+        {
+            printf("LAYER RANDOM the list of folders does not agree with the table after operation %u: %s\n", step, out.empty() ? "" : out.back().c_str());
+            exit(1);
+        }
+#endif
         // A restart: everything has to come back from the folders.
         if (step % 61 == 60)
         {

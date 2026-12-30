@@ -1,0 +1,874 @@
+--- a/FEXCore/Source/CMakeLists.txt
++++ b/FEXCore/Source/CMakeLists.txt
+@@ -19,6 +19,7 @@
+   Interface/Context/Context.cpp
+   Interface/Core/LookupCache.cpp
+   Interface/Core/DiskCache.cpp
++  Interface/Core/NEO98CodeStore.cpp
+   Interface/Core/CodeCache.cpp
+   Interface/Core/Core.cpp
+   Interface/Core/CPUBackend.cpp
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -493,6 +493,10 @@
+   void* NEO98CodePageOpaque {};
+   NEO98CheckedFn NEO98Checked {};
+   void* NEO98CheckedOpaque {};
++  NEO98CheckedRangeFn NEO98CheckedRange {};
++  void NEO98SetCheckedRange(NEO98CheckedRangeFn Lookup) override {
++    NEO98CheckedRange = Lookup;
++  }
+   void NEO98SetCheckedLookup(NEO98CheckedFn Lookup, void* Opaque) override {
+     NEO98Checked = Lookup;
+     NEO98CheckedOpaque = Opaque;
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -12,6 +12,7 @@
+ #ifdef ZYDIS_DISASSEMBLER
+ #include <Zydis/Zydis.h>
+ #endif
++#include "Interface/Core/NEO98CodeStore.h"
+ #include "Interface/Core/ArchHelpers/Arm64Emitter.h"
+ #include "Interface/Core/LookupCache.h"
+ #include "Interface/Core/CPUBackend.h"
+@@ -979,6 +980,39 @@
+   // NEO98 spike: only a real translation writes code; a cache hit stays executable.
+   FEXCore::Allocator::NEO98JitWriteScope NEO98Writable;
+ #endif
++  // NEO98: a translation of an earlier start, or of another guest process.
++  const bool NEO98Store = NEO98CodeStore::Active() && !MaxInst && !HasCustomIRHandlers.load(std::memory_order_relaxed);
++  NEO98CodeStore::Hit* NEO98Hit = NEO98Store && !NEO98CodeStore::Verifying() ? NEO98CodeStore::Reuse(this, Thread, GuestRIP) : nullptr;
++  if (NEO98Store && !NEO98Hit) {
++    NEO98Hit = NEO98CodeStore::Load(this, Thread, GuestRIP);
++  }
++  if (NEO98Hit && !NEO98CodeStore::Verifying()) {
++    CPU::CPUBackend::CompiledCode Loaded;
++    Loaded.BlockBegin = NEO98Hit->Placed;
++    if (!Loaded.BlockBegin) {
++      // This may change the code buffer, and Keep goes with the new one.
++      Loaded = Thread->CPUBackend->LoadCachedCode(NEO98Hit->Host);
++      if (Loaded.BlockBegin) {
++        NEO98CodeStore::Keep(this, Thread, GuestRIP, Loaded.BlockBegin);
++      }
++    }
++    if (Loaded.BlockBegin) {
++      for (const uint64_t CodePage : NEO98Hit->Pages) {
++        if (Thread->LookupCache->AddBlockExecutableRange(Thread, NEO98Hit->EntryRIPs, CodePage, FEXCore::Utils::FEX_PAGE_SIZE)) {
++          SyscallHandler->MarkGuestExecutableRange(Thread, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
++        }
++      }
++      uintptr_t HostCode = 0;
++      for (size_t i = 0; i < NEO98Hit->EntryRIPs.size(); ++i) {
++        void* const Address = Loaded.BlockBegin + NEO98Hit->EntryOffsets[i];
++        Thread->LookupCache->AddBlockMapping(Thread, NEO98Hit->EntryRIPs[i], NEO98Hit->Pages, Address);
++        if (NEO98Hit->EntryRIPs[i] == GuestRIP) {
++          HostCode = reinterpret_cast<uintptr_t>(Address);
++        }
++      }
++      return HostCode;
++    }
++  }
+   NEO98CompileTimer NEO98Timer;
+ 
+   Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, MaxInst);
+@@ -1095,6 +1129,14 @@
+     }
+   }
+ 
++  if (NEO98Store && DebugData->Relocations) {
++    if (NEO98Hit) {
++      NEO98CodeStore::Compare(*NEO98Hit, GuestRIP, CompiledCode, *DebugData->Relocations);
++    } else if (NeedsAddGuestCodeRanges) {
++      NEO98CodeStore::Store(this, Thread, GuestRIP, CompiledCode, *DebugData->Relocations, *Thread->FrontendDecoder->GetDecodedBlockInfo());
++    }
++  }
++
+   // Disk Cache
+   if (!CodeCache.IsGeneratingCache) {
+     if (DiskCacheGuestCodeKey) {
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -106,6 +106,7 @@
+   BlockLinks = BlockLinks_pma->new_object<BlockLinksMapType>();
+   // All code is gone, clear the block list
+   BlockList.clear();
++  NEO98Kept.Clear();
+ }
+ 
+ } // namespace FEXCore
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -43,7 +43,34 @@
+   std::shared_lock<FEXCore::Utils::WritePriorityMutex::Mutex> Lock;
+ };
+ 
++// NEO98: the translations in a code buffer that were made from code the guest
++// could not write, found again by their address. A program that unloads a DLL
++// loses the mappings of its blocks but not their code: the buffer only grows.
++// When the same DLL comes back to its address (Explorer unloads MSHTML with
++// every folder window), the blocks are entered again (NEO98CodeStore::Reuse).
++struct NEO98KeptBlocks {
++  struct Block {
++    uint8_t* Begin;
++    uint64_t GuestLow, GuestHigh; // hash of the guest bytes
++    uint32_t RIP, Mode;
++    uint32_t Next;                // index plus one
++    uint32_t First;               // in Pairs: the guest ranges, then the entry points
++    uint32_t Extents, Entries;
++  };
++  std::mutex Lock;
++  fextl::robin_map<uint64_t, uint32_t> Heads;
++  fextl::vector<Block> Blocks;
++  fextl::vector<std::pair<uint32_t, uint32_t>> Pairs;
++  void Clear() {
++    std::lock_guard Guard(Lock);
++    Heads.clear();
++    Blocks.clear();
++    Pairs.clear();
++  }
++};
++
+ struct GuestToHostMap {
++  NEO98KeptBlocks NEO98Kept;
+   FEXCore::Utils::WritePriorityMutex::Mutex Lock {};
+ 
+   [[nodiscard]]
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -232,6 +232,16 @@
+   FEX_DEFAULT_VISIBILITY virtual void NEO98SetCheckedLookup(NEO98CheckedFn Lookup, void* Opaque) = 0;
+ 
+   /**
++   * @brief NEO98: whether NEO98SetCheckedLookup answers true for any address of a range
++   *
++   * The code store (NEO98CodeStore.h) keeps only blocks without such an
++   * instruction. Called with the Opaque of NEO98SetCheckedLookup; without it
++   * the context does not use the store.
++   */
++  using NEO98CheckedRangeFn = bool (*)(void* Opaque, uint64_t GuestRIP, uint64_t Size);
++  FEX_DEFAULT_VISIBILITY virtual void NEO98SetCheckedRange(NEO98CheckedRangeFn Lookup) = 0;
++
++  /**
+    * @brief Adds a new Thunk trampoline handler
+    *
+    * @param Entrypoint The guest PC that the custom thunk trampoline IR handler will be installed at.
+--- /dev/null
++++ b/FEXCore/include/FEXCore/Core/NEO98CodeStore.h
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// NEO98: translated code that outlives the process.
++//
++// A small ARM board spends a good part of every program start translating the
++// same Windows DLLs again. The store keeps each translation with the guest
++// bytes' hash in one append-only file and gives it back at the next start, and
++// to the next guest process of the same host at once.
++//
++// An entry belongs to one guest address: Windows 98 maps its DLLs at the same
++// address in every process, so the code needs no relocation and is the code
++// the translator emits anyway. FEX's own DiskCache keeps position independent
++// code, which costs constants in hot code, and an index per context.
++//
++// The file holds translations of the user's own Windows and programs. It is
++// made on the machine that runs them and is never part of a package.
++#pragma once
++#include <FEXCore/Utils/CompilerDefs.h>
++
++#include <cstdint>
++
++namespace FEXCore {
++struct HostFeatures;
++}
++
++namespace FEXCore::NEO98CodeStore {
++struct Options {
++  const char* Folder;   // exists already
++  const char* Identity; // of the build: another translator writes another file
++  uint64_t MaxBytes;    // no more entries beyond this; the next start begins anew
++  bool Verify;          // translate every hit as well and compare the two
++};
++struct Statistics {
++  uint64_t Hits, Misses, Stored, Refused, Mismatches, LoadNs, StoredBytes;
++  uint64_t Reused; // blocks the code buffer still had when their DLL came back
++};
++// Before the first context. False when the file cannot be used: then every
++// block is translated, as without a store.
++FEX_DEFAULT_VISIBILITY bool Open(const Options& Options, const HostFeatures& Features);
++// Writes what is still in memory. Also done at the end of the process.
++FEX_DEFAULT_VISIBILITY void Flush();
++FEX_DEFAULT_VISIBILITY Statistics Stats();
++} // namespace FEXCore::NEO98CodeStore
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/NEO98CodeStore.h
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// NEO98: see FEXCore/Core/NEO98CodeStore.h.
++#pragma once
++#include "Interface/Core/CPUBackend.h"
++#include "Interface/Core/Frontend.h"
++#include "Interface/Core/JIT/Relocations.h"
++
++#include <FEXCore/Core/NEO98CodeStore.h>
++#include <FEXCore/fextl/vector.h>
++
++#include <span>
++
++namespace FEXCore::Context {
++class ContextImpl;
++}
++
++namespace FEXCore::NEO98CodeStore {
++struct Hit {
++  std::span<uint8_t> Host;              // ready to be copied into the code buffer
++  uint8_t* Placed = nullptr;            // or: where it is in the code buffer already
++  fextl::vector<uint64_t> EntryRIPs;    // guest entry points and where they are in Host
++  fextl::vector<uint32_t> EntryOffsets;
++  fextl::vector<uint64_t> Pages;        // guest pages the translation was made from
++};
++bool Active();
++bool Verifying();
++// The stored translation for GuestRIP when the guest's bytes are the ones it
++// was made from, else null. Valid until the next call on this thread.
++Hit* Load(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP);
++// The same for a translation the code buffer still has from before its guest
++// pages went.
++Hit* Reuse(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP);
++// The last answer of Load is in the code buffer at Begin.
++void Keep(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP, uint8_t* Begin);
++void Store(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP, const CPU::CPUBackend::CompiledCode& Code,
++           std::span<const CPU::Relocation> Relocations, const Frontend::Decoder::DecodedBlockInformation& Decoded);
++void Compare(const Hit& Stored, uint64_t GuestRIP, const CPU::CPUBackend::CompiledCode& Code, std::span<const CPU::Relocation> Relocations);
++} // namespace FEXCore::NEO98CodeStore
+--- /dev/null
++++ b/FEXCore/Source/Interface/Core/NEO98CodeStore.cpp
+@@ -0,0 +1,631 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// NEO98: see FEXCore/Core/NEO98CodeStore.h.
++#define XXH_STATIC_LINKING_ONLY
++#include "Interface/Core/NEO98CodeStore.h"
++#include "Interface/Context/Context.h"
++#include "Interface/Core/LookupCache.h"
++
++#include <FEXCore/Config/Config.h>
++#include <FEXCore/Core/HostFeatures.h>
++#include <FEXCore/HLE/SyscallHandler.h>
++#include <FEXCore/fextl/robin_map.h>
++#include <FEXCore/fextl/string.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstring>
++#include <mutex>
++#include <xxhash.h>
++
++#ifndef _WIN32
++#include <dirent.h>
++#include <fcntl.h>
++#include <sys/file.h>
++#include <sys/stat.h>
++#include <time.h>
++#include <unistd.h>
++#endif
++
++namespace FEXCore::CPU {
++uint64_t GetNamedSymbolLiteral(FEXCore::Context::ContextImpl& CTX, FEXCore::CPU::RelocNamedSymbolLiteral::NamedSymbol Op);
++}
++
++namespace FEXCore::NEO98CodeStore {
++#ifndef _WIN32
++namespace {
++// Changes with the layout of the two files.
++constexpr uint32_t Version = 1;
++constexpr uint64_t GuestPage = 4096;
++// Different code at one address (every program starts at 00401000).
++constexpr unsigned MaxChain = 64;
++// A block may be this long at most; more is damage.
++constexpr uint32_t MaxRecord = 4 * 1024 * 1024;
++
++struct FileHeader {
++  char Magic[8];
++  uint32_t Version, Which; // 0 = code, 1 = index
++  uint64_t Stamp, Reserved;
++};
++static_assert(sizeof(FileHeader) == 32);
++
++struct RecordHeader {
++  uint64_t Check; // of everything after it
++  uint32_t Size, RIP, Mode, HostSize, Extents, Entries, Symbols, Reserved;
++  uint64_t GuestLow, GuestHigh;
++  uint64_t Padding;
++};
++static_assert(sizeof(RecordHeader) == 64);
++struct Extent { // guest bytes the translation was made from
++  uint32_t RIP, Size;
++};
++struct Entry {
++  uint32_t RIP, Offset;
++};
++struct Symbol { // an address of the host in the code, new in every process
++  uint32_t Offset, Name;
++};
++
++struct IndexRecord {
++  uint32_t RIP, Mode, Size, PrefixSize;
++  uint64_t Offset, Prefix;
++};
++static_assert(sizeof(IndexRecord) == 32);
++struct Known {
++  uint64_t Prefix;
++  uint32_t Unit; // offset in the file, in 16 bytes
++  uint32_t Size;
++  uint32_t Next; // index plus one
++  uint8_t PrefixSize;
++};
++
++struct Shared {
++  std::mutex Lock;
++  int Code = -1, Index = -1;
++  bool Open = false, Writing = false, Verify = false;
++  uint64_t MaxBytes = 0;
++  uint64_t Written = 0; // bytes of the code file on disk; Pending follows
++  fextl::vector<uint8_t> Pending;
++  fextl::vector<IndexRecord> PendingIndex;
++  fextl::robin_map<uint64_t, uint32_t> Heads;
++  fextl::vector<Known> Entries;
++  Statistics Counts {};
++
++  void Flush() {
++    if (!Writing || Pending.empty()) {
++      return;
++    }
++    // The index names only code that is in its file already.
++    const bool Good = ::pwrite(Code, Pending.data(), Pending.size(), (off_t)Written) == (ssize_t)Pending.size() &&
++                      ::write(Index, PendingIndex.data(), PendingIndex.size() * sizeof(IndexRecord)) ==
++                        (ssize_t)(PendingIndex.size() * sizeof(IndexRecord));
++    Written += Pending.size();
++    Pending.clear();
++    PendingIndex.clear();
++    if (!Good) {
++      // A full disk: what is there stays usable, nothing more is written.
++      Writing = false;
++    }
++  }
++  void Add(const IndexRecord& Record) {
++    auto& Head = Heads[(uint64_t)Record.Mode << 32 | Record.RIP];
++    Entries.push_back({Record.Prefix, (uint32_t)(Record.Offset / 16), Record.Size, Head, (uint8_t)Record.PrefixSize});
++    Head = (uint32_t)Entries.size();
++  }
++  ~Shared() {
++    std::lock_guard Guard(Lock);
++    Flush();
++    Open = false;
++  }
++};
++Shared Store_;
++
++// Everything besides the guest's bytes that decides what the translator emits
++// and can differ between two contexts of one host.
++uint32_t Mode(Context::ContextImpl* CTX) {
++  const uint64_t Parts[] = {CTX->NEO98HookBegin[0],           CTX->NEO98HookEnd[0], CTX->NEO98HookBegin[1], CTX->NEO98HookEnd[1],
++                            (uint64_t)CTX->NEO98X87Reduced(), (uint64_t)(bool)CTX->Config.Multiblock};
++  return (uint32_t)XXH3_64bits(Parts, sizeof(Parts));
++}
++
++bool Usable(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP) {
++  return !CTX->Config.Is64BitMode && CTX->NEO98CodePage && CTX->NEO98CheckedRange && GuestRIP < (1ULL << 32) &&
++         !CTX->NEO98InHookRange(GuestRIP) && !Thread->CurrentFrame->State.flags[X86State::RFLAG_TF_RAW_LOC];
++}
++
++// Hashes guest bytes. False when a page is not code the guest may run, or one
++// the guest may write: such blocks check their own bytes and are not stored.
++class GuestReader {
++public:
++  GuestReader(Context::ContextImpl* CTX, Core::InternalThreadState* Thread)
++    : CTX {CTX}
++    , Thread {Thread} {}
++  bool Allowed(uint64_t Address, uint64_t Size) {
++    while (Size) {
++      if (Address < Begin || Address >= End) {
++        const auto Range = CTX->SyscallHandler->QueryGuestExecutableRange(Thread, Address);
++        if (!Range.Size || Range.Writable || Address < Range.Base || Address >= Range.Base + Range.Size) {
++          return false;
++        }
++        Begin = Range.Base;
++        End = Range.Base + Range.Size;
++      }
++      const uint64_t Step = std::min(Size, End - Address);
++      Address += Step;
++      Size -= Step;
++    }
++    return true;
++  }
++  template<typename F>
++  void Pieces(uint64_t Address, uint64_t Size, F&& Piece) {
++    while (Size) {
++      const uint64_t Within = Address & (GuestPage - 1), Step = std::min(Size, GuestPage - Within);
++      Piece(CTX->NEO98CodePage(CTX->NEO98CodePageOpaque, Address / GuestPage) + Within, Step);
++      Address += Step;
++      Size -= Step;
++    }
++  }
++  bool Hash(std::span<const Extent> Extents, XXH128_hash_t& Result) {
++    for (const auto& E : Extents) {
++      if (!Allowed(E.RIP, E.Size)) {
++        return false;
++      }
++    }
++    XXH3_state_t State;
++    XXH3_128bits_reset(&State);
++    for (const auto& E : Extents) {
++      Pieces(E.RIP, E.Size, [&](const uint8_t* Bytes, uint64_t Size) { XXH3_128bits_update(&State, Bytes, Size); });
++    }
++    Result = XXH3_128bits_digest(&State);
++    return true;
++  }
++  uint64_t Prefix(uint64_t Address, unsigned Size) {
++    uint64_t Value = 0;
++    unsigned Done = 0;
++    Pieces(Address, Size, [&](const uint8_t* Bytes, uint64_t Step) {
++      memcpy(reinterpret_cast<uint8_t*>(&Value) + Done, Bytes, Step);
++      Done += Step;
++    });
++    return Value;
++  }
++
++private:
++  Context::ContextImpl* CTX;
++  Core::InternalThreadState* Thread;
++  uint64_t Begin = 1, End = 0;
++};
++
++void PagesOf(std::span<const Extent> Extents, fextl::vector<uint64_t>& Pages) {
++  Pages.clear();
++  for (const auto& E : Extents) {
++    for (uint64_t Page = E.RIP & ~(GuestPage - 1); Page < (uint64_t)E.RIP + E.Size; Page += GuestPage) {
++      if (Pages.empty() || Pages.back() != Page) {
++        Pages.push_back(Page);
++      }
++    }
++  }
++}
++
++// An instruction that has to look up its pages (NEO98SetCheckedLookup) needs
++// other code than the one stored or kept.
++bool Checked(Context::ContextImpl* CTX, std::span<const Extent> Extents) {
++  return std::ranges::any_of(Extents, [&](const Extent& E) { return CTX->NEO98CheckedRange(CTX->NEO98CheckedOpaque, E.RIP, E.Size); });
++}
++
++void KeepBlock(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP, uint8_t* Begin, uint64_t GuestLow,
++               uint64_t GuestHigh, std::span<const Extent> Extents, auto&& Entries) {
++  auto& Kept = Thread->LookupCache->Shared->NEO98Kept;
++  std::lock_guard Guard(Kept.Lock);
++  const uint32_t Modes = Mode(CTX), First = (uint32_t)Kept.Pairs.size();
++  for (const auto& E : Extents) {
++    Kept.Pairs.push_back({E.RIP, E.Size});
++  }
++  Entries([&](uint32_t RIP, uint32_t Offset) { Kept.Pairs.push_back({RIP, Offset}); });
++  auto& Head = Kept.Heads[(uint64_t)Modes << 32 | GuestRIP];
++  Kept.Blocks.push_back({Begin, GuestLow, GuestHigh, (uint32_t)GuestRIP, Modes, Head, First, (uint32_t)Extents.size(),
++                         (uint32_t)(Kept.Pairs.size() - First - Extents.size())});
++  Head = (uint32_t)Kept.Blocks.size();
++}
++
++// What Keep needs of the last answer of Load.
++thread_local XXH128_hash_t LoadedHash;
++thread_local fextl::vector<Extent> LoadedExtents;
++thread_local Hit Answered;
++
++bool ReadRecord(const Known& K, fextl::vector<uint8_t>& Bytes) {
++  const uint64_t Offset = (uint64_t)K.Unit * 16;
++  Bytes.resize(K.Size);
++  if (Offset >= Store_.Written) {
++    const uint64_t At = Offset - Store_.Written;
++    if (At + K.Size > Store_.Pending.size()) {
++      return false;
++    }
++    memcpy(Bytes.data(), Store_.Pending.data() + At, K.Size);
++    return true; // from this process
++  }
++  if (::pread(Store_.Code, Bytes.data(), K.Size, (off_t)Offset) != (ssize_t)K.Size) {
++    return false;
++  }
++  RecordHeader H;
++  memcpy(&H, Bytes.data(), sizeof(H));
++  return H.Size == K.Size && H.Check == XXH3_64bits(Bytes.data() + sizeof(H.Check), K.Size - sizeof(H.Check));
++}
++
++bool PrepareFile(int File, uint32_t Which, uint64_t Stamp, bool Writing) {
++  FileHeader Want = {{'N', 'E', 'O', '9', '8', 'F', 'X', 0}, Version, Which, Stamp, 0}, Got = {};
++  if (::pread(File, &Got, sizeof(Got), 0) == (ssize_t)sizeof(Got) && !memcmp(&Got, &Want, sizeof(Got))) {
++    return true;
++  }
++  return Writing && !::ftruncate(File, 0) && ::pwrite(File, &Want, sizeof(Want), 0) == (ssize_t)sizeof(Want);
++}
++
++// Files of translators that have not run here for a month.
++void RemoveOld(const char* Folder) {
++  DIR* D = ::opendir(Folder);
++  if (!D) {
++    return;
++  }
++  while (dirent* E = ::readdir(D)) {
++    unsigned long long Stamp = 0;
++    int End = 0;
++    const char* Name = E->d_name;
++    if (strlen(Name) < 24 || sscanf(Name, "fex-%16llx%n", &Stamp, &End) != 1 || End != 20 ||
++        (strcmp(Name + End, ".code") && strcmp(Name + End, ".index"))) {
++      continue;
++    }
++    struct stat S;
++    if (!::fstatat(::dirfd(D), Name, &S, AT_SYMLINK_NOFOLLOW) && S_ISREG(S.st_mode) && ::time(nullptr) - S.st_mtime > 30 * 24 * 3600) {
++      ::unlinkat(::dirfd(D), Name, 0);
++    }
++  }
++  ::closedir(D);
++}
++} // namespace
++
++bool Open(const Options& Options, const HostFeatures& Features) {
++  std::lock_guard Guard(Store_.Lock);
++  if (Store_.Open) {
++    return true;
++  }
++  const fextl::string Config = Config::SerializeForCache();
++  XXH3_state_t State;
++  XXH3_64bits_reset(&State);
++  const uint64_t Numbers[] = {Version, Features.HashForCaching(), sizeof(Core::CpuStateFrame)};
++  XXH3_64bits_update(&State, Numbers, sizeof(Numbers));
++  XXH3_64bits_update(&State, Options.Identity, strlen(Options.Identity));
++  XXH3_64bits_update(&State, Config.data(), Config.size());
++  const uint64_t Stamp = XXH3_64bits_digest(&State);
++
++  char Path[1024];
++  const auto Name = [&](const char* Kind) {
++    const int Length = snprintf(Path, sizeof(Path), "%s/fex-%016llx.%s", Options.Folder, (unsigned long long)Stamp, Kind);
++    return Length > 0 && Length < (int)sizeof(Path);
++  };
++  if (!Name("code") || (Store_.Code = ::open(Path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) < 0 || !Name("index") ||
++      (Store_.Index = ::open(Path, O_RDWR | O_CREAT | O_CLOEXEC | O_APPEND | O_NOFOLLOW, 0600)) < 0) {
++    return false;
++  }
++  // One host writes. Another one beside it reads what was there when it came.
++  Store_.Writing = !::flock(Store_.Code, LOCK_EX | LOCK_NB);
++  struct stat S;
++  if (::fstat(Store_.Code, &S)) {
++    return false;
++  }
++  if (Store_.Writing) {
++    RemoveOld(Options.Folder);
++    if ((uint64_t)S.st_size + Options.MaxBytes / 16 >= Options.MaxBytes) {
++      // Full: what is still in use comes back by itself.
++      if (::ftruncate(Store_.Index, 0) || ::ftruncate(Store_.Code, 0)) {
++        return false;
++      }
++    }
++    ::futimens(Store_.Code, nullptr);
++    ::futimens(Store_.Index, nullptr);
++  }
++  if (!PrepareFile(Store_.Code, 0, Stamp, Store_.Writing) || !PrepareFile(Store_.Index, 1, Stamp, Store_.Writing) ||
++      ::fstat(Store_.Code, &S)) {
++    return false;
++  }
++  const uint64_t CodeSize = (uint64_t)S.st_size;
++  if (::fstat(Store_.Index, &S)) {
++    return false;
++  }
++  fextl::vector<IndexRecord> Records(((uint64_t)S.st_size - sizeof(FileHeader)) / sizeof(IndexRecord));
++  const size_t Bytes = Records.size() * sizeof(IndexRecord);
++  if (Bytes && ::pread(Store_.Index, Records.data(), Bytes, sizeof(FileHeader)) != (ssize_t)Bytes) {
++    return false;
++  }
++  Store_.Entries.reserve(Records.size() + 1024);
++  for (const auto& R : Records) {
++    // A crash can leave the index ahead of the code.
++    if (R.Offset < sizeof(FileHeader) || R.Offset % 16 || R.Size < sizeof(RecordHeader) || R.Size > MaxRecord ||
++        R.Offset + R.Size > CodeSize || !R.PrefixSize || R.PrefixSize > 8) {
++      continue;
++    }
++    Store_.Add(R);
++  }
++  if (Store_.Writing && ((uint64_t)S.st_size - sizeof(FileHeader)) % sizeof(IndexRecord)) {
++    // A half written record at the end: the next one starts where it began.
++    if (::ftruncate(Store_.Index, (off_t)(sizeof(FileHeader) + Bytes))) {
++      Store_.Writing = false;
++    }
++  }
++  Store_.Written = (CodeSize + 15) & ~15ULL;
++  Store_.MaxBytes = Options.MaxBytes;
++  Store_.Verify = Options.Verify;
++  Store_.Open = true;
++  return true;
++}
++
++void Flush() {
++  std::lock_guard Guard(Store_.Lock);
++  Store_.Flush();
++}
++
++Statistics Stats() {
++  std::lock_guard Guard(Store_.Lock);
++  return Store_.Counts;
++}
++
++bool Active() {
++  return Store_.Open;
++}
++bool Verifying() {
++  return Store_.Verify;
++}
++
++Hit* Load(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP) {
++  if (!Usable(CTX, Thread, GuestRIP)) {
++    return nullptr;
++  }
++  static thread_local fextl::vector<uint8_t> Bytes;
++  Hit& Result = Answered;
++  const auto Start = std::chrono::steady_clock::now();
++  std::lock_guard Guard(Store_.Lock);
++  const auto Done = [&](Hit* Answer) {
++    ++(Answer ? Store_.Counts.Hits : Store_.Counts.Misses);
++    Store_.Counts.LoadNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
++    return Answer;
++  };
++  const auto Head = Store_.Heads.find((uint64_t)Mode(CTX) << 32 | GuestRIP);
++  if (Head == Store_.Heads.end()) {
++    return Done(nullptr);
++  }
++  GuestReader Guest(CTX, Thread);
++  for (uint32_t Slot = Head->second; Slot; Slot = Store_.Entries[Slot - 1].Next) {
++    const Known K = Store_.Entries[Slot - 1];
++    if (!Guest.Allowed(GuestRIP, K.PrefixSize) || Guest.Prefix(GuestRIP, K.PrefixSize) != K.Prefix || !ReadRecord(K, Bytes)) {
++      continue;
++    }
++    RecordHeader H;
++    memcpy(&H, Bytes.data(), sizeof(H));
++    const uint64_t Need = sizeof(H) + (uint64_t)H.Extents * sizeof(Extent) + (uint64_t)H.Entries * sizeof(Entry) +
++                          (uint64_t)H.Symbols * sizeof(Symbol);
++    const uint64_t HostAt = (Need + 15) & ~15ULL;
++    if (H.RIP != GuestRIP || H.HostSize % 16 || HostAt + H.HostSize != K.Size) {
++      continue;
++    }
++    const std::span Extents {reinterpret_cast<const Extent*>(Bytes.data() + sizeof(H)), H.Extents};
++    const std::span Entries {reinterpret_cast<const Entry*>(Extents.data() + H.Extents), H.Entries};
++    const std::span Symbols {reinterpret_cast<const Symbol*>(Entries.data() + H.Entries), H.Symbols};
++    XXH128_hash_t Now;
++    if (!Guest.Hash(Extents, Now) || Now.low64 != H.GuestLow || Now.high64 != H.GuestHigh) {
++      continue;
++    }
++    if (Checked(CTX, Extents)) {
++      return Done(nullptr);
++    }
++    Result.Placed = nullptr;
++    Result.Host = {Bytes.data() + HostAt, H.HostSize};
++    for (const auto& S : Symbols) {
++      if (S.Offset + sizeof(uint64_t) > H.HostSize) {
++        return Done(nullptr);
++      }
++      const uint64_t Address = CPU::GetNamedSymbolLiteral(*CTX, (CPU::RelocNamedSymbolLiteral::NamedSymbol)S.Name);
++      memcpy(Result.Host.data() + S.Offset, &Address, sizeof(Address));
++    }
++    Result.EntryRIPs.clear();
++    Result.EntryOffsets.clear();
++    bool Found = false;
++    for (const auto& E : Entries) {
++      Result.EntryRIPs.push_back(E.RIP);
++      Result.EntryOffsets.push_back(E.Offset);
++      Found |= E.RIP == GuestRIP;
++    }
++    if (!Found) {
++      return Done(nullptr);
++    }
++    PagesOf(Extents, Result.Pages);
++    LoadedHash = Now;
++    LoadedExtents.assign(Extents.begin(), Extents.end());
++    return Done(&Result);
++  }
++  return Done(nullptr);
++}
++
++void Keep(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP, uint8_t* Begin) {
++  KeepBlock(CTX, Thread, GuestRIP, Begin, LoadedHash.low64, LoadedHash.high64, LoadedExtents, [](auto&& Entry) {
++    for (size_t i = 0; i < Answered.EntryRIPs.size(); ++i) {
++      Entry((uint32_t)Answered.EntryRIPs[i], Answered.EntryOffsets[i]);
++    }
++  });
++}
++
++Hit* Reuse(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP) {
++  if (!Usable(CTX, Thread, GuestRIP)) {
++    return nullptr;
++  }
++  auto& Kept = Thread->LookupCache->Shared->NEO98Kept;
++  std::unique_lock Guard(Kept.Lock);
++  const auto Head = Kept.Heads.find((uint64_t)Mode(CTX) << 32 | GuestRIP);
++  if (Head == Kept.Heads.end()) {
++    return nullptr;
++  }
++  GuestReader Guest(CTX, Thread);
++  static thread_local fextl::vector<Extent> Extents;
++  for (uint32_t Slot = Head->second; Slot; Slot = Kept.Blocks[Slot - 1].Next) {
++    const auto& B = Kept.Blocks[Slot - 1];
++    Extents.clear();
++    for (uint32_t i = 0; i < B.Extents; ++i) {
++      Extents.push_back({Kept.Pairs[B.First + i].first, Kept.Pairs[B.First + i].second});
++    }
++    XXH128_hash_t Now;
++    if (!Guest.Hash(Extents, Now) || Now.low64 != B.GuestLow || Now.high64 != B.GuestHigh || Checked(CTX, Extents)) {
++      continue;
++    }
++    Hit& Result = Answered;
++    Result.Host = {};
++    Result.Placed = B.Begin;
++    Result.EntryRIPs.clear();
++    Result.EntryOffsets.clear();
++    for (uint32_t i = 0; i < B.Entries; ++i) {
++      const auto& [RIP, Offset] = Kept.Pairs[B.First + B.Extents + i];
++      Result.EntryRIPs.push_back(RIP);
++      Result.EntryOffsets.push_back(Offset);
++    }
++    PagesOf(Extents, Result.Pages);
++    Guard.unlock(); // Store takes the two in the other order.
++    std::lock_guard Counting(Store_.Lock);
++    ++Store_.Counts.Reused;
++    return &Result;
++  }
++  return nullptr;
++}
++
++void Store(Context::ContextImpl* CTX, Core::InternalThreadState* Thread, uint64_t GuestRIP, const CPU::CPUBackend::CompiledCode& Code,
++           std::span<const CPU::Relocation> Relocations, const Frontend::Decoder::DecodedBlockInformation& Decoded) {
++  std::lock_guard Guard(Store_.Lock);
++  if (!Usable(CTX, Thread, GuestRIP)) {
++    return;
++  }
++  const auto Refuse = [] { ++Store_.Counts.Refused; };
++  static thread_local fextl::vector<Extent> Extents;
++  Extents.clear();
++  uint64_t PrefixSize = 0;
++  for (const auto& Block : Decoded.Blocks) {
++    if (Block.BlockStatus != Frontend::Decoder::DecodedBlockStatus::SUCCESS || Block.ForceFullSMCDetection || !Block.Size ||
++        Block.Entry + Block.Size > (1ULL << 32)) {
++      return Refuse();
++    }
++    if (Block.Entry == GuestRIP) {
++      PrefixSize = std::min<uint64_t>(Block.Size, 8);
++    }
++    if (!Extents.empty() && Extents.back().RIP + (uint64_t)Extents.back().Size == Block.Entry) {
++      Extents.back().Size += (uint32_t)Block.Size;
++    } else {
++      Extents.push_back({(uint32_t)Block.Entry, (uint32_t)Block.Size});
++    }
++  }
++  uint32_t Symbols = 0;
++  for (const auto& R : Relocations) {
++    switch (R.Header.Type) {
++    case CPU::RelocationTypes::RELOC_NAMED_SYMBOL_LITERAL: ++Symbols; break;
++    // The entry belongs to its address, so guest addresses stay right.
++    case CPU::RelocationTypes::RELOC_GUEST_RIP_LITERAL:
++    case CPU::RelocationTypes::RELOC_GUEST_RIP_MOVE: break;
++    default: return Refuse();
++    }
++  }
++  GuestReader Guest(CTX, Thread);
++  XXH128_hash_t GuestHash;
++  if (!PrefixSize || Code.Size % 16 || Code.EntryPoints.empty() || !Guest.Hash(Extents, GuestHash)) {
++    return Refuse();
++  }
++  if (Checked(CTX, Extents)) {
++    return Refuse();
++  }
++  KeepBlock(CTX, Thread, GuestRIP, Code.BlockBegin, GuestHash.low64, GuestHash.high64, Extents, [&](auto&& Entry) {
++    for (const auto& [RIP, Address] : Code.EntryPoints) {
++      Entry((uint32_t)RIP, (uint32_t)(Address - Code.BlockBegin));
++    }
++  });
++  if (!Store_.Writing) {
++    return;
++  }
++  const uint32_t Modes = Mode(CTX);
++  const uint64_t Prefix = Guest.Prefix(GuestRIP, PrefixSize);
++  unsigned Chain = 0;
++  if (const auto Head = Store_.Heads.find((uint64_t)Modes << 32 | GuestRIP); Head != Store_.Heads.end()) {
++    for (uint32_t Slot = Head->second; Slot; Slot = Store_.Entries[Slot - 1].Next) {
++      ++Chain;
++    }
++  }
++  const uint64_t Tables = sizeof(RecordHeader) + Extents.size() * sizeof(Extent) + Code.EntryPoints.size() * sizeof(Entry) +
++                          Symbols * sizeof(Symbol);
++  const uint64_t HostAt = (Tables + 15) & ~15ULL, Size = HostAt + Code.Size;
++  const uint64_t Offset = Store_.Written + Store_.Pending.size();
++  if (Chain >= MaxChain || Size > MaxRecord || Offset + Size > Store_.MaxBytes) {
++    return Refuse();
++  }
++  Store_.Pending.resize(Store_.Pending.size() + Size);
++  uint8_t* const Record = Store_.Pending.data() + (Offset - Store_.Written);
++  uint8_t* const Host = Record + HostAt;
++  memset(Record, 0, HostAt);
++  memcpy(Host, Code.BlockBegin, Code.Size);
++  RecordHeader H = {.Size = (uint32_t)Size,
++                    .RIP = (uint32_t)GuestRIP,
++                    .Mode = Modes,
++                    .HostSize = (uint32_t)Code.Size,
++                    .Extents = (uint32_t)Extents.size(),
++                    .Entries = (uint32_t)Code.EntryPoints.size(),
++                    .Symbols = Symbols,
++                    .GuestLow = GuestHash.low64,
++                    .GuestHigh = GuestHash.high64};
++  uint8_t* Cursor = Record + sizeof(H);
++  memcpy(Cursor, Extents.data(), Extents.size() * sizeof(Extent));
++  Cursor += Extents.size() * sizeof(Extent);
++  for (const auto& [RIP, Address] : Code.EntryPoints) {
++    const Entry E = {(uint32_t)RIP, (uint32_t)(Address - Code.BlockBegin)};
++    memcpy(Cursor, &E, sizeof(E));
++    Cursor += sizeof(E);
++  }
++  for (const auto& R : Relocations) {
++    if (R.Header.Type == CPU::RelocationTypes::RELOC_NAMED_SYMBOL_LITERAL) {
++      const Symbol S = {(uint32_t)R.Header.Offset, (uint32_t)R.NamedSymbolLiteral.Symbol};
++      memcpy(Cursor, &S, sizeof(S));
++      Cursor += sizeof(S);
++      memset(Host + S.Offset, 0, sizeof(uint64_t));
++    }
++  }
++  memcpy(Record, &H, sizeof(H));
++  H.Check = XXH3_64bits(Record + sizeof(H.Check), Size - sizeof(H.Check));
++  memcpy(Record, &H.Check, sizeof(H.Check));
++
++  const IndexRecord I = {(uint32_t)GuestRIP, Modes, (uint32_t)Size, (uint32_t)PrefixSize, Offset, Prefix};
++  Store_.PendingIndex.push_back(I);
++  Store_.Add(I);
++  ++Store_.Counts.Stored;
++  Store_.Counts.StoredBytes += Size;
++  if (Store_.Pending.size() >= 256 * 1024) {
++    Store_.Flush();
++  }
++}
++
++void Compare(const Hit& Stored, uint64_t GuestRIP, const CPU::CPUBackend::CompiledCode& Code, std::span<const CPU::Relocation>) {
++  size_t First = 0;
++  const size_t Size = std::min(Stored.Host.size(), (size_t)Code.Size);
++  while (First < Size && Stored.Host[First] == Code.BlockBegin[First]) {
++    ++First;
++  }
++  if (First == Size && Stored.Host.size() == Code.Size) {
++    return;
++  }
++  std::lock_guard Guard(Store_.Lock);
++  ++Store_.Counts.Mismatches;
++  fprintf(stderr, "FEXSTORE mismatch rip=%08llx stored=%zu fresh=%zu first=%zu\n", (unsigned long long)GuestRIP, Stored.Host.size(),
++          (size_t)Code.Size, First);
++}
++#else
++bool Open(const Options&, const HostFeatures&) { return false; }
++void Flush() {}
++Statistics Stats() { return {}; }
++bool Active() { return false; }
++bool Verifying() { return false; }
++Hit* Load(Context::ContextImpl*, Core::InternalThreadState*, uint64_t) { return nullptr; }
++Hit* Reuse(Context::ContextImpl*, Core::InternalThreadState*, uint64_t) { return nullptr; }
++void Keep(Context::ContextImpl*, Core::InternalThreadState*, uint64_t, uint8_t*) {}
++void Store(Context::ContextImpl*, Core::InternalThreadState*, uint64_t, const CPU::CPUBackend::CompiledCode&, std::span<const CPU::Relocation>,
++           const Frontend::Decoder::DecodedBlockInformation&) {}
++void Compare(const Hit&, uint64_t, const CPU::CPUBackend::CompiledCode&, std::span<const CPU::Relocation>) {}
++#endif
++} // namespace FEXCore::NEO98CodeStore

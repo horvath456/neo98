@@ -362,6 +362,12 @@ void AdvanceHostTrail()
     host_trail_shape = cursor_shape;
     host_trail_context = context;
 }
+static void PointerChanged(int x, int y)
+{
+    int left, top, right, bottom;
+    PointerBox(x, y, left, top, right, bottom);
+    PublishedChanged(top, bottom);
+}
 void MovePointer()
 {
     AdvanceHostTrail();
@@ -385,6 +391,7 @@ void MovePointer()
     const auto restore = [&](int x, int y) {
         int left, top, right, bottom;
         PointerBox(x, y, left, top, right, bottom);
+        PublishedChanged(top, bottom);
         for (int row = top; row < bottom; ++row)
             memcpy(published_frame + (row * published_width + left) * 4, framebuffer + (row * published_width + left) * 4,
                    unsigned(right - left) * 4);
@@ -400,11 +407,13 @@ void MovePointer()
     {
         const auto &image = trail[i];
         if (!image.context || !cursor_draw(image.context, published_dc, image.x, image.y, image.shape)) continue;
+        PointerChanged(image.x, image.y);
         trail_drawn[trail_drawn_count++] = image;
     }
     if (want && cursor_draw(cursor_owner_context ? cursor_owner_context : CurrentContext(cursor_context),
                             published_dc, mouse_x, mouse_y, cursor_shape))
     {
+        PointerChanged(mouse_x, mouse_y);
         pointer_drawn = true;
         pointer_drawn_x = mouse_x;
         pointer_drawn_y = mouse_y;

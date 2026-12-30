@@ -39,6 +39,8 @@ class Output
     virtual bool Ready() = 0;
     virtual Frame Back() = 0;
     virtual void Present() = 0;
+    // Whether somebody sees the picture before a screenshot asks for it.
+    virtual bool Seen() const { return true; }
     // The descriptor that becomes readable when a frame is shown (-1: none).
     virtual int Fd() const { return -1; }
     virtual void Handle() {}
@@ -83,7 +85,8 @@ class Image final : public Output
     }
     bool Ready() override { return true; }
     Frame Back() override { return {back.data(), width, height, width}; }
-    void Present() override { front = back; }
+    void Present() override { front.swap(back); }
+    bool Seen() const override { return false; }
     Frame Front() override { return {front.data(), width, height, width}; }
     std::string Describe() const override { return "image " + std::to_string(width) + "x" + std::to_string(height); }
 };
@@ -483,15 +486,22 @@ inline void DrawKeyed(const Frame &f, const uint32_t *pixels, unsigned pw, unsig
 }
 inline void Draw(const Frame &f, const uint32_t *guest, const Placement &p)
 {
-    std::vector<unsigned> columns(size_t(p.width));
-    for (int x = 0; x < p.width; ++x) columns[size_t(x)] = unsigned(int64_t(x) * p.guest_width / p.width);
+    // Values of its own: read through the reference, the width kept the compiler
+    // from doing several pixels at a time.
+    const int width = p.width;
+    const bool same = unsigned(width) == p.guest_width;
+    std::vector<unsigned> columns(same ? 0 : size_t(p.width));
+    for (int x = 0; x < p.width && !same; ++x) columns[size_t(x)] = unsigned(int64_t(x) * p.guest_width / p.width);
     for (unsigned y = 0; y < f.height; ++y)
     {
         uint32_t *row = f.pixels + size_t(y) * f.stride;
         if (int(y) < p.y || int(y) >= p.y + p.height) { memset(row, 0, f.width * 4); continue; }
         const uint32_t *source = guest + size_t(int64_t(int(y) - p.y) * p.guest_height / p.height) * p.guest_width;
         if (p.x > 0) memset(row, 0, size_t(p.x) * 4);
-        for (int x = 0; x < p.width; ++x) row[p.x + x] = source[columns[size_t(x)]] & 0xffffff;
+        uint32_t *to = row + p.x;
+        const unsigned *column = columns.data();
+        if (same) for (int x = 0; x < width; ++x) to[x] = source[x] & 0xffffff;
+        else for (int x = 0; x < width; ++x) to[x] = source[column[x]] & 0xffffff;
         if (p.x + p.width < int(f.width)) memset(row + p.x + p.width, 0, size_t(int(f.width) - p.x - p.width) * 4);
     }
 }

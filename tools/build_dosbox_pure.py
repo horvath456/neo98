@@ -31,7 +31,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'third_party/dosbox-pure'
-OUT = ROOT / 'build/dosbox-pure-host'
+sys.path.insert(0, str(ROOT / 'tools'))
+import cross_arm64
+
+OUT = ROOT / ('build/dosbox-pure-arm64' if cross_arm64.requested() else 'build/dosbox-pure-host')
 INTERFACE = ROOT / 'tools/dosbox_pure_neo98.h'
 # Copied into the clone beside the interface: the record of the 3dfx Voodoo,
 # which the interface includes, and the code voodoo.cpp includes (patch_voodoo).

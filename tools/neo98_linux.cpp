@@ -32,7 +32,7 @@
 #endif
 #include <algorithm>
 #include <sys/resource.h>
-#include "host_input_dump.h"
+#include "linux_thread_dump.h"
 #include <cerrno>
 #include <filesystem>
 #include <map>
@@ -125,28 +125,6 @@ void QuitSignal(int)
 void DumpSignal(int)
 {
     dump_requested = 1;
-}
-void DescribeProcess(X86::Application &app, unsigned slot)
-{
-    fprintf(stderr, "NEO98 Linux process=%u slot=%u name=%s state=%u calls=%u input=%u\n", app.ProcessId(),
-            slot, app.program_name, app.Status(), app.ApiCalls(), app.input_count);
-    for (unsigned i = 0; i < 16; ++i)
-    {
-        const auto &thread = app.threads[i];
-        if (!thread.fiber)
-            continue;
-        const unsigned eip = app.ThreadEip(i);
-        fprintf(
-            stderr,
-            "NEO98 Linux thread=%u block=%u wait=%08x done=%u waiting=%u pending=%08x eip=%08x runnable=%u\n",
-            thread.id, thread.block, thread.wait_handle, thread.done, thread.waiting, thread.pending, eip,
-            app.Runnable(i));
-        if (eip >= X86::Application::GateBase && eip < X86::Application::GateBase + app.import_count * 16 &&
-            !((eip - X86::Application::GateBase) & 15))
-            fprintf(stderr, "NEO98 Linux gate=%s!%s\n",
-                    app.imports[(eip - X86::Application::GateBase) / 16].dll,
-                    app.imports[(eip - X86::Application::GateBase) / 16].name);
-    }
 }
 struct SessionEnd
 {
@@ -1397,15 +1375,7 @@ int main(int argc, char **argv)
         if (dump_requested)
         {
             dump_requested = 0;
-            DescribeProcess(*session.app, 0);
-            for (unsigned i = 0; i < X86::Application::ChildCapacity; ++i)
-            {
-                bool done = false;
-                if (auto *child = session.app->ChildApplication(i, done); child && !done)
-                    DescribeProcess(*child, i + 1);
-            }
-            HostDumpInput();
-            fflush(stdout);
+            LinuxThreadDump::Print(*session.app);
         }
         if (std::chrono::steady_clock::now() >= next_handoff)
         {

@@ -10,6 +10,8 @@
 #include "../src/x86_app.h"
 #undef private
 #include "linux_session.h"
+#include "linux_read_ahead.h"
+#include "linux_thread_dump.h"
 #include "../src/usb_keys.h"
 #include "host_audio.h"
 #include "host_gpu.h"
@@ -22,6 +24,7 @@
 #include "host_kms/input.h"
 #include "host_kms/output.h"
 #include "host_kms/script.h"
+#include "host_kms/web.h"
 #include "host_wayland/compositor.h"
 #include "host_wayland/video.h"
 #include <algorithm>
@@ -31,6 +34,8 @@ namespace
 {
 volatile sig_atomic_t interrupted = 0;
 void Signal(int) { interrupted = 1; }
+volatile sig_atomic_t dump_requested = 0;
+void DumpSignal(int) { dump_requested = 1; }
 struct SessionEnd { bool requested = false; };
 void EndSession(void *context, X86::Application &, unsigned, unsigned) { static_cast<SessionEnd *>(context)->requested = true; }
 
@@ -57,14 +62,34 @@ int main(int argc, char **argv)
     if (options.help) { LinuxHost::Help(true); return 0; }
     signal(SIGINT, Signal);
     signal(SIGTERM, Signal);
+    signal(SIGUSR1, DumpSignal);
     // The screen first: without it there is nothing to start.
     auto output = HostKms::Choose();
     std::string error;
-    if (!output->Open(error)) { fprintf(stderr, "NEO98 KMS: %s\n", error.c_str()); return 1; }
+    const unsigned web_port = HostKms::Web::Port();
+    bool opened = output->Open(error);
+    if (!opened && web_port)
+    {
+        // No monitor, but a browser shows the picture (tools/host_kms/web.h).
+        fprintf(stderr, "NEO98 KMS: %s, the web page shows Windows\n", error.c_str());
+        output = std::make_unique<HostKms::Image>(options.desktop_width ? options.desktop_width : 800, options.desktop_height ? options.desktop_height : 600);
+        opened = output->Open(error);
+    }
+    if (!opened) { fprintf(stderr, "NEO98 KMS: %s\n", error.c_str()); return 1; }
+    HostKms::Web web;
+    if (web_port && !web.Start(web_port, error)) { fprintf(stderr, "NEO98 KMS web: %s\n", error.c_str()); return 1; }
     fprintf(stderr, "NEO98 KMS output %s\n", output->Describe().c_str());
     // Kodi draws for NEO98 through a Wayland socket of its own
     // (tools/host_wayland/compositor.h); NEO98 stays the only program on the screen.
+    // Only a build with host media starts Kodi, and the test of the compositor
+    // brings a client of its own; for nobody else the OpenGL driver is loaded.
+#ifdef NEO98_WITH_HOST_MEDIA
+    const bool compose = true;
+#else
+    const bool compose = getenv("NEO98_TEST_COMPOSITOR") != nullptr;
+#endif
     HostWayland::Compositor compositor;
+    if (compose)
     {
         const auto frame = output->Back();
         if (!compositor.Start(output->RenderNode(), frame.width, frame.height, output->Refresh(), error))
@@ -97,6 +122,11 @@ int main(int argc, char **argv)
     std::atomic<bool> kodi_inside{false};
     media.embeds = [&] { return kodi_inside.load(); };
 #endif
+#ifdef __aarch64__
+    // Boards with a memory card and little memory.
+    static LinuxHost::ReadAhead read_ahead;
+    read_ahead.Start();
+#endif
     static LinuxHost::Session session(argc, argv, options);
     struct SessionCleanup { LinuxHost::Session &session; ~SessionCleanup() { session.Stop(); } } session_cleanup{session};
     static SessionEnd session_end;
@@ -122,6 +152,8 @@ int main(int argc, char **argv)
                     X86::Application::RefreshHertz(), monitor);
     }
     User::ShowPointer(true);
+    // render() below reads the picture once per flip or browser picture.
+    User::SetLatePublishing(true);
     // A full-screen program the GPU draws: its picture goes to the screen as
     // it is. The guest reads it back only when it looks at the bytes
     // (User::DeferScreenRead). NEO98_VULKAN_PRESENT=copy: always the copy.
@@ -203,6 +235,16 @@ int main(int argc, char **argv)
     auto last_present = std::chrono::steady_clock::now() - std::chrono::seconds(1);
     auto render = [&](bool force) {
         if (!output->Ready()) return;
+        // A picture only the browser sees is put together when the browser
+        // has shown the last one, at most sixty times a second. Without a
+        // browser a few a second keep the windows Neo98 draws itself painted.
+        if (!force && web.On() && !output->Seen())
+        {
+            static auto last = std::chrono::steady_clock::time_point{};
+            const auto time = std::chrono::steady_clock::now();
+            if (time - last < std::chrono::milliseconds(web.Waiting() ? 16 : 100)) return;
+            last = time;
+        }
         if (release_serial) { compositor.Unhold(release_serial); release_serial = 0; }
         bool dirty = User::Render() || force;
         dirty |= last_serial != User::FrameSerial();
@@ -210,6 +252,7 @@ int main(int argc, char **argv)
         const auto *console = session.app->ConsolePixels();
         dirty |= console != last_console || console;
         last_console = console;
+        dirty |= web.Behind();
         int width = 800, height = 600;
         const uint32_t *pixels = reinterpret_cast<const uint32_t *>(console);
         if (!pixels) User::PixelsSize(width, height);
@@ -281,7 +324,12 @@ int main(int argc, char **argv)
         if (areas.empty() || !compositor.Serial()) { picture.clear(); picture_w = picture_h = picture_serial = 0; }
         else video.Latest([&](const uint32_t *p, unsigned w, unsigned h) { picture.assign(p, p + size_t(w) * h); picture_w = w; picture_h = h; }, picture_serial);
         if (!areas.empty() && test_fullscreen) std::fill(frame.pixels, frame.pixels + size_t(frame.stride) * frame.height, HM_VIDEO_KEY);
-        else HostKms::Draw(frame, pixels, placement);
+        else if (force || output->Seen() || !web.On()) HostKms::Draw(frame, pixels, placement);
+        {
+            unsigned char bands[User::PublishedBands];
+            if (!console) User::TakePublishedBands(bands);
+            web.Show(pixels, unsigned(width), unsigned(height), console ? nullptr : bands);
+        }
         for (const auto &a : areas)
         {
             const HostKms::Box box = a.fill ? HostKms::Box{0, 0, int(frame.width), int(frame.height)}
@@ -315,7 +363,14 @@ int main(int argc, char **argv)
     bool expired = false;
     while (running && !interrupted && !session.Finished())
     {
+        if (dump_requested) { dump_requested = 0; LinuxThreadDump::Print(*session.app); }
         input.Dispatch(sink);
+        web.Dispatch(sink, [&](int x, int y, unsigned held) {
+            if (x >= 0) { pointer_x = placement.ScreenX(x); pointer_y = placement.ScreenY(y); }
+            buttons = held;
+            if (x >= 0) session.app->MouseButtons(x, y, buttons);
+            else send_pointer();
+        });
         compositor.Dispatch();
         if (getenv("NEO98_KMS_LOOP_STATS"))
         {
@@ -329,15 +384,21 @@ int main(int argc, char **argv)
         kodi_inside = compositor.Clients() > 0;
         media.Pump();
 #endif
-        const bool idle = session.app->Pump(8) == X86::Application::Idle;
+        const auto turns = X86::Application::turns_begun;
+        session.app->Pump(8);
+        const bool worked = X86::Application::turns_begun != turns;
         render(false);
         if (!script.Pump(*session.app, language, shot)) running = false;
         unsigned flags = 0, code = 0;
         if (session_end.requested || X86::Application::SessionCommitted(flags, code)) running = false;
         if (options.seconds && std::chrono::steady_clock::now() - start >= std::chrono::seconds(options.seconds)) { expired = true; break; }
-        // Nothing to run: wait for input, a flip or Kodi, at most a few
-        // milliseconds for the guest's timers.
-        if (idle || X86::Application::SessionWaitingForInput())
+        // Nothing to run in any program: wait for input, a flip or Kodi, at
+        // most a few milliseconds for the guest's timers. The state of one
+        // program is not enough: Explorer computes while its children wait,
+        // and a program under Explorer computes while Explorer waits. The
+        // Pump above has asked every thread of all of them; asking again here
+        // (SystemRunnable) cost a small machine as much as the Pump itself.
+        if (!worked)
         {
             pollfd fds[4] = {{input.Fd(), POLLIN, 0}, {output->Fd(), POLLIN, 0}, {compositor.Fd(), POLLIN, 0}, {video.Fd(), POLLIN, 0}};
             poll(fds, 4, 4);

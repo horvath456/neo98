@@ -1,0 +1,197 @@
+# Neo98 on 64-bit ARM Linux
+
+Neo98 also builds for 64-bit ARM Linux, with small boards such as the Raspberry
+Pi Zero 2 W in mind. There are two programs: `neo98-kms`, which shows Windows on
+the whole screen without X11 or Wayland, and `neo98-cli` for console programs.
+The windowed host and 3D graphics are not part of it, and there are no saved
+states.
+
+This port is new. The desktop, 32-bit, 16-bit and DOS programs run. On a Pi
+Zero 2 W the desktop appears 6 to 7 seconds after the start and the taskbar is
+complete after about 8. Right after switching the Pi on it takes about 25,
+because the system itself is still loading. With
+the desktop open, Neo98 needs about 140 MB of memory there.
+
+## How it differs from the other hosts
+
+| | macOS | Linux x64 | Linux ARM64 |
+|---|---|---|---|
+| 32-bit programs | FEX | the processor itself | FEX |
+| 16-bit programs | Unicorn | the processor itself | Unicorn |
+| Host pages | 16 KiB | 4 KiB | usually 4 KiB |
+
+FEX needs an ARMv8.0 processor with CRC32 and nothing newer. That covers the
+Cortex-A53 of the Raspberry Pi 3 and Zero 2 W.
+
+FEX uses every guest page through two addresses: one carries the rights the
+guest has, the other is always writable for the host (`tools/host_fex_cpu.cpp`).
+macOS can map any memory a second time. Linux can do that for files only, so
+here the private pages of a process are a memory file (`memfd`), at the offset
+of their guest address, and memory that Windows processes share is one too
+(`src/linux_shared_memory.h`). `X86::ProcessCpuMapsFiles` answers whether the
+engine needs that. Releasing a page punches a hole into the file, which gives
+the memory back and makes the next page there read as zeros.
+
+Windows protects memory in pages of 4 KiB. On a Mac the host page is four times
+as large, and Neo98 has to carry out some accesses itself where the pages of one
+host page have different rights. With 4 KiB host pages that never happens.
+
+FEX translates x86 code while it runs, and on a small processor that is a good
+part of every program start. So this host keeps the translated code in
+`~/.cache/neo98/Translations` (or below `XDG_CACHE_HOME`) and takes it from there
+the next time (`fex/patches/0020-code-store.patch`). An entry is used only if
+the guest's code at that address is the same, byte for byte, as when it was
+translated; the file belongs to one build of FEX and one kind of processor. Code
+in memory the program may write is not kept. The files grow to 96 MB at most,
+and those of older builds go away after a month. They can be deleted at any
+time. Do not pass them on: they contain the code of Windows and of your programs
+in another form. For looking into problems, `NEO98_FEX_STORE=0` does without
+them, `NEO98_FEX_STORE=verify` translates everything again and reports a
+difference, and `NEO98_FEX_STORE_DIR` names another folder.
+
+A program that unloads a DLL and loads it again at the same address, as Explorer
+does with every folder window, finds its translations where they still lie in
+memory (`NEO98CodeStore::Reuse`), under the same condition. Before, each of the
+about 5,500 blocks of a folder window was read from the file and copied once
+more, and the memory for translated code grew with every window.
+`tools/test_fex_code_kept.cpp` puts other code at the address, patches it and
+takes a part of it away.
+
+The pages of a DLL go in and out in one piece: neighbouring host pages of the
+same kind share one `mmap` or `mprotect` (`FexCpu::ApplyHosts`,
+`tools/test_cpu_memory_random.cpp`). A folder window opens some DLLs as data in
+all seven Windows processes, and that took 17,000 calls of the kernel.
+
+### A slow card and little memory
+
+A DLL on drive C: is read where it lies in the memory of the file system
+(`Files::Image`, `HostVolume` in `tools/host_volume.h`); a process used to copy
+the whole file first. That saves about 25 MB on the desktop, and only the parts
+in use come from the card. A program that writes to such a file, renames or
+shortens it makes the view a copy of its own before
+(`tools/test_image_in_place.py`).
+
+The first folder window after a start needs some twenty DLLs. While Windows
+stands still, a thread reads the DLLs of the last sessions into the free part
+of the memory, a third of it at most (`tools/linux_read_ahead.h`, the list is
+`~/.cache/neo98/ReadAhead`; `NEO98_READ_AHEAD=0` turns it off).
+
+### Asking less
+
+A Cortex-A53 waits for its memory most of the time: a folder window ran 0.37
+instructions a clock. What helps is to touch less.
+
+- The scheduler asks every waiting thread whether it can go on, and each answer
+  walked the window table four or five times. One walk now answers all of it
+  (`User::TaskOwes`), and between two turns the answer stands as long as nothing
+  it depends on has changed. The fields it needs of a window share one line of
+  the cache. After a round without a turn the host waits at once
+  (`Application::turns_begun`).
+- USER finishes several pictures for each one the host shows. The KMS host
+  copies the screen when it shows a picture, not after each of them
+  (`User::SetLatePublishing`), and only the rows that differ. The browser view
+  gets the bands of 32 rows that changed (`User::TakePublishedBands`).
+- Walks over all windows end at the highest slot in use.
+
+"My Computer" on the Zero 2 W, from the double click to the last picture:
+
+| | before | now |
+|---|---|---|
+| first window after a start | 8 to 10 s | 4 to 5.5 s |
+| later windows | 2.0 to 2.7 s | 1.4 to 1.7 s |
+| one core with the desktop at rest | 14 % | 5 % |
+
+Two things were tried and left out: link-time optimisation of the host
+changed nothing, and a build with a recorded profile saved 6 % of the clocks,
+too little for a profile that has to be renewed with every change.
+
+### Address space
+
+Every Windows process reserves about 24 GiB of address space, not memory. The
+kernel of the Raspberry Pi gives a program 512 GiB, enough for about 20 Windows
+processes at a time.
+
+## Building on a Linux x64 PC
+
+The Pi is too small to compile Neo98, so a PC builds for it. Besides clang 18,
+lld and pkg-config this needs the headers and libraries of the target. This
+script puts them into `build/arm64-sysroot`, from the packages of Debian 12,
+checked against Debian's signature:
+
+```sh
+python3 tools/arm64_sysroot.py
+NEO98_CROSS=linux-arm64 build/analysis-venv/bin/python tools/linux_arm64_package.py
+```
+
+The result is `build/neo98-linux-arm64.tar.gz`. `NEO98_CROSS=linux-arm64` turns
+every build in `tools/native_app.py` into a build for ARM64; its files lie in
+folders of their own (`build/native-app-arm64`, `build/unicorn-arm64`,
+`build/dosbox-pure-arm64`), beside those for the PC.
+
+With `qemu-user` installed, the PC can run the result:
+
+```sh
+NEO98_CROSS=linux-arm64 python3 tools/test_linux_arm64_cpu.py
+qemu-aarch64 -cpu cortex-a53 -L build/arm64-sysroot build/native-app-arm64/neo98-cli --help
+```
+
+The first line runs the tests of the two engines. This shows whether the
+programs compute the right things; it says nothing about their speed.
+`tools/test_win16_slices_arm64.py` checks 16-bit code on the board itself.
+`tools/test_kms_web_host.py` checks the desktop in the browser, on the PC: every
+pixel the browser has must be the one the host shows.
+
+## Running it on a Raspberry Pi
+
+Use the 64-bit Raspberry Pi OS Lite. Copy the package and your Windows folder to
+the Pi and unpack the package:
+
+```sh
+tar xf neo98-linux-arm64.tar.gz
+sudo apt install --no-install-recommends libsdl2-2.0-0 libinput10 libdrm2 libgbm1 libegl1 libgles2 libwayland-server0 libglib2.0-0
+sudo usermod -aG video,render,input $USER    # then log in again
+```
+
+Windows is expected in `~/win98-c`; `NEO98_WIN98_ROOT` names another folder. Then
+start it from the text console:
+
+```sh
+NEO98_KMS_MODE=800x600 neo98/neo98 --desktop 800x600
+```
+
+`NEO98_KMS_MODE` sets the screen to the size of the Windows desktop, if the
+monitor offers that mode. Without it Neo98 scales every picture to the full size
+of the monitor, which costs a small processor a lot of time.
+
+Ctrl+Alt+Backspace ends Neo98.
+
+Raspberry Pi OS sets 256 MB aside for graphics (`CmaTotal` in `/proc/meminfo`),
+more than half of the memory of a Zero 2 W. Programs can use only part of that,
+so the system throws files out of memory during a start although memory is free.
+Neo98 needs far less. This line in `/boot/firmware/config.txt`, in place of
+`dtoverlay=vc4-kms-v3d`, gives the rest back after a restart:
+
+```
+dtoverlay=vc4-kms-v3d,cma-96
+```
+
+With it nothing is thrown out any more while the desktop starts. The start itself
+gets hardly faster, about half a second; the memory counts once several programs
+are open.
+
+### Without a monitor
+
+```sh
+neo98/neo98 --web --desktop 800x600
+```
+
+prints an address such as `http://raspberrypi:9898/#KEY`. A web browser of the same
+network shows Windows there and sends keyboard, mouse and touch; sound stays on
+the Pi. From a Mac the name is `raspberrypi.local`. The key stays the same from
+start to start (`~/.config/neo98/web-key`), `NEO98_KMS_WEB` names another port.
+Whoever has the address controls Windows and the connection is not encrypted, so
+keep it inside the home network or a VPN.
+
+Only the changed parts of the picture are sent, by a thread of its own
+(`tools/host_kms/web.h`). Windows never waits for the network: pictures the
+browser has no room for are left out.
