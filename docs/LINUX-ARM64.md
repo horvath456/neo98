@@ -93,7 +93,14 @@ instructions a clock. What helps is to touch less.
 - USER finishes several pictures for each one the host shows. The KMS host
   copies the screen when it shows a picture, not after each of them
   (`User::SetLatePublishing`), and only the rows that differ. The browser view
-  gets the bands of 32 rows that changed (`User::TakePublishedBands`).
+  gets the bands of 32 rows that changed (`User::TakePublishedBands`). Of a
+  16-bit screen only those rows are converted (`PublishSixteen`,
+  `tools/test_user_scanout.py`): a program that showed one picture while it
+  loaded spent a third of the processor on converting it again and again.
+- `EnterCriticalSection`, `LeaveCriticalSection` and a few others run as code of
+  the guest where nobody has to wait. With FEX they do so without a visit of the
+  host now (`fex/patches/0022-plain-gates.patch`, `FexCpu::PlainGate`). A program
+  that reads a file byte by byte makes half a million such calls a second.
 - Walks over all windows end at the highest slot in use.
 
 "My Computer" on the Zero 2 W, from the double click to the last picture:
@@ -125,6 +132,9 @@ asks for it, `NEO98_GPU=none` does without a GPU.
   (`tools/gles_shared_picture.h`): 4 ms instead of 32 for 800 x 600 pixels.
   A program that clears its whole picture or depth buffer does not wait for the
   old one (`Gpu::Backend::Discard`).
+- `neo98-kms` shows the picture of a full-screen program as the GPU has it
+  (`HostGles::Picture`). It does not pass through the 16-bit screen of Windows
+  and is not read twice.
 
 Pixel and vertex shaders (Direct3D 8 and 9) and volume textures are not there.
 The runtimes of DirectX 8 and 9 use it as a DirectX 7 driver. The largest texture
@@ -146,6 +156,10 @@ For the Zero 2 W the pictures of Vulkan come from a PC, as it has none:
 NEO98_GLES_RANDOM_SAVE=pictures build/gles-test/random 0 1000    # on the PC
 NEO98_GLES_RANDOM_LOAD=pictures ./random 0 1000                  # on the board
 ```
+
+Wonderland, a game for Direct3D 7, on a Zero 2 W in 800 x 600
+without a viewer: 45 to 50 pictures a second in the first level instead of 17,
+and 51 seconds from the start to the menu instead of 100.
 
 The program for the board is `tools/test_gles_random.cpp` built with
 `NEO98_WITHOUT_VULKAN`. Of 1,000 pictures five differ there by more than three

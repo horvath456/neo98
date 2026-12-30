@@ -61,6 +61,11 @@ int main(int argc, char **argv)
     if (!options.state_save.empty() || !options.state_load.empty())
     { fprintf(stderr, "--state-save and --state-load are available in neo98-host only.\n"); return 2; }
     if (options.help) { LinuxHost::Help(true); return 0; }
+    // As Explorer and the hosts with a window start it: a program finds its
+    // files in its own folder.
+    if (options.directory.empty() && HostSystemFont::GuestPath(options.exe.c_str()))
+        if (const auto slash = options.exe.rfind('\\'); slash != std::string::npos)
+            options.directory = options.exe.substr(0, slash == 2 ? 3 : slash);
     signal(SIGINT, Signal);
     signal(SIGTERM, Signal);
     signal(SIGUSR1, DumpSignal);
@@ -181,6 +186,19 @@ int main(int argc, char **argv)
     struct DirectEnd { decltype(leave_direct) &leave; ~DirectEnd() { leave(); } } direct_end{leave_direct};
 #endif
 
+    // The same without a screen of the GPU's own: its picture comes through
+    // memory, but not through the 16 bits of the guest's bytes and back.
+    bool gles_pictures = false;
+#ifdef NEO98_WITH_GLES
+    gles_pictures = gpu && gpu == HostGles::Installed();
+    if (gles_pictures)
+        User::SetHostScanoutProvider(nullptr, [](void *, const unsigned char *bits, bool read) {
+            if (read) { HostGles::ReadScanout(bits); return true; }
+            return HostGles::CanPresent(bits);
+        });
+    struct GlesEnd { bool on; ~GlesEnd() { if (on) User::SetHostScanoutProvider(nullptr, nullptr); } } gles_end{gles_pictures};
+#endif
+
     const unsigned language = HostKeymap::Language();
     unsigned modifiers = 0, buttons = 0;
     bool numlock = true, running = true;
@@ -236,6 +254,9 @@ int main(int argc, char **argv)
     // The GPU's picture on the screen: the guest's may be looked at many times
     // before it draws the next one, and each time costs the GPU a whole screen.
     unsigned long long direct_serial = 0;
+#ifdef NEO98_WITH_GLES
+    unsigned long long copied_serial = 0;   // the same for one that came through memory
+#endif
     const void *last_console = nullptr;
     auto last_present = std::chrono::steady_clock::now() - std::chrono::seconds(1);
     auto render = [&](bool force) {
@@ -310,6 +331,22 @@ int main(int argc, char **argv)
             leave_direct();
         }
 #endif
+        bool from_gpu = false;
+#ifdef NEO98_WITH_GLES
+        const unsigned long long in_browser = std::exchange(copied_serial, 0);
+        if (gles_pictures && !pixels && areas.empty() && User::DeferScreenRead())
+        {
+            unsigned long long serial = 0;
+            pixels = HostGles::Picture(User::ScanoutBits(), width, height, serial);
+            from_gpu = pixels != nullptr;
+            // A program that computes for a while: the picture is out already.
+            if (from_gpu)
+            {
+                copied_serial = serial;
+                if (!force && serial == in_browser && !web.Behind() && now - last_present < std::chrono::seconds(1)) return;
+            }
+        }
+#endif
         if (!pixels) pixels = reinterpret_cast<const uint32_t *>(User::Pixels());
         // The whole screen with nothing of Windows on it: Kodi's buffer
         // itself on the real screen, no copy.
@@ -340,8 +377,8 @@ int main(int argc, char **argv)
         else if (force || output->Seen() || !web.On()) HostKms::Draw(frame, pixels, placement, !areas.empty());
         {
             unsigned char bands[User::PublishedBands];
-            if (!console) User::TakePublishedBands(bands);
-            web.Show(pixels, unsigned(width), unsigned(height), console ? nullptr : bands);
+            if (!console && !from_gpu) User::TakePublishedBands(bands);
+            web.Show(pixels, unsigned(width), unsigned(height), console || from_gpu ? nullptr : bands);
         }
         for (const auto &a : areas)
         {

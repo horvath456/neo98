@@ -981,6 +981,7 @@ private:
     // answers false for every call it does not take, and then the gate hook
     // stops the run the way it always did.
     bool FastGate(unsigned gate);
+    bool BodiesUncounted() const;
     // Off, every gate keeps the ordinary stop. The host runner offers the
     // switch so one binary can measure both ways
     // (tools/probe_application.cpp, --no-fast-gates).

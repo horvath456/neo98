@@ -594,6 +594,42 @@ Modes::Surface ShownSurface()
         s.full = nullptr, s.full_written = nullptr;
     return s;
 }
+void MarkBand(int y)
+{
+    published_bands[unsigned(y) / PublishedBandRows < PublishedBands ? unsigned(y) / PublishedBandRows : PublishedBands - 1] = 1;
+}
+// A 16-bit screen in the size of the host image, for a host that looks sixty
+// times a second: only rows that are not the ones of the last look are
+// converted. A program that shows one picture for a minute while it loads
+// spent a third of a small processor on converting it again and again.
+bool PublishSixteen(const Modes::Surface &s)
+{
+    if (!host_reads_late || gamma_active || s.depth != 16 || s.full || s.width != published_width || s.height != published_height) return false;
+    const size_t row = size_t(s.width) * 2;
+    if (sixteen_width != s.width || sixteen_height != s.height)
+    {
+        delete[] sixteen_rows;
+        sixteen_width = sixteen_height = 0;
+        sixteen_rows = new (std::nothrow) unsigned char[(row + 1) * size_t(s.height)]{};
+        if (!sixteen_rows) return false;
+        sixteen_width = s.width; sixteen_height = s.height;
+    }
+    unsigned char *shown = SixteenShown();
+    Modes::Surface one = s;
+    one.height = 1;
+    for (int y = 0; y < s.height; ++y)
+    {
+        unsigned char *last = &sixteen_rows[size_t(y) * row];
+        one.bits = s.bits + long(y) * s.stride;
+        if (shown[y] && !memcmp(last, one.bits, row)) continue;
+        memcpy(last, one.bits, row);
+        one.bits = last;
+        Modes::Publish(one, published_frame + size_t(y) * size_t(published_width) * 4u, published_width, 1, published_width * 4);
+        shown[y] = 1;
+        MarkBand(y);
+    }
+    return true;
+}
 } // namespace
 // Refresh the host image from the screen surface. Copy matching modes
 // directly; scale other modes and expand indexed pixels through the palette.
@@ -605,6 +641,7 @@ void PublishScreenBytes()
     if (PublishedDirect(screen_surface.width, screen_surface.height, screen_surface.depth) &&
         stride == screen_surface.stride)
     {
+        sixteen_width = sixteen_height = 0;
         const size_t row = size_t(published_width) * 4u;
         if (host_reads_late && !gamma_active)
             // Row by row, and only the rows that differ: the look costs what
@@ -616,7 +653,7 @@ void PublishScreenBytes()
                 const unsigned char *in = bits + size_t(y) * row;
                 if (!memcmp(out, in, row)) continue;
                 memcpy(out, in, row);
-                published_bands[unsigned(y) / PublishedBandRows < PublishedBands ? unsigned(y) / PublishedBandRows : PublishedBands - 1] = 1;
+                MarkBand(y);
             }
         else
         {
@@ -634,9 +671,12 @@ void PublishScreenBytes()
         return;
     }
     const Modes::Surface source = ShownSurface();
-    Modes::Publish(source, published_frame, published_width, published_height, published_width * 4);
-    PublishedChanged();
-    ApplyGamma();
+    if (!PublishSixteen(source))
+    {
+        Modes::Publish(source, published_frame, published_width, published_height, published_width * 4);
+        PublishedChanged();
+        ApplyGamma();
+    }
     // The new image has no pointer overlay. Draw the pointer again from the
     // mode surface; MovePointer therefore remains idempotent in application
     // modes. Desktop modes other than 800x600x32 use the same overlay path.

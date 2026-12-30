@@ -2,6 +2,10 @@
 #include "../src/gpu_backend.h"
 #ifdef NEO98_TEST_GLES
 #include "host_gles.h"
+#ifndef NEO98_RUNTIME_CONTENT
+#define NEO98_RUNTIME_CONTENT   // the tables of the display modes stay out
+#endif
+#include "../src/win98_display_modes.h"
 #else
 #include "host_vulkan.h"
 #endif
@@ -830,6 +834,71 @@ static void TestDither(Gpu::Backend &gpu)
         gpu.Release(s.bits, bytes.size() * 4);
     }
 }
+#ifdef NEO98_TEST_GLES
+// The picture the screen shows without the guest's bytes is the one those
+// bytes would have given.
+static void TestScreenPicture(Gpu::Backend &gpu)
+{
+    struct Vertex { float x, y, z, rhw; unsigned color; };
+    constexpr int W = 200, H = 150;   // more than the few pixels that go without a copy
+    const Vertex quad[] = {{0, 0, 0, 1, 0xff0010ff}, {W, 0, 0, 1, 0xffff8000}, {0, H, 0, 1, 0xff20ff40}, {W, H, 0, 1, 0xff000000}};
+    const Vertex small[] = {{10, 10, 0, 1, 0xffffffff}, {60, 10, 0, 1, 0xff00ffff}, {10, 60, 0, 1, 0xffff00ff}};
+    Gpu::Draw draw;
+    draw.fvf = 0x44;
+    draw.stride = sizeof(Vertex);
+    for (const unsigned bits : {16u, 32u, 565u})
+        for (const bool dither : {true, false})
+        {
+            std::vector<unsigned> bytes(size_t(W) * H);
+            Gpu::Surface s;
+            s.bits = reinterpret_cast<unsigned char *>(bytes.data());
+            s.width = W; s.height = H;
+            s.bit_count = bits == 32 ? 32 : 16;
+            s.pitch = W * int(s.bit_count) / 8;
+            s.r_mask = bits == 32 ? 0xff0000 : bits == 565 ? 0xf800 : 0x7c00;
+            s.g_mask = bits == 32 ? 0xff00 : bits == 565 ? 0x7e0 : 0x3e0;
+            s.b_mask = bits == 32 ? 0xff : 0x1f;
+            Gpu::State state;
+            state.viewport_width = W; state.viewport_height = H;
+            state.render[22] = 1;
+            state.render[26] = dither;
+            unsigned long long serial = 0, last = 0;
+            assert(!HostGles::Picture(s.bits, W, H, serial));
+            for (const bool second : {false, true})
+            {
+                assert(gpu.Begin(s, nullptr));
+                draw.primitive = second ? Gpu::TriangleList : Gpu::TriangleStrip;
+                draw.vertices = reinterpret_cast<const unsigned char *>(second ? small : quad);
+                draw.vertex_count = second ? 3 : 4;
+                draw.primitive_count = second ? 1 : 2;
+                gpu.Draw(draw, state);
+                gpu.End();
+                assert(HostGles::CanPresent(s.bits) == (bits != 565));
+                const unsigned *now = HostGles::Picture(s.bits, W, H, serial);
+                assert((now != nullptr) == (bits != 565));
+                if (!now) continue;
+                const std::vector<unsigned> picture(now, now + size_t(W) * H);
+                assert(serial != last);
+                last = serial;
+                now = HostGles::Picture(s.bits, W, H, serial);
+                assert(serial == last && std::equal(picture.begin(), picture.end(), now));
+                assert(!HostGles::Picture(s.bits, W, H - 1, serial));
+                gpu.Sync(s, false);
+                Win98DisplayModes::Surface shown{s.bits, W, H, s.pitch, int(s.bit_count), nullptr};
+                if (!gpu.FullColor(s.bits, W, H, s.pitch, shown.full, shown.full_written)) shown.full = nullptr;
+                assert((shown.full != nullptr) == (dither && bits == 16) || getenv("NEO98_D3D_DITHER"));
+                std::vector<unsigned> want(size_t(W) * H);
+                Win98DisplayModes::Publish(shown, reinterpret_cast<unsigned char *>(want.data()), W, H, W * 4);
+                unsigned differ = 0;
+                for (size_t i = 0; i < want.size(); ++i) differ += ((want[i] ^ picture[i]) & 0xffffff) != 0 || picture[i] >> 24;
+                if (differ) fprintf(stderr, "screen picture: %u bits, dither %d, %u pixels differ\n", bits, dither, differ);
+                assert(!differ);
+            }
+            gpu.Release(s.bits, bytes.size() * 4);
+            assert(!HostGles::Picture(s.bits, W, H, serial));
+        }
+}
+#endif
 int main()
 {
     Test16(5);
@@ -853,6 +922,9 @@ int main()
     TestDiscard(*gpu);
     TestPrimitiveRanges(*gpu);
     if (!getenv("NEO98_D3D_DITHER")) TestDither(*gpu);
+#ifdef NEO98_TEST_GLES
+    TestScreenPicture(*gpu);
+#endif
     std::vector<unsigned> pixels(64 * 64, 0x00ffffff);
     Gpu::Surface surface;
     surface.bits = reinterpret_cast<unsigned char *>(pixels.data());

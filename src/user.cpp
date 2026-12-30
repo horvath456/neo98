@@ -266,9 +266,15 @@ unsigned char *framebuffer = nullptr;
 unsigned char *published_frame = nullptr;
 // The bands of the published picture that changed (TakePublishedBands).
 unsigned char published_bands[PublishedBands];
+// The rows of a 16-bit screen as published_frame shows them, and behind them
+// a byte for each row, whether it still does (PublishSixteen).
+unsigned char *sixteen_rows = nullptr;
+int sixteen_width = 0, sixteen_height = 0;
+unsigned char *SixteenShown() { return sixteen_rows + size_t(sixteen_width) * 2 * size_t(sixteen_height); }
 void PublishedChanged(int top = 0, int bottom = 0x7fffffff)
 {
     if (top < 0) top = 0;
+    for (int y = top; y < sixteen_height && y < bottom; ++y) SixteenShown()[y] = 0;
     for (unsigned i = unsigned(top) / PublishedBandRows; i < PublishedBands && int(i * PublishedBandRows) < bottom; ++i) published_bands[i] = 1;
     if (top >= int(PublishedBands * PublishedBandRows) && top < bottom) published_bands[PublishedBands - 1] = 1;
 }
@@ -2769,6 +2775,7 @@ void Shutdown()
     ReleaseMetricFonts();
     if (system_font) Gdi::DeleteObject(system_font); system_font = 0;
     delete[] published_frame; published_frame = nullptr;
+    delete[] sixteen_rows; sixteen_rows = nullptr; sixteen_width = sixteen_height = 0;
     ReleaseScreen(); queued = focus = open_menu = press_owner = 0;for(auto&slot:capture_slots)slot={};capture_globals={};automatic_capture=false;capture_serial=0; class_store.Reset();
     control_context=nullptr;owner_draw=nullptr;control_color=nullptr;guest_paint_context=nullptr;guest_paint=nullptr;guest_frame_context=nullptr;guest_frame=nullptr;rendering=false;
     common_context=nullptr;common_draw=nullptr;

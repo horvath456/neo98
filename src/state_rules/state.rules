@@ -32,6 +32,9 @@
 var User::(anonymous namespace)::host_scanout_context host # live host presenter
 var User::(anonymous namespace)::host_scanout host # live host callback
 var User::(anonymous namespace)::published_bands host # what the host has not fetched of the picture; all of it after a load (ForgetWindowHints)
+var User::(anonymous namespace)::sixteen_rows host # the 16-bit rows the picture was made of; none of them count after a load (ForgetWindowHints)
+var User::(anonymous namespace)::sixteen_width host # the size of those rows
+var User::(anonymous namespace)::sixteen_height host # the size of those rows
 var User::(anonymous namespace)::host_reads_late host # a choice of the running host (SetLatePublishing)
 var User::(anonymous namespace)::host_full_color host # live host callback
 var Gdi::(anonymous namespace)::surface_access_sink host # live GPU coherence callback

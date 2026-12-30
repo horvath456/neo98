@@ -111,6 +111,7 @@ struct Color
     // is cleared or replaced: the same picture may be read more than once.
     bool dither = false;
     unsigned long long used = 0;
+    unsigned long long serial = 0;   // a new one for every new picture
     Sampler sampler;
 };
 // Depth and stencil, 24 and 8 bits, of the size of the picture it is used
@@ -428,17 +429,28 @@ class Gles final : public Gpu::Backend
             if (t.second->surface.bits == bits) t.second->current = false;
     }
     // Something is about to be drawn inside of `r`.
-    static void Mark(Color &c, const int (&r)[4])
+    void Mark(Color &c, const int (&r)[4])
     {
+        c.serial = ++clock;
         for (unsigned i = 0; i < 4; ++i) c.area[i] = !c.dirty ? r[i] : i < 2 ? std::min(c.area[i], r[i]) : std::max(c.area[i], r[i]);
         c.dirty = true;
     }
 
     // Copies for the CPU to read, where that is quicker (gles_shared_picture.h).
-    enum Copying : unsigned { AsItIs, RedFirst, To565, To555, CopyingEnd };
+    enum Copying : unsigned { AsItIs, RedFirst, ForScreen, ForScreenSteps, To565, To555, CopyingEnd };
     bool shares = false;
     size_t share_from = 16384;   // pixels: a small part is quicker without the copy
     std::vector<std::unique_ptr<SharedPicture>> shared;
+    // The copy the screen reads (Shown), and the picture it shows.
+    const SharedPicture *lent = nullptr;
+    unsigned long long lent_serial = 0;
+    std::vector<unsigned> shown;
+    void TakeBack()
+    {
+        if (lent) lent->EndRead();
+        lent = nullptr;
+        lent_serial = 0;
+    }
     GLuint copy_program[CopyingEnd] = {};
     GLuint CopyProgram(Copying how)
     {
@@ -447,7 +459,10 @@ class Gles final : public Gpu::Backend
         // The same rounding as Decoder::Encode16. Five bits of green go into
         // the 5-6-5 picture's bits as they lie in a 5-5-5 one.
         static const char *const last[] = {
-            "gl_FragColor=c;", "gl_FragColor=c.bgra;",
+            "gl_FragColor=c;", "gl_FragColor=c.bgra;", "gl_FragColor=vec4(c.rgb,0.0);",
+            // What Win98DisplayModes::Publish makes of five bits, as whole
+            // steps of 255: a VideoCore IV rounds what lies between.
+            "gl_FragColor=vec4(floor((floor((floor(c.rgb*255.0+0.5)*31.0+127.5)/255.0)*255.0+15.5)/31.0)/255.0,0.0);",
             "gl_FragColor=vec4(floor((floor(c.rgb*255.0+0.5)*vec3(31.0,63.0,31.0)+127.5)/255.0)/vec3(31.0,63.0,31.0),1.0);",
             "vec3 v=floor((floor(c.rgb*255.0+0.5)*31.0+127.5)/255.0);float high=floor(v.r*0.5);"
             "gl_FragColor=vec4(high/31.0,((v.r-high*2.0)*32.0+v.g)/63.0,v.b/31.0,1.0);"};
@@ -475,6 +490,7 @@ class Gles final : public Gpu::Backend
         if (shared.size() >= 2)
         {
             const size_t oldest = shared[0]->used < shared[1]->used ? 0 : 1;
+            if (lent == shared[oldest].get()) TakeBack();
             DropTextureName(shared[oldest]->texture);
             shared.erase(shared.begin() + long(oldest));
         }
@@ -500,6 +516,7 @@ class Gles final : public Gpu::Backend
         SharedPicture *to = SharedOf(c.width, c.height, how >= To565);
         const GLuint program = to ? CopyProgram(how) : 0;
         if (!program) return nullptr;
+        if (lent == to) TakeBack();
         Sampler plain;
         plain.wrap_s = plain.wrap_t = GL_CLAMP_TO_EDGE;
         plain.mag = plain.min = GL_NEAREST;
@@ -631,6 +648,7 @@ class Gles final : public Gpu::Backend
     {
         if (c.loaded) return;
         c.loaded = true;
+        c.serial = ++clock;
         ++picture_loads;
         const Gpu::Surface &s = c.surface;
         const size_t count = size_t(c.width) * c.height;
@@ -2270,6 +2288,56 @@ class Gles final : public Gpu::Backend
         for (auto &d : depths)
             if (bits && d->surface.bits == bits) { Sync(surface, write); return; }
     }
+    // A picture the screen can show without the guest's bytes: five bits a
+    // channel or eight, as Win98DisplayModes::Publish takes them.
+    Color *ScreenPicture(const unsigned char *bits) const
+    {
+        for (auto &c : colors)
+        {
+            const Gpu::Surface &s = c->surface;
+            if (!bits || s.bits != bits) continue;
+            const bool fits = (s.bit_count == 16 && s.r_mask == 0x7c00 && s.g_mask == 0x3e0 && s.b_mask == 0x1f) ||
+                              (s.bit_count == 32 && s.r_mask == 0xff0000 && s.g_mask == 0xff00 && s.b_mask == 0xff);
+            return fits && !s.indexed && c->loaded && !failed ? c.get() : nullptr;
+        }
+        return nullptr;
+    }
+    bool CanScanout(const unsigned char *bits) const override { return ScreenPicture(bits) != nullptr; }
+    // Its pixels as the screen wants them, blue in the lowest byte and the
+    // highest one 0. They stay valid until the next call of the renderer.
+    const unsigned *Shown(const unsigned char *bits, int w, int h, unsigned long long &serial)
+    {
+        Color *c = ScreenPicture(bits);
+        if (!c || c->width != w || c->height != h || c->surface.width != w || c->surface.height != h) return nullptr;
+        Use use(*this);
+        if (c == target) FlushBatch();
+        serial = c->serial;
+        if (lent_serial == serial) return lent ? reinterpret_cast<const unsigned *>(lent->Pixels()) : shown.data();
+        RenderProfile::Scope profile(RenderProfile::GpuReadback);
+        TakeBack();
+        const bool steps = c->surface.bit_count == 16 && !Dithers(c->surface, c->dither);
+        const int whole[4] = {0, 0, w, h};
+        if (const SharedPicture *copy = CopyToShared(*c, whole, steps ? ForScreenSteps : ForScreen); copy && copy->pitch == w * 4)
+        {
+            lent = copy;
+            lent_serial = serial;
+            return reinterpret_cast<const unsigned *>(copy->BeginRead());
+        }
+        const GLuint framebuffer = FramebufferOf(c->texture, c == target && depth ? depth->texture : 0);
+        if (!framebuffer) return nullptr;
+        Bind(framebuffer);
+        shown.resize(size_t(w) * size_t(h));
+        glReadPixels(0, 0, w, h, c->bgra ? GL_BGRA_EXT : GL_RGBA, GL_UNSIGNED_BYTE, shown.data());
+        auto step = [](unsigned v) { return (((v * 31 + 127) / 255) * 255 + 15) / 31; };
+        for (unsigned &v : shown)
+        {
+            if (!c->bgra) v = (v & 0xff00) | ((v & 0xff) << 16) | ((v >> 16) & 0xff);
+            v &= 0xffffff;
+            if (steps) v = step(v >> 16) << 16 | step((v >> 8) & 255) << 8 | step(v & 255);
+        }
+        lent_serial = serial;
+        return shown.data();
+    }
     bool FullColor(const unsigned char *bits, int w, int h, int pitch, const unsigned *&full, const unsigned short *&written) const override
     {
         const auto *f = FindFull(bits, w, h, pitch);
@@ -2358,6 +2426,10 @@ class Gles final : public Gpu::Backend
 };
 } // namespace
 
+namespace
+{
+Gles *installed = nullptr;
+}
 Gpu::Backend *Install(bool software)
 {
     static std::unique_ptr<Gles> backend = [&] {
@@ -2365,6 +2437,17 @@ Gpu::Backend *Install(bool software)
         if (!value->Open(software)) value.reset();
         return value;
     }();
-    return backend.get();
+    return installed = backend.get();
 }
+Gpu::Backend *Installed() { return installed; }
+bool CanPresent(const unsigned char *bits) { return installed && installed->CanScanout(bits); }
+void ReadScanout(const unsigned char *bits)
+{
+    if (!installed) return;
+    Gpu::Surface s;
+    s.bits = const_cast<unsigned char *>(bits);
+    installed->Sync(s, false);
+}
+const unsigned *Picture(const unsigned char *bits, int width, int height, unsigned long long &serial)
+{ return installed ? installed->Shown(bits, width, height, serial) : nullptr; }
 } // namespace HostGles

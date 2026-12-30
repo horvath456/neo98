@@ -88,5 +88,6 @@ class SharedPicture
     // Between the two the GPU must not draw on it.
     const unsigned char *BeginRead() const { Sync(DMA_BUF_SYNC_START); return static_cast<const unsigned char *>(memory); }
     void EndRead() const { Sync(DMA_BUF_SYNC_END); }
+    const unsigned char *Pixels() const { return static_cast<const unsigned char *>(memory); }
 };
 } // namespace HostGles

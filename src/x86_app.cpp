@@ -3485,7 +3485,9 @@ void Application::ArmSlice()
         return;
     // Blocks vary greatly in cost. Check elapsed time regularly instead of
     // letting a long arithmetic block repeat 50,000 times before yielding.
-    constexpr unsigned check_blocks = 256;
+    // The translator for ARM64 leaves its code for each look; there one in
+    // 256 blocks was 120,000 looks a second on a small processor.
+    const unsigned check_blocks = cpu->Backend() == CpuBackend::Fex ? 1024 : 256;
     const unsigned limit = Win16TestBlocks() && Win16InstructionSlice() ? Win16TestBlocks() : SliceBlocks;
     const unsigned remaining = limit > slice_blocks ? limit - slice_blocks : 1;
     const bool every = SliceEveryBlock();

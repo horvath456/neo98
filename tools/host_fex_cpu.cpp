@@ -290,6 +290,7 @@ class FexCpu final : public Cpu
         {
             return std::nullopt;
         }
+        bool NEO98RunsPlain(uint64_t address) override { return cpu->PlainGate(unsigned(address)); }
         void MarkGuestExecutableRange(FEXCore::Core::InternalThreadState *, uint64_t start, uint64_t length) override
         {
             cpu->MarkCode(start, length);
@@ -1765,6 +1766,19 @@ class FexCpu final : public Cpu
 
     // ------------------------------------------------------------ execution
 
+    // A gate that jumps into guest code (Application::ArmCriticalBody) needs
+    // no visit of the host: a program that reads a file byte by byte enters
+    // and leaves a critical section for each. The port invalidates a gate
+    // whenever it writes one.
+    bool PlainGate(unsigned rip)
+    {
+        // In 16-bit code the jump would be another instruction.
+        if (rip - gate.begin >= gate.end - gate.begin || ((rip - gate.begin) & 15) || (until && rip == until) ||
+            !FEXCore::Core::CPUState::GetSegmentFromIndex(State(), State().cs_idx)->D)
+            return false;
+        uint8_t code = 0;
+        return Read(rip, &code, 1) == CpuError::Ok && code == 0xe9;
+    }
     // The syscall handler of FEXCore: a hooked address (gate range or the
     // "until" of Run) or INT 2Eh. The guest registers lie in the state.
     void OnSyscall()

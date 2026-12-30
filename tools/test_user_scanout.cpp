@@ -220,6 +220,62 @@ int main()
     assert(frame[0]==next[0] && User::ScanoutBits()==User::ScreenBits());
     User::SetHostFrameFollowsMode(false);
 #endif
+    // A host that reads late gets a 16-bit screen in its own size by the rows
+    // that changed. Each look must still be the whole picture, whatever drew
+    // on the last one: the pointer, a gamma ramp, another mode.
+    User::SetHostFrameFollowsMode(true);
+    User::SetLatePublishing(true);
+    unsigned seed = 7;
+    const auto next_random = [&seed] { return (seed = seed * 1664525u + 1013904223u) >> 8; };
+    unsigned bands_seen = 0;
+    const auto look = [&](int w, int h, bool pointer) {
+        const auto *now = reinterpret_cast<const unsigned *>(User::Pixels());
+        const Win98DisplayModes::Surface whole{User::ScanoutBits(), w, h, w * 2, 16, nullptr};
+        std::vector<unsigned> want(size_t(w) * h);
+        Win98DisplayModes::Publish(whole, reinterpret_cast<unsigned char *>(want.data()), w, h, w * 4);
+        if (pointer) want[size_t(9) * w + 5] = 0xffffff;
+        for (size_t i = 0; i < want.size(); ++i) if ((now[i] ^ want[i]) & 0xffffff) return false;
+        unsigned char bands[User::PublishedBands];
+        User::TakePublishedBands(bands);
+        bands_seen = 0;
+        for (unsigned char band : bands) bands_seen += band != 0;
+        return true;
+    };
+    User::SetCursorProvider(nullptr, +[](void *, Gdi::HDC dc, int x, int y, unsigned) {
+        const auto white = Gdi::CreateSolidBrush(Gdi::RGB(255, 255, 255));
+        const Gdi::RECT dot{x, y, x + 1, y + 1};
+        const bool ok = Gdi::FillRect(dc, &dot, white);
+        Gdi::DeleteObject(white);
+        return ok;
+    });
+    for (int round = 0; round < 3; ++round)
+    {
+        const int w = round == 1 ? 800 : 640, h = round == 1 ? 600 : 480;
+        assert(User::SetScreenMode(w, h, 16));
+        auto *screen = const_cast<unsigned char *>(User::ScreenBits());
+        for (int i = 0; i < w * h * 2; ++i) screen[i] = (unsigned char)next_random();
+        User::ScreenChanged(); assert(look(w, h, false));
+        User::ScreenChanged(); assert(look(w, h, false) && !bands_seen);
+        screen[size_t(w) * 2 * 100 + 7] ^= 0x55;
+        User::ScreenChanged(); assert(look(w, h, false) && bands_seen == 1);
+        User::Mouse(5, 9, false, false); User::ShowPointer(true); User::SetPointerShape(1);
+        User::ScreenChanged(); assert(look(w, h, true));
+        User::ScreenChanged(); assert(look(w, h, true));
+        User::SetPointerShape(0); User::ShowPointer(false);
+        User::ScreenChanged(); assert(look(w, h, false));
+        User::SetGammaRamp(curve); User::ScreenChanged(); User::Pixels();
+        User::SetGammaRamp(gamma); User::ScreenChanged(); assert(look(w, h, false));
+        // The same picture in another depth, and back.
+        assert(User::SetScreenMode(w, h, 32)); User::ScreenChanged(); User::Pixels();
+        assert(User::SetScreenMode(w, h, 16)); User::ScreenChanged(); assert(look(w, h, false));
+        std::vector<unsigned char> flipped(size_t(w) * h * 2);
+        for (auto &byte : flipped) byte = (unsigned char)next_random();
+        User::SetScanout(flipped.data(), w * 2); User::ScreenChanged(); assert(look(w, h, false));
+        User::SettleScanout(); User::ScreenChanged(); assert(look(w, h, false));
+    }
+    User::SetCursorProvider(nullptr, nullptr);
+    User::SetLatePublishing(false);
+    User::SetHostFrameFollowsMode(false);
     // GDI supplies the access notification before reading or changing bytes.
     static unsigned char pixels[16]{};
     static unsigned reads = 0, writes = 0;
@@ -233,5 +289,5 @@ int main()
     assert(writes && Gdi::GetPixel(dc, 0, 0) == Gdi::RGB(255, 0, 0) && reads);
     Gdi::SetSurfaceAccessSink(nullptr); assert(Gdi::DeleteDC(dc) && Gdi::DeleteObject(brush));
     User::Shutdown(); Gdi::ShutdownBitmaps();
-    puts("USER SCANOUT PASS: deferred reads, screenshot pixels, gamma, cursor, overlay, settle, detach, full colours, GDI access");
+    puts("USER SCANOUT PASS: deferred reads, screenshot pixels, gamma, cursor, overlay, settle, detach, full colours, late rows, GDI access");
 }
