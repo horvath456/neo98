@@ -108,6 +108,11 @@ instructions a clock. What helps is to touch less.
   such as Wonderland, keep their variables between their code.
   `tools/test_cpu_self_patch.py` compares programs that change themselves with
   the results of a real x86 processor.
+- Of the translated code that ran most, 30 % was there for rare cases: the end of
+  a time slice at the head of every block, and the search for the target of a
+  return that was not expected. Both lie behind the translation now
+  (`fex/patches/0024-cold-code-behind.patch`), and more of the code that runs
+  fits into the 32 KiB the processor keeps at hand.
 - Walks over all windows end at the highest slot in use.
 
 "My Computer" on the Zero 2 W, from the double click to the last picture:
@@ -117,6 +122,18 @@ instructions a clock. What helps is to touch less.
 | first window after a start | 8 to 10 s | 4 to 5.5 s |
 | later windows | 2.0 to 2.7 s | 1.4 to 1.7 s |
 | one core with the desktop at rest | 14 % | 5 % |
+
+Wonderland, a 3D game made with Blitz Basic, before and after the two patches of
+the translator (three to five runs each at 1000 MHz, with the translations of an
+earlier start on the card):
+
+| | before | now |
+|---|---|---|
+| from the start to the menu | 48.5 to 53.5 s | 44.7 to 44.9 s |
+| no picture while a level loads | 5.1 to 5.5 s | 4.6 to 4.8 s |
+
+A Zero 2 W without a heat sink gets 80 °C hot in such a game and then lowers its
+clock, down to 600 MHz. `vcgencmd get_throttled` tells.
 
 Two things were tried and left out: link-time optimisation of the host
 changed nothing, and a build with a recorded profile saved 6 % of the clocks,

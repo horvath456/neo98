@@ -1,0 +1,146 @@
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -212,7 +212,11 @@
+       // First try to pop from the call-ret stack, otherwise follow the normal path (but ending in a ret)
+       ldp<ARMEmitter::IndexType::POST>(TMP1, TMP2, REG_CALLRET_SP, 0x10);
+       sub(TMP1, TMP1, RipReg.X());
+-      (void)cbz(ARMEmitter::Size::i64Bit, TMP1, &SkipFullLookup);
++      // NEO98: the lookup of a return the stack did not predict lies behind the
++      // translation (EmitNEO98ReturnLookups).
++      cbnz_OrRestart(ARMEmitter::Size::i64Bit, TMP1, &PendingReturnLookups[RipReg.Idx()]);
++      ret(TMP2);
++      return;
+     }
+ 
+     // L1 Cache
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -831,13 +831,37 @@
+ // NEO98: the block budget of a time slice. Every guest block head counts one
+ // down, whether the dispatcher enters it or a branch inside a multiblock
+ // reaches it, without touching NZCV, which holds guest flags. The block that
+-// finds the budget used up returns to the host before its first instruction:
+-// the spill slots of the region go, and the dispatcher's exit spills the
++// finds the budget used up returns to the host before its first instruction,
++// by code behind the translation (EmitNEO98BudgetExits).
++void Arm64JITCore::EmitNEO98Budget(uint64_t GuestRIP) {
++  sub(ARMEmitter::Size::i32Bit, BUDGET.R(), BUDGET.R(), 1);
++  auto& Exit = PendingBudgetExits.emplace_back(PendingBudgetExit {.GuestRIP = GuestRIP});
++  if (IR->GetSSACount() > 4000) {
++    // The end may be more than the 32 KiB of a TBNZ away; no need to find that out by a restart.
++    ARMEmitter::ForwardLabel l_BudgetLeft;
++    (void)tbz(BUDGET.R(), 31, &l_BudgetLeft);
++    b_OrRestart(&Exit.Label);
++    (void)Bind(&l_BudgetLeft);
++  } else {
++    tbnz_OrRestart(BUDGET.R(), 31, &Exit.Label);
++  }
++}
++
++// NEO98: the spill slots of the region go, and the dispatcher's exit spills the
+ // static registers as at any block boundary.
+-void Arm64JITCore::EmitNEO98Budget(uint64_t GuestRIP) {
+-  ARMEmitter::ForwardLabel l_BudgetLeft;
+-  sub(ARMEmitter::Size::i32Bit, BUDGET.R(), BUDGET.R(), 1);
+-  (void)tbz(BUDGET.R(), 31, &l_BudgetLeft);
++void Arm64JITCore::EmitNEO98BudgetExits() {
++  if (PendingBudgetExits.empty()) {
++    return;
++  }
++  ARMEmitter::ForwardLabel l_Leave;
++  for (auto& Exit : PendingBudgetExits) {
++    BindOrRestart(&Exit.Label);
++    LoadConstant(ARMEmitter::Size::i64Bit, TMP2.R(), Exit.GuestRIP);
++    if (&Exit != &PendingBudgetExits.back()) {
++      b_OrRestart(&l_Leave);
++    }
++  }
++  BindOrRestart(&l_Leave);
+   if (SpillSlots) {
+     const auto TotalSpillSlotsSize = SpillSlots * MaxSpillSlotSize;
+     if (ARMEmitter::IsImmAddSub(TotalSpillSlotsSize)) {
+@@ -847,13 +871,31 @@
+       add(ARMEmitter::Size::i64Bit, ARMEmitter::XReg::rsp, ARMEmitter::XReg::rsp, TMP1, ARMEmitter::ExtendedType::LSL_64, 0);
+     }
+   }
+-  LoadConstant(ARMEmitter::Size::i64Bit, TMP2.R(), GuestRIP);
+   str(TMP2, STATE_PTR(CpuStateFrame, State.rip));
+   LoadConstant(ARMEmitter::Size::i32Bit, TMP2.R(), 1);
+   strb(TMP2.W(), STATE_PTR(CpuStateFrame, State.NEO98Exit));
+   ldr(TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.ThreadStopHandlerSpillSRA));
+   br(TMP2);
+-  (void)Bind(&l_BudgetLeft);
++}
++
++// NEO98: the L1 lookup of ExitFunction, for returns.
++void Arm64JITCore::EmitNEO98ReturnLookups() {
++  for (auto& [Index, Label] : PendingReturnLookups) {
++    const auto RipReg = ARMEmitter::Register(Index);
++    ARMEmitter::ForwardLabel l_Found;
++    BindOrRestart(&Label);
++    ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++    eor(ARMEmitter::Size::i64Bit, TMP3, RipReg, RipReg, ARMEmitter::ShiftType::LSR, 12);
++    and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, TMP3, ARMEmitter::ShiftType::LSL, FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
++    add(TMP1, TMP1, TMP2);
++    ldp<ARMEmitter::IndexType::OFFSET>(TMP2, TMP1, TMP1, 0);
++    sub(TMP1, TMP1, RipReg.X());
++    (void)cbz(ARMEmitter::Size::i64Bit, TMP1, &l_Found);
++    ldr(TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.DispatcherLoopTop));
++    str(RipReg.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, State.rip));
++    (void)Bind(&l_Found);
++    ret(TMP2);
++  }
+ }
+ 
+ void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF, uint64_t GuestRIP) {
+@@ -953,6 +995,12 @@
+   JumpTargets.clear();
+   CallReturnTargets.clear();
+   PendingJumpThunks.clear();
++  PendingBudgetExits.clear();
++  PendingReturnLookups.clear();
++  // NEO98: a restart fills these again; entries of the attempt before would
++  // give a fault the address of another instruction.
++  DebugData->GuestOpcodes.clear();
++  DebugData->Subblocks.clear();
+   JumpTargets.resize(IR->GetHeader()->BlockCount, {});
+   Relocations.resize(PrevNumAllocations, FEXCore::CPU::Relocation::Default()); // Discard any relocations generated from a previous attempt
+ 
+@@ -1095,6 +1143,9 @@
+     b_OrRestart(PendingTargetLabel);
+   }
+   PendingTargetLabel = nullptr;
++
++  EmitNEO98ReturnLookups();
++  EmitNEO98BudgetExits();
+ 
+   ARMEmitter::ForwardLabel l_ExitLink;
+   for (auto& PendingJumpThunk : PendingJumpThunks) {
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -109,6 +109,16 @@
+     uint8_t PatchSiteSize = 0;
+   };
+   fextl::vector<PendingJumpThunk> PendingJumpThunks;
++
++  // NEO98: the guest blocks that count the budget, see EmitNEO98Budget.
++  struct PendingBudgetExit {
++    uint64_t GuestRIP;
++    ARMEmitter::ForwardLabel Label {};
++  };
++  fextl::vector<PendingBudgetExit> PendingBudgetExits;
++  // NEO98: the returns that miss the call-return stack, by the register of
++  // their guest address, see EmitNEO98ReturnLookups.
++  fextl::map<uint32_t, ARMEmitter::ForwardLabel> PendingReturnLookups;
+ 
+   Utils::PoolBufferWithTimedRetirement<uint8_t*, 5000, 500> TempCodeBufferAllocator;
+ 
+@@ -691,6 +701,8 @@
+   void EmitSuspendInterruptCheck();
+ 
+   void EmitNEO98Budget(uint64_t GuestRIP);
++  void EmitNEO98BudgetExits();
++  void EmitNEO98ReturnLookups();
+   void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF, uint64_t GuestRIP);
+ 
+   [[nodiscard]] CodeBuffer::CodeBufferAllocation AllocateCodeBufferInSharedCache(size_t Size);

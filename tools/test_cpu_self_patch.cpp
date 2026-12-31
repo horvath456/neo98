@@ -252,6 +252,44 @@ static unsigned SelfChangingPrograms(X86::Cpu &cpu, bool print)
     printf("programs that change themselves: %u, failures=%u\n", seed, failures);
     return print ? 0 : failures;
 }
+// A long run of stores beside their own code, one of them to nowhere. Every
+// store has a check behind it. From about 32 KiB of host code on, the engine
+// finds a branch too short and writes the translation a second time, with longer
+// ones; the fault still has to name its own store, not the place of the first try.
+static unsigned FaultsBetweenStores(X86::Cpu &cpu)
+{
+    const unsigned page = Code + 0x6000, nowhere = 0x90000;
+    unsigned failures = 0;
+    for (unsigned count = 4; count < 300; count += count >= 100 && count < 130 ? 1 : 24)
+        for (const unsigned bad : {count / 4, count / 2, count - 1})
+        {
+            std::vector<unsigned char> bytes;
+            for (unsigned i = 0; i < count; ++i) // mov [esi+disp],eax or mov [nowhere],eax
+            {
+                const unsigned operand = i == bad ? nowhere : i % 32 * 4;
+                bytes.insert(bytes.end(), {0x89, (unsigned char)(i == bad ? 0x05 : 0x86)});
+                for (unsigned k = 0; k < 4; ++k) bytes.push_back((unsigned char)(operand >> (k * 8)));
+            }
+            bytes.push_back(0xc3);
+            okay(cpu.Write(page + 0x100, bytes.data(), bytes.size()));
+            okay(cpu.FlushCode());
+            for (unsigned round = 0; round < 3; ++round)
+            {
+                const unsigned esp = Stack + 0xff00, expected = page + 0x100 + bad * 6;
+                unsigned at = 0;
+                okay(cpu.Write(esp, &Back, 4));
+                okay(cpu.Set(Reg::Esp, esp)); okay(cpu.Set(Reg::Esi, page)); okay(cpu.Set(Reg::Eax, round));
+                const unsigned error = cpu.Run(page + 0x100, Back, 0);
+                okay(cpu.Get(Reg::Eip, at));
+                if (error == CpuError::WriteUnmapped && at == expected) continue;
+                printf("%u stores round %u: error %u at %x, expected %u at %x\n", count, round, error, at,
+                       (unsigned)CpuError::WriteUnmapped, expected);
+                ++failures;
+            }
+        }
+    printf("faults between stores: failures=%u\n", failures);
+    return failures;
+}
 int main(int argc, char **argv)
 {
     setvbuf(stdout, nullptr, _IOLBF, 1 << 16);
@@ -343,6 +381,7 @@ int main(int argc, char **argv)
     // changes code; the runtime uses it for nothing but comparisons.
     if (cpu->Backend() != X86::CpuBackend::Unicorn)
         failures += SelfChangingPrograms(*cpu, argc > 1 && !strcmp(argv[1], "numbers"));
+    failures += FaultsBetweenStores(*cpu);
     assert(!failures);
     printf("CPU SELF PATCH PASS engine=%s\n", cpu->Backend() == X86::CpuBackend::Native ? "native" : cpu->Backend() == X86::CpuBackend::Fex ? "fex" : "unicorn");
     delete cpu;
