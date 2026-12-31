@@ -35,6 +35,7 @@
 #include <sys/eventfd.h>
 #include <sys/random.h>
 #include <sys/socket.h>
+#include <system_error>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -132,15 +133,18 @@ class Web
     unsigned lag = 0;                           // ms from sending a picture to the browser's answer
     int best = 85, quality = 85;                // of JPEG; 0: every pixel as it is
     std::string photos;                         // the JPEG pictures of a message
+    // One core belongs to Windows.
+    static constexpr unsigned MostStrips = 2, StripPixels = 100000;
+    unsigned cores = std::clamp(std::thread::hardware_concurrency(), 2u, MostStrips + 1) - 1;
     static unsigned Now()
     {
         return unsigned(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     }
 #ifdef NEO98_WITH_JPEG
     struct Failure { jpeg_error_mgr manager; jmp_buf back; };
-    // A part of `sent` behind the others in `photos`: x y as 16-bit numbers,
-    // the size as a 32-bit one, the file.
-    bool Jpeg(unsigned x, unsigned y, unsigned w, unsigned h)
+    // A part of `sent` behind the others in `out`: x y as 16-bit numbers, the
+    // size as a 32-bit one, the file.
+    bool Jpeg(unsigned x, unsigned y, unsigned w, unsigned h, std::string &out) const
     {
         jpeg_compress_struct c{};
         Failure failure;
@@ -162,19 +166,19 @@ class Web
             JSAMPROW rows[16];
             unsigned count = 0;
             for (; count < 16 && c.next_scanline + count < h; ++count)
-                rows[count] = reinterpret_cast<JSAMPROW>(&sent[size_t(y + c.next_scanline + count) * width + x]);
+                rows[count] = reinterpret_cast<JSAMPROW>(const_cast<uint32_t *>(&sent[size_t(y + c.next_scanline + count) * width + x]));
             jpeg_write_scanlines(&c, rows, count);
         }
         jpeg_finish_compress(&c);
         jpeg_destroy_compress(&c);
-        for (const unsigned v : {x, y}) { photos.push_back(char(v)); photos.push_back(char(v >> 8)); }
-        for (unsigned shift = 0; shift < 32; shift += 8) photos.push_back(char(size >> shift));
-        photos.append(reinterpret_cast<char *>(bytes), size);
+        for (const unsigned v : {x, y}) { out.push_back(char(v)); out.push_back(char(v >> 8)); }
+        for (unsigned shift = 0; shift < 32; shift += 8) out.push_back(char(size >> shift));
+        out.append(reinterpret_cast<char *>(bytes), size);
         free(bytes);
         return true;
     }
 #else
-    bool Jpeg(unsigned, unsigned, unsigned, unsigned) { return false; }
+    bool Jpeg(unsigned, unsigned, unsigned, unsigned, std::string &) const { return false; }
 #endif
 
     static const char *Page();
@@ -320,10 +324,27 @@ class Web
         }
         for (unsigned i = 0; i < columns; ++i) SetLossy(size_t(row) * across + column + i, false);
     }
-    bool Photograph(unsigned column, unsigned row, unsigned columns, unsigned rows, unsigned now)
+    // The JPEG pictures it took. A small processor packs the picture of a game
+    // as slowly as the game draws one, and every other would be left out: a
+    // large one goes to several cores in strips.
+    unsigned Photograph(unsigned column, unsigned row, unsigned columns, unsigned rows, unsigned now)
     {
-        const unsigned x = column * Tile, y = row * Tile;
-        if (!Jpeg(x, y, std::min(columns * Tile, width - x), std::min(rows * Tile, height - y))) return false;
+        const unsigned x = column * Tile, y = row * Tile, w = std::min(columns * Tile, width - x), h = std::min(rows * Tile, height - y);
+        const unsigned strips = std::clamp(std::min(rows, w * h / StripPixels), 1u, cores);
+        std::string parts[MostStrips];
+        bool good[MostStrips] = {};
+        std::thread others[MostStrips];
+        auto strip = [&](unsigned i) {
+            const unsigned from = rows * i / strips * Tile, to = std::min(rows * (i + 1) / strips * Tile, h);
+            good[i] = Jpeg(x, y + from, w, to - from, parts[i]);
+        };
+        for (unsigned i = 1; i < strips; ++i)
+            try { others[i] = std::thread(strip, i); }
+            catch (const std::system_error &) { strip(i); }
+        strip(0);
+        for (auto &other : others) if (other.joinable()) other.join();
+        for (unsigned i = 0; i < strips; ++i) if (!good[i]) return 0;
+        for (unsigned i = 0; i < strips; ++i) photos += parts[i];
         for (unsigned r = row; r < row + rows; ++r)
             for (unsigned c = column; c < column + columns; ++c)
             {
@@ -332,7 +353,7 @@ class Web
                 changed[tile] = Same;
                 touched[tile] = now;
             }
-        return true;
+        return strips;
     }
     // Up to `most` tiles that are JPEG in the browser and stand still.
     void Sharpen(unsigned most, unsigned now)

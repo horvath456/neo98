@@ -330,7 +330,10 @@ pixel once they stand still. On a slow network JPEG gets coarser by itself.
 0 sends every pixel as it is.
 
 A picture of a game with 800 x 600 pixels is 100 KB as JPEG and takes a Pi Zero
-2 W 16 ms; exact it is 1 MB and takes 230 ms. The GPU copies its picture for the
+2 W 16 ms; exact it is 1 MB and takes 230 ms. Two cores pack a half each, or
+the packing would miss every other picture. The GPU copies its picture for the
 browser while the game goes on. In the first level of Wonderland, over the
-Pi's WLAN, Chrome shows 27 to 30 pictures a second at 2.5 to 3 MB a second,
-and the game itself reaches about 37. Without a browser it is about 54.
+Pi's WLAN, Chrome shows 32 to 36 pictures a second at 2.5 MB a second, and that
+is nearly every one the game draws. Without a browser it draws 55 to 60: what
+slows it down is not the processor but the memory all cores share, which every
+picture for the browser passes four times.
