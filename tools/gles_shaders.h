@@ -13,10 +13,10 @@ namespace HostGles::Shaders
 {
 // Where the vertices come from: Direct3D's screen coordinates (XYZRHW) and
 // OpenGL's clip coordinates as the guest wrote them, vertices the CPU worked
-// out (model space, flat shading, texture matrices), a vertex program, and
-// Glide's.
-enum Vertices : unsigned char { Screen, Clip, Packed, Programmed, Glide };
-enum Depth : unsigned char { NoDepth, DepthW, DepthZ, DepthPacked };
+// out (small draws in model space, flat shading, texture matrices), a vertex
+// program, Glide's, and model space the GPU transforms and lights.
+enum Vertices : unsigned char { Screen, Clip, Packed, Programmed, Glide, Model };
+enum Depth : unsigned char { NoDepth, DepthW, DepthZ, DepthPacked, DepthEye };
 enum TextureKind : unsigned char { NoTexture, Flat, Cube };
 enum StageFlags : unsigned char
 {
@@ -35,6 +35,22 @@ struct Stage
     // has (0: none). Packed: the first float and how many there are.
     unsigned char set, size;
     unsigned char is_signed;   // a pixel program reads this many channels of the texture from -1 to 1
+    // Model: the coordinates are the normal (1), the position (2) or the
+    // reflection (3) as the camera sees them, and the matrix of the stage applies.
+    unsigned char generated, moved;
+};
+// The fixed function pipeline of DirectX 7 for vertices in model space, as
+// Convert of vulkan_fixed.h computes it.
+struct Fixed
+{
+    static constexpr unsigned MostLights = 4;
+    unsigned char lighting, normalize, local_viewer, highlights;   // D3DRENDERSTATE_ 137, 143, 142, 29
+    unsigned char fog, range_fog;                   // D3DFOG_ of the vertex or 0, and 48
+    unsigned char normal, diffuse, specular;        // what the vertices carry and the program reads
+    unsigned char lights, light[MostLights];        // D3DLIGHT_: 1 point, 2 spot, 3 directional
+    // Where the colours of the material come from: 0 the material, 1 the
+    // diffuse, 2 the specular colour of the vertex.
+    unsigned char emissive_from, ambient_from, diffuse_from, specular_from;
 };
 struct Tmu
 {
@@ -53,6 +69,7 @@ struct Recipe
     unsigned char color[4], alpha[4];   // Glide: function, factor, local, other
     Tmu tmu[2];
     unsigned char color_invert, alpha_invert, chroma_key, alpha_mask, fog_mode, fog_flags, depth_mode;
+    Fixed fixed;
     unsigned char round_corners;        // the GPU cuts corners off to its grid instead of rounding them (UGrid)
     unsigned short vertex_program, pixel_program;   // numbers of the renderer for a Variant each, or 0
 };
@@ -76,6 +93,53 @@ enum Uniform : unsigned
 struct Source
 {
     std::string vertex, fragment;
+};
+// Where the constants of a Model program lie in its array, four floats each.
+// The renderer fills them in this order, the program reads what it needs.
+struct FixedConstants
+{
+    // The rows of a matrix as a vector to multiply the position with: into
+    // clip space as OpenGL has it (four), into camera space, and the normal
+    // into camera space (three each).
+    static constexpr unsigned Clip = 0;
+    unsigned eye = 0, normal = 0;
+    // What light no vertex colour changes gives, with the alpha of the
+    // material; the ambient light for a colour of the vertex; the material's
+    // specular colour and its power.
+    unsigned base = 0, ambient = 0, highlight = 0;
+    // Of a light: the way to it (directional) or its place and range, its
+    // diffuse, specular and ambient colour, the attenuation, the way a spot
+    // shines with the cosine of its outer cone, and 1 / (inner - outer) with
+    // the falloff.
+    struct { unsigned at, diffuse, specular, ambient, attenuation, direction, cone; } light[Fixed::MostLights] = {};
+    unsigned fog = 0, planes = 0, texture[8] = {}, count = 4;
+    explicit FixedConstants(const Recipe &r)
+    {
+        const Fixed &f = r.fixed;
+        auto take = [&](unsigned &at, unsigned n, bool wanted) { if (wanted) { at = count; count += n; } };
+        bool normals = f.lighting, eyes = f.fog || r.depth == DepthEye || (f.lighting && f.highlights && f.local_viewer), falls_off = false;
+        for (const Stage &s : r.stage) { normals |= s.generated & 1; eyes |= s.generated >= 2; }
+        for (unsigned i = 0; i < f.lights; ++i) falls_off |= f.light[i] != 3;
+        take(eye, 3, eyes || falls_off);
+        take(normal, 3, normals && f.normal);
+        take(base, 1, f.lighting);
+        take(ambient, 1, f.lighting && f.ambient_from);
+        take(highlight, 1, f.lighting && f.highlights);
+        for (unsigned i = 0; i < f.lights; ++i)
+        {
+            auto &l = light[i];
+            take(l.at, 1, true);
+            take(l.diffuse, 1, true);
+            take(l.specular, 1, f.highlights);
+            take(l.ambient, 1, f.light[i] != 3);
+            take(l.attenuation, 1, f.light[i] != 3);
+            take(l.direction, 1, f.light[i] == 2);
+            take(l.cone, 1, f.light[i] == 2);
+        }
+        take(fog, 1, f.fog);
+        take(planes, r.planes, r.planes);
+        for (unsigned i = 0; i < 8; ++i) take(texture[i], 4, r.stage[i].moved);
+    }
 };
 
 namespace Detail
@@ -398,9 +462,114 @@ class Direct3DPipeline
         return "precision highp float;\ninvariant gl_Position;\n" + inputs + "uniform vec4 screen;\n" + varyings + Constants(*vertex) + Helpers(u.body) +
                "void main(){\n" + body + "}\n";
     }
+    // Transform and lighting: Convert of vulkan_fixed.h, one vertex at a time
+    // on the GPU. What is the same for all vertices comes worked out.
+    std::string FixedProgram(const std::string &varyings, bool colour, bool second, bool depth) const
+    {
+        const Fixed &f = r.fixed;
+        const FixedConstants at(r);
+        auto c = [](unsigned i) { return std::string(ConstantsName[0]) + "[" + N(i) + "]"; };
+        auto times = [&](unsigned first, unsigned count, const std::string &v, const char *part = "") {
+            std::string out = "vec" + N(count) + "(";
+            for (unsigned i = 0; i < count; ++i) out += (i ? ",dot(" : "dot(") + v + "," + c(first + i) + part + ")";
+            return out + ")";
+        };
+        std::string attributes = "attribute vec4 position;\n", functions, body;
+        body = "gl_Position=" + times(at.Clip, 4, "position") + ";\nfloat w=gl_Position.w;\n";
+        if (at.eye) body += "vec3 eye=" + times(at.eye, 3, "position") + ";\n";
+        if (f.normal)
+        {
+            attributes += "attribute vec3 normal;\n";
+            body += "vec3 n=" + times(at.normal, 3, "normal", ".xyz") + ";\n";
+            if (f.normalize) body += "n=unit(n);\n";
+        }
+        else body += "vec3 n=vec3(0.0);\n";
+        if (f.diffuse) { attributes += "attribute vec4 diffuse;\n"; body += "vec4 own1=diffuse.bgra;\n"; }
+        if (f.specular) { attributes += "attribute vec4 specular;\n"; body += "vec4 own2=specular.bgra;\n"; }
+        // A normal of no length stays one.
+        functions += "vec3 unit(vec3 v){return v*inversesqrt(max(dot(v,v),1e-20));}\n";
+        if (f.lighting)
+        {
+            auto own = [](unsigned from) { return "own" + N(from); };
+            body += "vec3 ambient=" + (at.ambient ? c(at.ambient) + ".rgb" : std::string("vec3(0.0)")) + ",lit=vec3(0.0),shine=vec3(0.0);\nfloat facing;\n";
+            if (f.highlights) body += std::string("vec3 viewer=") + (f.local_viewer ? "-unit(eye)" : "vec3(0.0,0.0,-1.0)") + ";\n";
+            for (unsigned i = 0; i < f.lights; ++i)
+            {
+                const auto &l = at.light[i];
+                const std::string n = N(i), to = "to" + n, by = f.light[i] == 3 ? "" : "*by" + n;
+                if (f.light[i] == 3) body += "vec3 " + to + "=" + c(l.at) + ".xyz;\n";
+                else
+                {
+                    const std::string far = "far" + n, fall = c(l.attenuation);
+                    body += "vec3 " + to + "=" + c(l.at) + ".xyz-eye;\nfloat " + far + "=length(" + to + ");\n" +
+                            to + "=" + far + ">0.0?" + to + "/" + far + ":vec3(0.0,0.0,-1.0);\n"
+                            "float by" + n + "=" + fall + ".x+" + far + "*(" + fall + ".y+" + far + "*" + fall + ".z);\n"
+                            "by" + n + "=" + far + ">" + c(l.at) + ".w?0.0:by" + n + ">0.0?1.0/by" + n + ":1.0;\n";
+                    if (f.light[i] == 2)
+                        body += "float cone" + n + "=-dot(" + to + "," + c(l.direction) + ".xyz)-" + c(l.direction) + ".w;\n"
+                                "by" + n + "*=cone" + n + ">0.0?power(min(cone" + n + "*" + c(l.cone) + ".x,1.0)," + c(l.cone) + ".y):0.0;\n";
+                    body += "ambient+=" + c(l.ambient) + ".rgb" + by + ";\n";
+                }
+                body += "facing=max(dot(n," + to + "),0.0);\nlit+=" + c(l.diffuse) + ".rgb*facing" + by + ";\n";
+                if (f.highlights)
+                    body += "if(facing>0.0)shine+=" + c(l.specular) + ".rgb*power(dot(n,unit(" + to + "+viewer))," + c(at.highlight) + ".w)" + by + ";\n";
+            }
+            functions += "float power(float v,float e){return exp2(e*log2(max(v,1e-30)));}\n";
+            body += "vec4 first=vec4(" + c(at.base) + ".rgb+lit" + (f.diffuse_from ? "*" + own(f.diffuse_from) + ".rgb" : "") +
+                    "+ambient" + (f.ambient_from ? "*" + own(f.ambient_from) + ".rgb" : "") +
+                    (f.emissive_from ? "+" + own(f.emissive_from) + ".rgb" : "") + "," + (f.diffuse_from ? own(f.diffuse_from) : c(at.base)) + ".a);\n";
+            if (second)
+                body += std::string("vec4 other=vec4(") + (f.highlights ? "shine*" + (f.specular_from ? own(f.specular_from) : c(at.highlight)) + ".rgb" : "vec3(0.0)") + ",1.0);\n";
+        }
+        else
+        {
+            body += std::string("vec4 first=") + (f.diffuse ? "own1" : "vec4(1.0)") + ";\n";
+            if (second) body += std::string("vec4 other=") + (f.specular ? "own2" : "vec4(0.0,0.0,0.0,1.0)") + ";\n";
+        }
+        if (f.fog && second)
+        {
+            body += std::string("float d=") + (f.range_fog ? "length(eye)" : "abs(eye.z)") + ";\n";
+            const std::string fog = c(at.fog);
+            body += "other.a=" + (f.fog == 3 ? "(" + fog + ".y-d)*" + fog + ".x" : f.fog == 1 ? "exp(-" + fog + ".z*d)" : "exp(-" + fog + ".z*" + fog + ".z*d*d)") + ";\n";
+        }
+        if (colour) body += "v_diffuse=clamp(first,0.0,1.0)*w;\n";
+        if (second) body += "v_specular=clamp(other,0.0,1.0)*w;\n";
+        if (depth) body += r.depth == DepthEye ? "v_depth=eye.z;\n" : "v_depth=w!=0.0?(gl_Position.z/w+1.0)*0.5:0.0;\n";
+        if (r.planes)
+        {
+            auto plane = [&](unsigned i) { return i < r.planes ? "dot(position," + c(at.planes + i) + ")" : std::string("0.0"); };
+            body += "v_planes=vec4(" + plane(0) + "," + plane(1) + "," + plane(2) + "," + plane(3) + ");\n";
+            if (r.planes > 4) body += "v_more_planes=vec2(" + plane(4) + "," + plane(5) + ");\n";
+        }
+        bool declared[8] = {};
+        for (unsigned i = 0; i < 8; ++i)
+        {
+            const Stage &s = r.stage[i];
+            if (!WantsCoordinates(i)) continue;
+            const std::string t = "t" + N(i), set = "c" + N(s.set & 7);
+            const char *const generated[] = {"", "vec4(n,1.0)", "vec4(eye,1.0)", "vec4(reflect(unit(eye),n),1.0)"};
+            // The value after the last coordinate a vertex carries counts as one.
+            const std::string carried = s.size > 3 ? set : s.size == 3 ? "vec4(" + set + ".xyz,1.0)" : s.size == 2 ? "vec4(" + set + ".xy,1.0,0.0)"
+                                        : s.size ? "vec4(" + set + ".x,1.0,0.0,0.0)" : "vec4(0.0,0.0,1.0,0.0)";
+            if (!s.generated && s.size && !declared[s.set & 7])
+            {
+                attributes += "attribute vec4 " + set + ";\n";
+                declared[s.set & 7] = true;
+            }
+            body += "vec4 " + t + "=" + (s.generated ? generated[s.generated & 3] : carried) + ";\n";
+            if (s.moved) body += t + "=" + times(at.texture[i], 4, t) + ";\n";
+            const std::string divisor = t + "." + "xyzw"[(s.divisor - 1) & 3];
+            body += "v_t" + N(i) + "=" + (Width(i) == 4 ? t : Width(i) == 2 ? t + ".xy" : s.kind == Cube ? t + ".xyz"
+                    : "vec3(" + t + ".xy," + divisor + "!=0.0?" + divisor + ":1.0)") + ";\n";
+        }
+        if (r.round_corners) { attributes += "uniform vec4 grid;\n"; body += RoundCorners(r); }
+        return "precision highp float;\ninvariant gl_Position;\n" + attributes + "uniform vec4 " + ConstantsName[0] + "[" + N(at.count) + "];\n" + varyings +
+               functions + "void main(){\n" + body + "}\n";
+    }
     std::string Vertex(const std::string &varyings, bool colour, bool second, bool depth) const
     {
         if (vertex) return VertexProgram(varyings, colour, second, depth);
+        if (r.vertices == Model) return FixedProgram(varyings, colour, second, depth);
         std::string attributes = "attribute vec4 position;\n", body;
         if (r.vertices == Screen)
         {

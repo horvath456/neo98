@@ -348,7 +348,12 @@ struct Application::DirectDrawHal
     HalSurface *surfaces = nullptr;
     unsigned surface_count = 0, surface_capacity = 0;
     unsigned handle_cache[HandleCache] = {};   // handle modulo the size -> record index + 1
-    unsigned lcl_cache[HandleCache] = {};      // LCL / 4 modulo the size -> record index + 1
+    // By LclSlot: the LCL asked for last and its record index + 1, or 0 when
+    // it had none while `names` was the number of LCLs records have been given.
+    struct LclHint { unsigned lcl = 0, record = 0, names = 0; } lcl_cache[HandleCache];
+    unsigned names = 1;
+    static unsigned LclSlot(unsigned lcl) { return (lcl * 0x9e3779b1u) >> 20; }
+    static_assert(HandleCache == 1u << 12);
     struct Palette
     {
         Palette *next = nullptr;
@@ -1060,13 +1065,16 @@ Application::HalSurface *Application::HalSurfaceByLcl(unsigned lcl)
     // Every draw looks up its textures and their mip levels here; a game that
     // keeps thousands of textures (Unreal Tournament over the DirectX 9
     // runtime) spent its frames in the scan. The cache is only a hint
-    // and is checked against the record, which may have moved.
-    unsigned &cached = ddhal->lcl_cache[(lcl >> 2) % DirectDrawHal::HandleCache];
-    if (cached && cached <= ddhal->surface_count && matches(ddhal->surfaces[cached - 1])) return &ddhal->surfaces[cached - 1];
+    // and is checked against the record, which may have moved. That there is
+    // none stays true until a record gets another LCL.
+    auto &hint = ddhal->lcl_cache[DirectDrawHal::LclSlot(lcl)];
+    if (hint.record && hint.record <= ddhal->surface_count && matches(ddhal->surfaces[hint.record - 1])) return &ddhal->surfaces[hint.record - 1];
+    if (!hint.record && hint.lcl == lcl && hint.names == ddhal->names) return nullptr;
+    hint = {lcl, 0, ddhal->names};
     for (unsigned i = 0; i < ddhal->surface_count; ++i)
         if (matches(ddhal->surfaces[i]))
         {
-            cached = i + 1;
+            hint.record = i + 1;
             return &ddhal->surfaces[i];
         }
     return nullptr;
@@ -1747,6 +1755,7 @@ void Application::HalRegisterSurface(unsigned lcl, unsigned local, unsigned dept
         record = &ddhal->surfaces[ddhal->surface_count++];
         *record = {};
         record->lcl = lcl;
+        ++ddhal->names;
     }
     if (record->handle != handle && gpu_backend && record->handle) gpu_backend->Forget(process_id, record->handle);
     record->handle = handle;
@@ -1859,6 +1868,7 @@ unsigned Application::HalRegisterShadow(unsigned lcl, unsigned local, unsigned d
         record->shadow_capacity = mip_levels + 1;
     }
     record->shadow_levels = mip_levels;
+    ++ddhal->names;
     record->handle = handle;
     record->local = local;
     ++record->generation;

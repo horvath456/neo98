@@ -57,7 +57,7 @@ using Shaders::Recipe;
 float PixelCentre(int subpixel_bits) { return subpixel_bits > 0 && subpixel_bits < 7 ? .5f - 1.0f / float(1 << subpixel_bits) : 63.0f / 128; }
 
 // What a vertex attribute of a program is called.
-enum Where : unsigned char { AtPosition, AtDiffuse, AtSpecular, AtPointSize, AtColor, AtSet, WhereEnd = AtSet + 16 };
+enum Where : unsigned char { AtPosition, AtDiffuse, AtSpecular, AtPointSize, AtColor, AtNormal, AtSet, WhereEnd = AtSet + 16 };
 
 // Everything a draw needs besides its vertices, zeroed as a whole and compared
 // by its bytes: draws with the same Setup are one draw.
@@ -170,6 +170,11 @@ class Gles final : public Gpu::Backend
         int size = 2048, attributes = 8, varyings = 8, vertex_uniforms = 128;
         float points[2] = {1, 1}, max_anisotropy = 1;
     } has;
+    // Draws in model space with at least so many vertices are the GPU's to
+    // transform. Smaller ones cost it more than they cost the processor, which
+    // can put several with different matrices into one.
+    // NEO98_GLES_TRANSFORM_FROM: another number, 1 for a test.
+    unsigned transform_from = 24;
     float pixel_centre = PixelCentre(0), grid = 0;   // grid: a step of it, for Shaders::Recipe::round_corners
 
     // The context belongs to the thread that draws. Another one that is
@@ -229,6 +234,8 @@ class Gles final : public Gpu::Backend
     std::unordered_map<TextureKey, std::unique_ptr<Texture>, TextureHash> textures;
     size_t texture_bytes = 0, texture_budget = 0;
     std::unordered_map<std::string, std::unique_ptr<Program>> programs;
+    struct { Recipe recipe; Program *program = nullptr; } recent[4];   // of `programs`, the last ones asked for
+    unsigned oldest = 0;
     std::vector<std::unique_ptr<Translated>> translated;
     std::unordered_map<unsigned long long, Translated *> translated_by_key[2];
     std::vector<Shaders::Variant> variants = std::vector<Shaders::Variant>(1);   // by the numbers in a recipe; 0 is none
@@ -1352,10 +1359,15 @@ class Gles final : public Gpu::Backend
     }
     Program *ProgramFor(const Recipe &recipe)
     {
+        for (const auto &r : recent)
+            if (r.program && !memcmp(&r.recipe, &recipe, sizeof recipe)) return r.program;
         const std::string key(reinterpret_cast<const char *>(&recipe), sizeof recipe);
         auto &slot = programs[key];
-        if (slot) return slot.get();
-        slot = std::make_unique<Program>();
+        const bool known = slot != nullptr;
+        if (!known) slot = std::make_unique<Program>();
+        recent[oldest] = {recipe, slot.get()};
+        oldest = (oldest + 1) % 4;
+        if (known) return slot.get();
         Program &p = *slot;
         std::fill(std::begin(p.uniform), std::end(p.uniform), -1);
         std::fill(std::begin(p.attribute), std::end(p.attribute), -1);
@@ -1384,16 +1396,18 @@ class Gles final : public Gpu::Backend
         for (unsigned i = 0; i < Shaders::UEnd; ++i)
             if (const std::string uniform = Shaders::Name(recipe, i); !uniform.empty())
                 p.uniform[i] = glGetUniformLocation(program, uniform.c_str());
-        static const char *const names[] = {"position", "diffuse", "specular", "point_size", "color"};
+        static const char *const names[] = {"position", "diffuse", "specular", "point_size", "color", "normal"};
         for (unsigned i = 0; i < AtSet; ++i) p.attribute[i] = glGetAttribLocation(program, names[i]);
         const char *const set = recipe.vertices == Shaders::Packed ? "p" : recipe.vertices == Shaders::Programmed ? "v" : "c";
         for (unsigned i = 0; AtSet + i < WhereEnd; ++i)
             p.attribute[AtSet + i] = glGetAttribLocation(program, (set + std::to_string(i)).c_str());
-        for (const auto *used : {vertex_program, pixel_program})
+        const size_t vertex_constants = vertex_program ? vertex_program->unit->constants.size()
+                                        : recipe.vertices == Shaders::Model ? Shaders::FixedConstants(recipe).count : 0;
+        p.pixel_constants = vertex_constants;
+        for (size_t i = 0, end = vertex_constants + (pixel_program ? pixel_program->unit->constants.size() : 0); i < end; ++i)
         {
-            if (used == pixel_program) p.pixel_constants = p.constant_at.size();
-            for (size_t i = 0; used && i < used->unit->constants.size(); ++i)
-                p.constant_at.push_back(glGetUniformLocation(program, (Shaders::ConstantsName[used->unit->pixel] + ("[" + std::to_string(i) + "]")).c_str()));
+            const bool pixel = i >= vertex_constants;
+            p.constant_at.push_back(glGetUniformLocation(program, (Shaders::ConstantsName[pixel] + ("[" + std::to_string(pixel ? i - vertex_constants : i) + "]")).c_str()));
         }
         p.constants.assign(p.constant_at.size() * 4, 0);   // as OpenGL starts them
         gl.program = program;
@@ -1928,6 +1942,7 @@ class Gles final : public Gpu::Backend
         if (const char *from = getenv("NEO98_GLES_COPY_FROM")) share_from = strtoul(from, nullptr, 10);
         // The VideoCore IV takes its memory from the 64 to 256 MB the board
         // sets aside for it, and the screen's pictures lie there too.
+        if (const char *from = getenv("NEO98_GLES_TRANSFORM_FROM")) transform_from = unsigned(strtoul(from, nullptr, 10));
         const char *budget = getenv("NEO98_GLES_TEXTURE_MB");
         texture_budget = size_t(budget ? strtoul(budget, nullptr, 10) : strstr(renderer, "VC4") ? 48 : 0) << 20;
         glDisable(GL_DITHER);
@@ -2140,7 +2155,12 @@ class Gles final : public Gpu::Backend
             if (with_coordinates >> i & 1 && f.texture[state.stage[i][11] & 7] >= 0) sets |= 1u << (state.stage[i][11] & 7);
         const bool raw = !programmed && f.transformed && !flat && !transforms && 4 + __builtin_popcount(sets) <= has.attributes;
         const unsigned char *vertices = draw.vertices + (draw.indices ? size_t(draw.base_vertex) * draw.stride : 0);
-        r.vertices = programmed ? Shaders::Programmed : !raw ? Shaders::Packed : f.clip_space ? Shaders::Clip : Shaders::Screen;
+        // The choice must not depend on anything that differs between passes
+        // over the same triangles: their depth has to be the same bit by bit.
+        const bool model = !programmed && !f.transformed && !flat && high - low + 1 >= transform_from && count >= transform_from &&
+                           draw.primitive >= Gpu::TriangleList && render[8] != 1 && !(render[151] && f.weights) &&
+                           4 + __builtin_popcount(sets) <= has.attributes && ForTheGpu(state, stages);
+        r.vertices = programmed ? Shaders::Programmed : model ? Shaders::Model : !raw ? Shaders::Packed : f.clip_space ? Shaders::Clip : Shaders::Screen;
         r.stages = (unsigned char)stages;
         r.points = draw.primitive == Gpu::PointList || (draw.primitive >= Gpu::TriangleList && render[8] == 1);
         if (render[15] && render[25] >= 1 && render[25] <= 7)
@@ -2274,7 +2294,178 @@ class Gles final : public Gpu::Backend
         unsigned coordinates = with_coordinates;
         for (unsigned i = 0; i < stages && !pixel_unit; ++i)
             if (r.stage[i].kind == Shaders::NoTexture) coordinates &= ~(1u << i);
+        if (model)
+        {
+            const Setup before = next;
+            const size_t constants = next_constants.size();
+            Transform(state, f, stages, coordinates, transforms, second, vw, vh);
+            if (ProgramFor(r)->name)
+            {
+                Issue(draw.primitive, vertices, draw.stride, draw.first_vertex, count, draw.indices, low, high, render[8]);
+                return;
+            }
+            // Too much for this GPU.
+            next = before;
+            r.vertices = Shaders::Packed;
+            next_constants.erase(next_constants.begin(), next_constants.end() - std::ptrdiff_t(constants));
+        }
         Convert(draw, state, f, count, flat, stages, coordinates, transforms, second, vw, vh);
+    }
+    // Whether Transform knows the lights and the generated coordinates.
+    static bool ForTheGpu(const Gpu::State &state, unsigned stages)
+    {
+        unsigned lights = 0;
+        if (state.render[137])
+            for (const auto &l : state.lights) lights += l.enabled && l.type >= 1 && l.type <= 3;
+        for (unsigned i = 0; i < stages; ++i)
+            if (state.stage[i][11] >> 16 > 3) return false;
+        return lights <= Shaders::Fixed::MostLights;
+    }
+    // The recipe, the constants and the vertices of a draw the GPU transforms
+    // and lights (Shaders::FixedConstants), with what Convert of vulkan_fixed.h
+    // works out for each vertex.
+    void Transform(const Gpu::State &state, const Gpu::VertexLayout &f, unsigned stages, unsigned coordinates, unsigned transforms,
+                   bool second, float vw, float vh)
+    {
+        Recipe &r = next.recipe;
+        Shaders::Fixed &fixed = r.fixed;
+        const unsigned *render = state.render;
+        const bool lighting = render[137] != 0;
+        const float *p = state.projection;
+        if (r.fog > 1) r.depth = p[15] == 0 && p[11] != 0 ? Shaders::DepthEye : Shaders::DepthZ;
+        const unsigned vertex_fog = second && render[28] && !render[35] ? render[140] : 0;
+        fixed.fog = (unsigned char)(vertex_fog ? vertex_fog == 3 ? 3 : vertex_fog == 1 ? 1 : 2 : 0);
+        fixed.range_fog = fixed.fog && render[48];
+        bool normals = lighting;
+        for (unsigned i = 0; i < stages; ++i)
+        {
+            auto &stage = r.stage[i];
+            if (!(coordinates >> i & 1)) continue;
+            const unsigned index = state.stage[i][11];
+            stage.generated = (unsigned char)(index >> 16);
+            stage.moved = transforms >> i & 1;
+            stage.set = index & 7;
+            stage.size = !stage.generated && f.texture[index & 7] >= 0 ? (unsigned char)f.texture_size[index & 7] : 0;
+            normals |= stage.generated & 1;
+        }
+        fixed.normal = normals && f.normal >= 0;
+        fixed.normalize = fixed.normal && render[143];
+        const Fixed::Vec white = {{1, 1, 1, 1}};
+        Fixed::Vec emissive, ambient, diffuse, specular, ambient_light = Fixed::Color(render[139]);
+        unsigned lights[Shaders::Fixed::MostLights] = {};
+        if (lighting)
+        {
+            // A colour the vertex does not carry is the material's; one that
+            // comes from the vertex is multiplied there.
+            auto from = [&](unsigned state_number, const float *material, unsigned char &source, Fixed::Vec &value) {
+                const unsigned wanted = render[141] ? render[state_number] : 0;
+                source = wanted == 1 && f.diffuse >= 0 ? 1 : wanted == 2 && f.specular >= 0 ? 2 : 0;
+                value = source ? white : Fixed::Load(material);
+            };
+            from(145, state.material.diffuse, fixed.diffuse_from, diffuse);
+            from(147, state.material.ambient, fixed.ambient_from, ambient);
+            from(148, state.material.emissive, fixed.emissive_from, emissive);
+            fixed.highlights = second && render[29];
+            if (fixed.highlights) from(146, state.material.specular, fixed.specular_from, specular);
+            fixed.local_viewer = fixed.highlights && render[142];
+            fixed.lighting = 1;
+            for (unsigned i = 0; i < Gpu::State::Lights; ++i)
+            {
+                const auto &l = state.lights[i];
+                if (!l.enabled || l.type < 1 || l.type > 3) continue;
+                lights[fixed.lights] = i;
+                fixed.light[fixed.lights++] = (unsigned char)l.type;
+                if (l.type == 3) ambient_light = Fixed::Add(ambient_light, Fixed::Load(l.ambient));
+            }
+        }
+        const unsigned sources = 1u << fixed.diffuse_from | 1u << fixed.ambient_from | 1u << fixed.emissive_from | 1u << fixed.specular_from;
+        fixed.diffuse = f.diffuse >= 0 && (!lighting || sources & 2);
+        fixed.specular = f.specular >= 0 && (lighting ? sources & 4 : second);
+        r.diffuse = lighting || fixed.diffuse;
+        r.specular = second && (lighting || fixed.specular || fixed.fog);
+        if (render[136])
+            for (unsigned i = 0; i < 6; ++i) r.planes += render[152] >> i & 1;
+
+        const Shaders::FixedConstants at(r);
+        next_constants.insert(next_constants.begin(), size_t(at.count) * 4, 0.0f);
+        auto put = [&](unsigned where, const Fixed::Vec &v) { memcpy(&next_constants[size_t(where) * 4], v.v, 16); };
+        auto column = [](const float *m, unsigned j) { return Fixed::Vec{{m[j], m[4 + j], m[8 + j], m[12 + j]}}; };
+        float world_view[16], clip[16];
+        Fixed::Multiply(state.world[0], state.view, world_view);
+        Fixed::Multiply(world_view, state.projection, clip);
+        // As the other vertices come out: moved by pixel_centre, y down, and z
+        // from -w to w.
+        const Fixed::Vec x = column(clip, 0), y = column(clip, 1), z = column(clip, 2), w = column(clip, 3);
+        put(at.Clip, Fixed::Add(x, Fixed::Mul(w, 2 * pixel_centre / vw)));
+        put(at.Clip + 1, Fixed::Add(Fixed::Mul(y, -1), Fixed::Mul(w, 2 * pixel_centre / vh)));
+        put(at.Clip + 2, Fixed::Add(Fixed::Mul(z, 2), Fixed::Mul(w, -1)));
+        put(at.Clip + 3, w);
+        for (unsigned j = 0; j < 3 && at.eye; ++j) put(at.eye + j, column(world_view, j));
+        for (unsigned axis = 0; axis < 3 && at.normal; ++axis)
+        {
+            Fixed::Vec basis;
+            basis[axis] = 1;
+            const Fixed::Vec n = Fixed::TransformNormal(basis, world_view);
+            for (unsigned j = 0; j < 3; ++j) next_constants[(at.normal + j) * 4 + axis] = n[j];
+        }
+        if (lighting)
+        {
+            Fixed::Vec base = fixed.emissive_from ? Fixed::Vec{} : emissive;
+            if (!fixed.ambient_from) base = Fixed::Add(base, Fixed::Product(ambient_light, ambient));
+            base[3] = diffuse[3];
+            put(at.base, base);
+            if (at.ambient) put(at.ambient, ambient_light);
+            if (at.highlight) { specular[3] = state.material.power; put(at.highlight, specular); }
+        }
+        for (unsigned i = 0; i < fixed.lights; ++i)
+        {
+            const auto &l = state.lights[lights[i]];
+            const auto &where = at.light[i];
+            Fixed::Vec direction;
+            memcpy(direction.v, l.direction, 12);
+            direction = Fixed::Normal(Fixed::Transform(direction, state.view));
+            direction[3] = 0;
+            put(where.diffuse, Fixed::Product(Fixed::Load(l.diffuse), diffuse));
+            if (where.specular) put(where.specular, Fixed::Load(l.specular));
+            if (l.type == 3) { put(where.at, Fixed::Mul(direction, -1)); continue; }
+            Fixed::Vec place = Fixed::Transform({{l.position[0], l.position[1], l.position[2], 1}}, state.view);
+            place[3] = l.range > 0 ? l.range : 1e30f;
+            put(where.at, place);
+            put(where.ambient, Fixed::Product(Fixed::Load(l.ambient), ambient));
+            put(where.attenuation, {{l.attenuation[0], l.attenuation[1], l.attenuation[2], 0}});
+            if (l.type != 2) continue;
+            const float outer = std::cos(l.phi * 0.5f), inner = std::cos(l.theta * 0.5f);
+            direction[3] = outer;
+            put(where.direction, direction);
+            put(where.cone, {{1 / std::max(inner - outer, 1e-6f), l.falloff, 0, 0}});
+        }
+        if (at.fog)
+        {
+            const float start = Fixed::Float(render[36]), end = Fixed::Float(render[37]);
+            put(at.fog, {{1 / std::max(end - start, 1e-6f), end, Fixed::Float(render[38]), 0}});
+        }
+        for (unsigned i = 0, n = 0; i < 6 && n < r.planes; ++i)
+            if (render[152] >> i & 1)
+            {
+                Fixed::Vec plane;
+                for (unsigned k = 0; k < 4; ++k)
+                    for (unsigned j = 0; j < 4; ++j) plane[k] += state.world[0][k * 4 + j] * state.clip_plane[i][j];
+                put(at.planes + n++, plane);
+            }
+        for (unsigned i = 0; i < stages; ++i)
+            for (unsigned j = 0; j < 4 && at.texture[i]; ++j) put(at.texture[i] + j, column(state.texture[i], j));
+
+        Item(AtPosition, 3, 0);
+        if (fixed.normal) Item(AtNormal, 3, unsigned(f.normal));
+        if (fixed.diffuse) Item(AtDiffuse, 0, unsigned(f.diffuse));
+        if (fixed.specular) Item(AtSpecular, 0, unsigned(f.specular));
+        unsigned carried = 0;
+        for (unsigned i = 0; i < stages; ++i)
+            if (r.stage[i].size && !(carried >> r.stage[i].set & 1))
+            {
+                carried |= 1u << r.stage[i].set;
+                Item(AtSet + r.stage[i].set, r.stage[i].size, unsigned(f.texture[r.stage[i].set]));
+            }
     }
     // Vertices the CPU transforms and lights (vulkan_fixed.h), and those whose
     // colour or coordinates it has to change.

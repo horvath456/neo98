@@ -30,6 +30,7 @@ def main():
                    env=neo98.tool_environment(), cwd=ROOT, check=True)
     for name, changes in (('as it is', {}), ('without extensions', {'NEO98_GLES_WITHOUT': WITHOUT}),
                           ('with little memory', {'NEO98_GLES_WITHOUT': 'GL_EXT_texture_compression_s3tc', 'NEO98_GLES_TEXTURE_MB': '4'}),
+                          ('with every transformation on the GPU', {'NEO98_GLES_TRANSFORM_FROM': '1'}),
                           ('on the CPU', {'NEO98_GLES_DEVICE': 'software'})):
         print('OpenGL ES', name, flush=True)
         environment = {k: v for k, v in os.environ.items() if not k.startswith('NEO98_GLES_')}

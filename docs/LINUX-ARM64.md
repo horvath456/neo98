@@ -150,6 +150,12 @@ asks for it, `NEO98_GPU=none` does without a GPU.
   holds nothing else (`tools/gles_shaders.h`): a small GPU has no cheap branches.
 - Draws in a row with the same state go to the GPU as one. Vertices that come
   transformed go there as the program wrote them.
+- The transform and lighting of DirectX 7 is a vertex shader too, written for the
+  lights, the fog and the coordinates of the draw (`FixedProgram` in
+  `tools/gles_shaders.h`). The processor keeps draws of less than 24 vertices,
+  of which it can put several with different matrices into one, flat shading,
+  vertices blended by weights, points, and more than four lights.
+  `NEO98_GLES_TRANSFORM_FROM` is another number than 24.
 - A picture comes back into the memory of Windows only when somebody reads it,
   and of it only the part that was drawn on. The VideoCore IV copies large parts
   into memory the processor reads through its cache first
@@ -191,7 +197,8 @@ pictures a second:
 
 `tools/test_gles.py` runs the pixel tests of the Vulkan renderer on it, and
 `tools/test_gles_random.py` draws random pictures with both and compares them;
-those from number 1000 on have random shader programs.
+those from number 1000 on have random shader programs, those from number 2000 on
+random lights, materials, fog and generated coordinates.
 `NEO98_GLES_WITHOUT` takes extensions away (a list with commas), `ES3` stands for
 everything beyond OpenGL ES 2.0, and `NEO98_GLES_DEVICE=software` computes on the
 processor. `NEO98_GLES_DEBUG=1` prints the shaders, `NEO98_GPU_STATS=1` counts
@@ -208,15 +215,17 @@ NEO98_GLES_RANDOM_LOAD=pictures ./random 0 1000                  # on the board
 ```
 
 Wonderland, a game for Direct3D 7, on a Zero 2 W in 800 x 600
-without a viewer: about 50 pictures a second in the first level instead of 17,
-and 51 seconds from the start to the menu instead of 100.
+without a viewer: 55 to 60 pictures a second in the first level instead of 17,
+and 51 seconds from the start to the menu instead of 100. It is 38 as
+long as the greeting of the level is on the screen.
 
 The program for the board is `tools/test_gles_random.cpp` built with
 `NEO98_WITHOUT_VULKAN`. Of 1,000 pictures five differ there by more than three
 percent of their pixels: two along edges, and three because this GPU takes a
 finer mipmap level where a texture lies askew. Of 500 pictures with shader
-programs three differ that much, the largest by the mipmap level. It places corners on 1/16 of a
-pixel, so edges can be a pixel off elsewhere. `NEO98_GLES_COPY_FROM=1` sends
+programs three differ that much, the largest by the mipmap level. Of 400 with
+random lights, materials and fog, all of them computed by the GPU, none does. It
+places corners on 1/16 of a pixel, so edges can be a pixel off elsewhere. `NEO98_GLES_COPY_FROM=1` sends
 small pictures through the copy as well, for a test.
 
 ### Address space

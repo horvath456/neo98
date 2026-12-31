@@ -316,12 +316,12 @@ void RandomGlide(Case &c, Case::One &o, Random &random)
 // either agree, so only its screen coordinates get the whole picture.
 bool software_vulkan = false;
 bool coarse_grid = false;   // the VideoCore IV
-void RandomDraw(Case &c, Random &random)
+void RandomDraw(Case &c, Random &random, bool model)
 {
     c.draws.emplace_back();
     auto &o = c.draws.back();
-    if (random.OneIn(4)) { RandomGlide(c, o, random); return; }
-    const unsigned kind = random.Below(3);   // screen, clip and model space
+    if (!model && random.OneIn(4)) { RandomGlide(c, o, random); return; }
+    const unsigned kind = model ? 2 : random.Below(3);   // screen, clip and model space
     const unsigned sets = random.Below(4);
     unsigned fvf = kind == 0 ? 0x4 : kind == 1 ? 0x4002 : 0x2;
     if (kind == 2 && !random.OneIn(3)) fvf |= 0x10;
@@ -457,6 +457,84 @@ void RandomPrograms(Case &c, Case::One &o, Random &random)
     }
 }
 constexpr unsigned WithPrograms = 1000;   // the cases from this number on
+constexpr unsigned InModelSpace = 2000;   // and from this one on without programs, but with everything the transform and lighting knows
+// The fixed function pipeline of DirectX 7: lights, materials and their sources
+// in the vertices, fog of the vertices, generated coordinates and planes.
+void RandomPipeline(Case &c, Case::One &o, Random &random)
+{
+    auto &s = o.state;
+    unsigned *r = s.render;
+    const auto f = Gpu::VertexLayout::Of(o.draw.fvf);
+    auto color = [&](float (&v)[4], float most) { for (float &x : v) x = random.Between(0, most); };
+    // Turned, moved and scaled, one way more than the other.
+    const float turn = random.Between(-.5f, .5f), wide = random.Between(.7f, 1.2f);
+    float (&w)[16] = s.world[0], (&v)[16] = s.view, (&p)[16] = s.projection;
+    memset(w, 0, sizeof w); memset(v, 0, sizeof v); memset(p, 0, sizeof p);
+    w[0] = std::cos(turn) * wide; w[1] = std::sin(turn) * wide; w[4] = -std::sin(turn); w[5] = std::cos(turn); w[10] = random.Between(.5f, 1); w[15] = 1;
+    w[12] = random.Between(-.2f, .2f); w[13] = random.Between(-.2f, .2f);
+    const float tilt = random.Between(-.3f, .3f);
+    v[0] = v[15] = 1; v[5] = v[10] = std::cos(tilt); v[6] = std::sin(tilt); v[9] = -std::sin(tilt); v[14] = 2;
+    p[0] = p[5] = 1.8f;
+    if (random.OneIn(4)) { p[0] = p[5] = .9f; p[10] = .25f; p[14] = -.1f; p[15] = 1; }   // without perspective
+    else { p[10] = 1.25f; p[14] = -1.25f; p[11] = 1; }
+    r[136] = random.OneIn(4);
+    if (r[136])
+    {
+        r[152] = 1 + random.Below(63);
+        for (auto &plane : s.clip_plane) { for (float &x : plane) x = random.Between(-.6f, .6f); plane[3] = random.Between(.2f, .9f); }
+        Say(c, " planes%x", r[152]);
+    }
+    if (r[28] || random.OneIn(4))
+    {
+        // Steep, so the way the distance is measured shows.
+        r[28] = 1; r[140] = r[35] ? 0 : random.Below(4); r[48] = random.OneIn(2);
+        const float start = random.Between(1.7f, 2.2f);
+        r[36] = Bits(start); r[37] = Bits(start + random.Between(.3f, 1)); r[38] = Bits(random.Between(.2f, .7f));
+        Say(c, " vertexfog%u%s", r[140], r[48] ? " range" : "");
+    }
+    for (unsigned i = 0; i < 4; ++i)
+        if (random.OneIn(3))
+        {
+            // The normal, the position or the reflection as coordinates.
+            // Without a normal the first is no direction for a cube.
+            s.stage[i][11] |= (1 + (f.normal < 0) + random.Below(3 - (f.normal < 0))) << 16;
+            Say(c, " generated%u:%u", i, s.stage[i][11] >> 16);
+        }
+    r[143] = random.OneIn(3) ? 0 : 1;
+    r[137] = !random.OneIn(4);
+    if (!r[137]) return;
+    if (random.OneIn(2))
+    {
+        // Nothing but the light, and all of it.
+        s.stage[0][1] = 1;
+        r[7] = r[15] = r[27] = r[28] = r[52] = 0;
+        r[22] = 1; r[168] = 15; r[29] = 1;
+        Say(c, " plain");
+    }
+    r[139] = random.Color() & 0x3f3f3f;
+    r[142] = random.OneIn(2);
+    r[141] = random.OneIn(2);
+    for (unsigned i = 145; i <= 148; ++i) r[i] = random.Below(3);
+    color(s.material.diffuse, 1); color(s.material.ambient, 1); color(s.material.specular, 1); color(s.material.emissive, .3f);
+    s.material.power = random.OneIn(5) ? 0 : random.Between(1, 12);
+    const unsigned lights = random.Below(5);
+    Say(c, " lights cv%u:%u%u%u%u viewer%u normalize%u n%d", r[141], r[145], r[146], r[147], r[148], r[142], r[143], f.normal);
+    for (unsigned i = 0; i < lights; ++i)
+    {
+        auto &l = s.lights[random.Below(Gpu::State::Lights)];
+        l.enabled = true;
+        l.type = 1 + random.Below(3);
+        color(l.diffuse, 1); color(l.specular, 1); color(l.ambient, .2f);
+        for (float &x : l.position) x = random.Between(-1, 1);
+        l.position[2] = random.Between(-2, -.5f);
+        for (float &x : l.direction) x = random.Between(-.5f, .5f);
+        l.direction[2] = 1;
+        l.range = random.OneIn(4) ? random.Between(1, 2) : 100;
+        l.attenuation[0] = random.Between(.3f, 1); l.attenuation[1] = random.OneIn(2) ? random.Between(0, .5f) : 0; l.attenuation[2] = random.OneIn(2) ? random.Between(0, .3f) : 0;
+        l.phi = random.Between(.8f, 2.4f); l.theta = l.phi * random.Between(.1f, 1); l.falloff = random.Between(0, 5);
+        Say(c, " %u%s", l.type, l.range < 100 ? "r" : "");
+    }
+}
 Case Make(unsigned seed)
 {
     Random random(seed * 7919 + 13);
@@ -502,8 +580,9 @@ Case Make(unsigned seed)
     c.draws.reserve(draws);
     for (unsigned i = 0; i < draws; ++i)
     {
-        RandomDraw(c, random);
-        if (seed >= WithPrograms && !c.draws.back().glide) RandomPrograms(c, c.draws.back(), random);
+        RandomDraw(c, random, seed >= InModelSpace);
+        if (seed >= InModelSpace) RandomPipeline(c, c.draws.back(), random);
+        else if (seed >= WithPrograms && !c.draws.back().glide) RandomPrograms(c, c.draws.back(), random);
     }
     return c;
 }
