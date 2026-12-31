@@ -11,7 +11,13 @@
 #if __has_feature(address_sanitizer)
 #include <sanitizer/allocator_interface.h>
 #else
+#ifdef __aarch64__
+// The programs for ARM64 keep no saved states and run without the allocator
+// that knows the size of every block (tools/host_state_alloc_linux.cpp).
+inline size_t neo98_state_allocation_bytes(const void *) { return 0; }
+#else
 extern "C" size_t neo98_state_allocation_bytes(const void *);
+#endif
 #endif
 namespace LinuxStatePlatform
 {

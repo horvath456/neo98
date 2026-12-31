@@ -10,7 +10,8 @@ build/fex-host belongs to the worktree it lies in; it is never shared.
 
 The build is skipped while the stamp matches: same pins, same patches, same
 compatibility headers, same compiler and CMake arguments. The hosts of Linux
-x64 do not use it.
+x64 do not use it, but such a PC can cross-build it for 64-bit ARM with
+NEO98_CROSS=linux-arm64 (docs/LINUX-ARM64.md).
 
     build/analysis-venv/bin/python tools/build_fex_host.py [--force] [--jobs N]
 """
@@ -29,6 +30,9 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tools'))
+import cross_arm64
+
 PINS = ROOT / 'fex/dependencies.json'
 PATCHES = ROOT / 'fex/patches'
 COMPAT = ROOT / 'fex/darwin-compat'
@@ -65,13 +69,14 @@ def cmake_arguments():
             # Tuned for every Apple silicon Mac, not only the one that builds.
             # On Linux plain ARMv8.0, which the Raspberry Pi 4 has; what the
             # translated code uses is decided at run time (host_fex_platform.h).
-            '-DTUNE_CPU=' + ('apple-m1' if MACOS else 'none'),
+            # The cross build is for the Cortex-A53 of the Raspberry Pi 3 and Zero 2 W.
+            '-DTUNE_CPU=' + ('apple-m1' if MACOS else 'cortex-a53' if cross_arm64.requested() else 'none'),
             # Plain objects, not LTO bitcode: every runner links FEXCore, and
             # bitcode ties the link to the exact LLVM that compiled it.
             '-DENABLE_LTO=OFF',
             *([f'-DCMAKE_CXX_FLAGS={flags}'] if MACOS else
               # No C++ module is built, and the scanner for them is a package of its own on Debian.
-              ['-DNEO98_LIBRARY_ONLY=ON', '-DCMAKE_CXX_SCAN_FOR_MODULES=OFF'])]
+              ['-DNEO98_LIBRARY_ONLY=ON', '-DCMAKE_CXX_SCAN_FOR_MODULES=OFF']), *cross_arm64.cmake_arguments()]
 
 
 def include_directories():
@@ -172,6 +177,12 @@ def libraries(force=False, jobs=None):
     stamp.write_text(json.dumps({'identity': want, 'revision': json.loads(PINS.read_text())['fex']['revision']},
                                 indent=1) + '\n')
     return result
+
+
+def built_identity():
+    """What libraries() built last: names the translator whose code the code
+    store keeps (tools/host_fex_cpu.cpp, OpenCodeStore)."""
+    return json.loads((OUT / 'stamp.json').read_text())['identity']
 
 
 def main():

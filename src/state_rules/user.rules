@@ -24,6 +24,10 @@ field X86::(anonymous namespace)::Win16OpenFrame@win16_commdlg.cpp::template_byt
 var User::(anonymous namespace)::caret_draw host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::caret_destroy host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::caret_bracket host # compiled provider installed before loading saved contexts
+var User::(anonymous namespace)::task_answers skip # what the scheduler found out about the windows of a task; forgotten after a load (ForgetWindowHints)
+var User::(anonymous namespace)::shown_top skip # a bound for the walks over the shown records; the whole table after a load (ForgetWindowHints)
+var User::(anonymous namespace)::task_serial skip # which of those answers still stand
+var User::(anonymous namespace)::task_turn skip # a turn runs in this process
 var User::thread_queue_provider host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::metadata_current host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::metadata_clock host # compiled provider installed before loading saved contexts

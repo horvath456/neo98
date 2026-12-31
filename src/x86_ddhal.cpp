@@ -110,13 +110,14 @@ const D3DFormat d3d_formats[] = {
     {63, Op::Texture | Op::BumpMap},                                        // Q8W8V8U8
 };
 constexpr unsigned D3DFormatCount = sizeof d3d_formats / sizeof d3d_formats[0];
-// The format with this number among those the driver offers, null past the last.
-const D3DFormat *OfferedFormat(unsigned number, bool signed_bytes, bool bump_mapping)
+// The format with this number among those the driver offers; its format is
+// zero past the last.
+D3DFormat OfferedFormat(unsigned number, const Gpu::Backend &backend, bool bump_mapping)
 {
-    for (unsigned i = 0; i < D3DFormatCount - (signed_bytes ? 0 : 1); ++i)
+    for (unsigned i = 0; i < D3DFormatCount - (backend.SignedByteTextures() ? 0 : 1); ++i)
         if ((bump_mapping || !(d3d_formats[i].operations & Op::BumpMap)) && !number--)
-            return &d3d_formats[i];
-    return nullptr;
+            return {d3d_formats[i].format, d3d_formats[i].operations & ~(backend.VolumeTextures() ? 0u : Op::VolumeTexture)};
+    return {};
 }
 
 // The pixel format of the display in a mode: masks of the DIB engine, 5-5-5
@@ -347,7 +348,12 @@ struct Application::DirectDrawHal
     HalSurface *surfaces = nullptr;
     unsigned surface_count = 0, surface_capacity = 0;
     unsigned handle_cache[HandleCache] = {};   // handle modulo the size -> record index + 1
-    unsigned lcl_cache[HandleCache] = {};      // LCL / 4 modulo the size -> record index + 1
+    // By LclSlot: the LCL asked for last and its record index + 1, or 0 when
+    // it had none while `names` was the number of LCLs records have been given.
+    struct LclHint { unsigned lcl = 0, record = 0, names = 0; } lcl_cache[HandleCache];
+    unsigned names = 1;
+    static unsigned LclSlot(unsigned lcl) { return (lcl * 0x9e3779b1u) >> 20; }
+    static_assert(HandleCache == 1u << 12);
     struct Palette
     {
         Palette *next = nullptr;
@@ -1059,13 +1065,16 @@ Application::HalSurface *Application::HalSurfaceByLcl(unsigned lcl)
     // Every draw looks up its textures and their mip levels here; a game that
     // keeps thousands of textures (Unreal Tournament over the DirectX 9
     // runtime) spent its frames in the scan. The cache is only a hint
-    // and is checked against the record, which may have moved.
-    unsigned &cached = ddhal->lcl_cache[(lcl >> 2) % DirectDrawHal::HandleCache];
-    if (cached && cached <= ddhal->surface_count && matches(ddhal->surfaces[cached - 1])) return &ddhal->surfaces[cached - 1];
+    // and is checked against the record, which may have moved. That there is
+    // none stays true until a record gets another LCL.
+    auto &hint = ddhal->lcl_cache[DirectDrawHal::LclSlot(lcl)];
+    if (hint.record && hint.record <= ddhal->surface_count && matches(ddhal->surfaces[hint.record - 1])) return &ddhal->surfaces[hint.record - 1];
+    if (!hint.record && hint.lcl == lcl && hint.names == ddhal->names) return nullptr;
+    hint = {lcl, 0, ddhal->names};
     for (unsigned i = 0; i < ddhal->surface_count; ++i)
         if (matches(ddhal->surfaces[i]))
         {
-            cached = i + 1;
+            hint.record = i + 1;
             return &ddhal->surfaces[i];
         }
     return nullptr;
@@ -1746,6 +1755,7 @@ void Application::HalRegisterSurface(unsigned lcl, unsigned local, unsigned dept
         record = &ddhal->surfaces[ddhal->surface_count++];
         *record = {};
         record->lcl = lcl;
+        ++ddhal->names;
     }
     if (record->handle != handle && gpu_backend && record->handle) gpu_backend->Forget(process_id, record->handle);
     record->handle = handle;
@@ -1858,6 +1868,7 @@ unsigned Application::HalRegisterShadow(unsigned lcl, unsigned local, unsigned d
         record->shadow_capacity = mip_levels + 1;
     }
     record->shadow_levels = mip_levels;
+    ++ddhal->names;
     record->handle = handle;
     record->local = local;
     ++record->generation;
@@ -2505,7 +2516,7 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     if (type == I::GetFormatCount)
     {
         unsigned number = 0;
-        while (OfferedFormat(number, gpu_backend->SignedByteTextures(), ddhal->bump_mapping)) ++number;
+        while (OfferedFormat(number, *gpu_backend, ddhal->bump_mapping).format) ++number;
         Write32(out + I::Payload, number);
         return expected;
     }
@@ -2513,9 +2524,9 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     {
         // DD_GETFORMATDATA: the index, then the DDPIXELFORMAT to fill.
         const unsigned index = Read32(out + I::Payload);
-        const D3DFormat *offered = OfferedFormat(index, gpu_backend->SignedByteTextures(), ddhal->bump_mapping);
-        if (!offered) return 0;
-        unsigned pf[8] = {H::PixelFormat::Size, H::D3DFormatFlag, offered->format, 0, offered->operations, 0, 0, 0};
+        const D3DFormat offered = OfferedFormat(index, *gpu_backend, ddhal->bump_mapping);
+        if (!offered.format) return 0;
+        unsigned pf[8] = {H::PixelFormat::Size, H::D3DFormatFlag, offered.format, 0, offered.operations, 0, 0, 0};
         Store(out + I::Payload + 4, pf, sizeof pf);
         return expected;
     }
@@ -2536,10 +2547,16 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     c[C::DestBlendCaps] = Read32(tri + H::PrimCaps::DestBlendCaps);
     c[C::AlphaCmpCaps] = Read32(tri + H::PrimCaps::AlphaCmpCaps);
     c[C::ShadeCaps] = Read32(tri + H::PrimCaps::ShadeCaps);
-    c[C::TextureCaps] = C::TextureValue;
-    c[C::TextureFilterCaps] = c[C::CubeTextureFilterCaps] = c[C::VolumeTextureFilterCaps] = gpu_backend->Limit(Gpu::Backend::Capability::Filter, C::FilterValue);
-    c[C::TextureAddressCaps] = c[C::VolumeTextureAddressCaps] = Read32(tri + H::PrimCaps::TextureAddressCaps);
-    c[C::MaxVolumeExtent] = C::VolumeExtent;
+    const bool volumes = gpu_backend->VolumeTextures();
+    c[C::TextureCaps] = C::TextureValue & ~(volumes ? 0 : C::TextureVolumes);
+    c[C::TextureFilterCaps] = c[C::CubeTextureFilterCaps] = gpu_backend->Limit(Gpu::Backend::Capability::Filter, C::FilterValue);
+    c[C::TextureAddressCaps] = Read32(tri + H::PrimCaps::TextureAddressCaps);
+    if (volumes)
+    {
+        c[C::VolumeTextureFilterCaps] = c[C::TextureFilterCaps];
+        c[C::VolumeTextureAddressCaps] = c[C::TextureAddressCaps];
+        c[C::MaxVolumeExtent] = C::VolumeExtent;
+    }
     c[C::LineCaps] = C::LineValue;
     c[C::MaxTextureWidth] = Read32(e + H::ExtendedCaps::MaxTextureWidth);
     c[C::MaxTextureHeight] = Read32(e + H::ExtendedCaps::MaxTextureHeight);
@@ -2588,8 +2605,9 @@ unsigned Application::HalDriverInfo2(unsigned out, unsigned expected)
     // the gather knows beyond those of DirectX 8.
     namespace N = H::Caps9;
     // Shader model 2, with the limits D3D9 0x426c9f to 0x426d3e holds a DDI 9
-    // driver to, and D3DPMISCCAPS_FOGINFVF it asks for with it.
-    if (gpu_backend->VertexShaders() && gpu_backend->PixelShaders())
+    // driver to, and D3DPMISCCAPS_FOGINFVF it asks for with it. A smaller GPU
+    // keeps the versions of DirectX 8.
+    if (gpu_backend->VertexShaders() && gpu_backend->PixelShaders() && gpu_backend->ShaderModel2())
     {
         c[C::VertexShaderVersion] = N::VertexShaderValue;
         c[C::MaxVertexShaderConst] = Gpu::State::VertexConstants;
@@ -2846,8 +2864,18 @@ unsigned Application::HalBlt(unsigned data)
     // The rasterizer's pictures into the bytes: the source is read, the
     // destination partly overwritten.
     if (has_src) HalSync(src.host, false);
-    HalSync(dst.host, true);
-
+    // A fill of the whole destination replaces the picture: a program that
+    // clears its frame or its Z buffer this way does not wait for the old one.
+    const bool replaced = fill && !(flags & (D::BltKeyDest | D::BltKeyDestOverride)) && dst.host &&
+                          clip_count == 1 && clips[0].left <= 0 && clips[0].top <= 0 &&
+                          clips[0].right >= dst.width && clips[0].bottom >= dst.height;
+    if (replaced && gpu_backend)
+    {
+        Gpu::Surface view;
+        view.bits = dst.host;
+        gpu_backend->Discard(view);
+    }
+    else HalSync(dst.host, true);
 
     // The destination bytes of the union of the clip rects.
     Rect touched = clips[0];

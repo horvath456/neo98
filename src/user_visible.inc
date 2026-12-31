@@ -312,6 +312,12 @@ struct ShownRecord
     bool transparent = false;
 };
 ShownRecord shown[MaxWindows + 1];
+// One past the highest slot with a record; the desktop's, the last one, is
+// not counted. SettleGeometry alone makes and removes records. The records
+// lie far apart in memory, and most of the table has none.
+unsigned shown_top = MaxWindows;
+// The slot after i in a walk over the first top slots and the desktop.
+inline unsigned NextShown(unsigned i, unsigned top) { return i + 1 == top ? MaxWindows : i + 1; }
 unsigned geometry_serial = 1, settled_serial = 0;
 bool settling = false;
 // A settle that only takes note: WM_SETREDRAW switches WS_VISIBLE without
@@ -394,7 +400,7 @@ int CompareWindowOrder(HWND parent, HWND first, HWND second, unsigned depth = 0)
 }
 void UnderlyingChanged(HWND h, const Gdi::RECT &screen_area, unsigned above_order = ~0u)
 {
-    for (unsigned i = 0; i <= MaxWindows; ++i)
+    for (unsigned i = 0; i <= MaxWindows; i = NextShown(i, shown_top))
     {
         auto &s = shown[i];
         if (!s.saved_valid || !s.handle || s.handle == h) continue;
@@ -429,7 +435,7 @@ void UnderlyingChanged(HWND h, const Gdi::RECT &screen_area, unsigned above_orde
         }
     }
 }
-bool AnySaved() { for (const auto &s : shown) if (s.saved_valid) return true; return false; }
+bool AnySaved() { for (unsigned i = 0; i <= MaxWindows; i = NextShown(i, shown_top)) if (shown[i].saved_valid) return true; return false; }
 // Preserve the previous front-to-back order even after DestroyWindow has
 // unlinked a window. Children are in front of their parent's own surface.
 void RememberShownOrder(HWND parent, unsigned &order, unsigned depth = 0)
@@ -471,6 +477,9 @@ void SettleGeometry()
     USER_PROFILE(UserGeometry);
     settling = true;
     settled_serial = geometry_serial;
+    // Neither a window nor a record is above it; the walks below make none.
+    const unsigned top = window_top > shown_top ? window_top : shown_top ? shown_top : 1;
+    shown_top = top;
     // An EDIT of USER redraws itself the moment its state changes (focus,
     // selection, text); here PaintWindow does it at the next frame. Before a
     // change of geometry erases what it now covers, those pending redraws
@@ -479,7 +488,7 @@ void SettleGeometry()
     // the page to the bottom (COMCTL32 SetWindowPos HWND_BOTTOM) and the tab
     // erased its body, and the edit then drew itself alone on the empty tab
     // until the Connections page was made.
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < top; ++i)
     {
         auto &w = windows[i];
         if (!w.used || !w.edit || !w.parent || (w.style & 0x04000000u) || w.native_invalid) continue;
@@ -490,7 +499,7 @@ void SettleGeometry()
     struct Fresh { RectList *list = nullptr; bool shows = false; };
     static Fresh fresh[MaxWindows + 1];
     // 1. The new regions.
-    for (unsigned i = 0; i <= MaxWindows; ++i)
+    for (unsigned i = 0; i <= MaxWindows; i = NextShown(i, top))
     {
         fresh[i] = Fresh{};
         auto *w = ShownWindow(i);
@@ -504,7 +513,7 @@ void SettleGeometry()
     auto record_of = [&](unsigned i) -> ShownRecord * {
         auto &s = shown[i];
         return s.handle && s.handle == ShownHandle(i) && ShownWindow(i) ? &s : nullptr; };
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < top; ++i)
     {
         auto &s = shown[i];
         if (!s.handle) continue;
@@ -528,7 +537,7 @@ void SettleGeometry()
         }
         if (region && !s.parent) pointer_move_requested = true;
     }
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < top; ++i)
         if (fresh[i].shows && !record_of(i))
             if (auto *w = ShownWindow(i))
             {
@@ -538,7 +547,7 @@ void SettleGeometry()
     // 3. Copy moving windows before restoring their old backgrounds.
     RectList *valid = new RectList, *old = new RectList;
     CopyBatch batch;
-    for (unsigned i = 0; i <= MaxWindows && !settle_quietly; ++i)
+    for (unsigned i = 0; i <= MaxWindows && !settle_quietly; i = NextShown(i, top))
     {
         auto *s = record_of(i);
         if (!s || !fresh[i].shows) continue;
@@ -570,7 +579,7 @@ void SettleGeometry()
     batch.Run();
     // 4. Restore the exposed part of a hidden, destroyed or moved SPB.
     RectList *restored = new RectList;
-    for (unsigned i = 0; i < MaxWindows && !settle_quietly; ++i)
+    for (unsigned i = 0; i < top && !settle_quietly; ++i)
     {
         auto &s = shown[i];
         if (!s.handle || !s.saved) continue;
@@ -587,7 +596,7 @@ void SettleGeometry()
             const int bytes = surface.depth / 8;
             if (!s.saved_region.n) s.saved_region.Append(s.saved_rect);
             Gdi::GuardScreenBits(surface.bits, true);
-            for (unsigned j = 0; j < MaxWindows; ++j)
+            for (unsigned j = 0; j < top; ++j)
             {
                 const auto &part = shown[j];
                 if (!part.handle || (gone && record_of(j) && fresh[j].shows) || !ShownInside(part.handle, s.handle)) continue;
@@ -607,7 +616,7 @@ void SettleGeometry()
                         {
                             // Repaint only the exposed region. Keep the moved window's destination,
                             // its children and windows above it untouched.
-                            for (unsigned k = 0; k < MaxWindows && targets.n; ++k)
+                            for (unsigned k = 0; k < top && targets.n; ++k)
                                 if (fresh[k].shows &&
                                     (ShownInside(ShownHandle(k), s.handle) ||
                                      CompareWindowOrder(Desktop, ShownHandle(k), s.handle) == 1))
@@ -632,7 +641,7 @@ void SettleGeometry()
     // the old region.
     bool exposed_any = false;
     RectList *exposed = new RectList;
-    for (unsigned i = 0; i <= MaxWindows && !settle_quietly; ++i)
+    for (unsigned i = 0; i <= MaxWindows && !settle_quietly; i = NextShown(i, top))
     {
         if (!fresh[i].shows) continue;
         auto *w = ShownWindow(i);
@@ -723,8 +732,8 @@ void SettleGeometry()
                 auto *ancestor = Find(up);
                 if (!ancestor) break;
                 if (stationary)
-                    for (const auto &part : shown)
-                        if (part.handle && part.count && ShownInside(part.handle, branch, true))
+                    for (unsigned j = 0; j <= MaxWindows; j = NextShown(j, top))
+                        if (const auto &part = shown[j]; part.handle && part.count && ShownInside(part.handle, branch, true))
                             for (unsigned k = 0; k < part.count; ++k) propagated.Subtract(part.rects[k]);
                 if (!propagated.n) break;
                 // An ancestor with WS_CLIPCHILDREN cannot paint inside its
@@ -766,7 +775,7 @@ void SettleGeometry()
     struct Uncovered { HWND parent; Gdi::RECT area; };
     static Uncovered uncovered[64];
     unsigned uncovered_count = 0;
-    for (unsigned i = 0; i < MaxWindows && !settle_quietly; ++i)
+    for (unsigned i = 0; i < top && !settle_quietly; ++i)
     {
         const auto &s = shown[i];
         if (!s.handle || !s.transparent || !s.parent) continue;
@@ -780,7 +789,7 @@ void SettleGeometry()
     // it covered goes to the parent with RDW_ALLCHILDREN as well, and the
     // siblings repaint it (the Index list of Windows Help over its tab
     // control, hidden when the Search page shows; two rows of it stayed).
-    for (unsigned i = 0; i < MaxWindows && !settle_quietly; ++i)
+    for (unsigned i = 0; i < top && !settle_quietly; ++i)
     {
         const auto &s = shown[i];
         if (!s.handle || s.transparent || !s.parent || fresh[i].shows) continue;
@@ -789,7 +798,7 @@ void SettleGeometry()
         for (unsigned k = 0; k < s.count && uncovered_count < 64; ++k)
             uncovered[uncovered_count++] = {s.parent, s.rects[k]};
     }
-    for (unsigned i = 0; i < MaxWindows && !settle_quietly; ++i)
+    for (unsigned i = 0; i < top && !settle_quietly; ++i)
     {
         if (!fresh[i].shows) continue;
         const auto *w = ShownWindow(i);
@@ -802,7 +811,7 @@ void SettleGeometry()
     // 6. Save the new regions. Newly visible CS_SAVEBITS windows save the
     // underlying pixels before painting.
     bool took_saved = false;
-    for (unsigned i = 0; i <= MaxWindows; ++i)
+    for (unsigned i = 0; i <= MaxWindows; i = NextShown(i, top))
     {
         auto &s = shown[i];
         const bool kept = record_of(i) != nullptr;
@@ -867,10 +876,11 @@ void SettleGeometry()
             }
         };
         pending(Desktop, desktop);
-        for (unsigned i = 0; i < MaxWindows; ++i)
+        for (unsigned i = 0; i < top; ++i)
             if (windows[i].used) pending(Handle(i), windows[i]);
     }
-    for (auto &f : fresh) { delete f.list; f.list = nullptr; }
+    for (unsigned i = 0; i <= MaxWindows; i = NextShown(i, top)) { delete fresh[i].list; fresh[i].list = nullptr; }
+    shown_top = window_top;
     delete restored; delete valid; delete old; delete exposed;
     if (exposed_any) dirty = true;
     else dirty.Mark();

@@ -1,0 +1,222 @@
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -522,6 +522,104 @@
+   return Thread.FrontendDecoder->CheckIfCacheable(Thread, reinterpret_cast<const uint8_t*>(GuestRIP), GuestRIP, MaxInst);
+ }
+ 
++// NEO98: what an instruction with a memory operand does to it. Whatever is not
++// listed counts as writing anywhere.
++enum class NEO98Store {
++  None,    ///< It only reads.
++  Operand, ///< It writes at most NEO98StoreSize bytes, to the operand, and changes no register of its address.
++  Any,
++};
++static constexpr uint32_t NEO98StoreSize = 16;
++
++static NEO98Store NEO98StoreOf(const X86Tables::DecodedInst& Inst, const X86Tables::DecodedOperand** Operand) {
++  const auto Memory = [](const X86Tables::DecodedOperand& Operand) {
++    return Operand.IsGPRDirect() || Operand.IsGPRIndirect() || Operand.IsRIPRelative() || Operand.IsSIB();
++  };
++  const auto In = [&](const auto& Table) {
++    return Inst.TableInfo >= Table.data() && Inst.TableInfo < Table.data() + Table.size();
++  };
++  const uint8_t Op = Inst.OPRaw, Reg = (Inst.ModRM >> 3) & 7;
++  const bool Second = In(X86Tables::SecondBaseOps);
++  if (Inst.Flags & X86Tables::DecodeFlags::FLAG_ADDRESS_SIZE) {
++    return NEO98Store::Any;
++  }
++  if ((Op == 0xA2 || Op == 0xA3) && !Second && Inst.Dest.IsLiteral()) {
++    *Operand = &Inst.Dest;
++    return NEO98Store::Operand;
++  }
++  const bool Destination = Memory(Inst.Dest);
++  *Operand = Destination ? &Inst.Dest : Memory(Inst.Src[0]) ? &Inst.Src[0] : nullptr;
++  if (!*Operand) {
++    return NEO98Store::Any;
++  }
++  // A register is the destination of the ones that return this.
++  const auto Load = Destination ? NEO98Store::Any : NEO98Store::None;
++
++  if (In(X86Tables::BaseOps)) {
++    if (Op == 0x38 || Op == 0x39 || Op == 0x84 || Op == 0x85) {
++      return NEO98Store::None; // CMP, TEST
++    }
++    if (Op < 0x40 && (Op & 7) < 4) {
++      return (Op & 7) < 2 ? NEO98Store::Operand : Load; // ADD, OR, ADC, SBB, AND, SUB, XOR, CMP
++    }
++    switch (Op) {
++    case 0x88:
++    case 0x89: return NEO98Store::Operand; // MOV
++    case 0x69:
++    case 0x6B:              // IMUL
++    case 0x8A:
++    case 0x8B:              // MOV
++    case 0x8D: return Load; // LEA
++    default: return NEO98Store::Any;
++    }
++  }
++  if (In(X86Tables::PrimaryInstGroupOps)) {
++    switch (Op) {
++    case 0x80:
++    case 0x81:
++    case 0x83: return Reg == 7 ? NEO98Store::None : NEO98Store::Operand;
++    case 0xC0:
++    case 0xC1:
++    case 0xD0:
++    case 0xD1:
++    case 0xD2:
++    case 0xD3: return NEO98Store::Operand; // shifts
++    case 0xC6:
++    case 0xC7: return Reg == 0 ? NEO98Store::Operand : NEO98Store::Any; // MOV
++    case 0xF6:
++    case 0xF7: return Reg == 2 || Reg == 3 ? NEO98Store::Operand : NEO98Store::None; // NOT, NEG; TEST, MUL, DIV
++    case 0xFE:
++    case 0xFF:
++      // INC, DEC; PUSH counts as little as the one of a register
++      return Reg < 2 ? NEO98Store::Operand : Op == 0xFF && Reg == 6 ? NEO98Store::None : NEO98Store::Any;
++    default: return NEO98Store::Any;
++    }
++  }
++  if (In(X86Tables::X87F80Ops) || In(X86Tables::X87F64Ops)) {
++    switch (Op) {
++    case 0xD8:
++    case 0xDA:
++    case 0xDC:
++    case 0xDE: return NEO98Store::None; // arithmetic
++    case 0xD9:
++      return Reg == 0 || Reg == 5 ? NEO98Store::None : Reg == 2 || Reg == 3 || Reg == 7 ? NEO98Store::Operand : NEO98Store::Any;
++    case 0xDB: return Reg == 0 || Reg == 5 ? NEO98Store::None : Reg == 4 || Reg == 6 ? NEO98Store::Any : NEO98Store::Operand;
++    case 0xDD: return Reg == 0 ? NEO98Store::None : Reg < 4 || Reg == 7 ? NEO98Store::Operand : NEO98Store::Any;
++    case 0xDF: return Reg == 0 || Reg == 4 || Reg == 5 ? NEO98Store::None : NEO98Store::Operand;
++    default: return NEO98Store::Any;
++    }
++  }
++  if (Second) {
++    if ((Op & 0xF0) == 0x40 || Op == 0xAF || Op == 0xB6 || Op == 0xB7 || Op == 0xBE || Op == 0xBF) {
++      return Load; // CMOVcc, IMUL, MOVZX, MOVSX
++    }
++    if ((Op & 0xF0) == 0x90) {
++      return NEO98Store::Operand; // SETcc
++    }
++  }
++  return NEO98Store::Any;
++}
++
+ ContextImpl::GenerateIRResult
+ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP, bool ExtendedDebugInfo, uint64_t MaxInst) {
+   FEXCORE_PROFILE_SCOPED("GenerateIR");
+@@ -642,6 +740,7 @@
+         // stored-to address as a source operand.
+         const auto Memory = [](const FEXCore::X86Tables::DecodedOperand& Operand) {
+           switch (Operand.Type) {
++          case Type::GPRDirect: // [register]
+           case Type::GPRIndirect:
+           case Type::GPRIndirectRelocation:
+           case Type::RIPRelative:
+@@ -656,6 +755,27 @@
+         }
+         const auto Op = Inst.OPRaw;
+         return Op == 0xA2 || Op == 0xA3 || Op == 0xA4 || Op == 0xA5 || Op == 0xAA || Op == 0xAB;
++      };
++      // Bytes from here to the end of the chunk that the instruction before
++      // cannot have written need no new check.
++      enum class NEO98Recheck { None, Near, Always };
++      const FEXCore::X86Tables::DecodedOperand* NEO98Stored {};
++      const auto NEO98RecheckAfter = [&](const FEXCore::X86Tables::DecodedInst& Inst, uint32_t Address, uint64_t Length) {
++        if (!NEO98MayStore(Inst)) {
++          return NEO98Recheck::None;
++        }
++        const auto Store = NEO98StoreOf(Inst, &NEO98Stored);
++        if (Store != NEO98Store::Operand) {
++          return Store == NEO98Store::None ? NEO98Recheck::None : NEO98Recheck::Always;
++        }
++        const bool Segment = Inst.Flags & FEXCore::X86Tables::DecodeFlags::FLAG_SEGMENTS;
++        const bool Absolute = NEO98Stored->IsRIPRelative() && !NEO98Stored->Data.RIPLiteral.PatchableDisp;
++        if (!Segment && (Absolute || NEO98Stored->IsLiteral())) {
++          // The address is part of the instruction, which the chunk holds.
++          const uint32_t Target = Absolute ? NEO98Stored->Data.RIPLiteral.Value : NEO98Stored->Literal();
++          return Target - Address + NEO98StoreSize - 1 < Length + NEO98StoreSize - 1 ? NEO98Recheck::Always : NEO98Recheck::None;
++        }
++        return NEO98Recheck::Near;
+       };
+       for (size_t i = 0; i < InstsInBlock; ++i) {
+         uint64_t InstAddress = Block.Entry + BlockInstructionsLength;
+@@ -702,6 +822,7 @@
+         }
+ 
+         uint64_t NEO98CheckLength = DecodedInfo->InstSize;
++        bool NEO98CheckNear = false;
+         bool NEO98Check = Config.SMCChecks == FEXCore::Config::CONFIG_SMC_FULL || Block.ForceFullSMCDetection;
+         if (NEO98ChunkCheck) {
+           NEO98Check = BlockInstructionsLength >= NEO98NextCheck;
+@@ -717,17 +838,37 @@
+               Offset += Block.DecodedInstructions[k].InstSize;
+             }
+             NEO98NextCheck = BlockInstructionsLength + NEO98CheckLength;
+-          } else if (i && NEO98MayStore(Block.DecodedInstructions[i - 1])) {
+-            NEO98Check = true;
++          } else if (i) {
+             NEO98CheckLength = NEO98NextCheck - BlockInstructionsLength;
++            const auto Recheck = NEO98RecheckAfter(Block.DecodedInstructions[i - 1], InstAddress, NEO98CheckLength);
++            NEO98Check = Recheck != NEO98Recheck::None;
++            NEO98CheckNear = Recheck == NEO98Recheck::Near;
+           }
+         }
+         if (NEO98MutableMov(*DecodedInfo)) {
+           NEO98Check = true;
+           NEO98CheckLength = 1;
++          NEO98CheckNear = false;
+           NEO98NextCheck = BlockInstructionsLength + DecodedInfo->InstSize;
+         }
+         if (NEO98Check) {
++          const auto CurrentBlock = Thread->OpDispatcher->GetCurrentBlock();
++          IR::IREmitter::IRPair<IR::IROp_CondJump> NEO98Far {};
++          if (NEO98CheckNear) {
++            // NEO98: the instruction before wrote through a register. The
++            // check of the bytes moves out of the way, behind a comparison of
++            // the address. No register of the address has changed since.
++            static_assert(240 + NEO98StoreSize - 1 < 256);
++            IR::Ref Address = Thread->OpDispatcher->NEO98OperandAddress(&Block.DecodedInstructions[i - 1], *NEO98Stored);
++            IR::Ref First = Thread->OpDispatcher->_EntrypointOffset(GPRSize, InstAddress - GuestRIP - (NEO98StoreSize - 1));
++            IR::Ref Distance = Thread->OpDispatcher->Sub(IR::OpSize::i32Bit, Address, First);
++            NEO98Far = Thread->OpDispatcher->CondJump(
++              Thread->OpDispatcher->_Lshr(IR::OpSize::i32Bit, Distance, Thread->OpDispatcher->Constant(8)));
++            auto NearBlock = Thread->OpDispatcher->CreateNewCodeBlockAtEnd();
++            Thread->OpDispatcher->SetFalseJumpTarget(NEO98Far, NearBlock);
++            Thread->OpDispatcher->SetCurrentCodeBlock(NearBlock);
++            Thread->OpDispatcher->StartNewBlock();
++          }
+           // NEO98: the guest bytes lie at GuestMemBase + address in 32-bit mode.
+           auto ExistingCodePtr = reinterpret_cast<uint8_t*>(Block.Entry + BlockInstructionsLength +
+                                                             (Config.Is64BitMode ? 0 : Thread->CurrentFrame->State.GuestMemBase + NEO98CodeDelta));
+@@ -741,7 +882,6 @@
+ 
+           auto InvalidateCodeCond = Thread->OpDispatcher->CondJump(CodeChanged);
+ 
+-          auto CurrentBlock = Thread->OpDispatcher->GetCurrentBlock();
+           auto CodeWasChangedBlock = Thread->OpDispatcher->CreateNewCodeBlockAtEnd();
+           Thread->OpDispatcher->SetTrueJumpTarget(InvalidateCodeCond, CodeWasChangedBlock);
+ 
+@@ -757,6 +897,9 @@
+           auto NextOpBlock = Thread->OpDispatcher->CreateNewCodeBlockAfter(CurrentBlock);
+ 
+           Thread->OpDispatcher->SetFalseJumpTarget(InvalidateCodeCond, NextOpBlock);
++          if (NEO98CheckNear) {
++            Thread->OpDispatcher->SetTrueJumpTarget(NEO98Far, NextOpBlock);
++          }
+           Thread->OpDispatcher->SetCurrentCodeBlock(NextOpBlock);
+           Thread->OpDispatcher->StartNewBlock();
+         }
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+@@ -363,6 +363,10 @@
+ 
+   void UnhandledOp(OpcodeArgs);
+   void NEO98MutableMOV(OpcodeArgs, uint64_t ImmediateOffset);
++  // NEO98: the guest address of a memory operand, with its segment.
++  Ref NEO98OperandAddress(X86Tables::DecodedOp Op, const X86Tables::DecodedOperand& Operand) {
++    return LoadEffectiveAddress(this, DecodeAddress(Op, Operand, MemoryAccessType::DEFAULT, false), GetGPROpSize(), true);
++  }
+   void MOVGPROp(OpcodeArgs, uint32_t SrcIndex);
+   void MOVGPRNTOp(OpcodeArgs);
+   void MOVVectorAlignedOp(OpcodeArgs);

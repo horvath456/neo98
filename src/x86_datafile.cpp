@@ -58,7 +58,7 @@ Application::DatafileModule *Application::DatafileAt(unsigned handle)
             if (d.borrowed && MappedViewBytes(d.base) != d.size)
             {
                 delete d.pe;
-                delete[] d.file;
+                Files::FreeImage(d.file);
                 d = {};
                 return nullptr;
             }
@@ -74,7 +74,7 @@ void Application::ForgetBorrowedDatafile(unsigned base)
             for (auto &resource : resource_handles)
                 if (resource.id && resource.module == d.handle) resource = {};
             delete d.pe;
-            delete[] d.file;
+            Files::FreeImage(d.file);
             d = {};
         }
 }
@@ -160,20 +160,19 @@ unsigned Application::LoadDatafileModule(const char *input)
     unsigned size = 0, done = 0;
     result = files.Size(handle, size);
     if (!result && size < 2) result = 11;
-    unsigned char *data = !result ? new unsigned char[size] : nullptr;
-    if (!result && !data) result = 8;
-    if (!result) result = files.Read(handle, data, size, done);
+    const unsigned char *data = nullptr;
+    if (!result) result = files.Image(handle, size, data, done);
     files.Close(handle);
     if (result || done != size)
     {
-        delete[] data;
+        Files::FreeImage(data);
         last_error = result ? result : 11;
         return 0;
     }
     // the first two bytes must read MZ, before the mapping exists.
     if (data[0] != 'M' || data[1] != 'Z')
     {
-        delete[] data;
+        Files::FreeImage(data);
         last_error = 11;
         return 0;
     }
@@ -182,7 +181,7 @@ unsigned Application::LoadDatafileModule(const char *input)
         if (!d.handle) { slot = &d; break; }
     if (!slot)
     {
-        delete[] data;
+        Files::FreeImage(data);
         last_error = 8;
         return 0;
     }
@@ -193,7 +192,7 @@ unsigned Application::LoadDatafileModule(const char *input)
     if (!pe || !pe->Parse(data, size) || !pe->HasResources())
     {
         delete pe;
-        delete[] data;
+        Files::FreeImage(data);
         last_error = 11;
         return 0;
     }
@@ -203,7 +202,7 @@ unsigned Application::LoadDatafileModule(const char *input)
     {
         if (base != ~0u) ReleaseMappingPages(base);
         delete pe;
-        delete[] data;
+        Files::FreeImage(data);
         last_error = 8;
         return 0;
     }
@@ -216,7 +215,7 @@ unsigned Application::LoadDatafileModule(const char *input)
     {
         ReleaseMappingPages(base);
         delete pe;
-        delete[] data;
+        Files::FreeImage(data);
         last_error = 8;
         return 0;
     }
@@ -239,7 +238,7 @@ bool Application::FreeDatafileModule(unsigned handle)
     if (!view->borrowed)
         ReleaseMappingPages(view->base);
     delete view->pe;
-    delete[] view->file;
+    Files::FreeImage(view->file);
     *view = {};
     return true;
 }

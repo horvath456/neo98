@@ -3,6 +3,7 @@
 #include "user.h"
 #include "win98_mouse_acceleration.h"
 #include <new>
+#include <stddef.h>
 #include "gdi_truetype.h"
 #include "../sdk/lib/neo98_touch_abi.h"
 #include "win98_menu_tracking.h"
@@ -68,12 +69,32 @@ namespace {
 constexpr unsigned MenuSlots = 1024, MenuGenerations = 65536 / MenuSlots;
 constexpr unsigned MaxWindows = WindowCapacity, MaxMenus = MenuSlots - 1, QueueSize = 256;
 static_assert(MaxMenus < MenuSlots, "a menu slot plus one has to fit the slot bits");
-struct Window {
+struct alignas(64) Window {
+    // What the walks over the windows of a task ask of every window
+    // (TaskOwes, ServeControlPaints, Find), in the first line of the cache:
+    // the scheduler puts its question thousands of times a second to a
+    // hundred windows, and the record is kilobytes long. The first
+    // rectangles of the update region are behind the line, its count is in it
+    // (the static_assert behind the structure).
+    TextEdit *edit = nullptr;
+    unsigned generation = 1, thread = 1, parent = 0, procedure = 0, common = 0, menu = 0;
+    // The last painted content generation of a native control, and whether
+    // its paint is pending. Render marks a generation mismatch; the window's
+    // owning thread handles it in its message loop.
+    unsigned painted_generation = 0;
+    bool needs_paint = false;
+    bool used = false, visible = false, redraw = true, ready = false;
+    bool button = false, label = false;
+    bool frame_update_pending = false, internal_paint = false, track_mouse_hover = false;
+    // WM_QUERYDRAGICON was asked (icon_drag), WM_CTLCOLOR of an EDIT has to
+    // be asked (edit_brush).
+    bool icon_drag_asked = false, edit_color_pending = true;
+    RectRegion update;
     unsigned char *host_bits = nullptr;
     unsigned host_bytes = 0;
     int host_width = 0, host_height = 0, host_x = 0, host_y = 0;
     Gdi::HDC host_dc = 0;
-    bool used = false, visible = false, enabled = true, modified = false, redraw = true;
+    bool enabled = true, modified = false;
     // USER's frame-on bit of the WND: DefWindowProc sets it with
     // WM_NCACTIVATE TRUE and clears it with FALSE. A child window's caption
     // is drawn active by it; an MDI child gets the message from the MDI
@@ -87,38 +108,37 @@ struct Window {
     // WM_SETICON nor the class left an icon. The answer belongs to the thread
     // that owns the window, so the composition reads it from here and never
     // calls back into the guest.
-    unsigned icon_drag = 0; bool icon_drag_asked = false;
+    unsigned icon_drag = 0;
     unsigned instance = 0; // hInstance of CreateWindow, GWL_HINSTANCE / GWW_HINSTANCE
     bool double_clicks = false; // CS_DBLCLKS: USER turns the second press into WM_xBUTTONDBLCLK
-    bool button = false, label = false, pressed = false;
+    bool pressed = false;
     bool button_tracking = false;
     // BUTTON's BM_SETIMAGE state: the handle and the IMAGE_ kind it was set with.
     // A STATIC of the kind SS_ICON keeps its icon here too, with the size the
     // icon header named when it was set.
     unsigned image = 0, image_type = 0; int image_width = 0, image_height = 0;
-    bool ready = false, shell_announced = false, track_mouse_leave = false, wait_paint_observed=false;
+    bool shell_announced = false, track_mouse_leave = false, wait_paint_observed=false;
     // The window has heard WM_NCCREATE: its owner-drawn menu items may be
     // measured (MenuOwnerEnvironment::OwnerReady).
     bool owner_measure = false;
     // Out of its parent's list during the HCBT_CREATEWND hook and until
     // WM_NCCREATE returned (HoldLink).
     bool link_pending = false;
-    bool track_mouse_hover=false,hover_pending=false;
+    bool hover_pending=false;
     unsigned hover_time=0,hover_started=0,hover_serial=0;
     int hover_x=0,hover_y=0;
-    unsigned first = 0, last = 0, next = 0, previous = 0, thread = 1, system_menu = 0;
+    unsigned first = 0, last = 0, next = 0, previous = 0, system_menu = 0;
     unsigned property_list = 0, process = 0;
     char class_name[256] = {};
     unsigned class_record=0, class_menu_owned=0, extra_size=0,userdata=0,context_help=0;
     unsigned char extra[256]={};
-    unsigned common=0;
     mutable bool scroll_allocated=false;mutable Win98Scroll::Window scroll;
     unsigned check = 0, owner = 0, extended = 0, popup = 0, activation_flags = 0;
     Gdi::RECT normal = {}; bool normal_saved = false, restore_maximized = false;
     Gdi::POINT minimum_position{-1, -1}, maximum_position{-1, -1};
     bool maximum_position_saved = false, placed_minimum = false; // WPF_SETMINPOSITION
     unsigned cbt_destroy_flags = 0;
-    unsigned generation = 1, procedure = 0, style = 0, parameter = 0, menu = 0, parent = 0;
+    unsigned style = 0, parameter = 0;
     int x = 0, y = 0, width = 0, height = 0;
     unsigned nonclient_flags = 0, menu_items = 0;
     unsigned nonclient_event_flags = 0;
@@ -131,7 +151,6 @@ struct Window {
     CaptionButton button_slot[4]; unsigned button_slots = 0;
     unsigned pressed_hit = 0; bool pressed_inside = false;
     char title[TitleCapacity] = {};
-    TextEdit *edit = nullptr;
     unsigned edit_limit=30000;
     Gdi::HFONT edit_default_font=0;
     unsigned short edit_left_margin=0, edit_right_margin=0;
@@ -149,7 +168,7 @@ struct Window {
     // WM_CTLCOLOREDIT or WM_CTLCOLORSTATIC. The question runs on the thread
     // of the window (ServeControlPaints); the composition only reads the
     // answer.
-    bool edit_color_pending = true, edit_color_known = false;
+    bool edit_color_known = false;
     unsigned edit_brush = 0, edit_text = 0, edit_fill = 0xffffff;
     unsigned background = 0, erase_serial = 0;
     bool erase_pending = false;
@@ -158,15 +177,9 @@ struct Window {
     bool erase_unhandled = false;
     // Counts how often the window went from hidden to shown (ShownSerial).
     unsigned shown = 1;
-    RectRegion update;
     // Window region (original WND+54h) in screen coordinates, with the window
     // origin it was stored at.
     unsigned region = 0; int region_x = 0, region_y = 0;
-    // Pending native-content paint and the last painted content generation.
-    // Render marks a generation mismatch; the window's owning thread handles
-    // it in its message loop.
-    bool needs_paint = false;
-    unsigned painted_generation = 0;
     // USER's DCE entries for the window, all on the screen surface.
     // own_dc is the DC of a CS_OWNDC window. A lease names the DC it holds;
     // BeginPaint and GetDC get different ones. A paint lease keeps the update
@@ -211,21 +224,21 @@ struct Window {
     // due at the end of that SetWindowPos (TakeSyncPaints); sync_posted while
     // a WM_SYNCPAINT for it waits in its queue.
     bool sync_due = false, sync_posted = false;
-    bool frame_update_pending = false;
+    // The rectangles behind frame_update_pending.
     // RDW_FRAME can mark client-only rectangles too. Keep that area so
     // validation can remove its paint request without losing a partial frame.
     RectRegion frame_update;
-    bool internal_paint = false;
     unsigned leases = 0, lease_capacity = 0, class_style = 0;
     struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; bool through_lock = false; bool flags_clip = false; };
     Lease *lease = nullptr;
 };
+static_assert(offsetof(Window, update) + offsetof(RectRegion, capacity) + sizeof(unsigned) <= 64, "the asked fields of a window are in one line of the cache");
 using MenuItem=Win98Menu::Item;
 struct Menu : Win98Menu::Menu { bool used=false,retired=false;unsigned process=0; };
 unsigned char menu_generations[MaxMenus]={};unsigned menu_cursor=0;
 Win98Menu::State menu_state;
 Window windows[MaxWindows], desktop; Win98ClassStore::Store class_store;
-bool PendingOwnerBars();
+bool OwnerBarDue(unsigned slot,bool frame=false);
 unsigned ServeOwnerBars(HWND only=0);
 unsigned ServeFrameOwnerBar(HWND h,const Gdi::RECT &part,int activation=-1);
 void PaintOwnerBarItem(const Window&,Gdi::POINT,const Gdi::RECT&);
@@ -251,6 +264,20 @@ unsigned processed_position=0,metadata_queue_marker=0;
 
 unsigned char *framebuffer = nullptr;
 unsigned char *published_frame = nullptr;
+// The bands of the published picture that changed (TakePublishedBands).
+unsigned char published_bands[PublishedBands];
+// The rows of a 16-bit screen as published_frame shows them, and behind them
+// a byte for each row, whether it still does (PublishSixteen).
+unsigned char *sixteen_rows = nullptr;
+int sixteen_width = 0, sixteen_height = 0;
+unsigned char *SixteenShown() { return sixteen_rows + size_t(sixteen_width) * 2 * size_t(sixteen_height); }
+void PublishedChanged(int top = 0, int bottom = 0x7fffffff)
+{
+    if (top < 0) top = 0;
+    for (int y = top; y < sixteen_height && y < bottom; ++y) SixteenShown()[y] = 0;
+    for (unsigned i = unsigned(top) / PublishedBandRows; i < PublishedBands && int(i * PublishedBandRows) < bottom; ++i) published_bands[i] = 1;
+    if (top >= int(PublishedBands * PublishedBandRows) && top < bottom) published_bands[PublishedBands - 1] = 1;
+}
 // The host presents the desktop at one host pixel per guest pixel and sizes
 // its window accordingly. Allocate enough storage for the largest supported
 // mode.
@@ -1149,7 +1176,7 @@ void NormalizeEdge(Window &w)
 // such as MahJong 2000's board, lost its picture.
 void RelayoutMenus()
 {
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < window_top; ++i)
         if (windows[i].used && !(windows[i].style & 0x40000000) && windows[i].menu)
         {
             const Gdi::RECT before = windows[i].client;
@@ -2774,6 +2801,7 @@ void Shutdown()
     ReleaseMetricFonts();
     if (system_font) Gdi::DeleteObject(system_font); system_font = 0;
     delete[] published_frame; published_frame = nullptr;
+    delete[] sixteen_rows; sixteen_rows = nullptr; sixteen_width = sixteen_height = 0;
     ReleaseScreen(); queued = focus = open_menu = press_owner = 0;for(auto&slot:capture_slots)slot={};capture_globals={};automatic_capture=false;capture_serial=0; class_store.Reset();
     control_context=nullptr;owner_draw=nullptr;control_color=nullptr;guest_paint_context=nullptr;guest_paint=nullptr;guest_frame_context=nullptr;guest_frame=nullptr;rendering=false;
     common_context=nullptr;common_draw=nullptr;
@@ -2824,7 +2852,7 @@ unsigned TakeSyncPaints(unsigned *out, unsigned capacity)
 {
     unsigned count = 0;
     for (unsigned pass = 0; pass < 2; ++pass)
-        for (unsigned i = 0; i < MaxWindows && count < capacity; ++i)
+        for (unsigned i = 0; i < window_top && count < capacity; ++i)
         {
             auto &w = windows[i];
             if (!w.used || !w.sync_due) continue;
@@ -2834,7 +2862,7 @@ unsigned TakeSyncPaints(unsigned *out, unsigned capacity)
             w.sync_due = false;
             out[count++] = Handle(i);
         }
-    for (unsigned i = 0; i < MaxWindows; ++i) windows[i].sync_due = false;
+    for (unsigned i = 0; i < window_top; ++i) windows[i].sync_due = false;
     return count;
 }
 bool SyncPaintPosted(HWND h) { auto *w = Find(h); return w && w->sync_posted; }
@@ -4070,7 +4098,7 @@ void FinishWindowPositions() { SettleGeometry(); }
 void RequestPointerMove() { pointer_move_requested = true; }
 bool ProcessShowsWindow(unsigned process)
 {
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < window_top; ++i)
         if (windows[i].used && !windows[i].parent && windows[i].visible && windows[i].process == process) return true;
     return false;
 }
@@ -4663,7 +4691,7 @@ HWND GetDesktopWindow() { return desktop.used ? Desktop : 0; }
 unsigned WindowThread(HWND h) { auto *w = Find(h); return w ? w->thread : 0; }
 HWND ThreadWindow(unsigned process, unsigned thread)
 {
-    for (unsigned i=0;i<MaxWindows;++i)
+    for (unsigned i=0;i<window_top;++i)
         if (windows[i].used && windows[i].process==process && windows[i].thread==thread)
             return Handle(i);
     return 0;
@@ -4802,7 +4830,7 @@ static HWND BackgroundFrontPosition(HWND h, const Window &w, HWND front)
 // above their owner; the owners follow in OrderWindow.
 static void OwnedBand(HWND h, bool topmost)
 {
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < window_top; ++i)
     {
         auto &other = windows[i];
         if (!other.used || other.parent) continue;
@@ -5096,7 +5124,7 @@ HWND WindowFromDC(Gdi::HDC dc)
             if (desktop.lease[i].dc == dc && desktop.lease[i].screen_dc) return 0;
         return Desktop;
     }
-    for (unsigned i = 0; i < MaxWindows; ++i) {
+    for (unsigned i = 0; i < window_top; ++i) {
         const auto &w = windows[i];
         if (w.used && DCWindow(w, dc))
             return Handle(i);
@@ -5110,7 +5138,7 @@ HWND DisplayDCWindow(Gdi::HDC dc)
 {
     dc=Gdi::FullHandle(dc);if(!dc)return 0;
     if(desktop.used&&DCWindow(desktop,dc))return Desktop;
-    for(unsigned i=0;i<MaxWindows;++i)
+    for(unsigned i=0;i<window_top;++i)
         if(windows[i].used&&DCWindow(windows[i],dc))return Handle(i);
     return 0;
 }
@@ -5974,6 +6002,71 @@ unsigned MessageMetadata(unsigned operation,unsigned value){auto&t=CurrentMetada
 // The change bits a retrieval consumes follow its filter (src/win98_wake_mask.h,
 // USER).
 unsigned FilterWakeMask(unsigned minimum,unsigned maximum){return Win98WakeMask::Compute(minimum,maximum);}
+// ---- What the windows of the bound task owe ----
+// The scheduler asks every waiting thread for it at every look: a WM_PAINT,
+// the paint of a native control or an owner-drawn menu bar, a hover timer.
+// One walk over the task's windows answers all of it.
+//
+// The answer stands until something can have changed it, so that the threads
+// of a desktop at rest are not asked about their hundred windows 250 times a
+// second. Everything that changes a window comes from the turn of a thread
+// (TaskTurn), from the composition (Render) or shows in the numbers kept with
+// the answer. While a turn runs nothing is kept: the program goes on between
+// two questions. The answer also ends after OwesMilliseconds, so that a change
+// by the host that none of these numbers show is seen a moment later.
+namespace {
+constexpr unsigned OwesPaint=1,OwesControl=2,OwesHover=4,OwesMilliseconds=50;
+struct TaskAnswer{unsigned long long serial=0;unsigned thread=0,process=0,generation=0,geometry=0,settled=0,frame=0,clock=0;HWND locked=0;unsigned owes=0;};
+TaskAnswer task_answers[256];
+unsigned long long task_serial=1;
+// Nothing is kept either before the first turn ends: a program that uses USER
+// without the scheduler (the tests of this file) opens none.
+bool task_turn=true;
+// The window's thread has to hear WM_PAINT for it.
+bool OwesPaintMessage(unsigned i)
+{
+    const auto &w=windows[i];
+    return w.used&&w.redraw&&(w.update.count||w.frame_update_pending||w.internal_paint)&&(Custom(w)||w.label)&&
+           IsVisible(Handle(i))&&RedrawChain(Handle(i));
+}
+// The window's thread has to paint this native control.
+bool OwesControlPaint(unsigned i)
+{
+    const auto &w=windows[i];
+    if(!w.used||!w.redraw||(!w.needs_paint&&!w.update.count)||!ControlContent(w))return false;
+    // Count a failed attempt as serviced so this surface cannot keep the
+    // thread runnable indefinitely.
+    if(w.painted_generation==dirty.generation)return false;
+    const HWND h=Handle(i);
+    return IsVisible(h)&&!AncestorPaintPending(h)&&!LabelInFrontPending(h)&&!Locked(h)&&RedrawChain(h);
+}
+unsigned TaskOwes()
+{
+    const unsigned clock=MessageClock();
+    TaskAnswer &a=task_answers[(active_thread*2654435761u)>>24];
+    if(!task_turn&&a.serial==task_serial&&a.thread==active_thread&&a.process==active_process&&
+       a.generation==dirty.generation&&a.geometry==geometry_serial&&a.settled==settled_serial&&
+       a.frame==frame_serial&&a.locked==locked_window&&clock-a.clock<OwesMilliseconds)return a.owes;
+    unsigned owes=0;
+    for(unsigned i=0;i<window_top;++i){
+        if(!TaskSlot(i))continue;
+        const auto &w=windows[i];
+        if(w.track_mouse_hover)owes|=OwesHover;
+        if(!(owes&OwesPaint)&&OwesPaintMessage(i))owes|=OwesPaint;
+        if(!(owes&OwesControl)&&(OwesControlPaint(i)||(w.menu&&OwnerBarDue(i))))owes|=OwesControl;
+    }
+    if(!task_turn)a={task_serial,active_thread,active_process,dirty.generation,geometry_serial,settled_serial,frame_serial,clock,locked_window,owes};
+    return owes;
+}
+}
+bool TaskTurn(bool open)
+{
+    const bool was=task_turn;
+    if(was||open)++task_serial;
+    task_turn=open;
+    return was;
+}
+void ForgetWindowHints(){++task_serial;shown_top=MaxWindows;PublishedChanged();}
 unsigned WaitQueueStatus(bool observe,unsigned mask){
  SettleGeometry();
  unsigned current=0,changed=0;
@@ -5987,8 +6080,8 @@ unsigned WaitQueueStatus(bool observe,unsigned mask){
   unsigned bits=!e.genuine?0x108:(m==0x200||m==0xa0)?2:(m>=0x100&&m<=0x109)?1:4;
   current|=bits;changed|=bits&~e.wait_observed;if(observe)e.wait_observed|=bits&mask;
  }
- for(unsigned i=0;i<window_top;++i){if(!TaskSlot(i))continue;auto&w=windows[i];
-  if(w.used&&(!active_thread||w.thread==active_thread)&&(!active_process||w.process==active_process)&&w.redraw&&(Custom(w)||w.label)&&(w.update.count||w.frame_update_pending||w.internal_paint)&&IsVisible(Handle(i))&&RedrawChain(Handle(i))){
+ if(TaskOwes()&OwesPaint)for(unsigned i=0;i<window_top;++i){if(!TaskSlot(i))continue;auto&w=windows[i];
+  if(OwesPaintMessage(i)){
    current|=0x20;if(!w.wait_paint_observed)changed|=0x20;if(observe&&(mask&0x20))w.wait_paint_observed=true;
   }
  }
@@ -6137,7 +6230,7 @@ bool PeekMessage(Message *out, HWND filter, unsigned minimum, unsigned maximum, 
     // of one level front to back. With one screen for all windows the order
     // is visible: a parent without WS_CLIPCHILDREN erases over its children,
     // so they have to paint after it.
-    if(paint&&((!minimum&&!maximum)||(minimum<=0xf&&maximum>=0xf)))
+    if(paint&&((!minimum&&!maximum)||(minimum<=0xf&&maximum>=0xf))&&(TaskOwes()&OwesPaint))
         if(const HWND h=NextPaintWindow(Desktop,filter,0))
         {USER_TRACE("PEEKPAINT hwnd=%u filter=%u\n",h,filter);TakeInternalPaint(h);*out={h,0xf,0,0,MessageClock(),(short)processed_position,(short)(processed_position>>16)};return true;}
     return false;
@@ -6941,6 +7034,7 @@ bool TrackMouse(HWND h,unsigned flags,unsigned hover_time)
 }
 static void MouseHoverTick()
 {
+    if(!(TaskOwes()&OwesHover))return;
     const unsigned now=MouseTimerClock();
     for(unsigned i=0;i<window_top;++i){if(!TaskSlot(i))continue;auto&w=windows[i];
         if(!w.used||!w.track_mouse_hover||w.hover_pending||(active_thread&&w.thread!=active_thread)||
@@ -8043,22 +8137,7 @@ void UpdateControl(HWND h)
 bool PendingControlPaint()
 {
     SettleGeometry();
-    if (PendingPopupInput() || PendingPopupPaint() || PendingOwnerBars()) return true;
-    for (unsigned i = 0; i < window_top; ++i)
-    {
-        if (!TaskSlot(i)) continue;
-        const auto &w = windows[i];
-        if (!w.used || !ControlContent(w) || !w.redraw) continue;
-        if (active_thread && w.thread != active_thread) continue;
-        if (active_process && w.process != active_process) continue;
-        if (!w.needs_paint && !w.update.count) continue;
-        // Count a failed attempt as serviced so this surface cannot keep the
-        // thread runnable indefinitely.
-        if (w.painted_generation == dirty.generation) continue;
-        if (!IsVisible(Handle(i)) || AncestorPaintPending(Handle(i)) || LabelInFrontPending(Handle(i)) || Locked(Handle(i)) || !RedrawChain(Handle(i))) continue;
-        return true;
-    }
-    return false;
+    return PendingPopupInput() || PendingPopupPaint() || (TaskOwes() & OwesControl);
 }
 // A paint that is still open does not stop this. Win98 keeps the update
 // region per window and hands out QS_PAINT for every window of a thread that
@@ -8336,7 +8415,7 @@ void DrawingChanged(Gdi::HDC dc)
     // frame.
     if(dc!=screen){
         if(OwnsDC(desktop,dc)){touched(Desktop,desktop);return;}
-        for(unsigned index=0;index<MaxWindows;++index){auto &w=windows[index];if(w.used&&OwnsDC(w,dc)){touched(Handle(index),w);return;}}
+        for(unsigned index=0;index<window_top;++index){auto &w=windows[index];if(w.used&&OwnsDC(w,dc)){touched(Handle(index),w);return;}}
     }
     // An application display DC shares the screen DC's pixels and must count
     // as drawing to the screen.

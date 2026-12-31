@@ -1,0 +1,40 @@
+--- a/FEXCore/include/FEXCore/HLE/SyscallHandler.h
++++ b/FEXCore/include/FEXCore/HLE/SyscallHandler.h
+@@ -39,6 +39,10 @@
+   virtual ExecutableRangeInfo QueryGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Address) = 0;
+   virtual std::optional<ExecutableFileSectionInfo> LookupExecutableFileSection(Core::InternalThreadState* Thread, uint64_t GuestAddr) = 0;
+ 
++  // NEO98: whether the guest's own code at a hooked address runs without the
++  // hook. The embedder invalidates the address when the answer changes.
++  virtual bool NEO98RunsPlain(uint64_t GuestRIP) { return false; }
++
+   virtual void PreCompile() {}
+ 
+   virtual SourcecodeResolver* GetSourcecodeResolver() {
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -548,7 +548,7 @@
+     }
+   }
+ 
+-  if (!HasCustomIR && NEO98InHookRange(GuestRIP)) {
++  if (!HasCustomIR && NEO98InHookRange(GuestRIP) && !SyscallHandler->NEO98RunsPlain(GuestRIP)) {
+     // NEO98: the block only calls the syscall handler with RIP here; the
+     // handler decides where the guest goes on.
+     TotalInstructions = 1;
+@@ -1127,6 +1127,15 @@
+         SyscallHandler->MarkGuestExecutableRange(Thread, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
+       }
+     }
++  } else if (NEO98InHookRange(GuestRIP)) {
++    // NEO98: the block of a hook holds no guest bytes, but it goes with its
++    // page: the answer of NEO98RunsPlain can be another one afterwards.
++    const uint64_t CodePage = GuestRIP & FEXCore::Utils::FEX_PAGE_MASK;
++    const fextl::set<uint64_t> Entry {GuestRIP};
++    CodePages.push_back(CodePage);
++    if (Thread->LookupCache->AddBlockExecutableRange(Thread, Entry, CodePage, FEXCore::Utils::FEX_PAGE_SIZE)) {
++      SyscallHandler->MarkGuestExecutableRange(Thread, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
++    }
+   }
+ 
+   if (NEO98Store && DebugData->Relocations) {

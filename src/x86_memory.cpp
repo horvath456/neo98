@@ -52,10 +52,11 @@ bool Application::EnsureSystemVmMemory()
     if (system_vm_memory) return true;
     // One backing for flat windows, Win16 selectors and DOS allocations.
     // 64-KiB alignment also satisfies FEX's larger host-page mapping.
-#if defined(__linux__) && defined(__x86_64__)
+#ifdef __linux__
     // The native engine maps a memfd into the guest; other host memory it
     // copies in and out at every guest entry, a megabyte twice per API call.
-    if (ProcessCpuBackend() == CpuBackend::Native)
+    // FEXCore maps nothing else.
+    if (ProcessCpuMapsFiles())
     {
         system_vm_storage = static_cast<unsigned char *>(LinuxSharedMemory::Allocate(0x110000));
         if (!system_vm_storage) return false;
@@ -68,7 +69,7 @@ bool Application::EnsureSystemVmMemory()
         system_vm_storage = static_cast<unsigned char *>(storage);
     }
     system_vm_memory = system_vm_storage;
-#elif defined(__APPLE__) || defined(__linux__)
+#elif defined(__APPLE__)
     void *storage = nullptr;
     if (posix_memalign(&storage, 0x10000, 0x110000)) return false;
     system_vm_storage = static_cast<unsigned char *>(storage);

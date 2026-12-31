@@ -95,10 +95,17 @@ def main():
         # At least the quiet section, six thousand calls nobody else wants.
         # The native CPU of Linux x64 runs the guest bodies without a host
         # entry and so without a count: there the host sees next to none of
-        # the calls the run without fast gates makes.
+        # the calls the run without fast gates makes. FEX counts none either,
+        # but with it the threads queue at the section for the whole run: the
+        # calls the host did not see are the difference to the other run.
         if native_app.native_x64():
             if 'slow' in results and int(fast['fast']) + int(fast['slow']) * 100 > int(results['slow']['slow']):
                 problems.append(f"the host answered {fast['slow']} calls of the fast run")
+        elif int(fast['uncounted']):
+            if 'slow' in results:
+                made = [int(r['slow']) - 2 * int(r['long_rounds']) for r in (results['slow'], fast)]
+                if made[0] - made[1] - int(fast['fast']) < 6000:
+                    problems.append(f'the guest code answered only {made[0] - made[1] - int(fast["fast"])} calls')
         elif int(fast['guest']) < 6000:
             problems.append('the guest code answered only ' + fast['guest'] + ' calls')
         # The slice ended inside the section, so threads waited and were woken.
@@ -111,7 +118,7 @@ def main():
     # The same work on both ways: every call the guest code answered is one the
     # other run made through the host, and a call that went on from the guest
     # code to the host is counted once.
-    if len(results) == 2 and not native_app.native_x64():
+    if len(results) == 2 and not int(results['fast']['uncounted']):
         fast, slow = results['fast'], results['slow']
         # The main thread of the second phase makes as many rounds as it gets
         # slices, two calls each; everything else is the same count.
@@ -123,7 +130,7 @@ def main():
         print('\n'.join('FAIL ' + p for p in problems))
         raise SystemExit(1)
     fast = results['fast']
-    in_guest = (f"{int(fast['fast']) + int(fast['slow'])} host entries in the fast run" if native_app.native_x64()
+    in_guest = (f"{int(fast['fast']) + int(fast['slow'])} host entries in the fast run" if int(fast['uncounted'])
                 else f"{fast['guest']} calls in guest code")
     summary = (f"CRITICAL {THREADS * ROUNDS} rounds on both ways, {in_guest}, "
                f"{fast['enter_host']} entries waited, {fast['leave_host']} leaves through the host")

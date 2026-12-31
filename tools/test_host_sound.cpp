@@ -116,11 +116,15 @@ struct TestDisc final : CdAudio::Disc
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) return 2;
+    // "clock": with a listener and no sound card, the clock of the device.
+    const bool clock = argc == 3 && std::string(argv[2]) == "clock";
+    if (argc != 2 && !clock) return 2;
     tap_path = argv[1];
     remove(tap_path);
     setenv("NEO98_AUDIO_TAP", tap_path, 1);
     static HostAudio::Device device;
+    static std::atomic<unsigned long> listened{0};
+    if (clock) device.listener = [](const short *, unsigned frames) { listened += frames; };
     device.Install();
     auto &mixer = Sound::Shared();
     if (!mixer.StartOutput()) { puts("FAIL the audio device did not open"); return 1; }
@@ -131,6 +135,18 @@ int main(int argc, char **argv)
         const long before = TapBytes();
         Wait(60);
         steady = TapBytes() > before ? steady + 1 : 0;
+    }
+
+    if (clock)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        const unsigned long before = listened;
+        Wait(3000);
+        const double due = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * Sound::OutputRate;
+        const double made = double(listened - before);
+        const bool good = std::abs(made - due) < 4096;
+        printf("%s clock: %.0f frames of %.0f\n", good ? "PASS" : "FAIL", made, due);
+        failed += !good;
     }
 
     // waveOut: the formats of Windows 98 programs, at their own rates.

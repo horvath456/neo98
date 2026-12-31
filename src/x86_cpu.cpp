@@ -187,6 +187,14 @@ CpuBackend ProcessCpuBackend()
         return CpuBackend::Native;
     return native_factory ? CpuBackend::Native : fex_factory ? CpuBackend::Fex : CpuBackend::Unicorn;
 }
+bool ProcessCpuMapsFiles()
+{
+#ifdef __linux__
+    return ProcessCpuBackend() != CpuBackend::Unicorn;
+#else
+    return false;
+#endif
+}
 unsigned CreateCpu(CpuBackend backend, Cpu *&cpu, const char *purpose)
 {
     cpu = nullptr;

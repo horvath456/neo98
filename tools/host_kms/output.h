@@ -41,6 +41,8 @@ class Output
     virtual bool Ready() = 0;
     virtual Frame Back() = 0;
     virtual void Present() = 0;
+    // Whether somebody sees the picture before a screenshot asks for it.
+    virtual bool Seen() const { return true; }
     // The descriptor that becomes readable when a frame is shown (-1: none).
     virtual int Fd() const { return -1; }
     virtual void Handle() {}
@@ -85,7 +87,8 @@ class Image final : public Output
     }
     bool Ready() override { return true; }
     Frame Back() override { return {back.data(), width, height, width}; }
-    void Present() override { front = back; }
+    void Present() override { front.swap(back); }
+    bool Seen() const override { return false; }
     Frame Front() override { return {front.data(), width, height, width}; }
     std::string Describe() const override { return "image " + std::to_string(width) + "x" + std::to_string(height); }
 };

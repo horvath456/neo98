@@ -160,6 +160,13 @@ void Application::WithdrawFastGate(Import &item, unsigned gate, const char *why)
         log(text);
     }
 }
+// Whether the guest runs into the guest code of a gate without the host
+// seeing it.
+bool Application::BodiesUncounted() const
+{
+    const auto backend = cpu->Backend();
+    return backend == CpuBackend::Fex || (backend == CpuBackend::Native && !trace_calls && !export_census);
+}
 bool Application::FastGate(unsigned gate)
 {
     if (!fast_gates || waiting || state == Failed || state == Exited)
@@ -174,9 +181,10 @@ bool Application::FastGate(unsigned gate)
     // uncontended case and otherwise comes back to GateEntry below.
     if (item.fast_return == CriticalBodyGate)
     {
-        // Native executable bodies normally never enter this hook. Keep its
-        // counters as host entries even when a host Call starts at the gate.
-        if (!(cpu->Backend() == CpuBackend::Native && !trace_calls && !export_census))
+        // Native executable bodies normally never enter this hook, nor do
+        // those of FEX. Keep its counters as host entries even when a host
+        // Call starts at the gate.
+        if (!BodiesUncounted())
         {
             ++api_calls;
             ++guest_gate_calls;
@@ -272,7 +280,7 @@ unsigned Application::GateEntry(unsigned address)
         return address;
     if (imports[(address - Gates) / 16].fast_return != CriticalBodyGate)
         return address;
-    if (!(cpu->Backend() == CpuBackend::Native && !trace_calls && !export_census))
+    if (!BodiesUncounted())
     {
         --api_calls;
         --guest_gate_calls;

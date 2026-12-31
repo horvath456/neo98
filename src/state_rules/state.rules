@@ -31,6 +31,11 @@
 # ---- The state code itself ----
 var User::(anonymous namespace)::host_scanout_context host # live host presenter
 var User::(anonymous namespace)::host_scanout host # live host callback
+var User::(anonymous namespace)::published_bands host # what the host has not fetched of the picture; all of it after a load (ForgetWindowHints)
+var User::(anonymous namespace)::sixteen_rows host # the 16-bit rows the picture was made of; none of them count after a load (ForgetWindowHints)
+var User::(anonymous namespace)::sixteen_width host # the size of those rows
+var User::(anonymous namespace)::sixteen_height host # the size of those rows
+var User::(anonymous namespace)::host_reads_late host # a choice of the running host (SetLatePublishing)
 var User::(anonymous namespace)::host_full_color host # live host callback
 var Gdi::(anonymous namespace)::surface_access_sink host # live GPU coherence callback
 var MachineState::(anonymous namespace)::sink_stream host        # the file a state is written to
@@ -38,6 +43,8 @@ var MachineState::(anonymous namespace)::source_stream host      # the file a st
 var X86::Application::state_point_wanted host                    # a wish of the saving host; saved set, every thread would stop for ever
 field X86::Application::Thread::CallMark::host_frame host       # a host frame pointer for the blocked-frame measurement; the loaded fiber has a new stack
 field X86::Application::QuartzRing::host tail                  # owns the block of a ring of QUARTZ.VXD that both halves map; the load gives one block again, mapped twice
+field X86::Application::thread_top skip                          # found again from the threads after a load (ThreadTop)
+field X86::Application::thread_top_of skip                       # 0 after a load, so that ThreadTop looks again
 field X86::Application::Import::tail_gate skip                    # derived callback classification of this host; legacy states must recalculate it after loading
 var MachineState::ScanPointers()::test_leak auto                 # the test's leak: must refuse the save
 var MachineState::Machine::last_save host                        # numbers of the last save of this process
@@ -145,6 +152,7 @@ var X86::Application::session_end_context auto                   # a process
 field X86::Application::common_dialog_bytes bytes common_dialog_size # COMDLG32 raw file owned by this process
 field DibText::Font::data bytes length                          # initialized FNT bytes; preserve the allocation size but zero allocator padding
 field DibText::Font::outline as GdiTrueType::Font                # the outline font a view belongs to (src/gdi_truetype.cpp)
+field Files::Store::owners skip                                 # made from the table by StateBind after a load
 field Files::Store::Watcher::context auto                        # a process
 field Gdi::(anonymous namespace)::Context@gdi.cpp::device_context auto # a process
 field Gdi::DibLease::context auto                                # a process

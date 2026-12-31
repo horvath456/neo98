@@ -300,6 +300,7 @@ constexpr U PixelShaderVersion = 51, MaxPixelShaderValue = 52, Count = 53;
 // D3DPTEXTURECAPS_ of DirectX 8: PERSPECTIVE, ALPHA, ALPHAPALETTE, CUBEMAP,
 // VOLUMEMAP, MIPMAP, MIPVOLUMEMAP, MIPCUBEMAP; no power of two is required.
 constexpr U TextureValue = 0x1 | 0x4 | 0x80 | 0x800 | 0x2000 | 0x4000 | 0x8000 | 0x10000;
+constexpr U TextureVolumes = 0x2000 | 0x8000;
 // The largest volume a Metal 3D texture holds.
 constexpr U VolumeExtent = 2048;
 // D3DPTFILTERCAPS_ MIN, MIP and MAG with point, linear and anisotropic.

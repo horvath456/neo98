@@ -44,6 +44,7 @@
 #ifdef __linux__
 #include <linux/fs.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #endif
 #include <mutex>
 #include <sys/resource.h>
@@ -302,6 +303,9 @@ inline bool CopyFile(const std::string &from, const std::string &to)
 }
 
 class Layered;
+// Told of every file Drive::View shows (tools/linux_read_ahead.h).
+inline void (*file_viewed)(const std::string &path) = nullptr;
+
 class Drive final : public Volume::Backend
 {
     friend class Layered;
@@ -327,7 +331,14 @@ class Drive final : public Volume::Backend
         LoadVolume(fallback_label);
         return true;
     }
-    ~Drive() override { Flush(); }
+    ~Drive() override
+    {
+        Flush();
+#ifdef __linux__
+        for (const auto &view : views)
+            munmap(view.second.bytes, view.second.size);
+#endif
+    }
 
     bool Volatile() override { return true; }
     U Stamp(const char *directory) override
@@ -384,6 +395,47 @@ class Drive final : public Volume::Backend
         done = U(got);
         return 0;
     }
+#ifdef __linux__
+    // The loaded DLLs of all processes lie in the page cache of the host once
+    // and leave it when memory is short, instead of a copy per process. On a
+    // machine with 512 MB that decides whether the card has to be read again.
+    const unsigned char *View(const char *absolute, U size) override
+    {
+        Place place;
+        struct stat info;
+        if (!size || !Locate(absolute, place) || !place.record || place.record->tombstone)
+            return nullptr;
+        const int file = Handle(place.host, false);
+        if (file < 0 || fstat(file, &info) || info.st_size != off_t(size))
+            return nullptr;
+        void *bytes = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file, 0);
+        if (bytes == MAP_FAILED)
+            return nullptr;
+        madvise(bytes, size, MADV_WILLNEED);
+        views.emplace(place.host, FileView{bytes, size, true});
+        if (file_viewed)
+            file_viewed(place.host);
+        return static_cast<const unsigned char *>(bytes);
+    }
+    bool Unview(const unsigned char *bytes) override
+    {
+        for (auto view = views.begin(); view != views.end(); ++view)
+            if (view->second.bytes == bytes)
+            {
+                munmap(view->second.bytes, view->second.size);
+                views.erase(view);
+                return true;
+            }
+        return false;
+    }
+    bool Viewed(const unsigned char *bytes) override
+    {
+        for (const auto &view : views)
+            if (view.second.bytes == bytes)
+                return true;
+        return false;
+    }
+#endif
     U Write(const char *absolute, U offset, const void *buffer, U size, U &done) override
     {
         Guard guard(gate);
@@ -393,6 +445,7 @@ class Drive final : public Volume::Backend
         Place place;
         if (!Locate(absolute, place) || !place.record || place.record->tombstone)
             return 2;
+        KeepViews(place.host);
         const int file = Handle(place.host, true);
         if (file < 0)
             return 5;
@@ -411,6 +464,7 @@ class Drive final : public Volume::Backend
         if (!Locate(absolute, place) || !place.record)
             return 2;
         Release(place.host);
+        KeepViews(place.host);
         if (truncate(place.host.c_str(), off_t(size)))
             return errno == ENOSPC ? 112u : 30u;
         return 0;
@@ -565,6 +619,7 @@ class Drive final : public Volume::Backend
             return 183;
         Release(from.host);
         Release(to.host);
+        KeepViews(from.host, true);
         // A directory takes its sidecar and those of everything below it
         // along: what they still hold in memory is written first, and none
         // of them stays under its old key.
@@ -659,6 +714,7 @@ class Drive final : public Volume::Backend
         if (stat(source.host.c_str(), &info) || !S_ISREG(info.st_mode))
             return false;
         Release(place.host);
+        KeepViews(place.host);
         // Create left an empty file; the copy takes its place.
         if (CopyFile(source.host, place.host))
         {
@@ -853,6 +909,45 @@ class Drive final : public Volume::Backend
     };
     std::vector<Reader> readers;
     unsigned long reads = 0;
+#ifdef __linux__
+    // By the path of the host file. `file` until KeepViews copied the bytes.
+    struct FileView
+    {
+        void *bytes = nullptr;
+        size_t size = 0;
+        bool file = false;
+    };
+    std::unordered_multimap<std::string, FileView> views;
+    static void KeepView(FileView &view)
+    {
+        if (!view.file)
+            return;
+        const std::vector<unsigned char> copy(static_cast<unsigned char *>(view.bytes),
+                                              static_cast<unsigned char *>(view.bytes) + view.size);
+        if (mmap(view.bytes, view.size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+            return;
+        memcpy(view.bytes, copy.data(), view.size);
+        view.file = false;
+    }
+#endif
+    // The file is about to change, or to get another name (with everything
+    // below it, `inside`): its views keep the bytes they show, in the same
+    // place.
+    void KeepViews([[maybe_unused]] const std::string &path, [[maybe_unused]] bool inside = false)
+    {
+#ifdef __linux__
+        if (inside)
+        {
+            for (auto &view : views)
+                if (view.first == path || !view.first.compare(0, path.size() + 1, path + "/"))
+                    KeepView(view.second);
+            return;
+        }
+        const auto range = views.equal_range(path);
+        for (auto view = range.first; view != range.second; ++view)
+            KeepView(view->second);
+#endif
+    }
     // Whether the tree below shows through in the directory `relative` of
     // this layer: not below a directory made anew in place of a removed one.
     bool Shows(const std::string &relative)

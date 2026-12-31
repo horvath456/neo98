@@ -104,7 +104,12 @@ unsigned Application::OpenGLArgumentCount(const char *name)
     return ~0u;
 }
 
-bool Application::OpenGLAvailable() { return gpu_backend != nullptr && !getenv("NEO98_NO_OPENGL"); }
+bool Application::OpenGLAvailable()
+{
+    // Every OpenGL call asks.
+    static const bool wanted = !getenv("NEO98_NO_OPENGL");
+    return gpu_backend != nullptr && wanted;
+}
 
 struct Application::OpenGLState
 {

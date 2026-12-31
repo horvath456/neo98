@@ -1,13 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../src/gpu_backend.h"
+#ifdef NEO98_TEST_GLES
+#include "host_gles.h"
+#ifndef NEO98_RUNTIME_CONTENT
+#define NEO98_RUNTIME_CONTENT   // the tables of the display modes stay out
+#endif
+#include "../src/win98_display_modes.h"
+#else
 #include "host_vulkan.h"
+#endif
 #include "vulkan_texture.h"
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
+// The same pictures of either renderer (tools/test_gles.py).
+#ifdef NEO98_TEST_GLES
+constexpr bool SmallGpu = true;   // keeps four targets, and may be coarse
+static Gpu::Backend *InstallRenderer() { return HostGles::Install(true); }
+#else
+constexpr bool SmallGpu = false;
+static Gpu::Backend *InstallRenderer() { return HostVulkan::Install(); }
+#endif
 static void Test16(unsigned green_bits)
 {
     // Every packed value, including RGB555's unused high bit and padded rows.
@@ -155,6 +173,58 @@ static void TestSignedBytesShader(Gpu::Backend &gpu)
     gpu.Release(surface.bits, pixels.size() * 4);
     gpu.Release(texture.bits, texels.size() * 4);
     puts("VULKAN SIGNED BYTES SHADER PASS: ps.1.0, and u, v, w of Q8W8V8U8 signed in ps.1.1");
+}
+// Rectangles of one colour on pictures of many sizes, read back now and then:
+// what comes back has to be exactly what was drawn, and nothing else.
+static void TestAreas(Gpu::Backend &gpu)
+{
+    unsigned seed = 12345;
+    auto below = [&](unsigned n) { seed = seed * 1103515245 + 12345; return (seed >> 16) % n; };
+    static const int sizes[][2] = {{8, 8}, {16, 4}, {17, 5}, {33, 70}, {100, 37}, {250, 180}, {320, 200}, {640, 480}, {641, 401}, {800, 600}, {1024, 768}};
+    static const struct { unsigned bits, r, g, b; } formats[] = {{32, 0xff0000, 0xff00, 0xff}, {16, 0xf800, 0x7e0, 0x1f}, {16, 0x7c00, 0x3e0, 0x1f}, {24, 0xff0000, 0xff00, 0xff}};
+    unsigned bad = 0;
+    for (const auto &size : sizes)
+        for (const auto &f : formats)
+        {
+            const int w = size[0], h = size[1];
+            const unsigned bytes = f.bits / 8;
+            Gpu::Surface s;
+            s.width = w; s.height = h; s.bit_count = f.bits;
+            s.pitch = (w * int(bytes) + 7) & ~3;
+            s.r_mask = f.r; s.g_mask = f.g; s.b_mask = f.b;
+            std::vector<unsigned char> picture(size_t(s.pitch) * size_t(h));
+            for (auto &b : picture) b = (unsigned char)below(256);
+            if (f.bits == 32) for (size_t i = 3; i < picture.size(); i += 4) picture[i] = 0;
+            if (f.r == 0x7c00) for (size_t i = 1; i < picture.size(); i += 2) picture[i] &= 0x7f;
+            s.bits = picture.data();
+            auto expected = picture;
+            Gpu::State state;
+            for (unsigned step = 0; step < 24; ++step)
+            {
+                int rect[] = {int(below(unsigned(w))), int(below(unsigned(h))), 0, 0};
+                rect[2] = rect[0] + 1 + int(below(unsigned(w - rect[0]))); rect[3] = rect[1] + 1 + int(below(unsigned(h - rect[1])));
+                if (step == 9) { rect[0] = rect[1] = 0; rect[2] = w; rect[3] = h; }
+                // Each channel all or nothing: no rounding.
+                const unsigned part = below(8), color = (part & 1 ? 0xff0000 : 0) | (part & 2 ? 0xff00 : 0) | (part & 4 ? 0xff : 0);
+                const unsigned v = (part & 1 ? f.r : 0) | (part & 2 ? f.g : 0) | (part & 4 ? f.b : 0);
+                assert(gpu.Begin(s, nullptr));
+                gpu.Clear(1, 0xff000000 | color, 1, 0, rect, 1, state);
+                gpu.End();
+                for (int y = rect[1]; y < rect[3]; ++y)
+                    for (int x = rect[0]; x < rect[2]; ++x) memcpy(&expected[size_t(y) * size_t(s.pitch) + size_t(x) * bytes], &v, bytes);
+                if (step % 5 != 4 && step != 23) continue;
+                gpu.Sync(s, false);
+                if (picture == expected) continue;
+                size_t at = 0;
+                while (picture[at] == expected[at]) ++at;
+                fprintf(stderr, "AREAS %dx%d %u bits step %u: differs from x %zu y %zu\n", w, h, f.bits, step, at % size_t(s.pitch) / bytes, at / size_t(s.pitch));
+                ++bad;
+                break;
+            }
+            gpu.Release(picture.data(), picture.size());
+        }
+    assert(!bad);
+    puts("VULKAN AREAS PASS: rectangles on 11 sizes and 4 formats come back as drawn");
 }
 static void TestBatches(Gpu::Backend &gpu)
 {
@@ -432,6 +502,12 @@ static void TestResidentReads(Gpu::Backend &gpu)
         gpu.End();
     }
     // The third target evicts the first; the two resident targets stay lazy.
+    // The OpenGL ES renderer keeps four.
+    if (SmallGpu)
+    {
+        assert(memory[0][0] == 0xa5a5a5a5);
+        gpu.CpuAccess(surfaces[0].bits, false);
+    }
     assert(memory[0][0] == 0x11 && memory[1][0] == 0xa5a5a5a5);
     gpu.CpuAccess(surfaces[1].bits, false);
     assert(memory[1][0] == 0x1100);
@@ -453,6 +529,47 @@ static void TestResidentReads(Gpu::Backend &gpu)
         assert(memory[2][8 * 64 + 8] == (color & 0xffffff));
     }
     for (auto &s : surfaces) gpu.Release(s.bits, 64 * 64 * 4);
+}
+// The CPU fills a whole picture and then a whole depth buffer the GPU drew
+// on: the old one goes, the other one of the two stays.
+static void TestDiscard(Gpu::Backend &gpu)
+{
+    std::vector<unsigned> pixels(64 * 64);
+    std::vector<unsigned short> depths(64 * 64, 0xffff);
+    Gpu::Surface color, depth;
+    color.bits = reinterpret_cast<unsigned char *>(pixels.data());
+    color.width = color.height = 64; color.pitch = 256; color.bit_count = 32;
+    color.r_mask = 0xff0000; color.g_mask = 0xff00; color.b_mask = 0xff; color.handle = 120;
+    depth.bits = reinterpret_cast<unsigned char *>(depths.data());
+    depth.width = depth.height = 64; depth.pitch = 128; depth.bit_count = depth.z_bits = 16;
+    depth.depth = true; depth.handle = 121;
+    struct Vertex { float x, y, z, w; unsigned color; };
+    Gpu::Draw draw; draw.primitive = Gpu::TriangleList; draw.fvf = 0x44;
+    draw.stride = sizeof(Vertex); draw.vertex_count = 3; draw.primitive_count = 1;
+    Gpu::State state; state.viewport_width = state.viewport_height = 64;
+    state.render[7] = state.render[14] = 1; state.render[23] = 4;
+    auto triangle = [&](float size, float z, unsigned value) {
+        const Vertex vertices[] = {{0, 0, z, 1, value}, {size, 0, z, 1, value}, {0, size, z, 1, value}};
+        draw.vertices = reinterpret_cast<const unsigned char *>(vertices);
+        assert(gpu.Begin(color, &depth));
+        gpu.Draw(draw, state);
+        gpu.End();
+    };
+    triangle(64, .25f, 0xffff0000);
+    gpu.Discard(color);
+    std::fill(pixels.begin(), pixels.end(), 0x0000ffu);
+    triangle(128, .5f, 0xff00ff00);
+    gpu.Sync(color, false);
+    assert(pixels[8 * 64 + 8] == 0x0000ff && pixels[56 * 64 + 56] == 0x00ff00);
+    gpu.Discard(depth);
+    std::fill(depths.begin(), depths.end(), (unsigned short)0xffff);
+    triangle(64, .75f, 0xffff0000);
+    gpu.Sync(color, false);
+    gpu.SyncDepth(depth);
+    assert(pixels[8 * 64 + 8] == 0xff0000 && pixels[56 * 64 + 56] == 0x00ff00);
+    assert(std::abs(depths[8 * 64 + 8] - 0xbfff) < 4 && depths[56 * 64 + 56] == 0xffff);
+    gpu.Release(color.bits, 64 * 64 * 4);
+    gpu.Release(depth.bits, 64 * 64 * 2);
 }
 static void TestPrimitiveRanges(Gpu::Backend &gpu)
 {
@@ -620,6 +737,105 @@ static void TestClippedSky(Gpu::Backend &gpu)
 // D3DRENDERSTATE_DITHERENABLE on a 16-bit target: a colour between two steps
 // becomes a mix of both, also when the picture is read again after a draw
 // without the state. After a clear it is rounded; 32 bits never dither.
+// More textures and vertices than a small GPU has memory for
+// (NEO98_GLES_TEXTURE_MB): the picture stays right, a texture may get coarser.
+static void TestMuchMemory(Gpu::Backend &gpu)
+{
+    constexpr int Size = 1024, Half = Size / 4 / 2;
+    std::vector<unsigned> pixels(64 * 64, 0);
+    Gpu::Surface color;
+    color.bits = reinterpret_cast<unsigned char *>(pixels.data());
+    color.width = color.height = 64;
+    color.pitch = 256;
+    color.bit_count = 32;
+    color.r_mask = 0xff0000; color.g_mask = 0xff00; color.b_mask = 0xff;
+    // Left red, right green, and blue below: once opaque and once with holes.
+    std::vector<unsigned char> dxt1(Size / 4 * Size / 4 * 8), holes(dxt1.size()), dxt5(dxt1.size() * 2), plain(Size * Size * 4);
+    for (int y = 0; y < Size / 4; ++y)
+        for (int x = 0; x < Size / 4; ++x)
+        {
+            const unsigned short first = y >= Half ? 0x1f : x < Half ? 0xf800 : 0x7e0;
+            const size_t at = size_t(y) * Size / 4 + size_t(x);
+            const unsigned short solid[] = {first, 0}, open[] = {0, first};
+            const unsigned one = 0, second = 0x55555555, clear = ~0u;
+            memcpy(&dxt1[at * 8], solid, 4); memcpy(&dxt1[at * 8 + 4], &one, 4);
+            memcpy(&holes[at * 8], open, 4); memcpy(&holes[at * 8 + 4], x >= Half && y >= Half ? &clear : &second, 4);
+            dxt5[at * 16] = dxt5[at * 16 + 1] = 255;
+            memcpy(&dxt5[at * 16 + 8], solid, 4); memcpy(&dxt5[at * 16 + 12], &one, 4);
+        }
+    for (int y = 0; y < Size; ++y)
+        for (int x = 0; x < Size; ++x)
+        {
+            const unsigned v = y >= Size / 2 ? 0xff0000ff : x < Size / 2 ? 0xffff0000 : 0xff00ff00;
+            memcpy(&plain[(size_t(y) * Size + size_t(x)) * 4], &v, 4);
+        }
+    struct Vertex { float x, y, z, rhw, u, v; };
+    const Vertex quad[] = {{0, 0, .5f, 1, 0, 0}, {64, 0, .5f, 1, 1, 0}, {0, 64, .5f, 1, 0, 1}, {64, 64, .5f, 1, 1, 1}};
+    Gpu::State state;
+    state.viewport_width = state.viewport_height = 64;
+    state.render[7] = 0;
+    state.render[22] = 1;
+    state.stage[0][1] = 2; state.stage[0][2] = 2;
+    state.stage[0][4] = 2; state.stage[0][5] = 2;
+    state.stage[0][16] = state.stage[0][17] = 1;
+    state.stage[1][1] = state.stage[1][4] = 1;
+    state.render[15] = 1; state.render[24] = 128; state.render[25] = 7;   // no pixels of the holes
+    Gpu::Draw draw;
+    draw.primitive = Gpu::TriangleStrip;
+    draw.fvf = 0x104;
+    draw.stride = sizeof(Vertex);
+    draw.vertices = reinterpret_cast<const unsigned char *>(quad);
+    draw.vertex_count = 4;
+    draw.primitive_count = 2;
+    auto look = [&](bool with_hole) {
+        gpu.Sync(color, false);
+        assert((pixels[10 * 64 + 10] & 0xffffff) == 0xff0000 && (pixels[10 * 64 + 50] & 0xffffff) == 0xff00);
+        assert((pixels[50 * 64 + 10] & 0xffffff) == 0xff && (pixels[50 * 64 + 50] & 0xffffff) == (with_hole ? 0u : 0xffu));
+    };
+    for (unsigned round = 0; round < 12; ++round)
+    {
+        Gpu::Surface texture;
+        texture.owner = 7;
+        texture.handle = 1 + round;
+        texture.width = texture.height = Size;
+        const unsigned kind = round % 4;
+        texture.bits = kind == 0 ? dxt1.data() : kind == 1 ? holes.data() : kind == 2 ? dxt5.data() : plain.data();
+        texture.pitch = kind == 3 ? Size * 4 : kind == 2 ? Size * 4 : Size * 2;
+        if (kind == 3)
+        {
+            texture.bit_count = 32;
+            texture.r_mask = 0xff0000; texture.g_mask = 0xff00; texture.b_mask = 0xff; texture.a_mask = 0xff000000;
+        }
+        else texture.fourcc = kind == 2 ? 0x35545844 : 0x31545844;
+        assert(gpu.Begin(color, nullptr));
+        gpu.Clear(1, 0xff000000, 1, 0, nullptr, 0, state);
+        gpu.SetTexture(0, &texture);
+        gpu.Draw(draw, state);
+        gpu.End();
+        look(kind == 1);
+    }
+    // 40 MB of vertices in one picture, all but the first four in one place.
+    std::vector<Vertex> many(60000, Vertex{32, 32, .5f, 1, .2f, .2f});
+    Gpu::Surface texture;
+    texture.owner = 7; texture.handle = 20;
+    texture.width = texture.height = Size;
+    texture.bits = dxt1.data(); texture.pitch = Size * 2; texture.fourcc = 0x31545844;
+    assert(gpu.Begin(color, nullptr));
+    gpu.Clear(1, 0xff000000, 1, 0, nullptr, 0, state);
+    gpu.SetTexture(0, &texture);
+    gpu.Draw(draw, state);
+    Gpu::Draw points = draw;
+    points.vertices = reinterpret_cast<const unsigned char *>(many.data());
+    points.vertex_count = unsigned(many.size());
+    points.primitive = Gpu::TriangleList;
+    points.primitive_count = unsigned(many.size() / 3);
+    for (unsigned i = 0; i < 28; ++i) gpu.Draw(points, state);
+    gpu.End();
+    look(false);
+    gpu.Release(color.bits, pixels.size() * sizeof(unsigned));
+    for (unsigned handle = 1; handle <= 20; ++handle) gpu.Forget(7, handle);
+}
+
 static void TestDither(Gpu::Backend &gpu)
 {
     struct Vertex { float x, y, z, rhw; unsigned color; };
@@ -719,27 +935,128 @@ static void TestDither(Gpu::Backend &gpu)
         gpu.Release(s.bits, bytes.size() * 4);
     }
 }
+#ifdef NEO98_TEST_GLES
+// The picture the screen shows without the guest's bytes is the one those
+// bytes would have given.
+static void TestScreenPicture(Gpu::Backend &gpu)
+{
+    struct Vertex { float x, y, z, rhw; unsigned color; };
+    constexpr int W = 200, H = 150;   // more than the few pixels that go without a copy
+    const Vertex quad[] = {{0, 0, 0, 1, 0xff0010ff}, {W, 0, 0, 1, 0xffff8000}, {0, H, 0, 1, 0xff20ff40}, {W, H, 0, 1, 0xff000000}};
+    const Vertex small[] = {{10, 10, 0, 1, 0xffffffff}, {60, 10, 0, 1, 0xff00ffff}, {10, 60, 0, 1, 0xffff00ff}};
+    Gpu::Draw draw;
+    draw.fvf = 0x44;
+    draw.stride = sizeof(Vertex);
+    for (const unsigned bits : {16u, 32u, 565u})
+        for (const bool dither : {true, false})
+        {
+            std::vector<unsigned> bytes(size_t(W) * H);
+            Gpu::Surface s;
+            s.bits = reinterpret_cast<unsigned char *>(bytes.data());
+            s.width = W; s.height = H;
+            s.bit_count = bits == 32 ? 32 : 16;
+            s.pitch = W * int(s.bit_count) / 8;
+            s.r_mask = bits == 32 ? 0xff0000 : bits == 565 ? 0xf800 : 0x7c00;
+            s.g_mask = bits == 32 ? 0xff00 : bits == 565 ? 0x7e0 : 0x3e0;
+            s.b_mask = bits == 32 ? 0xff : 0x1f;
+            Gpu::State state;
+            state.viewport_width = W; state.viewport_height = H;
+            state.render[22] = 1;
+            state.render[26] = dither;
+            unsigned long long serial = 0, last = 0;
+            assert(!HostGles::Picture(s.bits, W, H, serial));
+            auto paint = [&](bool second) {
+                assert(gpu.Begin(s, nullptr));
+                draw.primitive = second ? Gpu::TriangleList : Gpu::TriangleStrip;
+                draw.vertices = reinterpret_cast<const unsigned char *>(second ? small : quad);
+                draw.vertex_count = second ? 3 : 4;
+                draw.primitive_count = second ? 1 : 2;
+                gpu.Draw(draw, state);
+                gpu.End();
+            };
+            // Without a wait for the GPU: it says so until it is done.
+            auto progress = HostGles::Progress::Newest;
+            auto soon = [&] {
+                const unsigned *now = nullptr;
+                for (unsigned i = 0; !now && i < 20000; ++i)
+                {
+                    now = HostGles::Picture(s.bits, W, H, serial, &progress);
+                    if (progress != HostGles::Progress::Underway) break;
+                    assert(!now);
+                    std::this_thread::sleep_for(std::chrono::microseconds(100));
+                }
+                return now;
+            };
+            for (const bool second : {false, true})
+            {
+                paint(second);
+                assert(HostGles::CanPresent(s.bits) == (bits != 565));
+                const unsigned *now = second ? soon() : HostGles::Picture(s.bits, W, H, serial);
+                assert(progress == HostGles::Progress::Newest);
+                assert((now != nullptr) == (bits != 565));
+                if (!now) continue;
+                const std::vector<unsigned> picture(now, now + size_t(W) * H);
+                assert(serial != last);
+                last = serial;
+                now = HostGles::Picture(s.bits, W, H, serial);
+                assert(serial == last && std::equal(picture.begin(), picture.end(), now));
+                assert(!HostGles::Picture(s.bits, W, H - 1, serial));
+                gpu.Sync(s, false);
+                Win98DisplayModes::Surface shown{s.bits, W, H, s.pitch, int(s.bit_count), nullptr};
+                if (!gpu.FullColor(s.bits, W, H, s.pitch, shown.full, shown.full_written)) shown.full = nullptr;
+                assert((shown.full != nullptr) == (dither && bits == 16) || getenv("NEO98_D3D_DITHER"));
+                std::vector<unsigned> want(size_t(W) * H);
+                Win98DisplayModes::Publish(shown, reinterpret_cast<unsigned char *>(want.data()), W, H, W * 4);
+                unsigned differ = 0;
+                for (size_t i = 0; i < want.size(); ++i) differ += ((want[i] ^ picture[i]) & 0xffffff) != 0 || picture[i] >> 24;
+                if (differ) fprintf(stderr, "screen picture: %u bits, dither %d, %u pixels differ\n", bits, dither, differ);
+                assert(!differ);
+            }
+            // The guest paints while the GPU still copies the picture before.
+            paint(false);
+            if (bits != 565 && !HostGles::Picture(s.bits, W, H, serial, &progress))
+            {
+                assert(progress == HostGles::Progress::Underway);
+                paint(true);
+                assert(soon() && progress == HostGles::Progress::Older && serial > last);
+                const unsigned long long older = serial;
+                assert(soon() && progress == HostGles::Progress::Newest && serial > older);
+                paint(false);
+                assert(!HostGles::Picture(s.bits, W, H, serial, &progress) && HostGles::Picture(s.bits, W, H, serial));
+                assert(soon());
+            }
+            gpu.Release(s.bits, bytes.size() * 4);
+            assert(!HostGles::Picture(s.bits, W, H, serial));
+        }
+}
+#endif
 int main()
 {
     Test16(5);
     Test16(6);
     TestSignedBytesDecode();
-    auto *gpu = HostVulkan::Install();
+    auto *gpu = InstallRenderer();
     if (!gpu)
     {
-        fprintf(stderr, "No Vulkan device is available for this test.\n");
+        fprintf(stderr, "No device is available for this test.\n");
         return 77;
     }
     TestSignedBytesShader(*gpu);
     TestClippedSky(*gpu);
+    TestAreas(*gpu);
     TestBatches(*gpu);
     TestDrawMemory(*gpu);
     TestLargerDepth(*gpu);
     TestDepthValues(*gpu);
     TestPackedClip(*gpu);
     TestResidentReads(*gpu);
+    TestDiscard(*gpu);
     TestPrimitiveRanges(*gpu);
+    TestMuchMemory(*gpu);
     if (!getenv("NEO98_D3D_DITHER")) TestDither(*gpu);
+#ifdef NEO98_TEST_GLES
+    TestScreenPicture(*gpu);
+#endif
     std::vector<unsigned> pixels(64 * 64, 0x00ffffff);
     Gpu::Surface surface;
     surface.bits = reinterpret_cast<unsigned char *>(pixels.data());
@@ -827,6 +1144,8 @@ int main()
         gpu->Sync(surface, false);
     };
     auto near = [](unsigned a, unsigned b) { return a > b ? a - b <= 1 : b - a <= 1; };
+    // A depth the shader works out from 1/w: a VideoCore IV has 16 good bits.
+    auto near_shader = [&](unsigned a, unsigned b) { return near(a, b) || (SmallGpu && (a > b ? a - b : b - a) < 0x200); };
     Vertex translucent[] = {{4, 4, 0, 1, 0x80ff0000}, {60, 4, 0, 1, 0x80ff0000}, {4, 60, 0, 1, 0x80ff0000}};
     assert(gpu->Begin(surface, nullptr));
     gpu->Clear(1, 0xff0000ff, 1, 0, nullptr, 0, state);
@@ -1047,7 +1366,7 @@ int main()
     finish();
     gpu->SyncDepth(depth);
     assert(pixels[16 * 64 + 16] == 0xff0000);
-    assert(near(depths[16 * 64 + 16] & 0xffffff, 0x400000));
+    assert(near_shader(depths[16 * 64 + 16] & 0xffffff, 0x400000));
     state = {};
     state.viewport_width = state.viewport_height = 64;
     state.render[22] = 1;
@@ -1137,7 +1456,7 @@ int main()
     gpu->DrawGlide(Gpu::TriangleList, gv, 3, glide);
     finish();
     gpu->SyncDepth(depth);
-    assert(near(depths[16 * 64 + 16] & 0xffffff, 0x100010));
+    assert(near_shader(depths[16 * 64 + 16] & 0xffffff, 0x100010));
     // Glide texels, chroma rejection, alpha test, fog table, blend and color masks.
     texture.fourcc = 0;
     texture.bit_count = 32;

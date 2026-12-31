@@ -348,6 +348,11 @@ void RegisterCpuBackend(CpuBackend, CpuFactory);
 // Unicorn; the DOS process starts with None and gets Unicorn with its first
 // x86 module.
 CpuBackend ProcessCpuBackend();
+// Whether that engine can show the guest only host memory that is a file
+// (src/linux_shared_memory.h): on Linux the native processor, whose guests are
+// processes of their own, and FEXCore, which maps guest memory twice. The host
+// allocates what it shares with guests accordingly.
+bool ProcessCpuMapsFiles();
 // The processor of a process whose main engine cannot run 16-bit code: the
 // main engine keeps the memory and runs the 32-bit code, a second engine
 // (Unicorn), made on the first 16-bit instruction, runs the code of the

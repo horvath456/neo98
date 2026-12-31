@@ -40,8 +40,8 @@ unsigned char *WindowStorage(unsigned address, unsigned size)
         // A saved state knows the window by its name (src/x86_state.cpp).
         void *reserved = MachineState::ReserveWindow("session arena", 1ull << 32);
         if (!reserved) return nullptr;
-#if defined(__linux__) && defined(__x86_64__)
-        if (ProcessCpuBackend() == CpuBackend::Native && !LinuxSharedMemory::Allocate(1ull << 32, reserved, PROT_NONE)) return nullptr;
+#ifdef __linux__
+        if (ProcessCpuMapsFiles() && !LinuxSharedMemory::Allocate(1ull << 32, reserved, PROT_NONE)) return nullptr;
 #endif
         session_window = static_cast<unsigned char *>(reserved);
     }

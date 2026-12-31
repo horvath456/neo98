@@ -25,6 +25,7 @@ BUILD = ROOT / "build"
 OUT = Path(os.environ.get("NEO98_OUTPUT_DIR") or BUILD)
 
 sys.path.append(str(ROOT / "tools"))
+import cross_arm64    # noqa: E402
 import provenance as asset_provenance    # noqa: E402
 import win98_c    # noqa: E402
 
@@ -336,7 +337,7 @@ def tool_environment():
                  "llvm-objcopy", "llvm-objdump", "llvm-cxxfilt"]:
         if not shutil.which(tool, path=env["PATH"]):
             raise RuntimeError(f"Missing {tool}. On Linux install clang, llvm and lld, or set NEO98_LLVM_BIN. On macOS: brew install llvm lld")
-    return env
+    return cross_arm64.environment(env)
 
 
 HOST_COMMANDS = ("run", "host", "build", "cli", "build-cli")

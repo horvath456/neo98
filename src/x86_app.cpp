@@ -2360,10 +2360,10 @@ Application::~Application()
     // among it must not keep its bits in this process.
     Gdi::DetachDibLeases(this);
     delete cpu;
-#if defined(__linux__) && defined(__x86_64__)
+#ifdef __linux__
     if (system_vm_shared) LinuxSharedMemory::Free(system_vm_storage);
     else free(system_vm_storage);
-#elif defined(__APPLE__) || defined(__linux__)
+#elif defined(__APPLE__)
     free(system_vm_storage);
 #else
     delete[] system_vm_storage;
@@ -3022,6 +3022,44 @@ unsigned Application::FindImport(const char *dll, const char *name)
 {
     return imports.Find(dll, name, import_count);
 }
+namespace
+{
+// The entry of specs for a function: the first one in the table, as a walk
+// from its start finds it. The table has thousands of entries and every new
+// import asks once; the walk was a twentieth of the start of the desktop on a
+// small ARM board. The index holds names only, so it is the same for every
+// process and is built once.
+const ApiSpec *FindSpec(const char *dll, const char *name)
+{
+    constexpr unsigned Count = sizeof specs / sizeof specs[0], Heads = 8192;
+    struct Index
+    {
+        // Slot plus one; `next` leads to the entry after it with the same hash.
+        unsigned short head[Heads] = {}, next[Count] = {};
+        static unsigned Hash(const char *text)
+        {
+            unsigned hash = 2166136261u;
+            for (; *text; ++text) hash = (hash ^ static_cast<unsigned char>(*text)) * 16777619u;
+            return (hash ^ hash >> 16) % Heads;
+        }
+        Index()
+        {
+            static_assert(Count < 65535, "specs outgrew the slots of its index");
+            // From the end, so that every chain keeps the order of the table.
+            for (unsigned i = Count; i--;)
+            {
+                auto &first = head[Hash(specs[i].name)];
+                next[i] = first;
+                first = static_cast<unsigned short>(i + 1);
+            }
+        }
+    };
+    static const Index index;
+    for (unsigned slot = index.head[Index::Hash(name)]; slot; slot = index.next[slot - 1])
+        if (!strcmp(specs[slot - 1].name, name) && Equal(specs[slot - 1].dll, dll)) return &specs[slot - 1];
+    return nullptr;
+}
+}
 bool Application::NativeProcedure(const char *dll, const char *name, unsigned ordinal,
                                   unsigned *address, bool allow_missing)
 {
@@ -3122,14 +3160,7 @@ bool Application::NativeProcedure(const char *dll, const char *name, unsigned or
     // The session gives the slot, so the record is not always the last one.
     auto &item = a.imports[(gate - Gates) / 16];
     item.header_only = a.building_module_header != 0;
-    // The name first: specs has thousands of entries, and a name differs
-    // from most of them in its first letter.
-    for (const auto &spec : specs)
-        if (spec.name[0] == item.name[0] && !strcmp(spec.name, item.name) && Equal(spec.dll, dll))
-        {
-            item.argc = spec.argc;
-            break;
-        }
+    if (const ApiSpec *spec = FindSpec(dll, item.name)) item.argc = spec->argc;
     if (item.argc == 0xffffffff && Equal(dll, OpenGLIcdModule()))
         item.argc = OpenGLArgumentCount(item.name);
     if (item.argc == 0xffffffff && Equal(dll, GlideModule()))
@@ -3433,6 +3464,20 @@ bool Application::LeftHandlerFrames()
     exceptions.abandon_from = left;
     return true;
 }
+// NEO98_TEST_WIN16_BLOCKS=N, for tools/test_win16_slices_arm64.py: the turn of
+// 16-bit code ends after every N blocks. The number of these stops is printed
+// at the end, so that the test knows they took place.
+static unsigned long long win16_test_stops = 0;
+static unsigned Win16TestBlocks()
+{
+    static const unsigned blocks = [] {
+        const char *text = getenv("NEO98_TEST_WIN16_BLOCKS");
+        const unsigned n = text ? (unsigned)strtoul(text, nullptr, 10) : 0;
+        if (n) atexit([] { fprintf(stderr, "NEO98 TEST 16-bit stops %llu\n", win16_test_stops); });
+        return n;
+    }();
+    return blocks;
+}
 // Sets the budget for the rest of the slice before a run.
 void Application::ArmSlice()
 {
@@ -3440,8 +3485,11 @@ void Application::ArmSlice()
         return;
     // Blocks vary greatly in cost. Check elapsed time regularly instead of
     // letting a long arithmetic block repeat 50,000 times before yielding.
-    constexpr unsigned check_blocks = 256;
-    const unsigned remaining = SliceBlocks - slice_blocks;
+    // The translator for ARM64 leaves its code for each look; there one in
+    // 256 blocks was 120,000 looks a second on a small processor.
+    const unsigned check_blocks = cpu->Backend() == CpuBackend::Fex ? 1024 : 256;
+    const unsigned limit = Win16TestBlocks() && Win16InstructionSlice() ? Win16TestBlocks() : SliceBlocks;
+    const unsigned remaining = limit > slice_blocks ? limit - slice_blocks : 1;
     const bool every = SliceEveryBlock();
     if (every)
         ++ExceptionState().watched_blocks;
@@ -3456,12 +3504,27 @@ void Application::ArmSlice()
 void Application::Slice(Cpu &cpu, unsigned address, void *context)
 {
     auto &a = *static_cast<Application *>(context);
-    // Block-hook stops corrupt the output of the Win16 WinZip inflater even
-    // when the visible registers survive the yield. Stop these runs at an
-    // instruction boundary using Run's quota instead; they remain preemptible.
-    // The native engine has no such quota (Step) and comes here from its
-    // interval timer, which stops at an instruction boundary already.
-    if (a.Win16Code() && cpu.Backend() != CpuBackend::Native) { a.ArmSlice(); return; }
+    // An engine that calls a block hook before every block instead of counting
+    // blocks: its stops corrupted the output of the Win16 WinZip inflater even
+    // when the visible registers survived the yield. There 16-bit code stops
+    // at an instruction boundary, by Run's quota (Step). That quota is a call
+    // of the host before every single instruction. The counting engine stops
+    // in the translated code before a block, with the state of that block,
+    // and 16-bit code uses its budget like all other code: the 16-bit
+    // installer of tools/test_win16_slices_arm64.py unpacks the same files
+    // with half a million such stops.
+    const bool win16 = a.Win16Code() && cpu.Backend() != CpuBackend::Native;
+    if (win16 && !a.budget_slices) return;
+    if (win16 && Win16TestBlocks())
+    {
+        a.slice_blocks += a.slice_armed;
+        if (a.slice_blocks < Win16TestBlocks()) { a.ArmSlice(); return; }
+        ++win16_test_stops;
+        a.budget = 0;
+        a.slice_stop = true;
+        cpu.Stop();
+        return;
+    }
     // The guest code of a critical section runs as one piece: a thread switch
     // between its test and its change would let a second thread take the same
     // section. It never waits, so the next block after it stops instead.
@@ -4778,10 +4841,11 @@ bool Application::Step()
     // and WINVER's dialog procedure is exactly that. The stop address moves
     // out of the way for those processes instead.
     const bool segmented = Win16Code();
-    // The quota ends a busy 16-bit task's slice. The native engine counts
-    // instructions only by trapping on each one, so it ends the slice with its
-    // interval timer instead (AddSliceHook).
-    const unsigned instructions = Win16InstructionSlice() && cpu->Backend() != CpuBackend::Native ? 50000 : 0;
+    // The quota ends a busy 16-bit task's slice where the engine does not count
+    // blocks (Slice). The native engine counts instructions only by trapping on
+    // each one, so it ends the slice with its interval timer instead
+    // (AddSliceHook).
+    const unsigned instructions = !budget_slices && Win16InstructionSlice() && cpu->Backend() != CpuBackend::Native ? 50000 : 0;
     if (!eip && !segmented)
     {
         char message[128];
@@ -4927,11 +4991,12 @@ Application::State Application::Pump(unsigned slices, bool yield_on_frame)
         Files::ServiceCachePages();
         ScanThreadPriorities();
         unsigned index = ThreadCapacity;
-        for (unsigned n = 0; n < ThreadCapacity; ++n)
+        const unsigned top = ThreadTop();
+        for (unsigned n = 0; n < top; ++n)
         {
-            unsigned i = (scheduler_cursor + n) % ThreadCapacity;
-            if (Runnable(i) && (index == ThreadCapacity ||
-                threads[i].control_priority.effective > threads[index].control_priority.effective))
+            const unsigned i = ThreadInTurn(n, top);
+            if ((index == ThreadCapacity ||
+                 threads[i].control_priority.effective > threads[index].control_priority.effective) && Runnable(i))
                 index = i;
         }
         if (index == ThreadCapacity)
@@ -4991,7 +5056,9 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     state = Running;
     const auto quantum_began = Now();
     ++turns_running; ++turns_total;
+    const bool turn_open = User::TaskTurn(true);
     t.fiber->Resume();
+    User::TaskTurn(turn_open && turns_running > 1);
     --turns_running;
     AccountThreadQuantum(index, quantum_began);
     TestTurnPause();
@@ -5060,6 +5127,8 @@ bool Application::ComposeQuiet()
 {
     const bool saved = compose_probe;
     compose_probe = true;
+    // No program runs until the answer is there (User::TaskOwes).
+    struct Look { bool open = User::TaskTurn(false); ~Look() { User::TaskTurn(open); } } look;
     // The partner of a SendMessage between two processes first, the one
     // thread that is most likely to go on: the sender the running turn
     // answers (HandSendOver), or the receiver this thread waits for. The
@@ -5082,12 +5151,13 @@ bool Application::ComposeQuiet()
     // is work too, and the screen was composed after every one of its
     // thousands of messages a second.
     bool quiet = true;
-    for (auto *process : session_processes)
-        if (process && process->state != Exited && process->state != Failed && process->AnyRunnableExcept(this, current_thread))
-        {
-            quiet = false;
-            break;
-        }
+    // Those that only wait for their turn first, in all of them: their answer
+    // costs next to nothing.
+    for (const bool ready : {true, false})
+        for (auto *process : session_processes)
+            if (quiet && process && process->state != Exited && process->state != Failed &&
+                process->AnyRunnable(ready, this, current_thread))
+                quiet = false;
     compose_probe = saved;
     return quiet;
 }

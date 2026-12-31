@@ -68,6 +68,8 @@ int main(int argc, char **argv)
     X86::Application::fast_gates = fast;
     X86::Application app(nullptr);
     assert(app.Start(exe.data(), exe.size(), font.data(), font.size(), "FASTGATE.EXE"));
+    // An engine that runs the guest code of a gate without the host seeing it.
+    const bool uncounted = app.BodiesUncounted();
     if (fast) {
         unsigned direct = 0, traced = 0;
         assert(app.NativeProcedure("KERNEL32.DLL", "TlsGetValue", 0, &direct, false));
@@ -132,8 +134,8 @@ int main(int argc, char **argv)
     std::vector<unsigned> fields(count * Fields);
     assert(app.Read(Records + 4, fields.data(), count * Fields * 4));
 
-    printf("FASTGATE mode=%s records=%u fast=%llu slow=%llu withdrawn=%llu guest=%llu\n", argv[3], count,
-           app.fast_gate_calls, app.slow_gate_calls, app.fast_gate_withdrawn, app.guest_gate_calls);
+    printf("FASTGATE mode=%s records=%u fast=%llu slow=%llu withdrawn=%llu guest=%llu uncounted=%d\n", argv[3], count,
+           app.fast_gate_calls, app.slow_gate_calls, app.fast_gate_withdrawn, app.guest_gate_calls, uncounted);
     for (unsigned i = 0; i < count; ++i)
     {
         const unsigned *f = fields.data() + i * Fields;

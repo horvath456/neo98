@@ -56,6 +56,7 @@ void ResizePublished(int width, int height)
     }
     published_width = width; published_height = height;
     memset(published_frame, 0, published_capacity);
+    PublishedChanged();
     if (published_dc) Gdi::ResizeSurfaceDC(published_dc, {published_frame, width, height, width * 4, 32}, nullptr, 0);
     ResetPointerOverlay();
     ++frame_serial;
@@ -80,6 +81,9 @@ HostScanout host_scanout = nullptr;
 HostScanoutView host_scanout_view = nullptr;
 HostFullColor host_full_color = nullptr;
 bool published_deferred = false;
+// The host fetches the picture less often than USER finishes one
+// (SetLatePublishing).
+bool host_reads_late = false;
 void MaterializeScreen();
 // Count each screen allocation; User::ScreenModeSerial.
 unsigned screen_mode_serial = 0;
@@ -370,6 +374,8 @@ void LockScreen(unsigned process, unsigned thread)
     if (!free_slot) return;
     *free_slot = {process, thread, 1, false};
     ++screen_holder_count;
+    // The picture before the program's own stores.
+    if (screen_holder_count == 1) MaterializeScreen();
     // While locked, GDI reports each access to the screen guard
     // (Gdi::SetScreenGuard, Application::ScreenTouched).
     Gdi::SetScreenGuard(screen_surface.bits);
@@ -588,6 +594,42 @@ Modes::Surface ShownSurface()
         s.full = nullptr, s.full_written = nullptr;
     return s;
 }
+void MarkBand(int y)
+{
+    published_bands[unsigned(y) / PublishedBandRows < PublishedBands ? unsigned(y) / PublishedBandRows : PublishedBands - 1] = 1;
+}
+// A 16-bit screen in the size of the host image, for a host that looks sixty
+// times a second: only rows that are not the ones of the last look are
+// converted. A program that shows one picture for a minute while it loads
+// spent a third of a small processor on converting it again and again.
+bool PublishSixteen(const Modes::Surface &s)
+{
+    if (!host_reads_late || gamma_active || s.depth != 16 || s.full || s.width != published_width || s.height != published_height) return false;
+    const size_t row = size_t(s.width) * 2;
+    if (sixteen_width != s.width || sixteen_height != s.height)
+    {
+        delete[] sixteen_rows;
+        sixteen_width = sixteen_height = 0;
+        sixteen_rows = new (std::nothrow) unsigned char[(row + 1) * size_t(s.height)]{};
+        if (!sixteen_rows) return false;
+        sixteen_width = s.width; sixteen_height = s.height;
+    }
+    unsigned char *shown = SixteenShown();
+    Modes::Surface one = s;
+    one.height = 1;
+    for (int y = 0; y < s.height; ++y)
+    {
+        unsigned char *last = &sixteen_rows[size_t(y) * row];
+        one.bits = s.bits + long(y) * s.stride;
+        if (shown[y] && !memcmp(last, one.bits, row)) continue;
+        memcpy(last, one.bits, row);
+        one.bits = last;
+        Modes::Publish(one, published_frame + size_t(y) * size_t(published_width) * 4u, published_width, 1, published_width * 4);
+        shown[y] = 1;
+        MarkBand(y);
+    }
+    return true;
+}
 } // namespace
 // Refresh the host image from the screen surface. Copy matching modes
 // directly; scale other modes and expand indexed pixels through the palette.
@@ -599,7 +641,25 @@ void PublishScreenBytes()
     if (PublishedDirect(screen_surface.width, screen_surface.height, screen_surface.depth) &&
         stride == screen_surface.stride)
     {
-        memcpy(published_frame, bits, size_t(published_width) * size_t(published_height) * 4u);
+        sixteen_width = sixteen_height = 0;
+        const size_t row = size_t(published_width) * 4u;
+        if (host_reads_late && !gamma_active)
+            // Row by row, and only the rows that differ: the look costs what
+            // the copy would have read, writes nothing back for a screen that
+            // hardly changed, and the host learns which bands to pass on.
+            for (int y = 0; y < published_height; ++y)
+            {
+                unsigned char *out = published_frame + size_t(y) * row;
+                const unsigned char *in = bits + size_t(y) * row;
+                if (!memcmp(out, in, row)) continue;
+                memcpy(out, in, row);
+                MarkBand(y);
+            }
+        else
+        {
+            memcpy(published_frame, bits, row * size_t(published_height));
+            PublishedChanged();
+        }
         ApplyGamma();
         // The copy took the pointer with it, as below. A caller that is not
         // Render (ScreenChanged after a DirectDraw blit to the primary
@@ -611,8 +671,12 @@ void PublishScreenBytes()
         return;
     }
     const Modes::Surface source = ShownSurface();
-    Modes::Publish(source, published_frame, published_width, published_height, published_width * 4);
-    ApplyGamma();
+    if (!PublishSixteen(source))
+    {
+        Modes::Publish(source, published_frame, published_width, published_height, published_width * 4);
+        PublishedChanged();
+        ApplyGamma();
+    }
     // The new image has no pointer overlay. Draw the pointer again from the
     // mode surface; MovePointer therefore remains idempotent in application
     // modes. Desktop modes other than 800x600x32 use the same overlay path.
@@ -643,6 +707,11 @@ void PublishScreen()
         PublishedDirect(screen_surface.width, screen_surface.height, screen_surface.depth))
         cpu_deferred = true;
 #endif
+    // A desktop on a small machine: USER composes several times for each
+    // picture the host shows, and every copy of the screen takes milliseconds
+    // and empties the cache of the processor. One copy when the host reads.
+    if (host_reads_late && !host_scanout && !ScreenModeActive() && !exclusive_mode && !scanout_bits)
+        cpu_deferred = true;
     published_deferred = cpu_deferred || DeferScreenRead();
     if (published_deferred) return;
     if (host_scanout) host_scanout(host_scanout_context, ScanoutBits(), true);
@@ -653,10 +722,23 @@ namespace
 void MaterializeScreen()
 {
     if (!published_deferred) return;
+    // A callback of a control being painted may yield to the host: it keeps
+    // the last whole picture and asks again.
+    if (host_reads_late && (serving_controls || rendering)) { ++frame_serial; return; }
     published_deferred = false;
     if (host_scanout) host_scanout(host_scanout_context, ScanoutBits(), true);
     PublishScreenBytes();
 }
+}
+void TakePublishedBands(unsigned char *bands)
+{
+    memcpy(bands, published_bands, sizeof published_bands);
+    memset(published_bands, 0, sizeof published_bands);
+}
+void SetLatePublishing(bool on)
+{
+    MaterializeScreen();
+    host_reads_late = on;
 }
 void SetHostScanoutProvider(void *context, HostScanout provider, HostScanoutView view)
 {
@@ -685,6 +767,7 @@ void PublishModeRect(int left, int top, int right, int bottom, const unsigned ch
     const int pw = published_width, ph = published_height;
     span(left, right, w, pw, x0, x1);
     span(top, bottom, h, ph, y0, y1);
+    PublishedChanged(y0, y1);
     for (int y = y0; y < y1; ++y)
     {
         const int sy = int((long long)y * h / ph);

@@ -32,12 +32,15 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'third_party/unicorn'
-OUT = ROOT / 'build/unicorn-host'
+sys.path.insert(0, str(ROOT / 'tools'))
+import cross_arm64
+
+OUT = ROOT / ('build/unicorn-arm64' if cross_arm64.requested() else 'build/unicorn-host')
 LIBRARY_NAME = 'libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2'
 CMAKE_ARGUMENTS = ['-DCMAKE_BUILD_TYPE=Release', '-DUNICORN_ARCH=x86', '-DBUILD_SHARED_LIBS=ON',
                    '-DUNICORN_BUILD_TESTS=OFF', '-DUNICORN_INSTALL=OFF',
                    f'-DCMAKE_C_FLAGS=-ffile-prefix-map={ROOT}=.',
-                   f'-DCMAKE_CXX_FLAGS=-ffile-prefix-map={ROOT}=.']
+                   f'-DCMAKE_CXX_FLAGS=-ffile-prefix-map={ROOT}=.', *cross_arm64.cmake_arguments()]
 
 
 def patch_uc_c(text):

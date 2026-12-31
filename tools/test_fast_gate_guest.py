@@ -152,7 +152,7 @@ for counters in (fast_counters, slow_counters):
 # so the two sides did the same work.
 if int(slow_counters['guest']) != 0:
     problems.append('the run without the fast gates ran ' + slow_counters['guest'] + ' calls in guest code')
-if int(fast_counters['guest']) == 0 and not native_app.native_x64():
+if int(fast_counters['guest']) == 0 and not int(fast_counters['uncounted']):
     problems.append('the run with the fast gates ran no critical section in guest code')
 fast_total = sum(int(fast_counters[name]) for name in ('fast', 'slow', 'guest'))
 slow_total = int(slow_counters['slow'])
@@ -176,7 +176,7 @@ if problems:
     print('\n'.join('FAIL ' + p for p in problems))
     raise SystemExit(1)
 result = f"FASTGATE {len(fast_records)} records identical on both ways, {fast_counters['fast']} fast host entries"
-if native_app.native_x64():
+if int(fast_counters['uncounted']):
     result += f", {slow_total - fast_total} calls execute in guest bodies without a host entry"
 else:
     result += f", {fast_counters['guest']} entries use guest bodies"

@@ -102,7 +102,8 @@ struct Prepared
     unsigned light_indices[Gpu::State::Lights] = {}, light_count = 0;
     explicit Prepared(const Gpu::State &s)
     {
-        for (unsigned i = 0; i < 4; ++i)
+        // The matrices the weights of a vertex choose from, as in Convert.
+        for (unsigned i = 0; i <= (s.render[151] <= 3 ? s.render[151] : 0); ++i)
         {
             Multiply(s.world[i], s.view, worldview[i]);
             for (unsigned axis = 0; axis < 3; ++axis)

@@ -8,6 +8,7 @@
 #include <new>
 #include <stdio.h>
 #include <string.h>
+#include <unordered_map>
 namespace Files
 {
 namespace
@@ -79,7 +80,11 @@ Store::Store()
     capacity = configured_nodes;
     data_capacity = configured_bytes;
     nodes = new Node[capacity];
+    owners = new U[capacity];
+    for (U i = 0; i < capacity; ++i)
+        owners[i] = Unused;
     nodes[0].used = true;
+    Link(0);
     nodes[0].attributes = 16;
     strcpy(nodes[0].name, "C:");
     // C: is always there; every other letter appears when a provider was
@@ -92,18 +97,13 @@ Store::Store()
         auto *backend = Volume::Mounted(letter);
         if (i == 2 || !Volume::Exists(letter))
             continue;
-        U node = Invalid;
-        for (U n = 1; n < capacity; ++n)
-            if (!nodes[n].used)
-            {
-                node = n;
-                break;
-            }
+        const U node = Next(Unused, 1);
         if (node == Invalid)
             break;
         auto &root = nodes[node];
         root = Node{};
         root.used = true;
+        Link(node);
         root.attributes = 16;
         root.identity = next_identity++;
         root.name[0] = letter;
@@ -127,7 +127,69 @@ Store::~Store()
     for (U i = 0; i < capacity; ++i)
         delete[] nodes[i].data;
     delete[] nodes;
+    delete[] owners;
 }
+U Store::Next(U owner, U from) const
+{
+    if (from >= capacity)
+        return Invalid;
+    // Sixteen at a time, which the compiler turns into vector code.
+    U i = from;
+    for (; i + 16 <= capacity; i += 16)
+    {
+        U hits = 0;
+        for (U k = 0; k < 16; ++k)
+            hits |= owners[i + k] == owner;
+        if (hits)
+            break;
+    }
+    for (; i < capacity; ++i)
+        if (owners[i] == owner)
+            return i;
+    return Invalid;
+}
+bool Store::Linked() const
+{
+    for (U i = 0; i < capacity; ++i)
+        if (owners[i] != (nodes[i].used ? nodes[i].parent : Unused))
+            return false;
+    return true;
+}
+// The names the table has of one directory, long and short, by a hash of what
+// Equal compares: a listing asks for every entry of a folder in turn.
+class Store::Names
+{
+    const Store &store;
+    std::unordered_multimap<U, U> slots;
+    static U Hash(const char *name)
+    {
+        U hash = 2166136261u;
+        for (; *name; ++name)
+            hash = (hash ^ Win98ShortAlias::NameFold((unsigned char)*name)) * 16777619u;
+        return hash;
+    }
+
+  public:
+    Names(const Store &from, U directory) : store(from)
+    {
+        for (U i = store.Next(directory, 1); i != Invalid; i = store.Next(directory, i + 1))
+            Add(i);
+    }
+    void Add(U node)
+    {
+        slots.emplace(Hash(store.nodes[node].name), node);
+        if (*store.nodes[node].alias)
+            slots.emplace(Hash(store.nodes[node].alias), node);
+    }
+    bool Has(const char *name) const
+    {
+        const auto range = slots.equal_range(Hash(name));
+        for (auto it = range.first; it != range.second; ++it)
+            if (const auto &n = store.nodes[it->second]; Equal(n.name, name) || (*n.alias && Equal(n.alias, name)))
+                return true;
+        return false;
+    }
+};
 Store &System()
 {
     static Store system;
@@ -183,6 +245,10 @@ void Store::Flush()
 // open handle holds its file again, as Session::Open made it.
 void Store::StateBind()
 {
+    delete[] owners;
+    owners = new U[capacity];
+    for (U i = 0; i < capacity; ++i)
+        Link(i);
     for (auto &h : handles)
     {
         char held[260];
@@ -207,13 +273,13 @@ bool Store::Live(U node) const
 bool Store::Forget(U node) const
 {
     bool kept = Opened(node);
-    for (U i = 1; i < capacity; ++i)
-        if (nodes[i].used && nodes[i].parent == node && !Forget(i))
+    for (U i = Next(node, 1); i != Invalid; i = Next(node, i + 1))
+        if (!Forget(i))
             kept = true;
     if (kept)
         return false;
     Drop(node);
-    nodes[node] = Node{};
+    Clear(node);
     return true;
 }
 // What the provider says about an entry now.
@@ -245,9 +311,9 @@ void Store::Sync(U directory) const
     if (stamp == nodes[directory].stamp)
         return;
     nodes[directory].stamp = stamp;
-    for (U i = 1; i < capacity; ++i)
+    for (U i = Next(directory, 1); i != Invalid; i = Next(directory, i + 1))
     {
-        if (!nodes[i].used || nodes[i].parent != directory || !nodes[i].upper)
+        if (!nodes[i].upper)
             continue;
         char child[260];
         Volume::Entry entry;
@@ -336,7 +402,7 @@ U Store::ChangeMedium(char letter)
             {
                 Drop(n);
                 delete[] nodes[n].data;
-                nodes[n] = Node{};
+                Clear(n);
             }
         delete[] gone;
     }
@@ -344,24 +410,19 @@ U Store::ChangeMedium(char letter)
     {
         // The letter is no drive any more.
         if (volume.root != Invalid)
-            nodes[volume.root] = Node{};
+            Clear(volume.root);
         volume = Drives{};
         return 0;
     }
     if (volume.root == Invalid)
     {
-        U node = Invalid;
-        for (U n = 1; n < capacity; ++n)
-            if (!nodes[n].used)
-            {
-                node = n;
-                break;
-            }
+        const U node = Next(Unused, 1);
         if (node == Invalid)
             return 8;
         auto &root = nodes[node];
         root = Node{};
         root.used = true;
+        Link(node);
         root.attributes = 16;
         root.identity = next_identity++;
         root.name[0] = char('A' + i);
@@ -447,13 +508,7 @@ U Store::Borrow(U parent, const char *name) const
     SystemTree::Entry entry;
     if (!backend->Find(path, entry))
         return Invalid;
-    U node = Invalid;
-    for (U i = 1; i < capacity; ++i)
-        if (!nodes[i].used)
-        {
-            node = i;
-            break;
-        }
+    const U node = Next(Unused, 1);
     if (node == Invalid)
         return Invalid;
     auto &n = nodes[node];
@@ -461,6 +516,7 @@ U Store::Borrow(U parent, const char *name) const
     n.used = true;
     n.identity = next_identity++;
     n.parent = parent;
+    Link(node);
     n.attributes = entry.attributes ? entry.attributes : 128;
     n.size = entry.size;
     n.origin = true;
@@ -486,13 +542,7 @@ U Store::Adopt(U parent, const char *name) const
     Volume::Entry entry;
     if (!backend->Find(path, entry))
         return Invalid;
-    U node = Invalid;
-    for (U i = 1; i < capacity; ++i)
-        if (!nodes[i].used)
-        {
-            node = i;
-            break;
-        }
+    const U node = Next(Unused, 1);
     if (node == Invalid)
         return Invalid;
     auto &n = nodes[node];
@@ -500,6 +550,7 @@ U Store::Adopt(U parent, const char *name) const
     n.used = true;
     n.identity = next_identity++;
     n.parent = parent;
+    Link(node);
     n.attributes = entry.attributes ? entry.attributes : 128;
     n.size = entry.size;
     n.upper = !entry.tombstone;
@@ -528,14 +579,13 @@ void Store::Fill(U directory) const
     if (!Path(directory, path))
         return;
     Volume::Entry entry;
+    Names known(*this, directory);
     for (U index = 0; backend->Child(path, index, entry); ++index)
     {
-        bool known = false;
-        for (U i = 1; i < capacity && !known; ++i)
-            known = nodes[i].used && nodes[i].parent == directory &&
-                    (Equal(nodes[i].name, entry.name) || (*nodes[i].alias && Equal(nodes[i].alias, entry.name)));
-        if (!known)
-            Adopt(directory, entry.name);
+        if (known.Has(entry.name))
+            continue;
+        if (const U node = Adopt(directory, entry.name); node != Invalid)
+            known.Add(node);
     }
 }
 void Store::Populate(U directory) const
@@ -551,14 +601,13 @@ void Store::Populate(U directory) const
     if (!Path(directory, path))
         return;
     SystemTree::Entry entry;
+    Names known(*this, directory);
     for (U index = 0; backend->Child(path, index, entry); ++index)
     {
-        bool known = false;
-        for (U i = 1; i < capacity && !known; ++i)
-            known = nodes[i].used && nodes[i].parent == directory &&
-                    (Equal(nodes[i].name, entry.name) || (*nodes[i].alias && Equal(nodes[i].alias, entry.name)));
-        if (!known)
-            Borrow(directory, entry.name);
+        if (known.Has(entry.name))
+            continue;
+        if (const U node = Borrow(directory, entry.name); node != Invalid)
+            known.Add(node);
     }
 }
 // Borrowed file bytes are a cache of the tree and can always be read again.
@@ -678,10 +727,8 @@ void Store::Notify(U directory, U change) const
 U Store::Child(U parent, const char *name) const
 {
     U alias = Invalid;
-    for (U i = 1; i < capacity; ++i)
+    for (U i = Next(parent, 1); i != Invalid; i = Next(parent, i + 1))
     {
-        if (!nodes[i].used || nodes[i].parent != parent)
-            continue;
         if (Equal(nodes[i].name, name))
             return nodes[i].tombstone ? Invalid : i;
         // A borrowed entry also answers to the 8.3 alias the tree recorded.
@@ -772,15 +819,14 @@ U Store::New(U parent, const char *name, U attributes, U &node)
     // A tombstone hides a tree entry the guest removed; recreating that name
     // reuses its slot, so the tree cannot reappear underneath the new file.
     bool hidden = false;
-    for (U i = 1; i < capacity; ++i)
-        if (nodes[i].used && nodes[i].tombstone && nodes[i].parent == parent && Equal(nodes[i].name, name))
+    for (U i = Next(parent, 1); i != Invalid; i = Next(parent, i + 1))
+        if (nodes[i].tombstone && Equal(nodes[i].name, name))
         {
-            nodes[i] = Node{};
+            Clear(i);
             hidden = true;
             break;
         }
-    for (U i = 1; i < capacity; ++i)
-        if (!nodes[i].used)
+    if (const U i = Next(Unused, 1); i != Invalid)
         {
             auto &n = nodes[i];
             n = Node{};
@@ -792,6 +838,7 @@ U Store::New(U parent, const char *name, U attributes, U &node)
             n.opaque = hidden && (attributes & 16);
             n.identity = next_identity++;
             n.parent = parent;
+            Link(i);
             n.attributes = attributes;
             strcpy(n.name, name);
             n.times[0]=CurrentTime();n.times[1]=AccessTime(n.times[0]);n.times[2]=WriteTime(n.times[0]);
@@ -809,7 +856,7 @@ U Store::New(U parent, const char *name, U attributes, U &node)
                     error = backend->Create(path, attributes, (attributes & 16) != 0, entry);
                 if (error)
                 {
-                    n = Node{};
+                    Clear(i);
                     return error;
                 }
                 n.upper = true;
@@ -891,16 +938,13 @@ U Store::PromoteTree(U id)
     Populate(id);
     // A node table that is full has not taken every entry of the directory
     // in; moving it then would lose the rest.
-    bool room = false;
-    for (U i = 1; i < capacity && !room; ++i)
-        room = !nodes[i].used;
-    if (!room)
+    if (Next(Unused, 1) == Invalid)
         return 5;
     if (const U error = Promote(id))
         return error;
-    for (U i = 1; i < capacity; ++i)
+    for (U i = Next(id, 1); i != Invalid; i = Next(id, i + 1))
     {
-        if (!nodes[i].used || nodes[i].tombstone || nodes[i].parent != id)
+        if (nodes[i].tombstone)
             continue;
         if (Opened(i))
             return 32;
@@ -1007,8 +1051,8 @@ U Store::Remove(const char *path, bool directory)
     if (directory && Live(id))
         Sync(id);
     Populate(id);
-    for (U i = 1; i < capacity; ++i)
-        if (nodes[i].used && !nodes[i].tombstone && nodes[i].parent == id)
+    for (U i = Next(id, 1); i != Invalid; i = Next(id, i + 1))
+        if (!nodes[i].tombstone)
             return 145;
     const bool borrowed = n.origin;
     if (Persistent(id))
@@ -1031,16 +1075,16 @@ U Store::Remove(const char *path, bool directory)
     // Only tombstones are left below a directory that goes; its own tombstone
     // hides the tree below it from now on.
     if (directory)
-        for (U i = 1; i < capacity; ++i)
-            if (nodes[i].used && nodes[i].parent == id)
-                nodes[i] = Node{};
-    n = Node{};
+        for (U i = Next(id, 1); i != Invalid; i = Next(id, i + 1))
+            Clear(i);
+    Clear(id);
     // The tree still holds the entry, so the slot stays as a tombstone.
     if (borrowed)
     {
         n.used = true;
         n.tombstone = true;
         n.parent = parent;
+        Link(id);
         n.attributes = directory ? 16u : 128u;
         strcpy(n.name, name);
     }
@@ -1137,7 +1181,7 @@ U Store::Rename(const char *source, const char *destination, bool replace)
             Drop(existing);
         }
         else { bytes -= nodes[existing].size;delete[] nodes[existing].data; }
-        nodes[existing] = {};
+        Clear(existing);
     }
     // A tombstone under the destination name hides a tree entry the guest
     // removed. The moved entry takes that name over; Child answers with the
@@ -1146,10 +1190,10 @@ U Store::Rename(const char *source, const char *destination, bool replace)
     // DeleteFile(target) + MoveFile(temp, target) when it replaces a file of
     // the tree).
     bool hidden = replaced_tree;
-    for (U i = 1; i < capacity; ++i)
-        if (i != id && nodes[i].used && nodes[i].tombstone && nodes[i].parent == parent && Equal(nodes[i].name, name))
+    for (U i = Next(parent, 1); i != Invalid; i = Next(parent, i + 1))
+        if (i != id && nodes[i].tombstone && Equal(nodes[i].name, name))
         {
-            nodes[i] = Node{};
+            Clear(i);
             hidden = true;
         }
     const U source_parent = nodes[id].parent;
@@ -1182,6 +1226,7 @@ U Store::Rename(const char *source, const char *destination, bool replace)
     if (hidden && (nodes[id].attributes & 16))
         nodes[id].opaque = true;
     nodes[id].parent = parent;
+    Link(id);
     strcpy(nodes[id].name, name);
     // Under its new name the tree holds nothing of the moved directory: what
     // goes from it later needs no tombstone.
@@ -1231,8 +1276,8 @@ U Store::Enumerate(U directory, U index, U &node) const
     if (!index && Live(directory))
         Sync(directory);
     Populate(directory);
-    for (U i = 1; i < capacity; ++i)
-        if (nodes[i].used && !nodes[i].tombstone && nodes[i].parent == directory && !index--)
+    for (U i = Next(directory, 1); i != Invalid; i = Next(directory, i + 1))
+        if (!nodes[i].tombstone && !index--)
         {
             node = i;
             return 0;
@@ -1245,12 +1290,13 @@ U Store::EnumerateNext(U directory, U &cursor, U &node) const
     if (!cursor && Live(directory)) Sync(directory);
     Populate(directory);
     if (!cursor) cursor=1;
-    while (cursor<capacity) {
-        const U i=cursor++;
-        if (nodes[i].used && !nodes[i].tombstone && nodes[i].parent==directory) {
-            node=i;return 0;
+    for (U i = Next(directory, cursor); i != Invalid; i = Next(directory, i + 1))
+        if (!nodes[i].tombstone) {
+            cursor = i + 1;
+            node = i;
+            return 0;
         }
-    }
+    cursor = capacity;
     return 18;
 }
 U Store::Seed(const char *absolute, const void *data, U size)
@@ -1832,6 +1878,43 @@ U Session::Seek(U handle, long long distance, U method, U &position)
         return 87;
     h->cursor->position = position = base + distance;
     return 0;
+}
+U Session::Image(U handle, U size, const unsigned char *&bytes, U &done)
+{
+    bytes = nullptr;
+    done = 0;
+    auto *h = Handle(handle);
+    if (h && !h->null_device && h->node != Invalid && (h->access & 1) && size)
+    {
+        auto &n = store.nodes[h->node];
+        bool plain = n.upper && n.size == size && !h->cursor->position && store.DriveOf(h->node) == 2;
+        for (const auto &lock : store.locks) plain = plain && !(lock.owner && lock.node == h->node);
+        char path[260];
+        auto *backend = plain ? store.Provider(h->node) : nullptr;
+        if (backend && store.Path(h->node, path)) bytes = backend->View(path, size);
+        if (bytes)
+        {
+            n.times[1] = AccessTime(CurrentTime());
+            done = size;
+            return 0;
+        }
+    }
+    auto *copy = new unsigned char[size];
+    const U error = Read(handle, copy, size, done);
+    if (error) delete[] copy;
+    else bytes = copy;
+    return error;
+}
+void FreeImage(const unsigned char *bytes)
+{
+    if (!bytes) return;
+    auto *backend = Volume::Mounted('C');
+    if (!backend || !backend->Unview(bytes)) delete[] bytes;
+}
+bool ImageInFile(const unsigned char *bytes)
+{
+    auto *backend = Volume::Mounted('C');
+    return bytes && backend && backend->Viewed(bytes);
 }
 U Session::Size(U handle, U &size) const
 {

@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // FEXCore behind X86::Cpu, the engine of 32-bit processes on ARM64: macOS on
-// Apple silicon and Linux (Raspberry Pi 4 and 5, docs/RASPBERRY-PI.md). Native
+// Apple silicon and Linux (docs/RASPBERRY-PI.md, docs/LINUX-ARM64.md). Native
 // host code. The FEX patches it relies on are in fex/patches/.
 //
 // Every processor owns a context of FEXCore with one guest thread and a
 // reserved 4 GiB window of host address space; the patched FEX adds the window
 // base to every guest address (fex/patches/0002-neo98-guest.patch). Guest
 // rights are kept per 4 KiB page as Win98 knows them; the host may protect
-// 16 KiB pages (Apple silicon, the kernel of a Raspberry Pi 5), so a host page carries the rights all of its four guest pages share
-// and the signal handler carries out the accesses the guest page allows but
-// the host page refuses (see the memory section).
+// 16 KiB pages (Apple silicon, the kernel of a Raspberry Pi 5), so a host page
+// carries the rights all of its four guest pages share and the signal handler
+// carries out the accesses the guest page allows but the host page refuses (see
+// the memory section). Where the host has 4 KiB pages itself, as on a smaller
+// Raspberry Pi, the two are the same page and none of that happens.
 #include "../src/win98_session_arena.h"
 #include "../src/x86_cpu.h"
 #include "../src/x86_state.h"
 
 #include <FEXCore/Config/Config.h>
 #include <FEXCore/Core/Context.h>
+#include <FEXCore/Core/NEO98CodeStore.h>
 #include <FEXCore/Core/CoreState.h>
 #include <FEXCore/Core/HostFeatures.h>
 #include <FEXCore/Core/SignalDelegator.h>
@@ -31,10 +34,12 @@
 #include <unordered_map>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
 #include "host_fex_platform.h"
@@ -120,6 +125,55 @@ bool Debug()
     return on;
 }
 
+// Translated code of earlier starts (FEXCore/Core/NEO98CodeStore.h, the patch
+// 0021 in fex/patches). On Linux only: the boards this port is for translate
+// a hundred times slower than a Mac. NEO98_FEX_STORE=0 goes without it,
+// NEO98_FEX_STORE=verify translates every hit as well and reports a difference
+// ("FEXSTORE mismatch"), NEO98_FEX_STORE_DIR puts the files elsewhere.
+// The files hold translations of the user's own Windows, made on this
+// machine; like drive C: they are not for passing on.
+void OpenCodeStore(const FEXCore::HostFeatures &features)
+{
+    // The identity names the build of the engine a translation belongs to. A
+    // test that compiles this file by itself has none, and no store.
+#if defined(__linux__) && defined(NEO98_FEX_IDENTITY)
+    const char *mode = getenv("NEO98_FEX_STORE"), *given = getenv("NEO98_FEX_STORE_DIR");
+    if (mode && !strcmp(mode, "0"))
+        return;
+    std::string folder;
+    if (given && *given)
+        folder = given;
+    else
+    {
+        const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+        if (cache && *cache)
+            folder = cache;
+        else if (home && *home)
+            folder = std::string(home) + "/.cache";
+        else
+            return;
+        folder += "/neo98/Translations";
+    }
+    for (size_t at = 1; at != std::string::npos;)
+    {
+        at = folder.find('/', at + 1);
+        mkdir(folder.substr(0, at).c_str(), 0700);
+    }
+    constexpr uint64_t store_bytes = 96ull << 20;
+    const bool open = FEXCore::NEO98CodeStore::Open({folder.c_str(), NEO98_FEX_IDENTITY, store_bytes, mode && !strcmp(mode, "verify")}, features);
+    if (!open && Debug())
+        fprintf(stderr, "FEXCPU no code store in %s\n", folder.c_str());
+    if (open && Debug())
+        atexit([] {
+            const auto counts = FEXCore::NEO98CodeStore::Stats();
+            fprintf(stderr, "FEXCPU code store: store_hits=%llu store_reused=%llu stored=%llu refused=%llu mismatches=%llu\n", (unsigned long long)counts.Hits, (unsigned long long)counts.Reused,
+                    (unsigned long long)counts.Stored, (unsigned long long)counts.Refused, (unsigned long long)counts.Mismatches);
+        });
+#else
+    (void)features;
+#endif
+}
+
 void GlobalInit()
 {
     static bool done = false;
@@ -169,6 +223,7 @@ void GlobalInit()
     auto &f = host_features;
     FexPlatform::DetectFeatures(f);
     f.HostType = FEXCore::HostFeatures::HostTypeEnum::Wow64;
+    OpenCodeStore(f);
 
     struct sigaction action = {};
     action.sa_sigaction = SignalHandler;
@@ -235,6 +290,7 @@ class FexCpu final : public Cpu
         {
             return std::nullopt;
         }
+        bool NEO98RunsPlain(uint64_t address) override { return cpu->PlainGate(unsigned(address)); }
         void MarkGuestExecutableRange(FEXCore::Core::InternalThreadState *, uint64_t start, uint64_t length) override
         {
             cpu->MarkCode(start, length);
@@ -421,7 +477,7 @@ class FexCpu final : public Cpu
         const unsigned error = Map(address, size, Prot::Read | Prot::Write);
         if (error) return error;
         device_base = address; device_size = size; device_access = access; device_context = context;
-        for (uint64_t h = address >> host_page_bits; h < (uint64_t(address) + size) >> host_page_bits; ++h) ApplyHost(h);
+        ApplyHosts(address >> host_page_bits, (uint64_t(address) + size - 1) >> host_page_bits);
         return CpuError::Ok;
     }
     const char *StateRefusal() const override { return nullptr; }
@@ -531,6 +587,15 @@ class FexCpu final : public Cpu
                 return static_cast<FexCpu *>(opaque)->access_emulations[rip & 0xffffffffu] >= 4;
             },
             this);
+        ctx->NEO98SetCheckedRange([](void *opaque, uint64_t rip, uint64_t size) -> bool {
+            const auto &cpu = *static_cast<FexCpu *>(opaque);
+            if (!cpu.checked_code_pages)
+                return false;
+            for (uint64_t i = 0; i < size; ++i)
+                if (cpu.access_emulations[(rip + i) & 0xffffffffu] >= 4)
+                    return true;
+            return false;
+        });
         ctx->NEO98SetCodePageLookup(
             [](void *opaque, uint64_t page) -> const uint8_t * {
                 return static_cast<FexCpu *>(opaque)->GuestBytes((unsigned)page);
@@ -618,12 +683,29 @@ class FexCpu final : public Cpu
         }
         return true;
     }
+    // A run of host pages the host allocated as a file, without private bytes
+    // below them: one call for each view, where an image of a DLL is hundreds
+    // of pages. False: page by page with BackShared.
+    bool BackSharedRun(uint64_t first, uint64_t count, uint64_t source)
+    {
+        if (!FexPlatform::AliasFile(WindowHost(first), DirectHost(first), reinterpret_cast<uint8_t *>(source), count << host_page_bits))
+            return false;
+        for (uint64_t h = first; h < first + count; ++h)
+        {
+            host_backed[h] = 1;
+            host_prot[h] = 0xff;
+            shared_source[h] = source + ((h - first) << host_page_bits);
+        }
+        return true;
+    }
     // rest: how many bytes behind this page the caller shares next.
     bool BackShared(uint64_t h, uint64_t source, uint64_t rest)
     {
         if (!FexPlatform::Alias(WindowHost(h), reinterpret_cast<uint8_t *>(source), HostPageBytes(), rest) ||
             !FexPlatform::Alias(DirectHost(h), reinterpret_cast<uint8_t *>(source), HostPageBytes()))
             return false;
+        if (host_backed[h])
+            private_memory.Release(h << host_page_bits, HostPageBytes());
         mprotect(DirectHost(h), HostPageBytes(), PROT_READ | PROT_WRITE);
         host_backed[h] = 1;
         // The window has the rights of the source until ApplyHost sets its own.
@@ -858,11 +940,24 @@ class FexCpu final : public Cpu
                 return CpuError::Map;
             }
         }
+        uint64_t by_page = first; // up to here BackSharedRun was no way
         for (uint64_t h = first; h <= last; ++h)
         {
             const uint64_t page_source = (source - address + (h << host_page_bits));
             if (host_backed[h] && shared_source.count(h))
                 continue;
+            if (h >= by_page)
+            {
+                uint64_t end = h;
+                while (end <= last && !host_backed[end])
+                    ++end;
+                if (end > h && BackSharedRun(h, end - h, page_source))
+                {
+                    h = end - 1;
+                    continue;
+                }
+                by_page = end;
+            }
             if (host_backed[h])
             {
                 // Private guest pages already live in this host page (a
@@ -1683,6 +1778,19 @@ class FexCpu final : public Cpu
 
     // ------------------------------------------------------------ execution
 
+    // A gate that jumps into guest code (Application::ArmCriticalBody) needs
+    // no visit of the host: a program that reads a file byte by byte enters
+    // and leaves a critical section for each. The port invalidates a gate
+    // whenever it writes one.
+    bool PlainGate(unsigned rip)
+    {
+        // In 16-bit code the jump would be another instruction.
+        if (rip - gate.begin >= gate.end - gate.begin || ((rip - gate.begin) & 15) || (until && rip == until) ||
+            !FEXCore::Core::CPUState::GetSegmentFromIndex(State(), State().cs_idx)->D)
+            return false;
+        uint8_t code = 0;
+        return Read(rip, &code, 1) == CpuError::Ok && code == 0xe9;
+    }
     // The syscall handler of FEXCore: a hooked address (gate range or the
     // "until" of Run) or INT 2Eh. The guest registers lie in the state.
     void OnSyscall()
@@ -1822,13 +1930,18 @@ class FexCpu final : public Cpu
         if (now - stat_last_ns < 1000000000ull)
             return;
         const auto &f = NEO98FexStats;
-        fprintf(stderr, "FEXSTATS t=%.1f compiles=%llu jit_ms=%.1f clears=%llu invalidations=%llu kib=%llu smc_drops=%llu emulations=%llu write_faults=%llu span_ms=%.1f cpu=%p faults=%llu exits=%llu budget_exits=%llu\n",
+        const auto store = FEXCore::NEO98CodeStore::Stats();
+        fprintf(stderr, "FEXSTATS t=%.1f compiles=%llu jit_ms=%.1f clears=%llu invalidations=%llu kib=%llu smc_drops=%llu emulations=%llu write_faults=%llu span_ms=%.1f cpu=%p faults=%llu exits=%llu budget_exits=%llu store_hits=%llu store_reused=%llu store_misses=%llu stored=%llu refused=%llu mismatches=%llu store_ms=%.1f store_kib=%llu all_compiles=%llu all_jit_ms=%.1f\n",
                     now / 1e9, (unsigned long long)(f.Compiles - stat_compiles), (f.CompileNs - stat_compile_ns) / 1e6,
                     (unsigned long long)(f.Clears - stat_clears), stat_invalidations - stat_seen_invalidations,
                     (stat_invalidated - stat_seen_invalidated) >> 10, (unsigned long long)(smc_drops - stat_drops),
                     emulations - stat_emulations, write_faults - stat_write_faults, (now - stat_last_ns) / 1e6,
                     static_cast<void *>(this), memory_faults - stat_faults,
-                    jit_exits - stat_jit_exits, budget_exits - stat_budget_exits);
+                    jit_exits - stat_jit_exits, budget_exits - stat_budget_exits,
+                    // since the start of the host, all processes
+                    (unsigned long long)store.Hits, (unsigned long long)store.Reused, (unsigned long long)store.Misses, (unsigned long long)store.Stored,
+                    (unsigned long long)store.Refused, (unsigned long long)store.Mismatches, store.LoadNs / 1e6,
+                    (unsigned long long)store.StoredBytes >> 10, (unsigned long long)f.Compiles, f.CompileNs / 1e6);
         stat_last_ns = now;
         stat_compiles = f.Compiles;
         stat_compile_ns = f.CompileNs;

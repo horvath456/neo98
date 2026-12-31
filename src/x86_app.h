@@ -870,7 +870,7 @@ private:
         bool gdi_cares = false; // KERNEL32 ordinal 23, GDIReallyCares
         char path[260] = {};
         Pe32::Image *pe = nullptr;
-        unsigned char *file = nullptr;
+        const unsigned char *file = nullptr; // Files::Session::Image
         // Bytes of the guest PE header page at handle, zero when there is none. Only a native provider carries one; a real image is its own.
         unsigned header_bytes = 0;
     } modules[ModuleCapacity];
@@ -896,6 +896,7 @@ private:
     bool collecting_modules = false, modules_terminated = false;
     struct LibraryExEnvironment;
     unsigned ModuleApi(ApiName, const unsigned *);
+    void CopyImageFiles();
     unsigned NullModuleIndex();
     unsigned ResourceApi(ApiName, const unsigned *);
     bool ResourceName(unsigned, Pe32::Image::ResourceKey &, unsigned short (&)[260]);
@@ -916,7 +917,7 @@ private:
     {
         unsigned handle = 0, base = 0, size = 0;
         Pe32::Image *pe = nullptr;
-        unsigned char *file = nullptr;
+        const unsigned char *file = nullptr; // Files::Session::Image
         char path[260] = {};
         // A view the program mapped itself and named with bit 0 set: the
         // view stays the program's (src/x86_datafile.cpp).
@@ -981,6 +982,7 @@ private:
     // answers false for every call it does not take, and then the gate hook
     // stops the run the way it always did.
     bool FastGate(unsigned gate);
+    bool BodiesUncounted() const;
     // Off, every gate keeps the ordinary stop. The host runner offers the
     // switch so one binary can measure both ways
     // (tools/probe_application.cpp, --no-fast-gates).
@@ -3297,6 +3299,7 @@ private:
     unsigned ActivateWindow(unsigned, bool mouse = false);
     bool ForegroundPermission();
     unsigned ActivateInQueue(unsigned queue, unsigned hwnd, unsigned flags, unsigned other = 0);
+    bool CancelQueueCapture(unsigned queue);
     void DeactivateQueue(unsigned by, unsigned window);
     // carried: the number of a request another queue posted to this one,
     // which this call carries out; 0 for a new request.
@@ -4272,6 +4275,11 @@ private:
     };
     ExceptionTask &ExceptionState() { return threads[current_thread].exceptions; }
     unsigned current_thread = 0, next_thread_id = 2, threads_created = 1, scheduler_cursor = 0;
+    // One more than the highest slot of threads in use when thread_top_of
+    // threads had been created (ThreadTop).
+    unsigned thread_top = 1, thread_top_of = 0;
+    unsigned ThreadTop();
+    unsigned ThreadInTurn(unsigned n, unsigned top) const { return ((scheduler_cursor < top ? scheduler_cursor : 0) + n) % top; }
     unsigned control_scan_period = 48;
     unsigned long long control_scan_due = 0;
     unsigned budget = 0;
@@ -4699,9 +4707,13 @@ public:
     // Set while ComposeQuiet asks who else is runnable; see ComposeDue.
     static bool compose_probe;
     bool AnyRunnable();
+    bool AnyRunnable(bool ready, const Application *app = nullptr, unsigned thread = 0);
     unsigned ThreadEip(unsigned index); // EIP of a thread, live or from its saved context
     // Any thread of this process or of a live descendant is runnable.
     bool SystemRunnable();
+    // Turns begun in this process, for the host: after a Pump that ran none
+    // nothing waits for the processor, and the host waits for its devices
+    // without a second question to every thread (SystemRunnable).
     bool AnyRunnableExcept(const Application *app, unsigned thread);
     void ComposeIfQuiet();
     bool ComposeQuiet();

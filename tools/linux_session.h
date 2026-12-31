@@ -363,9 +363,12 @@ class Session
                 return HostRegistry::ReadGuestFile(files, path, bytes);
             }, error)) { fprintf(stderr, "Neo98: %s\n", error.c_str()); return false; }
         }
+#ifndef __aarch64__
         // A saved machine names the imported tables instead of carrying
-        // them, as on macOS (MachineState::ImportedRegion).
+        // them, as on macOS (MachineState::ImportedRegion). The programs for
+        // ARM64 keep no saved states.
         HostWindowsData::RegisterStateData();
+#endif
 #endif
         RegistryFile::Attach(argc, argv, drives.drive_c ? drives.drive_c : root);
         // The date and time set in an earlier run, beside the journal.

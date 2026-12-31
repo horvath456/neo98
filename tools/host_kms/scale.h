@@ -58,6 +58,8 @@ inline void Enlarge(uint32_t *target, size_t stride, unsigned width, unsigned he
                 const Step &c = columns[x];
                 row[x] = Mix(a[c.first], a[c.second], b[c.first], b[c.second], c.part, below);
             }
+        else if (width == from_width)
+            for (unsigned x = 0; x < width; ++x) row[x] = a[x] & 0xffffff; // several pixels at a time
         else
             for (unsigned x = 0; x < width; ++x)
             {

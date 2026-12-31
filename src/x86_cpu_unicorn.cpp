@@ -5,6 +5,7 @@
 #if defined(__APPLE__) || defined(__linux__)
 #include <dlfcn.h>
 #include <stdio.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #endif
 #include <stdint.h>
@@ -149,9 +150,10 @@ class UnicornCpu final : public Cpu
 
     ~UnicornCpu() override
     {
-        free(host_maps);
         if (uc)
             uc_close(uc);
+        ForgetHost(0, 1ull << 32);
+        free(host_maps);
         while (traces)
         {
             Trace *next = traces->next;
@@ -160,24 +162,38 @@ class UnicornCpu final : public Cpu
         }
     }
     CpuBackend Backend() const override { return CpuBackend::Unicorn; }
-    // Saved states (src/x86_state.h). Unicorn does not say which of its
-    // regions the caller backs with bytes of its own, so MapHost and Unmap
-    // keep that list here.
+    // The host bytes behind the guest's pages. Unicorn does not say which
+    // region the caller backs with bytes of its own, which a saved state has
+    // to know (src/x86_state.h).
+    //
+    // The private pages are in the list too, with memory this class
+    // allocates. Unicorn gives a part of a region other rights by making the
+    // region anew, and it copies the bytes of a region it allocated itself,
+    // all of them, twice. A Win16 process changes the rights of its segments
+    // one by one inside one region of 30 MB, so its start copied more than a
+    // gigabyte. Memory the caller brings stays where it is.
+    struct Block
+    {
+        unsigned char *host;
+        unsigned long long bytes, live; // live: still mapped somewhere
+    };
     struct HostMap
     {
         unsigned long long begin, end;
         unsigned char *host;
+        Block *block; // null for bytes MapHost shares
     };
     HostMap *host_maps = nullptr;
     unsigned host_map_count = 0, host_map_capacity = 0;
-    void NoteHost(unsigned long long begin, unsigned long long end, unsigned char *host)
+    unsigned last_host_map = 0; // where Read found the last page
+    void NoteHost(unsigned long long begin, unsigned long long end, unsigned char *host, Block *block = nullptr)
     {
         if (host_map_count == host_map_capacity)
         {
             host_map_capacity = host_map_capacity ? host_map_capacity * 2 : 64;
             host_maps = static_cast<HostMap *>(realloc(host_maps, host_map_capacity * sizeof(HostMap)));
         }
-        host_maps[host_map_count++] = {begin, end, host};
+        host_maps[host_map_count++] = {begin, end, host, block};
     }
     void ForgetHost(unsigned long long begin, unsigned long long end)
     {
@@ -190,16 +206,53 @@ class UnicornCpu final : public Cpu
             // What is left of the mapping in front of and behind the range.
             host_maps[i].begin = host_maps[i].end = 0;
             if (map.begin < begin)
-                NoteHost(map.begin, begin, map.host);
+                NoteHost(map.begin, begin, map.host, map.block);
             if (map.end > end)
-                NoteHost(end, map.end, map.host + (end - map.begin));
+                NoteHost(end, map.end, map.host + (end - map.begin), map.block);
+            if (map.block)
+            {
+                const unsigned long long first = map.begin < begin ? begin : map.begin, last = map.end > end ? end : map.end;
+                Release(map.block, map.host + (first - map.begin), last - first);
+            }
         }
         unsigned kept = 0;
         for (unsigned i = 0; i < host_map_count; ++i)
             if (host_maps[i].end > host_maps[i].begin)
                 host_maps[kept++] = host_maps[i];
         host_map_count = kept;
+        last_host_map = 0;
     }
+#if defined(__APPLE__) || defined(__linux__)
+    // Zeroed pages; the kernel provides each when it is first touched.
+    static Block *Allocate(unsigned long long bytes)
+    {
+        void *host = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+        if (host == MAP_FAILED)
+            return nullptr;
+        auto *block = new Block;
+        *block = {static_cast<unsigned char *>(host), bytes, bytes};
+        return block;
+    }
+    // A part of a block is unmapped: its whole host pages go back at once,
+    // the block with its last part.
+    static void Release(Block *block, unsigned char *host, unsigned long long bytes)
+    {
+        block->live -= bytes;
+        if (!block->live)
+        {
+            munmap(block->host, block->bytes);
+            delete block;
+            return;
+        }
+        const uintptr_t mask = uintptr_t(getpagesize()) - 1, first = (uintptr_t(host) + mask) & ~mask,
+                        last = (uintptr_t(host) + bytes) & ~mask;
+        if (last > first)
+            madvise(reinterpret_cast<void *>(first), last - first, MADV_DONTNEED);
+    }
+#else
+    static Block *Allocate(unsigned long long) { return nullptr; }
+    static void Release(Block *, unsigned char *, unsigned long long) {}
+#endif
     DeviceAccess device_access = nullptr;
     void *device_context = nullptr;
     unsigned device_base = 0;
@@ -241,6 +294,8 @@ class UnicornCpu final : public Cpu
                 for (unsigned i = 0; i < host_map_count; ++i)
                 {
                     const auto &map = host_maps[i];
+                    if (map.block)
+                        continue;
                     if (at >= map.begin && at < map.end)
                     {
                         host = map.host + (at - map.begin);
@@ -403,7 +458,19 @@ class UnicornCpu final : public Cpu
 
     unsigned Map(unsigned address, unsigned size, unsigned prot) override
     {
+#if defined(__APPLE__) || defined(__linux__)
+        Block *block = size ? Allocate(size) : nullptr;
+        if (size && !block)
+            return CpuError::NoMemory;
+        const unsigned error = uc_mem_map_ptr(uc, address, size, prot, block ? block->host : nullptr);
+        if (!error)
+            NoteHost(address, (unsigned long long)address + size, block->host, block);
+        else if (block)
+            Release(block, block->host, block->bytes);
+        return error;
+#else
         return uc_mem_map(uc, address, size, prot);
+#endif
     }
     unsigned MapHost(unsigned address, unsigned size, unsigned prot, void *host) override
     {
@@ -428,6 +495,20 @@ class UnicornCpu final : public Cpu
     }
     unsigned Read(unsigned address, void *out, unsigned size) override
     {
+        // Most reads are a word or a structure of the guest inside one
+        // mapping, which the host reaches without asking the engine.
+        for (unsigned n = 0; n < host_map_count; ++n)
+        {
+            const unsigned i = !n ? last_host_map : n <= last_host_map ? n - 1 : n;
+            const HostMap &map = host_maps[i];
+            if (address < map.begin || address >= map.end)
+                continue;
+            if ((unsigned long long)address + size > map.end)
+                break;
+            memcpy(out, map.host + (address - map.begin), size);
+            last_host_map = i;
+            return CpuError::Ok;
+        }
         return uc_mem_read(uc, address, out, size);
     }
     unsigned Write(unsigned address, const void *data, unsigned size) override

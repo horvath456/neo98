@@ -67,6 +67,13 @@ struct Backend
     // file another side has open.
     virtual void Retain(const char *absolute) { (void)absolute; }
     virtual void Release(const char *absolute) { (void)absolute; }
+    // The `size` bytes of a file in place, without a copy, or nullptr: the
+    // caller reads the file then. They stay what they were however the file
+    // changes, until Unview takes them back; it answers whether the bytes
+    // are such a view.
+    virtual const unsigned char *View(const char *absolute, U size) { (void)absolute; (void)size; return nullptr; }
+    virtual bool Unview(const unsigned char *bytes) { (void)bytes; return false; }
+    virtual bool Viewed(const unsigned char *bytes) { (void)bytes; return false; }
     virtual U SetAttributes(const char *absolute, U attributes) = 0;
     virtual U SetTimes(const char *absolute, const Files::TimeStamp *times) = 0;
     // Real figures of the medium in bytes, before any FAT32 capping.

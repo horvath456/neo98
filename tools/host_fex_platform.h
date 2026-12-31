@@ -18,6 +18,7 @@
 #include <pthread.h>
 #include <sys/sysctl.h>
 #elif defined(__linux__) && defined(__aarch64__)
+#include "../src/linux_shared_memory.h"
 #include <asm/hwcap.h>
 #include <asm/sigcontext.h>
 #include <linux/falloc.h>
@@ -56,6 +57,9 @@ inline bool Alias(uint8_t *target, uint8_t *source, uint64_t bytes, uint64_t = 0
                          reinterpret_cast<mach_vm_address_t>(source), FALSE, &current, &maximum,
                          VM_INHERIT_NONE) == KERN_SUCCESS;
 }
+
+// macOS shows any pages of the host twice (Alias).
+inline bool AliasFile(uint8_t *, uint8_t *, uint8_t *, uint64_t) { return false; }
 
 // The private pages of one processor, in its window and in its direct view.
 class PrivateMemory
@@ -192,6 +196,20 @@ inline bool Alias(uint8_t *target, uint8_t *source, uint64_t bytes, uint64_t res
     while (run < bytes + rest && !Shared(source + run, bytes))
         run += bytes;
     return Share(source, run) && Duplicate(target, source, bytes);
+}
+
+// Pages the host allocated as a memory file itself (LinuxSharedMemory), readable
+// and writable at both addresses. False for any others.
+inline bool AliasFile(uint8_t *window, uint8_t *direct, uint8_t *source, uint64_t bytes)
+{
+    int file = -1;
+    uint64_t offset = 0;
+    if (!LinuxSharedMemory::Find(source, bytes, file, offset) || offset % uint64_t(sysconf(_SC_PAGESIZE)))
+        return false;
+    for (uint8_t *view : {window, direct})
+        if (mmap(view, bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, file, off_t(offset)) == MAP_FAILED)
+            return false;
+    return true;
 }
 
 // The private pages of one processor are a file in memory, each at the offset

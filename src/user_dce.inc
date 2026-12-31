@@ -177,7 +177,7 @@ void RefreshWindowDCs()
         if (auto *e = ClassEntry(w)) if (e->target == h && !Held(w, e->dc)) RefreshDC(h, w, e->dc, nullptr);
     };
     if (desktop.used) refresh(Desktop, desktop);
-    for (unsigned i = 0; i < MaxWindows; ++i)
+    for (unsigned i = 0; i < window_top; ++i)
         if (windows[i].used && (windows[i].leases || windows[i].own_dc || (windows[i].class_style & ClassDC)))
             refresh(Handle(i), windows[i]);
 }
@@ -328,7 +328,7 @@ void LockCheckAll()
         if (auto *e = ClassEntry(w)) if (e->target == h && !Held(w, e->dc)) LockCheckDC(h, e->dc);
     };
     if (desktop.used) check(Desktop, desktop);
-    for (unsigned i = 0; i < MaxWindows; ++i) if (windows[i].used) check(Handle(i), windows[i]);
+    for (unsigned i = 0; i < window_top; ++i) if (windows[i].used) check(Handle(i), windows[i]);
 }
 // Start collecting DCE bounds for the first saved-pixel record; stop after
 // the last is removed.

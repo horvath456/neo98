@@ -822,6 +822,7 @@ struct Machine
         guests.count = Processes(first, guests.processes, ProcessCapacity);
         Application **processes = guests.processes;
         const unsigned count = guests.count;
+        for (unsigned p = 0; p < count; ++p) processes[p]->CopyImageFiles();
         // What the providers of the drives and the journal of the registry
         // still hold in memory goes to the files: the copy of the write
         // layers and of the journal that belongs to this state is taken
@@ -1048,6 +1049,8 @@ struct Machine
             if (t.state_resumed && !t.pending && t.block == 3 && t.deadline)
                 t.sleep_after_call = t.deadline;
         }
+        a.thread_top_of = 0; // the threads are new ones (ThreadTop)
+        User::ForgetWindowHints(); // and so are the windows
         unsigned long long flat = 0;
         a.win16_flat_template = nullptr;
         if (!Get64(source, flat) || (flat && !LoadContext(*a.cpu, a.win16_flat_template, source)))

@@ -176,6 +176,27 @@ list. Neo98 does the same now. A caption click also stayed behind, because
 of the owner pass of the order ([WINDOW-ORDER.md](WINDOW-ORDER.md)). Test:
 `tools/test_explorer_raise_host.py`.
 
+## The capture of the queue that loses the foreground
+
+USER begins the deactivation of a queue with `WM_CANCELMODE` for the window
+that holds the queue's mouse capture, before `WM_NCACTIVATE` and the rest
+(USER.EXE of Windows 98 SE; an activation inside the queue sends
+none). `DefWindowProc` gives the capture back and ends a menu or a scroll of
+that window. Neo98 left the capture with the queue. Explorer's Start menu
+holds the capture while it is open, and all Explorer threads share one
+message filter for their menus: a folder window that finished loading over
+the open Start menu took the menu out of that filter from its own thread,
+where the menu's capture cannot be released, and then came to the front.
+From then on every click on the taskbar went to the closed menu.
+`Application::CancelQueueCapture` sends the message wherever a queue loses
+the foreground. Test: `tools/test_foreground_capture_host.py`
+(`tools/foreground_capture_fixture.c`).
+
+One case stays as Explorer makes it: a folder window that loads behind the
+open Start menu, without coming to the front, still takes the menu out of the
+filter. The menu stays open and deaf until a click on the desktop or on
+another window's caption takes the foreground.
+
 ## A click on a disabled window
 
 A window that its modal box disabled answers the window search of a press

@@ -15,8 +15,9 @@
 //
 // The native processor of Linux x86-64 runs the guest in a space of its own
 // and can only show it pages of a file there. Its MapHost copies any other
-// bytes instead of sharing them. So on Linux x86-64 the block is a memory file
-// (linux_shared_memory.h), whichever engine the process has.
+// bytes instead of sharing them. FEXCore on Linux ARM64 maps guest memory
+// twice, which Linux allows for files only. So on Linux the block is a memory
+// file (linux_shared_memory.h), whichever engine the process has.
 // NEO98_SHARED_MEMORY_POSIX takes the allocator's way there too, for the test
 // of that way (tools/test_cpu_ring_alias.py).
 #pragma once
@@ -24,7 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <unistd.h>
-#if defined(__linux__) && defined(__x86_64__) && !defined(NEO98_SHARED_MEMORY_POSIX)
+#if defined(__linux__) && !defined(NEO98_SHARED_MEMORY_POSIX)
 #include "linux_shared_memory.h"
 #define NEO98_SHARED_MEMORY_FILE 1
 #endif

@@ -879,6 +879,13 @@ unsigned ServeControlPaints();
 // handle or zero; ServeDragIcons asks each window once and remembers it.
 unsigned ServeDragIcons();
 bool PendingControlPaint();
+// A thread begins (true) or ends (false) a turn: between two turns USER keeps
+// what it found out about the windows of a task (TaskOwes, src/user.cpp).
+// Answers what was set before. A walk over the threads inside a turn that
+// runs no guest code may close the turn for its time.
+bool TaskTurn(bool open);
+// After a load of a saved state: the windows and the screen are other ones.
+void ForgetWindowHints();
 // UpdateWindow for a native control: it paints now if it owes a paint.
 void UpdateControl(HWND);
 const unsigned char *Pixels();
@@ -894,6 +901,14 @@ using HostScanout = bool (*)(void *, const unsigned char *, bool read);
 using HostScanoutView = const unsigned char *(*)(const unsigned char *, int width, int height);
 void SetHostScanoutProvider(void *, HostScanout, HostScanoutView = nullptr);
 bool DeferScreenRead();
+// For a host that shows fewer pictures than USER composes: the frame of a
+// desktop is copied from the screen when Pixels reads it, not after every
+// Render. The host calls Render before it reads, as all hosts do.
+void SetLatePublishing(bool on);
+// Which bands of PublishedBandRows rows of the picture Pixels answers changed
+// since the last call; the last band stands for all rows below it as well.
+constexpr unsigned PublishedBands = 256, PublishedBandRows = 32;
+void TakePublishedBands(unsigned char *bands);
 // The full colours behind a 16-bit screen that the GPU dithered, or false
 // (Gpu::Backend::FullColor). The host image shows them; programs read the
 // 16-bit pixels.

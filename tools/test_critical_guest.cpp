@@ -43,6 +43,8 @@ int main(int argc, char **argv)
     X86::Application::fast_gates = !strcmp(argv[3], "fast");
     X86::Application app(nullptr);
     assert(app.Start(exe.data(), exe.size(), font.data(), font.size(), "CRITICAL.EXE"));
+    // An engine that runs the guest code of a gate without the host seeing it.
+    const bool uncounted = app.BodiesUncounted();
     for (unsigned n = 0; n < 50000000 && app.Status() != X86::Application::Exited &&
                          app.Status() != X86::Application::Failed;
          ++n)
@@ -58,8 +60,8 @@ int main(int argc, char **argv)
         if (!strcmp(app.imports[i].name, "EnterCriticalSection")) enter += app.imports[i].calls;
         if (!strcmp(app.imports[i].name, "LeaveCriticalSection")) leave += app.imports[i].calls;
     }
-    printf("CRITICAL mode=%s counter=%u collisions=%u long_rounds=%u guest=%llu fast=%llu slow=%llu enter_host=%u leave_host=%u\n",
+    printf("CRITICAL mode=%s counter=%u collisions=%u long_rounds=%u guest=%llu fast=%llu slow=%llu enter_host=%u leave_host=%u uncounted=%d\n",
            argv[3], results[0], results[1], results[3], app.guest_gate_calls, app.fast_gate_calls, app.slow_gate_calls,
-           enter, leave);
+           enter, leave, uncounted);
     return 0;
 }

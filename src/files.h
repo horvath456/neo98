@@ -112,6 +112,8 @@ class Store
     void Flush();
     // After a saved state was loaded: the providers hold the open files again.
     void StateBind();
+    // For the tests: whether `owners` agrees with the table.
+    bool Linked() const;
     U MakeDirectory(const char *absolute);
     U Remove(const char *absolute, bool directory);
     U Attributes(const char *absolute, U attributes);
@@ -133,6 +135,17 @@ class Store
     // const lookup may still borrow an entry from the system tree into it.
     Node *nodes = nullptr;
     U capacity = NodeCapacity, data_capacity = DataCapacity;
+    // The directory of every slot, beside the table: a search for a name or
+    // for a free slot reads this list and not thousands of large records.
+    // Link follows every change of a slot, StateBind makes the list again.
+    static constexpr U Unused = Invalid - 1;
+    U *owners = nullptr;
+    void Link(U node) const { owners[node] = nodes[node].used ? nodes[node].parent : Unused; }
+    void Clear(U node) const { nodes[node] = Node{}; owners[node] = Unused; }
+    // The next slot of a directory from `from` on (of Unused: the next free
+    // slot), or Invalid.
+    U Next(U owner, U from) const;
+    class Names;
     // One file object, shared by every duplicate of its handle. KERNEL32
     // keeps the path of a file opened with FILE_FLAG_DELETE_ON_CLOSE in its
     // object and deletes the file when the object goes.
@@ -194,6 +207,10 @@ class Store
 };
 Store &System();
 bool IsDeviceName(const char *name);
+// The bytes of a DLL as the loader keeps them for as long as it is loaded
+// (Session::Image): given back, and whether they still lie in the file.
+void FreeImage(const unsigned char *bytes);
+bool ImageInFile(const unsigned char *bytes);
 class Session
 {
   public:
@@ -221,6 +238,9 @@ class Session
     U Duplicate(U handle,Session &target,U access,bool same_access,bool inherit,U &result);
     U Lock(U handle,unsigned long long first,unsigned long long size,bool unlock);
     U Read(U handle, void *out, U size, U &done);
+    // The whole file from its start, for FreeImage: in place where drive C:
+    // can show it, otherwise a copy. `done` as Read answers it.
+    U Image(U handle, U size, const unsigned char *&bytes, U &done);
     U Write(U handle, const void *data, U size, U &done);
     U Seek(U handle, long long distance, U method, U &position);
     U Size(U handle, U &size) const;
