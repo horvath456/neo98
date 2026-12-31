@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The screen of the KMS host (tools/neo98_kms.cpp) in a web browser of the
 // home network, for a computer without a monitor: NEO98_KMS_WEB=PORT. The page
-// shows the guest's picture and sends keyboard, mouse and touch back over a
-// WebSocket.
+// shows the guest's picture, plays its sound and sends keyboard, mouse and
+// touch back over a WebSocket.
 // The guest never waits for the network. A thread of its own compares,
 // compresses and sends; the host hands it a picture only when the browser has
 // room for one, and pictures in between are left out.
@@ -105,6 +105,12 @@ class Web
     unsigned char pending[256] = {}; // host thread: bands `handed` has not yet
     bool foreign = true;             // host thread: `handed` shows other pixels than the published ones
     std::vector<Event> events;
+    // The sound for the browser, 16-bit stereo at 44,100 Hz as it is.
+    static constexpr unsigned SoundRate = 44100;
+    std::mutex sound_lock;
+    std::vector<short> heard;
+    std::atomic<bool> listening{false};
+    unsigned quiet = 0;              // sound thread: frames of silence so far
 
     // The rest belongs to the thread.
     std::vector<uint32_t> sent;
@@ -178,7 +184,7 @@ class Web
     {
         if (viewer.fd < 0) return;
         viewer.Close();
-        wants = false;
+        wants = listening = false;
         // Nothing stays pressed when the browser goes away.
         for (unsigned usage = 0; usage < 256; ++usage)
             if (down[usage]) { down[usage] = false; Put({Event::Key, int(usage), 0, 0}); }
@@ -342,6 +348,22 @@ class Web
                 column += count;
             }
     }
+    // 0 as a 16-bit number, which no picture has for its width, the channels as
+    // one, the rate as a 32-bit one, the samples.
+    void SendSound()
+    {
+        std::string message;
+        {
+            std::lock_guard<std::mutex> hold(sound_lock);
+            if (heard.empty()) return;
+            const unsigned char head[] = {0, 0, 2, 0, SoundRate & 255, SoundRate >> 8, 0, 0};
+            message.assign(reinterpret_cast<const char *>(head), sizeof head);
+            message.append(reinterpret_cast<const char *>(heard.data()), heard.size() * sizeof(short));
+            heard.clear();
+        }
+        // On a network that does not keep up sound would only come too late.
+        if (viewer.out.size() - viewer.out_at < 500000) Frame(2, message.data(), message.size());
+    }
     // The message for the browser: width and height, the number of JPEG
     // pictures, these, and the tiles as they are, packed.
     bool Send(unsigned pictures, unsigned now)
@@ -473,6 +495,8 @@ class Web
                 Drop();
                 viewer = std::move(peer);
                 peer.fd = -1;
+                { std::lock_guard<std::mutex> hold(sound_lock); heard.clear(); }
+                listening = true;
                 credits = Credits;
                 stays = false;
             }
@@ -511,6 +535,8 @@ class Web
                 }
             }
             if (viewer.fd < 0) continue;
+            SendSound();
+            if (!viewer.Flush()) { Drop(); continue; }
             if (Room())
             {
                 bool got = false;
@@ -596,6 +622,20 @@ class Web
         return true;
     }
     bool On() const { return listener >= 0; }
+    // The thread of the sound: 16-bit stereo at 44,100 Hz (HostAudio::Device).
+    void Hear(const short *frames, unsigned count)
+    {
+        if (!listening) return;
+        quiet = std::all_of(frames, frames + size_t(count) * 2, [](short v) { return !v; }) ? quiet + count : 0;
+        // Half a second of silence, then none is sent until something plays.
+        if (quiet > SoundRate / 2) return;
+        {
+            std::lock_guard<std::mutex> hold(sound_lock);
+            if (heard.size() > SoundRate) heard.clear();
+            heard.insert(heard.end(), frames, frames + size_t(count) * 2);
+        }
+        Wake();
+    }
     // The host thread: a picture the browser has not seen waits for it.
     bool Behind() const { return missed && wants; }
     // A browser that has shown the last picture and takes the next one.
@@ -702,8 +742,40 @@ function draw({w,h,plain,photos}){
   at+=8+tw*th*4}
  send(4);
 }
+// Sound may start only after a click or a key. Each piece is planned right
+// behind the one before, so a busy page does not interrupt it, about 0.12 s
+// ahead. The clocks of the two computers differ a little: up to 2 % faster or
+// slower keeps that distance, and `part` and `last` carry over from piece to
+// piece, without a click between them. More than 0.3 s ahead, after a hitch of
+// the network or while the browser's sound starts, pieces are left out.
+let audio=null,rate=44100,next=0,part=0,last=[0,0],late=false;
+function listen(){
+ try{if(!audio&&window.AudioContext)audio=new AudioContext({sampleRate:rate,latencyHint:'interactive'})}catch{}
+ if(audio&&audio.state!=='running')audio.resume().catch(()=>{});
+}
+for(const kind of['keydown','pointerdown','pointerup','click'])addEventListener(kind,listen,true);
+function hear(buffer){
+ if(!audio||audio.state!=='running')return;
+ const from=new Int16Array(buffer,8),frames=from.length/2,now=audio.currentTime*rate;
+ if(next<now+rate*.01){next=Math.ceil(now+rate*.12);part=0;last=[0,0]}
+ const ahead=(next-now)/rate;
+ if(ahead>.3)late=true;
+ if(late&&ahead>.15)return;
+ late=false;
+ const step=1+Math.max(-.02,Math.min(.02,(ahead-.12)*.2)),count=Math.ceil((frames-part)/step);
+ const piece=audio.createBuffer(2,count,rate);
+ for(const c of[0,1]){
+  const out=piece.getChannelData(c);
+  for(let i=0,at=part;i<count;++i,at+=step){
+   const k=Math.min(frames-1,Math.floor(at)),before=k?from[2*k-2+c]:last[c];
+   out[i]=(before+(from[2*k+c]-before)*(at-k))/32768}}
+ part+=count*step-frames;last=[from[2*frames-2],from[2*frames-1]];
+ const source=audio.createBufferSource();
+ source.buffer=piece;source.connect(audio.destination);source.start(next/rate);next+=count;
+}
 // Unpacked side by side, drawn one after another.
-socket.onmessage=e=>{const ready=unpack(e.data);ready.catch(()=>{});
+socket.onmessage=e=>{if(!new DataView(e.data).getUint16(0,true)){hear(e.data);return}
+ const ready=unpack(e.data);ready.catch(()=>{});
  chain=chain.then(()=>ready).then(draw).catch(error=>{note.textContent=String(error);socket.close()})};
 const held=new Set();
 function key(e,down){

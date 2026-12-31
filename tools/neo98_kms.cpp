@@ -138,7 +138,9 @@ int main(int argc, char **argv)
     static SessionEnd session_end;
     X86::Application::SetSessionEndHook(&session_end, EndSession);
     static HostAudio::Device audio;
+    if (web.On()) audio.listener = [&web](const short *frames, unsigned count) { web.Hear(frames, count); };
     audio.Install();
+    struct AudioEnd { ~AudioEnd() { audio.End(); } } audio_end;
     Gpu::Backend *gpu = HostGpu::Install();
     X86::Application::SetGpuBackend(gpu);
     if (!session.Start(true, {}, [&](X86::Application &, const unsigned short *) {

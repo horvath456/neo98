@@ -277,11 +277,16 @@ neo98/neo98 --web --desktop 800x600
 ```
 
 prints an address such as `http://raspberrypi:9898/#KEY`. A web browser of the same
-network shows Windows there and sends keyboard, mouse and touch; sound stays on
-the Pi. From a Mac the name is `raspberrypi.local`. The key stays the same from
-start to start (`~/.config/neo98/web-key`), `NEO98_KMS_WEB` names another port.
-Whoever has the address controls Windows and the connection is not encrypted, so
-keep it inside the home network or a VPN.
+network shows Windows there and sends keyboard, mouse and touch. From a Mac the
+name is `raspberrypi.local`. The key stays the same from start to start
+(`~/.config/neo98/web-key`), `NEO98_KMS_WEB` names another port. Whoever has the
+address controls Windows and the connection is not encrypted, so keep it inside
+the home network or a VPN.
+
+The browser plays the sound too, from the first key or click on: browsers allow
+no sound before that. It arrives as it is (44,100 Hz, stereo, 176 KB a second),
+nothing is sent while Windows is silent. Without a sound device on the Pi, or
+with `SDL_AUDIODRIVER=dummy`, only the browser plays.
 
 Only the changed parts of the picture are sent, by a thread of its own
 (`tools/host_kms/web.h`). Windows never waits for the network: pictures the

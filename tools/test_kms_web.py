@@ -6,6 +6,7 @@ few colours with a moving photo in it (tools/test_kms_web.cpp, no Windows).
   moving  the photo comes as JPEG, the rest of the screen as it is
   still   a photo that stands still becomes exact, and nothing follows then
   flat    a rectangle of one colour comes as it is
+  sound   a tone arrives sample for sample and in time, silence costs nothing
   exact   with NEO98_KMS_WEB_QUALITY=0 there is no JPEG at all
 
     build/analysis-venv/bin/python tools/test_kms_web.py
@@ -14,6 +15,7 @@ import sys
 from test_support import skip
 if sys.platform != 'linux':
     skip('this test requires the Linux host')
+import math
 import os
 import subprocess
 import time
@@ -29,7 +31,7 @@ try:
     from PIL import Image  # noqa: F401
 except ImportError:
     skip('this test reads JPEG with Pillow')
-A, S, D, F, Q = 0x04, 0x16, 0x07, 0x09, 0x14
+A, S, D, F, H, Q = 0x04, 0x16, 0x07, 0x09, 0x0b, 0x14
 WIDTH, HEIGHT = 800, 600
 
 
@@ -109,12 +111,28 @@ def main():
             assert page.pictures > count and page.photos == photos, 'flat: no picture, or one as JPEG'
             assert errors(page) == (0, 0), 'flat: not exact'
             print(f'quality {quality}: {moved} pictures, {sent // moved // 1024} KB each, off by {mean:.1f} while moving')
+            page.sound = b''
+            page.receive(0.3)
+            assert not page.sound, 'silence is sent on and on'
+            page.key(H)
+            page.receive(1.2)
+            tone = [round(8000 * math.sin(i * side % 100 * 2 * math.pi / 100)) for i in range(100) for side in (1, 2)]
+            samples = memoryview(page.sound).cast('h').tolist()
+            start = next(i for i, v in enumerate(samples) if v) // 2048 * 2048
+            heard = len(samples) - start
+            assert 40000 < heard / 2 < 62000, f'{heard // 2} frames in 1.2 s'
+            assert samples[start:] == (tone * (heard // 200 + 1))[:heard], 'the tone is not what was played'
+            page.key(H)
+            page.receive(0.9)
+            page.sound = b''
+            page.receive(0.3)
+            assert not page.sound, 'silence after the tone is sent on and on'
             page.key(Q)
         finally:
             time.sleep(0.2)
             host.terminate()
             host.wait(20)
-    print('KMS WEB PASS: moving, still, flat, exact')
+    print('KMS WEB PASS: moving, still, flat, sound, exact')
 
 
 if __name__ == '__main__':

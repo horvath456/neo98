@@ -3,7 +3,7 @@
 """The browser view of neo98-kms (tools/host_kms/web.h).
 
 A client in this file takes the place of the browser: it puts the picture
-together from the tiles the host sends (tools/test_kms_web.py has more of them) and presses keys and mouse buttons in
+together from the tiles the host sends and presses keys and mouse buttons in
 Notepad. The host writes its own picture to a file at the same time
 (shot= of NEO98_HOST_INPUT). Both have to agree in every pixel, so a changed
 part of the screen that was not passed on (User::TakePublishedBands), or a tile
@@ -54,6 +54,7 @@ class Browser:
         self.data, self.status, self.closed = b'', '', False
         self.rows, self.size, self.history, self.pictures = None, None, [], 0
         self.photos = self.bytes = 0
+        self.sound = b''
         nonce = base64.b64encode(os.urandom(16)).decode()
         self.socket.sendall((f'GET /ws?{key} HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
                              f'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {nonce}\r\n\r\n').encode())
@@ -76,6 +77,10 @@ class Browser:
 
     def draw(self, message):
         width, height, photos = struct.unpack_from('<HHH', message)
+        if not width:
+            assert struct.unpack_from('<HI', message, 2) == (2, 44100), 'sound: two channels at 44,100 Hz'
+            self.sound += message[8:]
+            return
         if self.size != (width, height):
             self.size, self.rows = (width, height), bytearray(width * height * 4)
         at = 6

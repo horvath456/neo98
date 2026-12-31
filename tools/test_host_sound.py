@@ -33,7 +33,9 @@ def main():
                     *flags, '-pthread', '-o', str(binary)], env=neo98.tool_environment(), cwd=ROOT, check=True)
     environment = dict(os.environ, SDL_AUDIODRIVER=os.environ.get('NEO98_TEST_AUDIODRIVER', 'dummy'))
     environment.pop('NEO98_TEST_MICROPHONE', None)
-    return subprocess.run([str(binary), str(out / 'tap.pcm')], env=environment).returncode
+    # Then with the clock that stands in for a sound card in the browser view.
+    return (subprocess.run([str(binary), str(out / 'tap.pcm')], env=environment).returncode or
+            subprocess.run([str(binary), str(out / 'tap-clock.pcm'), 'clock'], env=dict(environment, SDL_AUDIODRIVER='dummy')).returncode)
 
 
 if __name__ == '__main__':

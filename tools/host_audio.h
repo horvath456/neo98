@@ -13,9 +13,14 @@
 #pragma once
 #include "../src/sound.h"
 #include <SDL.h>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <mutex>
+#include <thread>
 // Only macOS asks for a permission before the microphone opens; Linux opens
 // it at once (PulseAudio, PipeWire or ALSA through SDL). Defining
 // NEO98_MICROPHONE_WITHOUT_PERMISSION compiles the Linux path on a Mac, for a
@@ -177,6 +182,7 @@ class Device
     {
         static Microphone microphone;
         microphone.Install();
+        with_clock = bool(listener);
         Sound::Output output;
         output.owner = this;
         output.Start = [](void *owner) { return ((Device *)owner)->Start(); };
@@ -187,6 +193,17 @@ class Device
         Sound::SetOutput(output);
     }
     ~Device() { Stop(); }
+    // Nothing plays any more: the listener goes before this device does.
+    void End()
+    {
+        Stop();
+        refused = true;
+        listener = nullptr;
+    }
+    // Somebody else who hears every block, on the thread that made it: the
+    // browser view of neo98-kms. Set it before Install. With one, a computer
+    // without a sound card has sound all the same (Pace).
+    std::function<void(const short *, unsigned)> listener;
 
   private:
     // What the device takes out of the mixer per callback: 1024 frames, 23
@@ -196,16 +213,54 @@ class Device
     SDL_AudioDeviceID device = 0;
     bool refused = false;
     FILE *tap = nullptr;
+    // The clock in the place of a sound card. SDL has one, the driver "dummy",
+    // but that waits whole milliseconds after each block and is late by all
+    // that the block took: in a browser the sound broke off again and again.
+    std::thread clock;
+    std::atomic<bool> ticking{false};
+    std::recursive_mutex clock_lock;
+    bool with_clock = false;
+    void Block(short *out, unsigned frames)
+    {
+        Sound::Shared().Render(out, frames);
+        if (tap) fwrite(out, 2 * Sound::OutputChannels, frames, tap);
+        if (listener) listener(out, frames);
+    }
+    void Pace()
+    {
+        ticking = true;
+        clock = std::thread([this] {
+            using Time = std::chrono::steady_clock;
+            constexpr auto block = std::chrono::nanoseconds(1000000000ull * BlockFrames / Sound::OutputRate);
+            short out[BlockFrames * Sound::OutputChannels];
+            for (auto due = Time::now(); ticking; due += block)
+            {
+                // After a long stop (a sleeping computer) nothing is made up for.
+                if (Time::now() - due > std::chrono::milliseconds(250)) due = Time::now();
+                std::this_thread::sleep_until(due);
+                std::lock_guard<std::recursive_mutex> hold(clock_lock);
+                if (ticking) Block(out, BlockFrames);
+            }
+        });
+    }
 
     bool Start()
     {
-        if (device) return true;
+        if (device || clock.joinable()) return true;
         // One failure is enough: a machine without an audio device should not
         // be asked again at every waveOutOpen.
         if (refused) return false;
+        // NEO98_AUDIO_TAP=<file> keeps a copy of every frame the device plays,
+        // 16-bit stereo at 44.100 Hz without a header: the proof of what a
+        // program sounded like in the host.
+        if (const char *path = getenv("NEO98_AUDIO_TAP"))
+            if ((tap = fopen(path, "wb"))) setvbuf(tap, nullptr, _IONBF, 0);
+        const char *driver = getenv("SDL_AUDIODRIVER");
+        if (listener && driver && !strcmp(driver, "dummy")) { Pace(); return true; }
         if (SDL_InitSubSystem(SDL_INIT_AUDIO))
         {
             fprintf(stderr, "SDL audio: %s\n", SDL_GetError());
+            if (listener) { Pace(); return true; }
             refused = true;
             return false;
         }
@@ -216,19 +271,13 @@ class Device
         want.samples = BlockFrames;
         want.userdata = this;
         want.callback = [](void *self, unsigned char *stream, int bytes) {
-            Sound::Shared().Render((short *)stream,
-                                   (unsigned)bytes / (2 * Sound::OutputChannels));
-            if (auto *tap = ((Device *)self)->tap) fwrite(stream, 1, (size_t)bytes, tap);
+            ((Device *)self)->Block((short *)stream, (unsigned)bytes / (2 * Sound::OutputChannels));
         };
-        // NEO98_AUDIO_TAP=<file> keeps a copy of every frame the device plays,
-        // 16-bit stereo at 44.100 Hz without a header: the proof of what a
-        // program sounded like in the host.
-        if (const char *path = getenv("NEO98_AUDIO_TAP"))
-            if ((tap = fopen(path, "wb"))) setvbuf(tap, nullptr, _IONBF, 0);
         device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
         if (!device)
         {
             fprintf(stderr, "SDL audio: %s\n", SDL_GetError());
+            if (listener) { Pace(); return true; }
             refused = true;
             return false;
         }
@@ -240,14 +289,22 @@ class Device
     }
     void Stop()
     {
-        if (!device) return;
-        SDL_CloseAudioDevice(device);
+        if (!device && !clock.joinable()) return;
+        ticking = false;
+        if (clock.joinable()) clock.join();
+        if (device) SDL_CloseAudioDevice(device);
         device = 0;
         if (tap) fclose(tap);
         tap = nullptr;
     }
     void Hold(bool lock)
     {
+        if (with_clock)
+        {
+            // Taken also while nothing plays, so both halves see the same.
+            if (lock) clock_lock.lock();
+            else clock_lock.unlock();
+        }
         if (!device) return;
         if (lock) SDL_LockAudioDevice(device);
         else SDL_UnlockAudioDevice(device);
