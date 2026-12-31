@@ -363,11 +363,11 @@ class FexCpu final : public Cpu
     bool in_syscall = false, x87_switch_pending = false;
     unsigned long long x87_switches = 0;
     // Back to doubles (X87ReturnToDoubles): the process was switched by the
-    // guest, the time since the guest last showed 64-bit precision, and how
-    // many times it came back so far.
+    // guest, the time since the guest last showed 64-bit precision, when it
+    // last came back, and how many switches in a row followed soon after that.
     bool x87_may_return = false;
-    uint64_t x87_below_full_since = 0;
-    unsigned x87_returns = 0;
+    uint64_t x87_below_full_since = 0, x87_returned_at = 0;
+    unsigned x87_soon_again = 0;
     struct
     {
         unsigned begin = 0, end = 0;
@@ -1436,6 +1436,22 @@ class FexCpu final : public Cpu
             reg[1] = top;
         }
     }
+    static uint64_t X87Clock()
+    {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+    }
+    // Counts a switch to 80-bit values, and whether it came soon after the
+    // last return to doubles.
+    void X87Switched()
+    {
+        ++x87_switches;
+        x87_may_return = true;
+        x87_below_full_since = 0;
+        const bool soon = x87_returned_at && X87Clock() - x87_returned_at < 5000000000ull;
+        x87_soon_again = soon ? x87_soon_again + 1 : 0;
+    }
     // The guest asked for 64-bit precision: from now on this process uses
     // 80-bit x87 values. Translated code goes, the register file changes its
     // form; saved contexts change theirs when they are restored.
@@ -1447,18 +1463,18 @@ class FexCpu final : public Cpu
         ctx->NEO98SetX87Reduced(false);
         RegistersToExtended(State());
         ClearCode();
-        ++x87_switches;
-        x87_may_return = true;
-        x87_below_full_since = 0;
+        X87Switched();
         if (Debug())
             fprintf(stderr, "FEXCPU x87 switched to 80-bit at %08x fcw=%04x\n", (unsigned)State().rip, State().FCW);
     }
     // A program that asked for 64-bit precision once usually goes back: the
     // CRT's _control87 at startup, then Direct3D's single precision for the
     // rest of the run. Doubles serve again when the control word has stayed
-    // below 64 bits for a while and the register stack is empty, so no value
-    // loses bits. Each return waits twice as long as the one before, which
-    // bounds the translation work of a program that keeps switching.
+    // below 64 bits for a quarter of a second and the register stack is
+    // empty, so no value loses bits. A program that asks again within five
+    // seconds waits twice as long each time, up to a minute, which bounds the
+    // translation work of one that keeps switching. One that asks only now and
+    // then never waits long.
     void X87ReturnToDoubles()
     {
         auto &s = State();
@@ -1469,22 +1485,20 @@ class FexCpu final : public Cpu
         }
         if (s.AbridgedFTW)
             return;
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        const uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+        const uint64_t now = X87Clock();
         if (!x87_below_full_since)
         {
             x87_below_full_since = now;
             return;
         }
-        if (now - x87_below_full_since < 1000000000ull << std::min(x87_returns, 6u))
+        if (now - x87_below_full_since < 250000000ull << std::min(x87_soon_again, 8u))
             return;
         for (auto &reg : s.mm)
             reg[0] = reg[1] = 0;
         ctx->NEO98SetX87Reduced(true);
         SetHostRounding((s.FCW >> 10) & 3);
         ClearCode();
-        ++x87_returns;
+        x87_returned_at = now;
         x87_may_return = false;
         if (Debug())
             fprintf(stderr, "FEXCPU x87 back to doubles at %08x fcw=%04x\n", (unsigned)s.rip, s.FCW);
@@ -1732,9 +1746,7 @@ class FexCpu final : public Cpu
             {
                 ctx->NEO98SetX87Reduced(false);
                 ClearCode();
-                ++x87_switches;
-                x87_may_return = true;
-                x87_below_full_since = 0;
+                X87Switched();
             }
             else
                 for (auto &reg : State().mm)

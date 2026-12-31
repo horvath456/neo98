@@ -95,8 +95,8 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 bool installed=false;char physical[32]{};
                 for(U i=0;i<GdiFonts::Count()&&!installed;++i)
                     installed=GdiFonts::At(i)->font.FaceName(physical)&&SameInstalledFace(filter,physical);
-                const char*other=GdiFonts::Substitute(filter);
-                alias=!installed&&other&&!SameInstalledFace(other,filter);
+                U set=1;char other[32]{};GdiFonts::Substitute(filter,set,other);
+                alias=!installed&&!SameInstalledFace(other,filter);
                 U i=0;for(const char*from=alias?other:filter;i<31&&from[i];++i)target[i]=from[i];
             }
             // Every face of the catalogue (src/gdi_font_catalog.cpp): each size

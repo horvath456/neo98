@@ -364,10 +364,27 @@ struct DeviceTranslation {
     if (index >= palette->count) index = 0;
     return palette->entries[index].mapping[1] & mask;
   }
+  static unsigned Color(DibFormat &format, unsigned i) {
+    return Win98DibColor::ToColor(format, 0x100 + format.palette, format.depth, format.rgb565, i) & 0xffffff;
+  }
+  // A color table that repeats the logical palette entry for entry is taken
+  // over as it is (an identity palette): index i goes to the slot of entry i,
+  // also while several entries hold the same color. A program that fades
+  // draws its picture while the palette is black and brings the colors in
+  // with AnimatePalette. Looked up by color, every pixel is on the slot of the
+  // first black entry then, and the picture stays black: the menu of
+  // Titanic: Adventure Out of Time.
+  bool Identity(DibFormat &format, unsigned entries) const {
+    if (format.colors != entries || entries > palette->count) return false;
+    for (unsigned i = 0; i < entries; ++i)
+      if (Color(format, i) != (palette->entries[i].color & 0xffffff)) return false;
+    return true;
+  }
   void Table(DibFormat &format, unsigned depth) {
     const unsigned entries = 1u << depth;
+    const bool identity = Identity(format, entries);
     for (unsigned i = 0; i < entries; ++i)
-      slots[i] = (unsigned short)Slot(Win98DibColor::ToColor(format, 0x100 + format.palette, format.depth, format.rgb565, i));
+      slots[i] = (unsigned short)(identity ? palette->entries[i].mapping[1] & mask : Slot(Color(format, i)));
   }
   // the colour is looked up by its upper five bits per channel. With the
   // default palette the table holds only the sixteen VGA colours (entries 8

@@ -2,6 +2,7 @@
 // Windows 98 version-resource queries, ANSI/Unicode block conversion, and
 // language-name handling.
 #pragma once
+#include "win98_code_pages.h"
 #include "win98_resource_language.h"
 
 namespace Win98VersionInfo
@@ -139,9 +140,12 @@ unsigned Children(Memory &memory, unsigned node, unsigned end, const Header *giv
 // --- VerQueryValue, with its worker ---------------------------
 
 // USER.437 AnsiUpperBuff over one byte, as the ANSI table of code page 1252
-// has it; lstrcmpi (USER.471) folds the same way.
+// has it (without the letters below A0h and without FFh); lstrcmpi (USER.471)
+// folds the same way. Another page folds all its letters.
 inline unsigned Upper(unsigned c)
 {
+    const auto &page = Win98CodePages::session;
+    if (c < 256 && page.ansi->number != 1252) return page.upper[c];
     if (c >= 'a' && c <= 'z') return c - 32;
     if ((c >= 0xe0 && c <= 0xf6) || (c >= 0xf8 && c <= 0xfe)) return c - 32;
     return c;

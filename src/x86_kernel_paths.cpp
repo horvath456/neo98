@@ -178,15 +178,7 @@ struct Application::KernelPathEnvironment
     bool CodePages(U direction, const Win98Nls::Table *&source, const Win98Nls::Table *&target)
     {
         if (!app.InitializeNls()) return false;
-        static const Win98Nls::Table tables[] = {
-            {OriginalCodePage1252, ResourceCapacity(OriginalCodePage1252)},
-            {OriginalCodePage437, ResourceCapacity(OriginalCodePage437)},
-            {OriginalCodePage850, ResourceCapacity(OriginalCodePage850)}};
-        auto table = [&](U page) -> const Win98Nls::Table * {
-            U i = page == 1252 ? 0 : page == 437 ? 1 : page == 850 ? 2 : 3;
-            return i < 3 && tables[i].Valid() ? &tables[i] : nullptr;
-        };
-        const auto *ansi = table(app.system_locale.ansi), *oem = table(app.system_locale.oem);
+        const auto *ansi = app.CodePageTable(app.system_locale.ansi), *oem = app.CodePageTable(app.system_locale.oem);
         if (!ansi || !oem) { Invalid("Path conversion needs a configured SBCS code page"); return false; }
         source = direction ? ansi : oem;
         target = direction ? oem : ansi;

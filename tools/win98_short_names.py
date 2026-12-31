@@ -30,27 +30,14 @@ import stat
 import struct
 import sys
 import time
-import unicodedata
 
 import win98_c
 from win98_folder import write_sidecar
+from win98_names import FOLD, guest_name
 
 # --- Names -----------------------------------------------------------------
-# Guest names are text whose characters are the bytes of code page 1252, as in
-# the sidecars (tools/host_volume.h, ToGuest).
-
-
-def guest_name(name):
-    out = []
-    for c in unicodedata.normalize('NFC', name):
-        try: out.append(c.encode('cp1252').decode('latin-1'))
-        except UnicodeEncodeError: out.append(c if 0x80 <= ord(c) < 0xa0 else '_')
-    return ''.join(out)
-
-
-# The rules of src/win98_short_alias.h.
-FOLD = {c: c - 32 for c in [*range(0x61, 0x7b), *range(0xe0, 0xff)] if c != 0xf7} | {
-    0x9a: 0x8a, 0x9c: 0x8c, 0x9e: 0x8e, 0xff: 0x9f}
+# Guest names are text whose characters are the bytes of the machine's code
+# page (tools/win98_names.py). The rules of src/win98_short_alias.h.
 INVALID = re.compile(r'[\x00-\x1f\x7f+,;=\[\]"*/:<>?\\|]')
 
 

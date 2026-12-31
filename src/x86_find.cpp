@@ -148,7 +148,7 @@ struct Application::FindEnvironment final : Win98Find::Environment
                     if (n >= sizeof text)
                         return 0;
                     for (unsigned j = 0; j < n; ++j)
-                        text[j] = data[at + j * 2 + 1] ? '?' : data[at + j * 2];
+                        text[j] = Win98CodePages::AnsiByte(data[at + j * 2] | (unsigned)data[at + j * 2 + 1] << 8);
                     text[n] = 0;
                     return app.PutString(a[2], text, a[3]);
                 }

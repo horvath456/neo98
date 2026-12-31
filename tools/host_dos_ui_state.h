@@ -99,6 +99,7 @@ inline bool LoadNow(X86::Application &a,const unsigned short *clock,bool &failed
  // global is assigned. Its own reader validates native frames and files.
  HostDosVm::StateLoad(std::move(core_bytes));
  const auto *provider=DosVm::Current();char why[512]={};
+ a.DosCountry(); // DosVm::Country, which the core starts with
  staged=provider?provider->Start(provider->owner,start,why,sizeof why):nullptr;
  if(!staged) { error=why[0]?why:"Could not prepare the DOS core.";StopStaged();return true; }
  const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(40);

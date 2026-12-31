@@ -28,7 +28,7 @@ MIN_FREE_SPACE = 64 << 20
 MANIFEST = Path(__file__).with_name('win98_isos.json')
 # Recognizing the installer lets us read SETUPPP.INF and report an
 # unsupported language (e.g. Norwegian). Only a content profile can match it.
-SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE', 'NO': 'INSTALL.EXE'}
+SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE', 'FR': 'INSTALL.EXE', 'NO': 'INSTALL.EXE', 'RU': 'SETUP.EXE'}
 SAFE_NAME = re.compile(r'[A-Z0-9_][A-Z0-9_.-]{0,126}\Z')
 
 

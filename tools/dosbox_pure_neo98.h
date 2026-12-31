@@ -125,6 +125,12 @@ struct Neo98DbpState
     // there, 1088 bytes): the session of the Windows side, as Windows gives
     // it to a DOS box. Empty keeps the variables of tools/build_dosbox_pure.py.
     char environment[1100] = {};
+    // The country of DOS (COUNTRY= of CONFIG.SYS, src/win98_dos_country.h):
+    // its number and code page, the information INT 21h 6501h gives, the
+    // capitals of the characters from 80h and their order. 0 keeps the
+    // core's own, country 001 with the page of the keyboard layout.
+    unsigned country = 0, country_page = 0;
+    unsigned char country_info[0x26] = {}, country_upper[128] = {}, country_order[256] = {};
     // The text rows the PIF's Screen page asks for: 0 or 25 keep the mode
     // of the machine, 43 and 50 load the 8x8 font through the video BIOS
     // before the program starts (Z:NEO98LIN.COM).

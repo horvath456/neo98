@@ -297,3 +297,26 @@ in three sessions: the enumeration against the registry, the texts of
 other code pages; then the real Regional Settings with German (Austrian)
 chosen on its first page; then the answers in a new session. The same
 program was run in Windows 95 OSR2 and Windows 98 SE.
+
+## The code pages of the machine
+
+Windows 98 has one ANSI and one OEM code page, those of the language of its
+CD: 1252 and 850 for the Western ones, 1251 and 866 for Russian. Windows'
+own conversions read `ACP` and `OEMCP` of the registry and the `CP_*.NLS` files.
+What runs before the registry is there or beside it goes by
+`Win98CodePages::session` (`src/win98_code_pages.h`): the names of the files on
+the host, the 8.3 aliases, capitals in names of files and registry keys, the
+clipboard, the character set of the system's fonts.
+
+A drive C: with other pages than 1252 and 850 says so in the file
+`.neo98-codepage` at its root, one line, `1251 866`. Setup writes it, and
+taking over the Windows of an old PC writes it after a look into its registry.
+Without the file nothing changes. On such a drive the names of the files on
+the host are the letters Windows shows, `Мои документы` and not the bytes of
+the code page read as Western ones.
+
+DOS has its own country: `COUNTRY=` of `CONFIG.SYS` names it and its code
+page, and `COUNTRY.SYS` has the form of dates, times and numbers, the capitals
+and the order of the characters (`src/win98_dos_country.h`). `INT 21h` functions
+38h, 65h and 6601h answer by it, in DOS programs and in 16-bit Windows programs.
+Without the line DOS has country 001 with page 437, as Microsoft's.

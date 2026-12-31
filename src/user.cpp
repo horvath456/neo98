@@ -2036,6 +2036,32 @@ bool AncestorPaintPending(HWND h)
     }
     return false;
 }
+// USER paints siblings front to back, and one without WS_CLIPSIBLINGS paints
+// over those in front of it. A STATIC in front that still owes its WM_PAINT
+// comes first, or its background ends up over this control: the page Settings
+// of the German DESK.CPL has a label of the height of the whole lower half in
+// front of its list of colours, its check box and its button.
+static bool LabelInFrontPending(HWND h)
+{
+    const auto *w = Find(h);
+    if (!w || !w->parent || (w->style & 0x04000000u)) return false;
+    const auto *container = Find(w->parent);
+    if (!container) return false;
+    const auto r = WindowScreenRect(*w);
+    unsigned guard = 0;
+    for (HWND s = container->first; s && s != h && guard < MaxWindows; ++guard)
+    {
+        const auto *o = Find(s);
+        if (!o) break;
+        if (o->label && o->update.count && o->redraw && Shows(*o) && o->thread == w->thread && o->process == w->process)
+        {
+            const auto q = WindowScreenRect(*o);
+            if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom) return true;
+        }
+        s = o->next;
+    }
+    return false;
+}
 // Draw USER-owned frames (caption, menu bar, scrollbars and edges), EDIT and
 // SCROLLBAR content within the visible screen region. Custom window clients
 // belong to WM_PAINT; controls with callbacks belong to their owning thread
@@ -6012,7 +6038,7 @@ bool OwesControlPaint(unsigned i)
     // thread runnable indefinitely.
     if(w.painted_generation==dirty.generation)return false;
     const HWND h=Handle(i);
-    return IsVisible(h)&&!AncestorPaintPending(h)&&!Locked(h)&&RedrawChain(h);
+    return IsVisible(h)&&!AncestorPaintPending(h)&&!LabelInFrontPending(h)&&!Locked(h)&&RedrawChain(h);
 }
 unsigned TaskOwes()
 {
@@ -7783,6 +7809,7 @@ static void RouteWheel(const InputPacket &p)
 }
 // The window the last gesture went to, for the host's log of it.
 HWND WheelTarget() { return Find(wheel_route.target) ? wheel_route.target : 0; }
+static void LayoutKeys(const InputPacket &);
 void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputActivate activate)
 {
     if (p.kind == 3)
@@ -7799,6 +7826,7 @@ void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputA
     }
     else if (p.kind == 1 && (p.message == 0x100 || p.message == 0x104))
         NoteInputPress(focus, p.milliseconds);
+    LayoutKeys(p);
     if(BarRouteInput(p))return;
     if(PopupRouteInput(p))return;
     if(FrameTrackRouteInput(p))return;
@@ -7826,11 +7854,61 @@ void KeyboardModifiers(unsigned mask)
         if (input.Down(vk[i]) != bool(mask & (1u << i)))
             KeyboardRaw(vk[i], 0, mask & (1u << i), scans[i], i == 3 || i == 4 || i == 6 || i == 7);
 }
-// The language of the layout KEYBOARD.DRV has loaded. The runtime installs
-// one layout for all processes (X86::Application::ConfigureKeyboardLayout).
+// The language of the first layout KEYBOARD.DRV has loaded; the runtime
+// installs the same ones for all processes
+// (X86::Application::ConfigureKeyboardLayout). With several a thread can have
+// changed to another.
 static unsigned keyboard_language = 0x0409;
+static KeyboardLayouts keyboard_layouts = nullptr;
 void SetKeyboardLanguage(unsigned language) { keyboard_language = language & 65535; }
-unsigned KeyboardLanguage() { return keyboard_language; }
+void SetKeyboardLayouts(KeyboardLayouts provider) { keyboard_layouts = provider; }
+static unsigned AskKeyboard(unsigned thread, KeyboardQuestion question, unsigned language = 0)
+{
+    return keyboard_layouts && thread ? keyboard_layouts(thread, question, language) : 0;
+}
+static unsigned ThreadLanguage(unsigned thread)
+{
+    const unsigned layout = AskKeyboard(thread, KeyboardQuestion::Layout);
+    return layout ? layout & 65535 : keyboard_language;
+}
+unsigned KeyboardLanguage() { return ThreadLanguage(WindowThread(focus ? focus : foreground)); }
+// WM_INPUTLANGCHANGEREQUEST, 1 for a layout of the machine's own characters;
+// DefWindowProc activates it.
+static void ChangeLayout(unsigned layout)
+{
+    if (const HWND h = focus ? focus : foreground; layout && h) PostMessage(h, 0x50, 1, layout);
+}
+void RequestKeyboardLanguage(unsigned language)
+{
+    ChangeLayout(AskKeyboard(WindowThread(focus ? focus : foreground), KeyboardQuestion::OfLanguage, language));
+}
+// The keys that change the layout: two modifiers that go down and one of
+// which comes up again with no other key between them. Bit 0 is SHIFT, 1 CTRL,
+// 2 the left ALT; bit 3 is anything else.
+static unsigned layout_keys = 0;
+static void LayoutKeys(const InputPacket &p)
+{
+    if (!keyboard_layouts) return;
+    if (p.kind != 1)
+    {
+        if (p.kind == 2 && (p.changed & p.buttons)) layout_keys |= 8;
+        return;
+    }
+    const unsigned key = p.key == 0x10 ? 1 : p.key == 0x11 ? 2 : p.key == 0x12 && !(p.parameter & 0x1000000) ? 4 : 8;
+    if (!(p.message & 1))
+    {
+        bool held = false;
+        for (unsigned vk = 0x10; vk <= 0x12; ++vk) held = held || (vk != p.key && (p.state[vk] & 0x80));
+        layout_keys = (held || (p.parameter & 0x40000000) ? layout_keys : 0) | key;
+        return;
+    }
+    const unsigned pressed = layout_keys;
+    layout_keys &= ~key;
+    if ((pressed & 8) || !(pressed & key) || PopupSession()) return;
+    const unsigned thread = WindowThread(focus ? focus : foreground);
+    const unsigned wanted = AskKeyboard(thread, KeyboardQuestion::Toggle);
+    if (pressed == (wanted == 1 ? 5u : wanted == 2 ? 3u : 0u)) ChangeLayout(AskKeyboard(thread, KeyboardQuestion::Next));
+}
 // USER: the key of the message through KEYBOARD.DRV's ToAscii
 // (ordinal 4, or ToAsciiEx with the thread's layout when several are loaded):
 // wParam as the virtual key, the high word of lParam as the scan code with
@@ -7841,7 +7919,7 @@ unsigned KeyboardLanguage() { return keyboard_language; }
 int TranslateKey(unsigned vk, unsigned lparam, unsigned char out[2], const unsigned char *state)
 {
     out[0] = out[1] = 0;
-    const auto *layout = Win98KeyboardTranslate::FindLayout(keyboard_language);
+    const auto *layout = Win98KeyboardTranslate::FindLayout(ThreadLanguage(active_thread));
     if (!layout) return 0;
     const unsigned scan = lparam >> 16;
     const unsigned flags = ((scan & 0x100) >> 7) | (PopupSession() ? 1u : 0u);
@@ -8159,8 +8237,8 @@ unsigned ServeControlPaints()
         if (w->painted_generation == dirty.generation) continue;
         if (!IsVisible(h) || Locked(h) || !RedrawChain(h)) continue;
         // At a message wait a control waits for the paint of a parent that
-        // would erase over it (WM_PAINT order).
-        if (AncestorPaintPending(h)) continue;
+        // would erase over it, or of a label in front (WM_PAINT order).
+        if (AncestorPaintPending(h) || LabelInFrontPending(h)) continue;
         PaintControlSurface(h);
         ++painted;
     }

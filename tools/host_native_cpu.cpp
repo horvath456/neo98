@@ -910,9 +910,12 @@ class NativeCpu : public Cpu
         // register would make the next entry fail instead.
         if (op[0] == 0x8e && (state.regs[reg] & 0xfffc) &&
             Selector(state.regs[reg] & 0xffff, false) == ~0u) return false;
+        // CS read here is the selector the processor gives the program when it
+        // runs the same instruction itself.
+        const unsigned native = op[0] == 0x8c && seg == 1 ? Selector(state.regs[Reg::Cs], true) : ~0u;
+        const unsigned value = native == ~0u ? state.regs[Reg::Es + seg] : native;
         if (op[0] == 0x8e) state.regs[Reg::Es + seg] = state.regs[reg] & 0xffff;
-        else state.regs[reg] = !wide ? (state.regs[reg] & 0xffff0000) | state.regs[Reg::Es + seg]
-                                    : state.regs[Reg::Es + seg];
+        else state.regs[reg] = !wide ? (state.regs[reg] & 0xffff0000) | value : value;
         state.regs[Reg::Eip] += 2 + prefix;
         return true;
     }

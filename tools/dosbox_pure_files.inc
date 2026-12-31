@@ -866,6 +866,67 @@ static bool Neo98CtrlCWaits()
 	mem_writew(BIOS_KEYBOARD_BUFFER_HEAD, next >= mem_readw(BIOS_KEYBOARD_BUFFER_END) ? mem_readw(BIOS_KEYBOARD_BUFFER_START) : next);
 	return true;
 }
+// The country calls of INT 21h with the tables COUNTRY= of CONFIG.SYS names;
+// DOSBox's DOS knows country 001 alone.
+static bool Neo98Country()
+{
+	const Neo98DbpState& s = *DBP_Neo98State();
+	auto info = [&](unsigned at) -> Bit8u { return at >= 0x16 && at < 0x1a ? dos.tables.country[at - 4] : s.country_info[at]; }; // DOSBox's case map routine
+	auto capital = [&](Bit8u c) -> Bit8u { return c >= 'a' && c <= 'z' ? (Bit8u)(c - 32) : c >= 0x80 ? s.country_upper[c - 0x80] : c; };
+	if (reg_ah == 0x38)
+	{
+		const unsigned wanted = reg_al == 0xff ? reg_bx : reg_al;
+		if (wanted && wanted != s.country)
+		{
+			reg_ax = DOSERR_FILE_NOT_FOUND;
+			CALLBACK_SCF(true);
+			return true;
+		}
+		if (reg_dx != 0xffff)
+			for (unsigned i = 0; i < 0x18; ++i) mem_writeb(SegPhys(ds) + reg_dx + i, info(4 + i));
+		reg_ax = reg_bx = (Bit16u)s.country;
+		CALLBACK_SCF(false);
+		return true;
+	}
+	if (reg_ah != 0x65) return false;
+	const PhysPt out = SegPhys(es) + reg_di;
+	const Bit16u page = dos.loaded_codepage ? dos.loaded_codepage : 437;
+	switch (reg_al & 0x7f)
+	{
+	case 0x01:
+	{
+		if (reg_al != 0x01 || reg_cx < 5) return false;
+		const Bit16u bytes = reg_cx < 3 + 0x26 ? reg_cx : (Bit16u)(3 + 0x26);
+		mem_writeb(out, 1);
+		mem_writew(out + 1, (Bit16u)(bytes - 3));
+		for (unsigned i = 0; i + 3 < bytes; ++i) mem_writeb(out + 3 + i, info(i));
+		reg_cx = bytes;
+		break;
+	}
+	case 0x02: case 0x04: case 0x06: // the tables, whose places DOSBox's answer names
+		for (unsigned i = 0; i < 128; ++i) mem_writeb(Real2Phys(dos.tables.upcase) + 2 + i, s.country_upper[i]);
+		for (unsigned i = 0; i < 256; ++i) mem_writeb(Real2Phys(dos.tables.collatingseq) + 2 + i, s.country_order[i]);
+		return false;
+	case 0x20:
+		reg_dl = capital(reg_dl);
+		reg_ax = (Bit16u)(0x6500 | reg_dl);
+		CALLBACK_SCF(false);
+		return true;
+	case 0x21: case 0x22: // CX characters, or up to a zero
+		for (unsigned i = 0; i < ((reg_al & 0x7f) == 0x21 ? (unsigned)reg_cx : 0x10000u); ++i)
+		{
+			const PhysPt at = SegPhys(ds) + (Bit16u)(reg_dx + i);
+			const Bit8u c = mem_readb(at);
+			if (!c && (reg_al & 0x7f) == 0x22) break;
+			mem_writeb(at, capital(c));
+		}
+		break;
+	default: return false;
+	}
+	reg_ax = page;
+	CALLBACK_SCF(false);
+	return true;
+}
 bool DBP_Neo98Dos21()
 {
 	neo98_after_ax = 0;
@@ -878,6 +939,7 @@ bool DBP_Neo98Dos21()
 		if (reg_flags & FLAG_CF) { Neo98CtrlCEnd(); return true; }
 	}
 	if (Neo98CtrlCWaits() && DBP_Neo98CtrlC()) return true;
+	if (DBP_Neo98State()->country && Neo98Country()) return true;
 	switch (reg_ah)
 	{
 	case 0x65:

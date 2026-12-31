@@ -129,6 +129,29 @@ class SetupFailuresTest(unittest.TestCase):
                      self.assertRaises(setup.KeyRejected):
                     setup.handle_setup_dialog(None, None, {})
 
+    def test_french_pages_are_recognised(self):
+        # The texts of SETUPX.DLL and TIMEDATE.CPL of the French Windows 98 SE.
+        pages = {'Informations utilisateur': 'user information confirmed',
+                 'Contrat de licence': 'license accepted',
+                 'Cl\u00e9 de produit Windows': 'product key confirmed',
+                 'Windows 98 a enregistr\u00e9 toutes les informations.': 'start wizard finished',
+                 "Ajuster l'horloge pour l'observation automatique de l'heure d'\u00e9t\u00e9": 'date and time confirmed'}
+        with patch.object(setup, 'language', 'FR'):
+            for text, label in pages.items():
+                with self.subTest(text=text):
+                    output = io.StringIO()
+                    with patch.object(setup, 'screen_text', return_value=text.lower()), \
+                         patch.object(setup, 'send_keys') as keys, contextlib.redirect_stdout(output):
+                        setup.handle_setup_dialog(None, None, {})
+                    keys.assert_called_once()
+                    self.assertEqual(output.getvalue().strip(), 'setup: ' + label)
+            for text in ('La cl\u00e9 de produit entr\u00e9e est incorrecte.',
+                         "Vous ne pouvez pas terminer l'installation sans\ncl\u00e9 correcte.",
+                         'La cl\u00e9 de produit que vous avez entr\u00e9e ne peut pas \u00eatre utilis\u00e9e\npour les installations automatis\u00e9es.'):
+                with self.subTest(text=text), patch.object(setup, 'screen_text', return_value=text.lower()), \
+                     self.assertRaises(setup.KeyRejected):
+                    setup.handle_setup_dialog(None, None, {})
+
     def test_german_pages_are_recognised(self):
         # The texts as the German Windows 98 SE shows them on these pages.
         pages = {'Benutzerangaben': 'user information confirmed',

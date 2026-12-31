@@ -113,6 +113,32 @@ int main()
     assert(!User::PendingControlPaint());
     assert(User::Render());assert(!User::PendingControlPaint());
     assert(User::DestroyWindow(parent));
+    // A label in front of a button that shares its pixels paints first
+    // (WM_PAINT goes front to back); the button waits for it and ends up on
+    // top. With WS_CLIPSIBLINGS the button never draws there and need not
+    // wait. The page Settings of the German Display Properties lost its list
+    // of colours to such a label (issue 156).
+    for(const unsigned clip:{0u,0x04000000u}){
+        parent=User::CreateWindow("ParentSurface","",0x90000000,200,300,180,100,0,0,0);
+        assert(parent);User::CompleteCreation(parent);
+        const auto label=User::CreateWindow("STATIC","",0x50000000,0,0,180,100,parent,0,0);
+        assert(label);User::CompleteCreation(label);
+        child=User::CreateWindow("BUTTON","",0x5000000b|clip,10,10,80,30,parent,0,0);
+        assert(child);User::CompleteCreation(child);
+        fill(parent,180,100,Gdi::RGB(0,0,255));
+        static unsigned drawn;drawn=0;
+        User::SetControlCallbacks(nullptr,[](void*,unsigned,unsigned,Gdi::HDC,const Gdi::RECT&,unsigned){++drawn;},nullptr);
+        User::InvalidateRect(label,nullptr,true);User::InvalidateRect(child,nullptr,true);
+        User::ServeControlPaints();
+        assert(drawn==(clip?1u:0u));
+        User::Paint first{};
+        assert(User::BeginPaint(label,first));assert(User::EndPaint(label,first));
+        assert(clip||User::PendingControlPaint());
+        User::ServeControlPaints();
+        assert(drawn==1);
+        User::SetControlCallbacks(nullptr,nullptr,nullptr);
+        assert(User::DestroyWindow(parent));
+    }
     User::Paint paint{};
     User::InvalidateRect(h,nullptr,true);
     assert(User::BeginPaint(h,paint));assert(User::PaintInProgress());

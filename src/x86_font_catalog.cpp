@@ -249,7 +249,11 @@ unsigned Application::CreateMetricFont(const unsigned char *logfont)
         return 0;
     if (face->truetype)
     {
-        const auto *font = GdiTrueType::Realize(face->truetype, height, 0, weight, italic, underline, strikeout);
+        U set = logfont[13];
+        char mapped[32];
+        GdiFonts::Substitute(name, set, mapped);
+        const auto *font = GdiTrueType::Realize(face->truetype, height, 0, weight, italic, underline, strikeout,
+                                                false, 0, set);
         return font ? Gdi::CreateFontOutline(font->view) : 0;
     }
     const U plain = Application::CreateRasterFont(*face, scale);

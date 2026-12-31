@@ -586,6 +586,12 @@ unsigned BitmapApi(ApiName name, const unsigned *a, BitmapIO &io)
         result = 0;
     }
     bitmap_store.io = nullptr;
+    // A color bitmap in the format of a palettized display is one of its
+    // device bitmaps, however it was made: COMCTL32 copies a toolbar strip into
+    // one of CreateBitmapIndirect and makes the mask of the pictures from it.
+    if (create && result && display_depth <= 8)
+        if (const auto *made = Find(result, BitmapObject); made && made->bitmap.depth > 1 && made->bitmap.depth == display_depth)
+            AttachDisplayColors(result);
     return result;
 }
 
@@ -1540,6 +1546,17 @@ bool UpdateColors(HDC handle)
     return true;
 }
 COLORREF GetPixel(HDC h,int x,int y){return PixelAccess(0,h,x,y,0,nullptr);}
+COLORREF BitmapPixel(HDC memory,HBITMAP bitmap,int x,int y)
+{
+    auto *c=DC(memory);
+    const auto handle=FullHandle(bitmap);
+    if(!c||!c->memory_dc||!Find(handle,BitmapObject))return ~0u;
+    const auto kept=c->current.bitmap;
+    c->current.bitmap=handle;
+    const COLORREF color=PixelAccess(0,memory,x,y,0,nullptr);
+    c->current.bitmap=kept;
+    return color;
+}
 
 HBRUSH CreateDibPatternBrush(const unsigned char *dib, unsigned size, unsigned usage)
 {

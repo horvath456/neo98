@@ -2,6 +2,7 @@
 // TrueType realization through the Windows 98 font-driver interface. See
 // gdi_truetype.h for font state and rasterization providers.
 #include "gdi_truetype.h"
+#include "win98_code_pages.h"
 #include "truetype_machine.h"
 #include "gdi.h"
 #include "win98_engine_font.h"
@@ -199,7 +200,7 @@ void NameAt(const unsigned char *all, U total, U slot, char *out, U capacity)
         const U c = all[offset + i] | U(all[offset + i + 1]) << 8;
         if (!c)
             break;
-        out[n++] = char(c < 256 ? c : '?');
+        out[n++] = Win98CodePages::AnsiByte(c);
     }
     out[n] = 0;
 }
@@ -454,6 +455,37 @@ bool Evict()
 }
 } // namespace
 
+namespace
+{
+// The character set a realization gets: the one asked for when the face says
+// in its OS/2 table that it covers the page (bits 0 to 4 and 7), else the
+// face's own.
+U CharacterSetOf(const Face &face, U wanted)
+{
+    if (face.symbol_base || wanted == 0 || wanted == 255)
+        return face.charset;
+    if (wanted == 1)
+        wanted = Win98CodePages::CharacterSet();
+    static const U bits[][2] = {{238, 2}, {204, 4}, {161, 8}, {162, 0x10}, {186, 0x80}};
+    for (const auto &bit : bits)
+        if (bit[0] == wanted && (face.codepages & bit[1]))
+            return wanted;
+    return face.charset;
+}
+// The code points of the 256 codes of a character set.
+struct CharacterTable
+{
+    unsigned short wide[256];
+    explicit CharacterTable(U set)
+    {
+        memcpy(wide, OriginalGdiAnsiCharset, sizeof wide);
+        const auto *page = set ? Win98CodePages::OfCharacterSet(set) : nullptr;
+        for (U i = 0; page && i < 256; ++i)
+            wide[i] = (unsigned short)Win98CodePages::Wide(*page, i);
+    }
+};
+} // namespace
+
 void Retain(const Font *font)
 {
     if (font)
@@ -466,10 +498,11 @@ void Release(const Font *font)
 }
 
 const Font *Realize(const Face *face, int height, int width, U weight, bool italic, bool underline, bool strikeout,
-                    bool describe, int escapement)
+                    bool describe, int escapement, unsigned charset)
 {
     if (!face)
         return nullptr;
+    const U set = CharacterSetOf(*face, charset);
     // A height of zero is GDI's default of twelve points.
     if (!height)
         height = -MulDiv16(12, LogPixelsY(), 72);
@@ -485,7 +518,8 @@ const Font *Realize(const Face *face, int height, int width, U weight, bool ital
     {
         const Font &f = *fonts[i];
         if (f.face == face && f.height == height && f.width == width && f.bold == bold && f.italic == slant &&
-            f.underline == underline && f.strikeout == strikeout && f.escapement == escapement)
+            f.underline == underline && f.strikeout == strikeout && f.escapement == escapement &&
+            f.fnt[0x55] == U8(set))
             return &f;
     }
     if (font_count == FontCapacity && !describe && !Evict())
@@ -647,7 +681,8 @@ const Font *Realize(const Face *face, int height, int width, U weight, bool ital
                 result = Call(M::GlyphIndices, face->file, out, 0x200, 0, face->symbol_base);
             else
             {
-                M::Write(table, OriginalGdiAnsiCharset, 0x200);
+                CharacterTable codes(set);
+                M::Write(table, codes.wide, 0x200);
                 result = Call(M::GlyphIndices, face->file, out, 0x200, table, 0x0100ff1fu);
             }
         }
@@ -700,7 +735,7 @@ const Font *Realize(const Face *face, int height, int width, U weight, bool ital
     f[0x51] = underline ? 1 : 0;
     f[0x52] = strikeout ? 1 : 0;
     Put16(f, 0x53, font->weight);
-    f[0x55] = U8(face->charset);
+    f[0x55] = U8(set);
     Put16(f, 0x56, 0);
     Put16(f, 0x58, rows);
     f[0x5a] = U8(face->pitch);
@@ -1099,13 +1134,14 @@ U KerningPairs(const Font &font, U count, unsigned char *pairs)
     // transformation, then entry 25 in mode 3 with room for `count` records of
     // first, second and amount (six bytes each). A charset without a table
     // (a symbol font) has no pairs.
-    if (font.face->symbol_base || font.face->charset != 0 || !Select(font, nullptr))
+    if (font.face->symbol_base || !Win98CodePages::OfCharacterSet(font.fnt[0x55]) || !Select(font, nullptr))
         return 0;
     const U bytes = count * 6;
     const U table = M::Allocate(0x200), out = bytes && pairs ? M::Allocate(bytes) : 0;
     if (!table || (bytes && pairs && !out))
         return 0;
-    M::Write(table, OriginalGdiAnsiCharset, 0x200);
+    CharacterTable codes(font.fnt[0x55]);
+    M::Write(table, codes.wide, 0x200);
     U result = Call(M::Widths, current.context, 3, out, bytes, table, 0);
     if (result == ~0u)
         result = 0;

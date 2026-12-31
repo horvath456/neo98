@@ -52,10 +52,22 @@ class DirectSetupTest(unittest.TestCase):
                 self.assertEqual(str(result), 'QEMU setup')
                 direct.assert_not_called(); qemu.assert_called_once()
 
-    def test_qemu_for_the_cd_of_a_shop(self):
+    def test_the_cd_of_a_shop_too_and_qemu_for_another_kind(self):
         with tempfile.TemporaryDirectory() as temporary:
             result, direct, _, qemu = self.setup(temporary, product='1')
+            self.assertEqual(result, 0); direct.assert_called_once(); qemu.assert_not_called()
+        with tempfile.TemporaryDirectory() as temporary:
+            result, direct, _, qemu = self.setup(temporary, product='5')
             self.assertEqual(str(result), 'QEMU setup'); direct.assert_not_called(); qemu.assert_called_once()
+
+    def test_no_qemu_for_the_russian_cd(self):
+        # Its pages cannot be read there: the reason is the answer, not a setup that waits for ever.
+        with patch.dict(RECORD, language='RU'):
+            for options in ({'installed': RuntimeError('stopped')}, {'cli': None}, {'qemu': True}):
+                with tempfile.TemporaryDirectory() as temporary:
+                    result, _, finish, qemu = self.setup(temporary, **options)
+                    self.assertIsInstance(result, RuntimeError); self.assertNotEqual(str(result), 'QEMU setup')
+                    finish.assert_not_called(); qemu.assert_not_called()
 
     def test_qemu_after_a_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -119,15 +131,16 @@ class DirectSetupTest(unittest.TestCase):
         sys.path.insert(0, str(direct_setup.SCRIPTS / 'tools'))
         import finish
         layouts = 'hkey_local_machine\\system\\currentcontrolset\\control\\keyboard layouts\\'
-        registry = {layouts + '00000407': {'layout file': '"kbdgr.kbd"'}, layouts + '0000080a': {'layout file': '"kbdla.kbd"'}}
+        registry = {layouts + '00000407': {'layout file': '"kbdgr.kbd"'}, layouts + '0000080a': {'layout file': '"kbdla.kbd"'},
+                    layouts + '0000040c': {'layout file': '"kbdfr.kbd"'}}
         with tempfile.TemporaryDirectory() as temporary:
             flat, system = Path(temporary) / 'flat', Path(temporary) / 'SYSTEM'; flat.mkdir(); system.mkdir()
-            for name in ('kbdgr.kbd', 'kbdla.kbd', 'kbdus.kbd'): (flat / name).write_text(name)
-            for locale, name in (('00000407', 'KBDGR.KBD'), ('0000080A', 'KBDLA.KBD')):
+            for name in ('kbdfr.kbd', 'kbdgr.kbd', 'kbdla.kbd', 'kbdus.kbd'): (flat / name).write_text(name)
+            for locale, name in (('00000407', 'KBDGR.KBD'), ('0000080A', 'KBDLA.KBD'), ('0000040C', 'KBDFR.KBD')):
                 registry['hkey_users\\.default\\control panel\\international'] = {'locale': f'"{locale}"'}
                 finish.keyboard(registry, flat, system)
                 self.assertEqual((system / name).read_text(), name.lower())
-            self.assertEqual(sorted(p.name for p in system.iterdir()), ['KBDGR.KBD', 'KBDLA.KBD'])
+            self.assertEqual(sorted(p.name for p in system.iterdir()), ['KBDFR.KBD', 'KBDGR.KBD', 'KBDLA.KBD'])
             registry['hkey_users\\.default\\control panel\\international'] = {}
             self.assertEqual(finish.keyboard(registry, flat, system), '')
 
@@ -138,14 +151,22 @@ class DirectSetupTest(unittest.TestCase):
         class Empty:
             name = 'empty.inf'
             def items(self, section): return []
-        for locale in ('L0409', 'L0407', 'L080A'):
+        for locale in ('L0409', 'L0407', 'L080A', 'L040C'):
             plan = direct.Plan.__new__(direct.Plan)
             plan.setup, plan.infs = Empty(), collections.defaultdict(Empty)
             plan.sections, plan.missing, plan.files, plan.ldid = [], [], {}, {11: 'WINDOWS/SYSTEM', 25: 'WINDOWS'}
             with patch.dict(os.environ, NEO98_DIRECT_LOCALE=locale):
                 plan.select()
             self.assertIn('KEYBOARD_0000' + locale[1:], [section for _, section in plan.sections])
-            self.assertEqual(setup_win98.LANGUAGES[{'L0409': 'EN', 'L0407': 'DE', 'L080A': 'ES'}[locale]]['keyboard'], 'KEYBOARD_0000' + locale[1:])
+            self.assertEqual(setup_win98.LANGUAGES[{'L0409': 'EN', 'L0407': 'DE', 'L080A': 'ES', 'L040C': 'FR'}[locale]]['keyboard'], 'KEYBOARD_0000' + locale[1:])
+
+    def test_cd_known_by_its_checksum_and_by_its_files(self):
+        with patch.object(win98_iso, 'product_type', return_value='9'):
+            known = [direct_setup.of_the_cd('cd.iso', dict(entry, validation='sha256')) for entry in setup_win98.win98_c.supported_isos()]
+            russian = direct_setup.of_the_cd('cd.iso', dict(RECORD, language='RU', product_type='1'))
+        self.assertEqual([cd['NEO98_DIRECT_LOCALE'] for cd in known], ['L0409', 'L0407'])
+        for cd in known: self.assertEqual((cd['NEO98_DIRECT_PRODUCT'], cd['NEO98_DIRECT_PAGES']), ('9', '1252 850'))
+        self.assertEqual(russian, {'NEO98_DIRECT_LOCALE': 'L0419', 'NEO98_DIRECT_PRODUCT': '1', 'NEO98_DIRECT_PAGES': '1251 866'})
 
     def test_refused_key_is_exit_code_3_and_keeps_the_tree_before_the_key(self):
         with tempfile.TemporaryDirectory() as temporary:

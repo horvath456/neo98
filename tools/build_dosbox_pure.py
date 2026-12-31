@@ -2327,6 +2327,18 @@ static void add_key(Bit16u code) {
                         '\tif (reg_ah == 0x00 || reg_ah == 0x01 || reg_ah == 0x10 || reg_ah == 0x11) DBP_Neo98PasteAsked();\n')
 
 
+def patch_keyboard_layout(text):
+    # The code page of the characters is the one COUNTRY= of CONFIG.SYS names
+    # (Neo98DbpState::country_page), where the core would take the first page
+    # the layout has: 808 for the Russian one, whose machines have 866.
+    text = replace_once(text, '#include "dosbox.h"\n', '#include "dosbox.h"\n#include "neo98_dbp.h" // NEO98\nNeo98DbpState* DBP_Neo98State();\n')
+    return replace_once(text, '\t\tif (extract_codepage) {\n', '''\t\tif (DBP_Neo98State()->active && DBP_Neo98State()->country_page && // NEO98
+			loaded_layout->read_codepage_file("auto", (Bit32s)DBP_Neo98State()->country_page) == KEYB_NOERROR) extract_codepage = false;
+		if (extract_codepage) {
+''')
+
+
+PATCHES['src/dos/dos_keyboard_layout.cpp'] = patch_keyboard_layout
 PATCHES['src/hardware/keyboard.cpp'] = patch_paste_keyboard
 PATCHES['src/ints/bios_keyboard.cpp'] = patch_paste_int16
 PATCHES['src/cpu/callback.cpp'] = chain(PATCHES['src/cpu/callback.cpp'], patch_callback_resume)
@@ -2485,10 +2497,13 @@ RESUME_COMPAT_EXTRA = {
 #   through LfnFail. Code only: the range of the mouse in text screens, Break
 #   and Ctrl+C, names of devices behind a path, INT 2Fh 1213h and 1684h, and
 #   the console of a Windows program, during which no state is saved.
+# - 0.2.45: the country of CONFIG.SYS comes from the host at every start of the
+#   core, a load included, and no state holds it. Its answers are code only, and
+#   the code page is loaded before the memory of the state, characters included.
 COMPATIBLE_KEYS = {
-    '42f45756bc53': 'fbe7d185adee', # Linux, 0.2.38
-    '5a912047cdf8': 'fbe7d185adee', # Linux ARM64: its own unwind helper, which no state holds
-    '7883761b76c2': '7730e2d0f87a', # macOS, 0.2.38
+    '72b4ddbc5a58': 'fbe7d185adee', # Linux, 0.2.38
+    '2a74ed5f8bc3': 'fbe7d185adee', # Linux ARM64: its own unwind helper, which no state holds
+    '42f29e97392a': '7730e2d0f87a', # macOS, 0.2.38
 }
 
 

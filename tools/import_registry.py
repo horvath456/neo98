@@ -12,6 +12,7 @@ import argparse, hashlib, json, struct, subprocess, sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from provenance import stamp as stamp_provenance    # noqa: E402
 import win98_c    # noqa: E402
+import win98_names    # noqa: E402,F401  (its "windows" error handler)
 
 # Outside a checkout (the setup files of the app bundle) the folder above tools/.
 ROOT = next((p for p in Path(__file__).resolve().parents if (p / 'neo98.py').is_file()),
@@ -162,7 +163,7 @@ def parse(path):
         for _ in range(count):
             kind, reserved, n, length = struct.unpack_from('<IIHH', data, cursor)
             cursor += 12
-            name = data[cursor:cursor + n].decode('cp1252')
+            name = data[cursor:cursor + n].decode('cp1252', 'windows')
             cursor += n
             payload = data[cursor:cursor + length]
             cursor += length
@@ -181,7 +182,7 @@ def parse(path):
             seen.add(absolute)
             word = node(absolute)
             record = found.get(word[6])
-            name = data[record[0] + 20:record[0] + 20 + record[2]].decode('cp1252') if record else ''
+            name = data[record[0] + 20:record[0] + 20 + record[2]].decode('cp1252', 'windows') if record else ''
             assert '\\' not in name, 'A key name may not contain a separator'
             full = f'{path_text}\\{name}' if path_text else name
             assert full.lower() not in tree, f'Duplicate key {full}'
@@ -314,14 +315,14 @@ def encode(keys):
     # Frequent names first, so their pool offsets stay one or two varint bytes.
     for name in sorted(frequency, key=lambda n: (-frequency[n], n)):
         names[name] = len(pool)
-        pool += name.encode('cp1252') + b'\0'
+        pool += name.encode('cp1252', 'windows') + b'\0'
     anchors, key_stream, value_stream, payloads = bytearray(), bytearray(), bytearray(), bytearray()
     value_count, previous = 0, 0
     for index, key in enumerate(keys):
         if 'anchor' in key:
             root, path = key['anchor']
             key_stream += varint(0) + varint(root) + varint(len(anchors))
-            anchors += path.encode('cp1252') + b'\0'
+            anchors += path.encode('cp1252', 'windows') + b'\0'
         else:
             key_stream += varint(index - key['parent'])
         key_stream += varint(names[key['name']])

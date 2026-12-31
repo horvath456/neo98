@@ -1483,6 +1483,12 @@ unsigned Application::DefaultWindowMessage(unsigned hwnd, unsigned message, unsi
     if (message == 0x112 && (CbtEvent(8, wp, lp) || state == Failed || !User::IsWindow(hwnd)))
         return 0;
     if (message == 0x55) return lp == 3 ? 1 : 0; // WM_NOTIFYFORMAT: NF_QUERY -> NFR_ANSI
+    if (message == 0x50) // WM_INPUTLANGCHANGEREQUEST: the layout a person has chosen
+    {
+        const unsigned layout[] = {lp, 0};
+        KeyboardLayoutApi("ActivateKeyboardLayout", layout);
+        return 0;
+    }
     // WM_SYNCPAINT, posted by a SetWindowPos of another thread that uncovered
     // the window (Application::SyncPaints): its frame and erase, and those of
     // its children, now.

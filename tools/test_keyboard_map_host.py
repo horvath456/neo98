@@ -9,7 +9,7 @@ of L, and Return. With German and Austrian the program gets z, sharp s and o
 umlaut, Windows names the layout 00000407 and HKCU\\Keyboard Layout\\Preload\\1
 says the same; with US English y, minus and semicolon and 00000409. The
 drive is setup's English installation, whose registry says 00000409.
-With Norwegian y, plus and o stroke. With Spanish and Latin American y, apostrophe and n tilde.
+With Norwegian y, plus and o stroke. With French y, a closing parenthesis and m. With Spanish and Latin American y, apostrophe and n tilde.
 NEO98_KEYMAP=US still overrides a German session. docs/KEYBOARD-MAP.md.
 
     xvfb-run -a python3 tools/test_keyboard_map_host.py
@@ -31,7 +31,8 @@ ENGLISH = dict(layout='00000409', preload='00000409', sharp='ffff', chars='792d3
 SPANISH = dict(layout='0000040a', preload='0000040A', sharp='ffff', chars='7927f1')
 LATIN_AMERICAN = dict(layout='0000080a', preload='0000080A', sharp='ffff', chars='7927f1')
 NORWEGIAN = dict(layout='00000414', preload='00000414', sharp='ffff', chars='792bf8')
-CASES = (('no', None, NORWEGIAN, 'session'),
+FRENCH = dict(layout='0000040c', preload='0000040C', sharp='ffff', chars='79296d')
+CASES = (('no', None, NORWEGIAN, 'session'), ('fr', None, FRENCH, 'session'),
          ('es', None, SPANISH, 'session'), ('latam', None, LATIN_AMERICAN, 'session'),
          ('de', None, GERMAN, 'session'), ('at', None, GERMAN, 'session'),
          ('us', None, ENGLISH, 'session'), ('de', 'US', ENGLISH, 'NEO98_KEYMAP'))
@@ -111,7 +112,7 @@ def main():
                 line = (drive / 'KEYMAP.TXT').read_text().strip()
             text = (folder / 'host.log').read_text(errors='replace')
             got = dict(part.split('=', 1) for part in line.split())
-            mapped = {'00000407': 'DE', '0000040A': 'ES', '0000080A': 'LA', '00000414': 'NO'}.get(expected['preload'], 'US')
+            mapped = {'00000407': 'DE', '0000040A': 'ES', '0000080A': 'LA', '00000414': 'NO', '0000040C': 'FR'}.get(expected['preload'], 'US')
             announced = f'NEO98 HOST keyboard map {mapped} from {source}'
             okay = got == expected and announced in text
             results[name] = {'report': line, 'announced': announced in text, 'pass': okay}

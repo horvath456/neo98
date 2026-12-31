@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "gdi_font_catalog.h"
+#include "win98_code_pages.h"
 #include <stdlib.h>
 #include <string.h>
 #include "gdi_truetype.h"
@@ -190,7 +191,7 @@ unsigned InstallTrueType(const char *file)
     const GdiTrueType::Face *tt = GdiTrueType::Install(file);
     if (!tt || count == Capacity)
         return 0;
-    const GdiTrueType::Font *font = GdiTrueType::Realize(tt, 0, 0, tt->weight, tt->italic, false, false, true);
+    const GdiTrueType::Font *font = GdiTrueType::Realize(tt, 0, 0, tt->weight, tt->italic, false, false, true, 0, 1);
     if (!font)
         return 0;
     Face face;
@@ -223,12 +224,40 @@ void AddSubstitute(const char *from, const char *to)
     Copy(substitutes[substitute_count].to, to, 32);
     ++substitute_count;
 }
-const char *Substitute(const char *face)
+// "Arial Cyr,204=Arial,204": a pair can hold for one character set only, and
+// can name the set to take. The set after the comma, ~0u without one.
+static unsigned SplitCharset(const char *entry, char (&name)[32])
 {
-    for (unsigned i = 0; i < substitute_count; ++i)
-        if (SameFace(substitutes[i].from, face))
-            return substitutes[i].to;
-    return face;
+    Copy(name, entry, 32);
+    char *comma = strrchr(name, ',');
+    if (!comma)
+        return ~0u;
+    unsigned set = 0;
+    const char *digit = comma + 1;
+    for (; *digit >= '0' && *digit <= '9'; ++digit)
+        set = set * 10 + unsigned(*digit - '0');
+    if (digit == comma + 1 || *digit || set > 255)
+        return ~0u;
+    *comma = 0;
+    return set;
+}
+void Substitute(const char *face, unsigned &charset, char (&name)[32])
+{
+    char from[32], to[32];
+    for (int any = 0; any < 2; ++any)
+        for (unsigned i = 0; i < substitute_count; ++i)
+        {
+            const unsigned set = SplitCharset(substitutes[i].from, from);
+            const unsigned asked = charset == 1 ? Win98CodePages::CharacterSet() : charset;
+            if ((any ? set != ~0u : set != asked) || !SameFace(from, face))
+                continue;
+            const unsigned given = SplitCharset(substitutes[i].to, to);
+            if (given != ~0u && charset != 1)
+                charset = given;
+            Copy(name, to, 32);
+            return;
+        }
+    Copy(name, face, 32);
 }
 
 // The native font mapper prefers the face name, then the character set,
@@ -246,7 +275,8 @@ const Face *Match(const char *requested, int height, unsigned weight, bool itali
 {
     if (scale)
         *scale = 1;
-    const char *name = Substitute(requested);
+    char name[32];
+    Substitute(requested, charset, name);
     bool raster = false, outline = false, charset_seen = false;
     for (unsigned i = 0; i < count; ++i)
         if (SameFace(faces[i].name, name))

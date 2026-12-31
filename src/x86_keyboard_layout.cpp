@@ -6,17 +6,43 @@
 namespace X86 {
 bool Application::ConfigureKeyboardLayout(const char *map)
 {
+    // One layout or several ("RU,US"), the one a program starts with first.
+    static const struct {const char *map;unsigned language,signature,charset;} known[]={
+        {"DE",0x407,1,0},{"US",0x409,1,0},{"ES",0x40a,1,0},{"LA",0x80a,1,0},{"NO",0x414,1,0},{"FR",0x40c,1,0},{"RU",0x419,4,204}};
     if(cpu || !map)return false;
-    unsigned language=0;
-    if(!strcmp(map,"DE"))language=0x407;
-    else if(!strcmp(map,"US"))language=0x409;
-    else if(!strcmp(map,"ES"))language=0x40a;
-    else if(!strcmp(map,"LA"))language=0x80a;
-    else if(!strcmp(map,"NO"))language=0x414;
-    else return false;
-    keyboard_layout_state={};keyboard_layout_state.enabled=1;keyboard_layout_state.count=1;
-    keyboard_layout_state.entries[0]={language|(language<<16),1,0};
+    Win98KeyboardLayout::State state;state.enabled=1;
+    for(const char *name=map;;name+=3){
+        const auto *found=known;
+        while(found!=known+sizeof known/sizeof *known&&(strncmp(name,found->map,2)||(name[2]&&name[2]!=',')))++found;
+        if(found==known+sizeof known/sizeof *known||state.count==16)return false;
+        state.entries[state.count++]={found->language|(found->language<<16),found->signature,found->charset};
+        if(!name[2])break;
+    }
+    keyboard_layout_state=state;
     return true;
+}
+// USER asks for the layouts of any thread of the session (src/user.cpp).
+unsigned Application::KeyboardAnswer(unsigned thread,User::KeyboardQuestion question,unsigned language)
+{
+    Application *app=HookThreadOwner(thread);
+    if(!app||app->keyboard_layout_state.count<2)return 0;
+    const auto &layouts=app->keyboard_layout_state;
+    if(question==User::KeyboardQuestion::Toggle){
+        // HKCU\keyboard layout\toggle, which the Keyboard applet writes; none is 1.
+        unsigned key=0;bool created=false;const Registry::Value *value=nullptr;auto &store=Registry::System();
+        if(store.Open(store.roots[1],"keyboard layout\\toggle",false,key,created)||store.Query(key,"",value)||!value||!value->data||!value->size)return 1;
+        return value->data[0]>='0'&&value->data[0]<='9'?value->data[0]-'0':1;
+    }
+    unsigned current=0;
+    for(const auto &t:app->threads)if(t.id==thread)current=t.keyboard_layout;
+    if(question==User::KeyboardQuestion::Layout)return current;
+    if(question==User::KeyboardQuestion::Next){
+        const unsigned next=Win98KeyboardLayout::Neighbor(layouts,current,1);
+        return next==~0u?0:layouts.entries[next].layout;
+    }
+    for(unsigned i=0;i<layouts.count;++i)
+        if((layouts.entries[i].layout&65535)==language)return layouts.entries[i].layout==current?0:layouts.entries[i].layout;
+    return 0;
 }
 struct Application::KeyboardLayoutEnvironment {
     Application &app;
@@ -25,9 +51,15 @@ struct Application::KeyboardLayoutEnvironment {
     explicit KeyboardLayoutEnvironment(Application&a):app(a){}
     ~KeyboardLayoutEnvironment(){if(temporary_name)app.Free(temporary_name);}
     unsigned CurrentTask(){return app.ThreadId();}
-    unsigned ResolveThread(unsigned id){for(auto&t:app.threads)if(t.id==id&&!t.done&&t.fiber)return id;return 0;}
-    unsigned ThreadLayout(unsigned task){for(auto&t:app.threads)if(t.id==task)return t.keyboard_layout;return 0;}
-    void SetThreadLayout(unsigned task,unsigned hkl){for(auto&t:app.threads)if(t.id==task){t.keyboard_layout=hkl;return;}}
+    // The language indicator asks for the thread of any program.
+    Thread *Task(unsigned id){
+        if(Application *owner=HookThreadOwner(id))for(auto&t:owner->threads)if(t.id==id)return &t;
+        for(auto&t:app.threads)if(t.id==id)return &t;
+        return nullptr;
+    }
+    unsigned ResolveThread(unsigned id){const auto*t=Task(id);return t&&!t->done&&t->fiber?id:0;}
+    unsigned ThreadLayout(unsigned task){const auto*t=Task(task);return t?t->keyboard_layout:0;}
+    void SetThreadLayout(unsigned task,unsigned hkl){if(auto*t=Task(task))t->keyboard_layout=hkl;}
     void StoreLayout(unsigned p,unsigned hkl){app.Write32(p,hkl);}
     unsigned FirstWindow(){return User::GetTopWindow(0);}
     Win98KeyboardLayout::Window ReadWindow(unsigned h){
@@ -38,12 +70,15 @@ struct Application::KeyboardLayoutEnvironment {
     unsigned ExcludedClass(){return 0;} // The original excluded class has no native registration.
     unsigned Focus(unsigned){return User::GetFocus();}
     bool ValidWindow(unsigned h){return User::IsWindow(h);}
-    bool ShellInterested(){return false;} // HSHELL_LANGUAGE consumers are not yet registered.
-    void ShellNotify(unsigned,unsigned){}
+    // HSHELL_LANGUAGE for the WH_SHELL hooks, the language indicator's
+    // (INTERNAT.EXE) among them.
+    bool ShellInterested(){return app.keyboard_layout_state.count>1;}
+    void ShellNotify(unsigned window,unsigned hkl){app.ShellHook(8,window,hkl);}
+    bool Installed(unsigned hkl){return Win98KeyboardLayout::Find(app.keyboard_layout_state,hkl)!=~0u;}
     void DriverActivate(unsigned hkl){
-        // The installed input provider has exactly its configured physical map.
-        // A different layout cannot enter the native installed-layout table.
-        if(hkl!=app.keyboard_layout_state.entries[0].layout)app.Fail("Keyboard driver layout is unavailable");
+        // The input provider has the maps of its configured layouts; another
+        // one cannot enter the native installed-layout table.
+        if(!Installed(hkl))app.Fail("Keyboard driver layout is unavailable");
     }
     void LanguageMessage(unsigned h,unsigned charset,unsigned hkl){app.Send(h,0x51,charset,hkl);}
     void HexName(unsigned p,unsigned value){char name[9];for(unsigned i=0;i<8;++i)name[i]="0123456789abcdef"[(value>>(28-i*4))&15];name[8]=0;app.Store(p,name,sizeof name);}
@@ -63,19 +98,25 @@ struct Application::KeyboardLayoutEnvironment {
         app.registry.Close(key);return p;
     }
     bool OpenLayoutMetadata(unsigned p){
-        char expected[9];unsigned language=app.keyboard_layout_state.entries[0].layout>>16;
-        for(unsigned i=0;i<8;++i)expected[i]="0123456789abcdef"[(language>>(28-i*4))&15];expected[8]=0;
-        const char *name=app.ReadString(p);metadata_open=valid&&!strcasecmp(name,expected);
+        const char *name=app.ReadString(p);
+        for(unsigned entry=0;entry<app.keyboard_layout_state.count&&!metadata_open;++entry){
+            char expected[9];const unsigned language=app.keyboard_layout_state.entries[entry].layout>>16;
+            for(unsigned i=0;i<8;++i)expected[i]="0123456789abcdef"[(language>>(28-i*4))&15];expected[8]=0;
+            metadata_open=valid&&!strcasecmp(name,expected);
+        }
         if(!metadata_open)app.last_error=50;
         return metadata_open;
     }
     bool LayoutVariant(unsigned&){return false;} // No variant layout metadata is installed.
     unsigned LayoutFile(){return metadata_open?1:0;} // Token for the compiled USB-map backend, not a guest DLL handle.
     void CloseLayoutMetadata(){metadata_open=false;}
-    bool LoadDriver(unsigned file,unsigned hkl){const bool ok=file==1&&hkl==app.keyboard_layout_state.entries[0].layout;if(!ok)app.last_error=50;return ok;}
-    bool UnloadDriver(unsigned){app.last_error=50;return false;} // The sole physical input driver cannot be removed.
+    bool LoadDriver(unsigned file,unsigned hkl){const bool ok=file==1&&Installed(hkl);if(!ok)app.last_error=50;return ok;}
+    bool UnloadDriver(unsigned){app.last_error=50;return false;} // The configured layouts cannot be removed.
     bool ResizeLayoutTable(unsigned n){if(n<=16)return true;app.last_error=8;return false;}
-    bool LocaleMetadata(unsigned,unsigned&,unsigned&){return false;}
+    bool LocaleMetadata(unsigned language,unsigned&signature,unsigned&charset){
+        if(language!=0x419)return false;
+        signature=4;charset=204;return true; // FS_CYRILLIC, RUSSIAN_CHARSET
+    }
     void DefaultMetadata(unsigned&signature,unsigned&charset){signature=1;charset=0;} // The native provider uses the ANSI character set.
     bool SuppressShell(){return false;}
     bool HasWindows(){return User::GetTopWindow(0)!=0;}
@@ -117,8 +158,11 @@ namespace X86 {
 unsigned Application::KeyboardGameApi(ApiName name,const unsigned *a){
     unsigned language=threads[current_thread].keyboard_layout&65535;
     if(!Win98KeyboardTranslate::FindLayout(language))language=0x409;
-    const bool german=language==0x407,spanish=language==0x40a||language==0x80a;
-    const auto name_of=[&](const char *en,const char *de,const char *es){return german?de:spanish?es:en;};
+    const bool german=language==0x407,spanish=language==0x40a||language==0x80a,french=language==0x40c,
+        russian=Win98CodePages::session.ansi->number==1251;
+    // The names are those of the KEYBOARD.DRV of each Windows; the Russian one
+    // has them for all its layouts.
+    const auto name_of=[&](const char *en,const char *de,const char *es,const char *fr,const char *ru){return russian?ru:german?de:spanish?es:french?fr:en;};
     const auto key=[&](unsigned code,bool scan,bool extended){
         UsbKeys::Key found{};
         static const UsbKeys::Key modifiers[]={{0xa0,0x2a,false},{0xa1,0x36,false},{0xa2,0x1d,false},{0xa3,0x1d,true},{0xa4,0x38,false},{0xa5,0x38,true}};
@@ -192,8 +236,8 @@ unsigned Application::KeyboardGameApi(ApiName name,const unsigned *a){
             if(a[1]==1){if(vk==0xa0||vk==0xa1)vk=0x10;if(vk==0xa2||vk==0xa3)vk=0x11;if(vk==0xa4||vk==0xa5)vk=0x12;}return vk;}
         if(a[1]==2){if((code>='A'&&code<='Z')||(code>='0'&&code<='9')||code==32)return code;
             if(code>=0x60&&code<=0x69)return '0'+code-0x60;
-            switch(code){case 0x6a:return '*';case 0x6b:return '+';case 0x6d:return '-';case 0x6e:return (german||language==0x414)?',':'.';case 0x6f:return '/';}
-            static const unsigned vk[]={0xba,0xbb,0xbc,0xbd,0xbe,0xbf,0xc0,0xdb,0xdc,0xdd,0xde};
+            switch(code){case 0x6a:return '*';case 0x6b:return '+';case 0x6d:return '-';case 0x6e:return (german||language==0x414||language==0x419)?',':'.';case 0x6f:return '/';}
+            static const unsigned vk[]={0xba,0xbb,0xbc,0xbd,0xbe,0xbf,0xc0,0xdb,0xdc,0xdd,0xde,0xdf};
             const auto *layout=Win98KeyboardTranslate::FindLayout(language);
             for(unsigned known:vk)if(code==known){
                 const auto &plain=layout->state[0];
@@ -210,16 +254,16 @@ unsigned Application::KeyboardGameApi(ApiName name,const unsigned *a){
         if(k.vk>='A'&&k.vk<='Z')text[0]=(char)k.vk;
         else if(k.vk>='0'&&k.vk<='9')text[0]=(char)k.vk;
         else if(k.vk>=0x70&&k.vk<=0x7b)snprintf(text,sizeof text,"F%u",k.vk-0x6f);
-        else if(k.vk>=0x60&&k.vk<=0x69)snprintf(text,sizeof text,"Num %u",k.vk-0x60);
+        else if(k.vk>=0x60&&k.vk<=0x69)snprintf(text,sizeof text,russian?"\xc4\xee\xef. %u":"Num %u",k.vk-0x60);
         else switch(k.vk){
-            case 8:label=name_of("Backspace","R\xfc""cktaste","Retroceso");break;case 9:label=name_of("Tab","Tab","Tabulaci\xf3n");break;
-            case 13:label=name_of("Enter","Eingabe","Entrar");break;case 27:label="Esc";break;case 32:label=name_of("Space","Leertaste","Espacio");break;
-            case 0xa0:case 0xa1:label=name_of("Shift","Umschalt","May\xfas");break;
-            case 0xa2:case 0xa3:label=name_of("Ctrl","Strg","Ctrl");break;case 0xa4:case 0xa5:label="Alt";break;
-            case 0x25:label=name_of("Left","Links","Izquierda");break;case 0x26:label=name_of("Up","Nach oben","Arriba");break;
-            case 0x27:label=name_of("Right","Rechts","Derecha");break;case 0x28:label=name_of("Down","Nach unten","Abajo");break;
-            case 0x2d:label=name_of("Insert","Einfg","Ins");break;case 0x2e:label=name_of("Delete","Entf","Supr");break;
-            case 0x24:label=name_of("Home","Pos1","Inicio");break;case 0x23:label=name_of("End","Ende","Fin");break;
+            case 8:label=name_of("Backspace","R\xfc""cktaste","Retroceso","Ret. arr.","Backspace");break;case 9:label=name_of("Tab","Tab","Tabulaci\xf3n","Tabulation","Tab");break;
+            case 13:label=name_of("Enter","Eingabe","Entrar","Entr\xe9""e","\xc2\xe2\xee\xe4");break;case 27:label=french?"\xc9""chap":"Esc";break;case 32:label=name_of("Space","Leertaste","Espacio","Espace","\xcf\xf0\xee\xe1\xe5\xeb");break;
+            case 0xa0:case 0xa1:label=name_of("Shift","Umschalt","May\xfas","Maj","Shift");break;
+            case 0xa2:case 0xa3:label=name_of("Ctrl","Strg","Ctrl","Ctrl","Ctrl");break;case 0xa4:case 0xa5:label="Alt";break;
+            case 0x25:label=name_of("Left","Links","Izquierda","Gauche","\xd1\xf2\xf0\xe5\xeb\xea\xe0 \xe2\xeb\xe5\xe2\xee");break;case 0x26:label=name_of("Up","Nach oben","Arriba","Haut","\xd1\xf2\xf0\xe5\xeb\xea\xe0 \xe2\xe2\xe5\xf0\xf5");break;
+            case 0x27:label=name_of("Right","Rechts","Derecha","Droite","\xd1\xf2\xf0\xe5\xeb\xea\xe0 \xe2\xef\xf0\xe0\xe2\xee");break;case 0x28:label=name_of("Down","Nach unten","Abajo","Bas","\xd1\xf2\xf0\xe5\xeb\xea\xe0 \xe2\xed\xe8\xe7");break;
+            case 0x2d:label=name_of("Insert","Einfg","Ins","Ins\xe8re","Ins");break;case 0x2e:label=name_of("Delete","Entf","Supr","Suppr","Del");break;
+            case 0x24:label=name_of("Home","Pos1","Inicio","Orig.","Home");break;case 0x23:label=name_of("End","Ende","Fin","Fin","End");break;
             default:{unsigned args[]={k.vk,2};text[0]=(char)KeyboardGameApi("MapVirtualKeyA",args);break;}
         }
         if(label)strcpy(text,label);unsigned n=strlen(text);if(n>=a[2])n=a[2]-1;Store(a[1],text,n);const char zero=0;Store(a[1]+n,&zero,1);return n;

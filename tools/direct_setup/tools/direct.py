@@ -115,9 +115,12 @@ class Plan:
                     if name: self.renames(inf, name)
     def select(self, typical=True):
         names = ['setuppp.inf'] + [f[0].lower() for k, f in self.setup.items('load_inf')]
-        # SETUPC.INF holds what Setup's code installs around the components of a clean installation of an OEM CD
+        # SETUPC.INF holds what Setup's code installs around the components of a clean installation
         # (the comments of the INF say when): the order of the INI files first, the root files' entries last.
-        for section in ('SetupNewWIN', 'Setup.OEMSKU', 'SetupMSDblSpace'): self.install(self.infs['setupc.inf'], section)
+        # A CD that came with a PC (ProductType 9 of SETUPPP.INF) and one from a shop (1) have a section each.
+        product = next((f[0].strip() for key, f in self.setup.items('data') if key and key.lower() == 'producttype'), '9')
+        for section in ('SetupNewWIN', 'Setup.OEMSKU' if product == '9' else 'Setup.RetailSKU', 'SetupMSDblSpace'):
+            self.install(self.infs['setupc.inf'], section)
         # Setup works in two passes over all its sections: the files first (copy, delete, rename), the INI files and
         # the registry after. SETUPX here does one section at a time, and that shows in one place: WINVER1.INF
         # [NonWinVerSpecific], the cleanup of an older Windows, deletes CONTROL.INI, into which MOTOWN.INF, SHELL.INF and

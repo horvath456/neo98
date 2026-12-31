@@ -11,6 +11,7 @@
 // loader refuses a DOS program.
 #pragma once
 #include "dos_voodoo_frame.h"
+#include "win98_dos_country.h"
 namespace DosVm
 {
 // What the PIF says about the start, in the terms the machine understands.
@@ -81,6 +82,11 @@ struct Frame
 // "Close on exit". Only a PIF of the program's own, one a person made for
 // it, still keeps the window: there the setting was chosen.
 void EndWithProgram(bool on);
+// The country of DOS on this machine (COUNTRY= of CONFIG.SYS); null while the
+// machine names none and DOS has its own, country 001. It is not part of a
+// launch, whose fields a saved state holds.
+void SetCountry(const Win98DosCountry::Table *country);
+const Win98DosCountry::Table *Country();
 bool EndsWithProgram();
 // A call of WINOLDAP's clipboard by the DOS program, INT 2Fh AX=1701h to
 // 170Ah (docs/DOS-WINDOW-CLIPBOARD.md): the function (AL), the format (DX)

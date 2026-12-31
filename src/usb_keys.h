@@ -2,7 +2,7 @@
 #pragma once
 // New USB boot-keyboard adapter: USB usages to Win32 virtual keys and PC set-1
 // scan codes. This table is native host code. The layout is the language of
-// its Windows layout: 0407, 0409, 040A or 080A.
+// its Windows layout: 0407, 0409, 040A, 040C, 0414 or 080A.
 namespace UsbKeys
 {
 struct Key
@@ -24,6 +24,18 @@ inline Key Map(unsigned usage, unsigned language, bool numlock)
                 vk = 'Z';
             else if (vk == 'Z')
                 vk = 'Y';
+        }
+        else if (language == 0x40c)
+        {
+            switch (vk)
+            {
+            case 'A': vk = 'Q'; break;
+            case 'Q': vk = 'A'; break;
+            case 'W': vk = 'Z'; break;
+            case 'Z': vk = 'W'; break;
+            case 'M': vk = 0xbc; break; // comma; M is right of L
+            default: break;
+            }
         }
         return {vk, scans[usage - 4], false};
     }
@@ -51,9 +63,11 @@ inline Key Map(unsigned usage, unsigned language, bool numlock)
                                            0xc0, 0xde, 0xdc, 0xbc, 0xbe, 0xbd};
         static const unsigned char no[] = {0xbb, 0xdb, 0xdd, 0xba, 0xbf, 0xbf,
                                            0xc0, 0xde, 0xdc, 0xbc, 0xbe, 0xbd};
+        static const unsigned char fr[] = {0xdb, 0xbb, 0xdd, 0xba, 0xdc, 0xdc,
+                                           'M', 0xc0, 0xde, 0xbe, 0xbf, 0xdf};
         static const unsigned char scan[] = {0x0c, 0x0d, 0x1a, 0x1b, 0x2b, 0x2b,
                                              0x27, 0x28, 0x29, 0x33, 0x34, 0x35};
-        const auto *keys = language == 0x414 ? no : language == 0x407 || language == 0x40a || language == 0x80a ? de : us;
+        const auto *keys = language == 0x40c ? fr : language == 0x414 ? no : language == 0x407 || language == 0x40a || language == 0x80a ? de : us;
         return {keys[usage - 0x2d], scan[usage - 0x2d], false};
     }
     switch (usage)

@@ -15,6 +15,7 @@
 #include "crash_report_files.h"
 #include "guest_screen_scale.h"
 #include "host_audio.h"
+#include "host_text.h"
 #include "host_menu.h"
 #include "host_send_key.h"
 #include "host_pasteboard.h"
@@ -1159,6 +1160,7 @@ static int OpenWithoutMachine(int argc, char **argv)
     // The guest path, by the drives of the settings: C: is the machine's.
     std::string roots[26], guest;
     roots[2] = RealPath(HostSettings::DriveC(machine));
+    HostVolume::UseCodePages(roots[2]);
     for (int i = 3; i < 26; ++i)
         if (!settings.drives[i].empty() && HostSettings::IsDirectory(settings.drives[i])) roots[i] = RealPath(settings.drives[i]);
     for (int i = 2, best = -1; i < 26; ++i) {
@@ -1494,6 +1496,7 @@ static int GameMachineCommand(int argc, char **argv)
     // The roots of the drives as the settings name them; C: is the machine's.
     std::string roots[26];
     roots[2] = RealPath(HostSettings::DriveC(machine));
+    HostVolume::UseCodePages(roots[2]);
     for (int i = 3; i < 26; ++i)
         if (!settings.drives[i].empty()) roots[i] = RealPath(settings.drives[i]);
     const std::string given = create;
@@ -1984,6 +1987,7 @@ int main(int real_argc, char **real_argv)
     HostRegistry::Start();
     if (HostRegistry::FinishImportedSetup(Registry::System(), drive_root))
         printf("NEO98 HOST imported Windows setup completed\n");
+    HostRegistry::NoteCodePages(Registry::System(), drive_root);
     // The machine starts here, so here is where Win98's WININIT.EXE runs:
     // after IO.SYS, before the first Windows process. It carries out the
     // [Rename] lines setup programs left in C:\WINDOWS\WININIT.INI (DXSETUP
@@ -2023,7 +2027,7 @@ int main(int real_argc, char **real_argv)
         } else if (SystemTree::Mounted())
             dos_drives.push_back({'C', SystemTreeHost::MountedRoot(), true, drive_root});
         else if (drive_root)
-            dos_drives.push_back({'C', drive_root, false, nullptr});
+            dos_drives.push_back({'C', drive_root, false, nullptr, HostVolume::DosNames('C')});
         for (unsigned i = 3; i < 26; ++i) {
             const char letter = char('A' + i);
             if (layered(letter) || !Volume::Mounted(letter)) continue;
@@ -2036,7 +2040,7 @@ int main(int real_argc, char **real_argv)
                 if (HostVolume::DosCdrom(path, source.format))
                     dos_drives.push_back({letter, path.c_str(), false, nullptr, nullptr, true, HostVolume::DosTracks(source.format)});
             } else if (!dos_directories[i].empty())
-                dos_drives.push_back({letter, dos_directories[i].c_str(), false});
+                dos_drives.push_back({letter, dos_directories[i].c_str(), false, nullptr, HostVolume::DosNames(letter)});
         }
         HostDosVm::Install(logger, dos_drives.data(), (unsigned)dos_drives.size());
     };
@@ -2519,8 +2523,7 @@ int main(int real_argc, char **real_argv)
     User::ShowPointer(true);
     // The map follows the keyboard of the Mac: its current input source
     // (tools/host_keymap_machine.h), after the registry and SDL's video.
-    const auto &keymap = HostKeymap::Machine();
-    const unsigned language = keymap.Language();
+    HostKeymap::Machine();
     // The guest clock starts at the Mac's local time, as Win98 starts from the
     // battery clock; see StartGuestClock.
     {
@@ -2545,7 +2548,7 @@ int main(int real_argc, char **real_argv)
     });
     {
     a = new X86::Application(logger);
-    a->ConfigureKeyboardLayout(keymap.map);
+    a->ConfigureKeyboardLayout(HostKeymap::Installed().c_str());
     // NEO98_TRACE_CALLS_FROM=N logs every API call of the first program from its call N on.
     if (const char *from = getenv("NEO98_TRACE_CALLS_FROM")) { a->trace_calls = true; a->trace_from = (unsigned)strtoul(from, nullptr, 10); }
     for (auto *name : native_modules)
@@ -2892,12 +2895,7 @@ int main(int real_argc, char **real_argv)
                 char text[256] = {};
                 User::GetWindowText(h, text, sizeof text);
                 if (!*text) continue;
-                std::string title;
-                for (const unsigned char *q = reinterpret_cast<const unsigned char *>(text); *q; ++q) {
-                    if (*q < 0x80) title += char(*q);
-                    else { title += char(0xc0 | (*q >> 6)); title += char(0x80 | (*q & 0x3f)); }
-                }
-                list.emplace_back(h, title);
+                list.emplace_back(h, HostText::ToUtf8(text));
             }
         }
         if (list != menu_state.guest_windows) {
@@ -3329,7 +3327,7 @@ int main(int real_argc, char **real_argv)
     // Windows key alone (the Start menu).
     bool command_chord = false;
     auto guest_modifiers = [&]() {
-        unsigned mask = modifier_mask(language != 0x409);
+        unsigned mask = modifier_mask(HostKeymap::Language() != 0x409);
         if (!(mask & (8u | 128u))) command_chord = false;
         if (command_chord) mask &= ~(8u | 128u);
         return mask;
@@ -4809,10 +4807,10 @@ int main(int real_argc, char **real_argv)
                 remember();
                 break;
             case HostMenu::Action::InsertCdrom: {
-                // A folder, NRG or CUE sheet goes to the drive as it is; any other
-                // file is a disk image for hdiutil, and its mount point becomes
-                // the drive. An ISO file macOS does not mount goes to the drive as
-                // it is too, as at a start with that disc (issue #146).
+                // A folder and a disc image Neo98 can read go to the drive as they
+                // are. Any other file is a disk image for hdiutil, and its mount
+                // point becomes the drive. An ISO file is not left to macOS: what
+                // it mounts differs from version to version (issue #146).
                 struct stat info = {};
                 if (stat(request.path.c_str(), &info) != 0) {
                     printf("NEO98 HOST cdrom %s: not found\n", request.path.c_str());
@@ -4820,26 +4818,24 @@ int main(int real_argc, char **real_argv)
                     HostMenu::Notice("Could not mount CD-ROM", "The selected file or folder is inaccessible. The CD was not changed.");
                     break;
                 }
-                std::string drive = request.path;
-                const bool native = HostCdImage::IsImage(drive, false);
-                std::string mounted;
+                std::string drive = request.path, mounted, unread;
                 bool owned_mount = false;
-                if (!S_ISDIR(info.st_mode) && !native) {
+                const auto readable = [&] {
+                    HostCdImage::Image probe;
+                    return HostCdImage::IsImage(drive, false) || (HostCdImage::IsImage(drive) && probe.Open(drive.c_str(), unread));
+                };
+                if (!S_ISDIR(info.st_mode) && !readable()) {
+                    if (!unread.empty()) printf("NEO98 HOST cdrom %s: %s\n", drive.c_str(), unread.c_str());
                     std::string error;
                     if (HostMenu::Attach(request.path.c_str(), mounted, owned_mount, error)) {
                         printf("NEO98 HOST hdiutil %s %s -> %s\n", owned_mount ? "attach" : "reuse", request.path.c_str(), mounted.c_str());
                         drive = mounted;
                     } else {
                         printf("NEO98 HOST hdiutil attach %s failed: %s\n", request.path.c_str(), error.c_str());
-                        HostCdImage::Image probe;
-                        std::string unread;
-                        const bool readable = HostCdImage::IsImage(drive) && probe.Open(drive.c_str(), unread);
-                        if (!unread.empty()) printf("NEO98 HOST cdrom %s: %s\n", drive.c_str(), unread.c_str());
-                        fflush(stdout);
-                        if (!readable) {
-                            HostMenu::Notice("Could not mount CD-ROM", ("The CD was not changed.\n\n" + error).c_str());
-                            break;
-                        }
+                        // Both reasons: one of macOS alone does not say what is wrong with the file.
+                        if (!unread.empty()) error = "Neo98: " + unread + "\nmacOS: " + error;
+                        HostMenu::Notice("Could not mount CD-ROM", ("The CD was not changed.\n\n" + error).c_str());
+                        break;
                     }
                 }
                 // The same image again answers the mount point it already has.
@@ -6015,7 +6011,7 @@ int main(int real_argc, char **real_argv)
                     unsigned scan = 0;
                     bool extended = false;
                     for (unsigned usage = 1; usage < 128; ++usage) {
-                        const auto mapped = UsbKeys::Map(usage, language, true);
+                        const auto mapped = UsbKeys::Map(usage, HostKeymap::Language(), true);
                         if (mapped.vk == unsigned(s.x)) { scan = mapped.scan; extended = mapped.extended; break; }
                     }
                     switch (s.x) {
@@ -6037,7 +6033,7 @@ int main(int real_argc, char **real_argv)
                         unsigned scan = 0;
                         bool extended = false;
                         for (unsigned usage = 1; usage < 128; ++usage) {
-                            const auto mapped = UsbKeys::Map(usage, language, true);
+                            const auto mapped = UsbKeys::Map(usage, HostKeymap::Language(), true);
                             if (mapped.vk == vk) { scan = mapped.scan; extended = mapped.extended; break; }
                         }
                         if (modifiers & 1) a->RawKey(0xa0, 0, true, 0x2a, false);
@@ -6050,16 +6046,7 @@ int main(int real_argc, char **real_argv)
                         if (modifiers & 1) a->RawKey(0xa0, 0, false, 0x2a, false);
                     };
                     if (s.action == "key") press((unsigned)s.x, s.x == 0x0d ? '\r' : 0, 0);
-                    for (size_t i = 0; i < s.path.size(); ++i) {
-                        // The script is UTF-8; the guest page is Windows-1252,
-                        // which agrees with Latin-1 above A0h and has the euro at 80h.
-                        unsigned c = (unsigned char)s.path[i];
-                        if (c >= 0xc0 && c < 0xe0 && i + 1 < s.path.size())
-                            c = ((c & 0x1f) << 6) | ((unsigned char)s.path[++i] & 0x3f);
-                        else if (c == 0xe2 && i + 2 < s.path.size() && (unsigned char)s.path[i + 1] == 0x82 &&
-                                 (unsigned char)s.path[i + 2] == 0xac)
-                            c = 0x80, i += 2;
-                        if (c > 255) continue;
+                    for (const unsigned char c : HostText::FromUtf8(s.path)) {
                         // VkKeyScan of the installed layout.
                         const unsigned scanned = a->KeyScan(c);
                         if (scanned != 0xffff) press(scanned & 255, c, (scanned >> 8) & 7);
@@ -6436,6 +6423,9 @@ int main(int real_argc, char **real_argv)
                     SDL_free(ev.drop.file);
                 }
                 break;
+            case SDL_KEYMAPCHANGED:
+                HostKeymap::Follow();
+                break;
             case SDL_KEYDOWN:
             case SDL_KEYUP: {
                 const unsigned usage = (unsigned)ev.key.keysym.scancode;
@@ -6476,7 +6466,7 @@ int main(int real_argc, char **real_argv)
                 if (ev.type == SDL_KEYDOWN) {
                     if (ev.key.repeat && !held_vk[usage]) break;
                     if (!held_vk[usage]) {
-                        const auto key = UsbKeys::Map(usage, language, (SDL_GetModState() & KMOD_NUM) != 0);
+                        const auto key = UsbKeys::Map(usage, HostKeymap::Language(), (SDL_GetModState() & KMOD_NUM) != 0);
                         held_vk[usage] = key.vk; held_scan[usage] = key.scan; held_extended[usage] = key.extended;
                     }
                     if (held_vk[usage]) a->RawKey(held_vk[usage], character_for(ev.key.keysym, held_vk[usage]), true, held_scan[usage], held_extended[usage]);

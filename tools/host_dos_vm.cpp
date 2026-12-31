@@ -17,6 +17,7 @@
 // else. Everything the guest touches is a copy behind a mutex.
 #include "host_dos_vm.h"
 #include "host_cd_image.h"
+#include "../src/win98_code_pages.h"
 #include "../src/sound_synth.h"
 #include "../src/sound.h"
 #include "dosbox_pure_neo98.h"
@@ -506,6 +507,14 @@ class Machine
         snprintf(state->prelude, sizeof state->prelude, "%s", launch.prelude);
         snprintf(state->environment, sizeof state->environment, "%s", launch.environment);
         state->lines = launch.lines;
+        if (const auto *country = DosVm::Country())
+        {
+            state->country = country->number;
+            state->country_page = country->page;
+            memcpy(state->country_info, country->info, sizeof state->country_info);
+            memcpy(state->country_upper, country->upper, sizeof state->country_upper);
+            memcpy(state->country_order, country->order, sizeof state->country_order);
+        }
         state->dos_mode = launch.dos_mode;
         state->hide_windows = launch.hide_windows;
         state->windows_again = false;
@@ -2412,7 +2421,8 @@ bool LatestDrives(unsigned seen, unsigned &generation, Neo98DbpDrive *out, unsig
 // A drive the Windows side keeps (HostDosVm::Drive::volume): the calls of the
 // DOS drive in the core (tools/dosbox_pure_files.inc) land here, on the DOS
 // thread, and go to the provider. DOS knows a file by its 8.3 name, which is
-// the alias of the volume or, for a name that is one already, the name.
+// the alias of the volume or, for a name that is one already, the name. Its
+// letters are of the OEM page, those of the volume of the ANSI page.
 struct KeptDrive
 {
     Volume::Backend *volume = nullptr;
@@ -2422,7 +2432,9 @@ struct KeptDrive
 KeptDrive kept_drives[26];
 std::string KeptPath(void *owner, const char *path)
 {
-    return std::string(1, static_cast<KeptDrive *>(owner)->letter) + ":\\" + (path ? path : "");
+    std::string out = std::string(1, static_cast<KeptDrive *>(owner)->letter) + ":\\" + (path ? path : "");
+    for (char &c : out) c = Win98CodePages::FromOemByte(c);
+    return out;
 }
 Volume::Backend *KeptVolume(void *owner) { return static_cast<KeptDrive *>(owner)->volume; }
 bool KeptEntry(const Volume::Entry &entry, Neo98DbpEntry &out)
@@ -2430,8 +2442,10 @@ bool KeptEntry(const Volume::Entry &entry, Neo98DbpEntry &out)
     out = Neo98DbpEntry();
     const char *name = entry.alias[0] ? entry.alias : entry.name;
     if (strlen(name) > 12) return false;
-    for (unsigned i = 0; name[i]; ++i) out.name[i] = char(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+    for (unsigned i = 0; name[i]; ++i)
+        out.name[i] = Win98CodePages::OemByte(char(Win98CodePages::session.upper[static_cast<unsigned char>(name[i])]));
     snprintf(out.long_name, sizeof out.long_name, "%s", entry.name);
+    for (char &c : out.long_name) c = Win98CodePages::OemByte(c);
     out.attributes = entry.attributes & 0x3f;
     out.size = entry.size;
     out.date = entry.times[2].date;

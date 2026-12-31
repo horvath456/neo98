@@ -726,7 +726,14 @@ unsigned Application::DuplicateMappingFrom(Application &source, unsigned object)
     }
     // The source's current bytes are the section's; a view it still holds
     // may have been written since the last unmap.
-    if (record.data.base) source.Read(record.data.base, record.section->bytes, size);
+    // Pages of a SEC_RESERVE object that nobody committed hold nothing to copy
+    // (Office 97's Find Fast hands such an object to its second process).
+    for (unsigned at = 0; record.data.base && at < size; at += 4096)
+    {
+        const unsigned bytes = size - at < 4096 ? size - at : 4096;
+        if (source.virtual_memory.Access(record.data.base + at, bytes, false))
+            source.Read(record.data.base + at, record.section->bytes + at, bytes);
+    }
     if (!mapping_system)
     {
         mapping_system = new MappingSystem(*this);

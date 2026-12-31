@@ -29,9 +29,8 @@ unsigned Application::CrtTimeFormatApi(ApiName name,const unsigned*a){
         void Free(unsigned p){app.CrtApi("free",&p);}
         unsigned WideLength(unsigned p){unsigned n=0;while(Good()&&Read16(p+n*2)){if(++n>=524288){app.Fail("CRT wide time format exceeds native bound");break;}}return n;}
         const Win98Nls::Table*Table(){
-            static const Win98Nls::Table tables[]={{OriginalCodePage1252,sizeof OriginalCodePage1252},{OriginalCodePage437,sizeof OriginalCodePage437},{OriginalCodePage850,sizeof OriginalCodePage850}};
-            unsigned page=locale.locale.code_page,index=page==1252?0:page==437?1:page==850?2:3;
-            if(index==3||!tables[index].Valid()){app.Fail("CRT time-format multibyte codepage provider is not ported");return nullptr;}return &tables[index];
+            const auto*t=app.CodePageTable(locale.locale.code_page);
+            if(!t)app.Fail("CRT time-format multibyte codepage provider is not ported");return t;
         }
         unsigned NarrowBuffer(unsigned output,unsigned input,unsigned count){
             unsigned i=0;for(;i<count&&Good();++i){unsigned c=Read16(input+i*2),byte=c;

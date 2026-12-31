@@ -83,9 +83,10 @@ struct Font
 // strikeout. The same request answers the same Font object. `describe` builds
 // only the metrics (every advance the average width, no glyph table) for the
 // font catalogue, which describes each file without drawing with it; such an
-// object is not shared.
+// object is not shared. `charset` chooses the page the 256 codes stand for,
+// when the face covers it; 1 is the machine's own.
 const Font *Realize(const Face *, int height, int width, U weight, bool italic, bool underline, bool strikeout,
-                    bool describe = false, int escapement = 0);
+                    bool describe = false, int escapement = 0, unsigned charset = 0);
 inline const Font *FontOf(const DibText::Font &view) { return static_cast<const Font *>(view.outline); }
 // The target of the next text output: a device surface of 16 bits per pixel
 // or more (not a DIB section), and the font object's lfQuality. Draw smooths

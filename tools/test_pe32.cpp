@@ -182,6 +182,20 @@ static void unpacked_resource_data()
     Pe32::Image outside; Memory other;
     assert(outside.Parse(file.data(),file.size()) && outside.Load(other) && !outside.Resource(6,1,&size));
 }
+// The directory may claim more bytes than the image has (Visual Basic 6's
+// French MRT7FRA.DLL): Windows does not compare them. A directory that starts
+// outside the image is still refused.
+static void oversized_resource_directory()
+{
+    auto file=fixture(); unsigned size=0;
+    put(file,0x10c,0x103750);
+    Memory memory; Pe32::Image image;
+    assert(image.Parse(file.data(),file.size()) && image.Load(memory));
+    const auto *found=image.Resource(6,1,&size);
+    assert(found && size==5 && !memcmp(found,"hello",5));
+    put(file,0x108,0x7ffff000);
+    assert(!image.Parse(file.data(),file.size()));
+}
 // A section without file bytes: PointerToRawData 0 with a SizeOfRawData and
 // a VirtualSize of 0, as the Watcom linker writes.bss. It is zero in memory
 // and has no file offset; the MZ header at offset 0 must not end up there
@@ -255,6 +269,7 @@ int main()
     uninitialised();
     resource_names();
     unpacked_resource_data();
+    oversized_resource_directory();
     auto file=fixture(); const auto original=file; Pe32::Image image; Memory memory;
     assert(image.Parse(file.data(),file.size())); assert(image.Base()==0x400000 && image.Entry()==0x401000 && image.SubsystemVersion()==0x12345678);
     assert(image.Export("Answer")==0x401000 && !image.Export("Missing"));

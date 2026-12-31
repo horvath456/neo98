@@ -249,6 +249,16 @@ class IsoValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(w.CompatibilityError, 'Norwegian Windows 98.*not supported.*language NO'):
             self.validate()
 
+    def test_french_cd_shares_the_setup_name_of_the_norwegian_one(self):
+        profile = json.loads(self.manifest.read_text())['content_profiles'][0]
+        self.manifest.write_text(json.dumps({'content_profiles': [dict(profile, language='FR')]}))
+        self.iso.write_bytes(iso_bytes([
+            ('INSTALL.EXE', b'setup'), ('SMARTDRV.EXE', b'smartdrv'),
+            ('PRECOPY1.CAB', cabinet([('SETUPPP.INF', metadata(language='FR'))])),
+            ('WIN98_21.CAB', cabinet(self.payloads)),
+        ]))
+        self.assertEqual(self.validate()['language'], 'FR')
+
     def test_mixed_installer_names_do_not_choose_the_language(self):
         self.make(inf=metadata(language='NO'), extra=[('INSTALL.EXE', b'setup')])
         with self.assertRaisesRegex(w.CompatibilityError, 'Norwegian Windows 98.*not supported'):

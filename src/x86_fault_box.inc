@@ -37,7 +37,7 @@ bool FaultString(const Pe32::Image &image, unsigned id, char *out, unsigned capa
             for (unsigned k = 0; k < length && n + 1 < capacity; ++k)
             {
                 const unsigned c = block[at + k * 2] | block[at + k * 2 + 1] << 8;
-                out[n++] = c < 256 ? (char)c : '?';
+                out[n++] = Win98CodePages::AnsiByte(c);
             }
             out[n] = 0;
             return length != 0;

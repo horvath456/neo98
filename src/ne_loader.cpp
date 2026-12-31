@@ -27,6 +27,7 @@
 #include "win16_machine.h"
 #include "win98_win16_user.h"
 #include "win16_string_code.h"
+#include "dos_vm.h"
 #include "x86_app.h"
 #include "system_vm.h"
 #include <stdlib.h>
@@ -1309,20 +1310,46 @@ bool Application::Win16SetupxRealModeCall()
     Register(Reg::Eax, (Register(Reg::Eax) & 0xffff0000u) | answer);
     return true;
 }
-// DOS's country tables, as Win98's DOS has them built in without COUNTRY= in
-// CONFIG.SYS: country 001 with code page 437, the same entry that
-// C:\WINDOWS\COMMAND\COUNTRY.SYS carries, read from there once. The
-// file: the header "\xFFCOUNTRY", the entry table at the doubleword +13h (a
-// word count, then records of a word length, country, code page, two words
-// and the doubleword offset of the information table), the information table
-// (a word count, then records of a word length, the identifier and a
-// doubleword offset), each table behind an eight byte name and a word size.
-// The collating table (6) and the upper case table (2) go into the first
-// megabyte where DOS keeps its data (0600h and 0710h), the country
-// information (1) stays here for INT 21h 6501h with the far address of the
-// case map routine in it. That routine is a RETF; DPMI 0301h
-// runs its work natively (Win16DosCaseMap). False when the file or the entry
-// is missing.
+// DOS's country tables (src/win98_dos_country.h): the country and the page
+// COUNTRY= of CONFIG.SYS names, or country 001 with page 437, which DOS has
+// built in. Read once; a program sees a changed CONFIG.SYS after the next
+// start of Windows, as with DOS.
+const Win98DosCountry::Table &Application::DosCountry()
+{
+    static Win98DosCountry::Table table;
+    if (table.number) return table;
+    auto read = [&](const char *path, unsigned limit, unsigned &done) -> unsigned char * {
+        unsigned handle = 0, status = 0, size = 0;
+        if (files.Open(path, 1, 3, 3, 0x80, handle, status)) return nullptr;
+        unsigned char *data = nullptr;
+        if (!files.Size(handle, size) && size && size <= limit)
+        {
+            data = new unsigned char[size];
+            if (files.Read(handle, data, size, done) || done != size) { delete[] data; data = nullptr; }
+        }
+        files.Close(handle);
+        return data;
+    };
+    unsigned size = 0, number = 0, page = 0;
+    unsigned char *config = read("C:\\CONFIG.SYS", 1u << 16, size);
+    const bool line = config && Win98DosCountry::Line(reinterpret_cast<const char *>(config), size, number, page);
+    delete[] config;
+    unsigned char *data = read("C:\\WINDOWS\\COMMAND\\COUNTRY.SYS", 1u << 20, size);
+    if (!data) return table;
+    if (line && Win98DosCountry::Read(data, size, number, page, table)) DosVm::SetCountry(&table);
+    // DOS's own table of country 001 separates the date with '-' (38h,
+    // measured with Windows 98 SE without COUNTRY=), COUNTRY.SYS has '/'.
+    else if (Win98DosCountry::Read(data, size, 1, 437, table)) table.info[0x0f] = '-';
+    delete[] data;
+    return table;
+}
+unsigned Application::DosCountryPage() { const auto &t = DosCountry(); return t.number ? t.page : 437; }
+unsigned Application::DosCountryNumber() { const auto &t = DosCountry(); return t.number ? t.number : 1; }
+// The collating table and the upper case table go into the first megabyte
+// where DOS keeps its data (0600h and 0710h), the country information stays
+// here for INT 21h 6501h with the far address of the case map routine in it.
+// That routine is a RETF; DPMI 0301h runs its work natively
+// (Win16DosCaseMap). False when the file or the entry is missing.
 bool Application::Win16DosCountry()
 {
     auto &machine = *win16.state;
@@ -1331,57 +1358,23 @@ bool Application::Win16DosCountry()
     const unsigned image = Win16RealModeImage();
     if (!image)
         return false;
-    unsigned handle = 0, status = 0, size = 0, done = 0;
-    if (files.Open("C:\\WINDOWS\\COMMAND\\COUNTRY.SYS", 1, 3, 3, 0x80, handle, status))
+    const auto &country = DosCountry();
+    if (!country.number)
         return false;
-    unsigned char *data = nullptr;
-    bool ok = !files.Size(handle, size) && size >= 0x17 && size <= (1u << 20);
-    if (ok) { data = new unsigned char[size]; ok = data && !files.Read(handle, data, size, done) && done == size; }
-    files.Close(handle);
-    auto word = [&](unsigned at) { return at + 2 <= size ? unsigned(data[at] | data[at + 1] << 8) : 0u; };
-    auto dword = [&](unsigned at) { return at + 4 <= size ? word(at) | word(at + 2) << 16 : 0u; };
-    unsigned found[8] = {};
-    if (ok && !memcmp(data, "\xff" "COUNTRY", 8))
-    {
-        const unsigned entries = dword(0x13);
-        const unsigned count = word(entries);
-        for (unsigned i = 0, at = entries + 2; i < count && at + 14 <= size; ++i, at += word(at) + 2)
-        {
-            if (word(at + 2) != 1 || word(at + 4) != 437)
-                continue;
-            const unsigned info = dword(at + 10);
-            for (unsigned j = 0, n = word(info); j < n && info + 2 + j * 8 + 8 <= size; ++j)
-            {
-                const unsigned id = word(info + 2 + j * 8 + 2), where = dword(info + 2 + j * 8 + 4);
-                if (id < 8 && where + 10 <= size && data[where] == 0xff)
-                    found[id] = where + 8;
-            }
-            break;
-        }
-    }
-    ok = ok && found[1] && found[2] && found[6] && word(found[1]) == 0x26 && word(found[2]) == 128 &&
-         word(found[6]) == 256 && found[1] + 2 + 0x26 <= size && found[2] + 2 + 128 <= size &&
-         found[6] + 2 + 256 <= size;
-    if (ok)
-    {
-        Store(image + DosCollateAddress, data + found[6], 2 + 256);
-        Store(image + DosUpperAddress, data + found[2], 2 + 128);
-        const unsigned char retf = 0xcb;
-        Store(image + DosCaseMapAddress, &retf, 1);
-        memcpy(machine.country_info, data + found[1] + 2, 0x26);
-        // DOS's own table of country 001, which Windows 98 SE answers without
-        // COUNTRY= (38h, measured), separates the date with '-' where
-        // COUNTRY.SYS has '/'.
-        machine.country_info[0x0f] = '-';
-        // The case map routine's far address at +16h of the information.
-        machine.country_info[0x16] = (unsigned char)(DosCaseMapAddress & 0xff);
-        machine.country_info[0x17] = (unsigned char)((DosCaseMapAddress - 0x600) >> 8);
-        machine.country_info[0x18] = 0x60;
-        machine.country_info[0x19] = 0x00;
-        machine.country_loaded = true;
-    }
-    delete[] data;
-    return ok;
+    const unsigned char order_size[2] = {0x00, 0x01}, upper_size[2] = {0x80, 0x00}, retf = 0xcb;
+    Store(image + DosCollateAddress, order_size, 2);
+    Store(image + DosCollateAddress + 2, country.order, sizeof country.order);
+    Store(image + DosUpperAddress, upper_size, 2);
+    Store(image + DosUpperAddress + 2, country.upper, sizeof country.upper);
+    Store(image + DosCaseMapAddress, &retf, 1);
+    memcpy(machine.country_info, country.info, 0x26);
+    // The case map routine's far address at +16h of the information.
+    machine.country_info[0x16] = (unsigned char)(DosCaseMapAddress & 0xff);
+    machine.country_info[0x17] = (unsigned char)((DosCaseMapAddress - 0x600) >> 8);
+    machine.country_info[0x18] = 0x60;
+    machine.country_info[0x19] = 0x00;
+    machine.country_loaded = true;
+    return true;
 }
 // The case map routine of the country information: AL of 80h and above to
 // upper case through the country table, below that unchanged.
@@ -8871,7 +8864,7 @@ bool Application::Win16DosCall(unsigned &result)
             Store(buffer, answer, sizeof answer);
             Register(Reg::Ecx, (Register(Reg::Ecx) & 0xffff0000u) | 5u);
             Register(Reg::Eflags, flags & ~1u);
-            result = 437; // AX the code page (measured)
+            result = DosCountryPage(); // AX the code page (measured)
             return true;
         }
         // 01h, the general information: 01h, the word size 26h and the
@@ -8884,8 +8877,8 @@ bool Application::Win16DosCall(unsigned &result)
             const unsigned buffer = Win16Linear(Register(Reg::Es), Register(Reg::Edi) & 0xffff);
             const unsigned capacity = Register(Reg::Ecx) & 0xffff;
             const unsigned page = Register(Reg::Ebx) & 0xffff, country = Register(Reg::Edx) & 0xffff;
-            if (!Win16DosCountry() || !buffer || capacity < 5 || (page != 0xffff && page != 437) ||
-                (country != 0xffff && country != 1))
+            if (!Win16DosCountry() || !buffer || capacity < 5 || (page != 0xffff && page != DosCountryPage()) ||
+                (country != 0xffff && country != DosCountryNumber()))
             {
                 Register(Reg::Eflags, flags | 1u);
                 result = 1; // also for a country it does not have (49 measured)
@@ -8900,7 +8893,7 @@ bool Application::Win16DosCall(unsigned &result)
             Store(buffer, answer, bytes);
             Register(Reg::Ecx, (Register(Reg::Ecx) & 0xffff0000u) | bytes);
             Register(Reg::Eflags, flags & ~1u);
-            result = 437;
+            result = DosCountryPage();
             return true;
         }
         break;

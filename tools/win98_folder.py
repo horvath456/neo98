@@ -31,6 +31,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import win98_names  # noqa: E402
 
 # DOS attribute bits, as FindFirstFile reports them.
 READONLY, HIDDEN, SYSTEM, LABEL, DIRECTORY, ARCHIVE = 1, 2, 4, 8, 16, 32
@@ -284,7 +286,7 @@ def journal_record(kind, path, name=None):
     """
     out = bytearray([kind])
     for text in (path, name) if kind >= 3 else (path,):
-        raw = (text or "").encode("cp1252")
+        raw = (text or "").encode("cp1252", "windows")
         out += len(raw).to_bytes(2, "little") + raw
     return bytes(out)
 
@@ -319,7 +321,7 @@ def journal_walk(body):
             at += 8 + int.from_bytes(body[at + 4:at + 8], "little")
             if at > end:
                 return
-        yield kind, path.decode("cp1252"), name.decode("cp1252")
+        yield kind, path.decode("cp1252", "windows"), name.decode("cp1252", "windows")
 
 
 def journal_bytes(records, existing=b""):
@@ -490,15 +492,15 @@ def guest_name(entry):
     if entry["lfn"]:
         text = entry["name"]
     else:
-        text = entry["name"].encode("latin-1").decode("cp437")
-    return text.encode("cp1252", "replace").replace(b"?", b"_").decode("latin-1") \
+        text = entry["name"].encode("latin-1").decode(f"cp{win98_names.oem}")
+    return text.encode(f"cp{win98_names.page}", "replace").replace(b"?", b"_").decode("latin-1") \
         if any(ord(c) > 127 for c in text) else text
 
 
 def guest_alias(entry):
     """The 8.3 alias FAT keeps, or empty when the long name already is it."""
-    short = entry["short"].encode("latin-1").decode("cp437")
-    short = short.encode("cp1252", "replace").decode("latin-1")
+    short = entry["short"].encode("latin-1").decode(f"cp{win98_names.oem}")
+    short = short.encode(f"cp{win98_names.page}", "replace").decode("latin-1")
     return "" if short.upper() == guest_name(entry).upper() else short
 
 
@@ -560,7 +562,7 @@ def copy_tree(image, offset, out, quiet=False):
         if parent is None:
             continue
         name = guest_name(entry)
-        host = parent[0] / name
+        host = parent[0] / win98_names.host_name(name)
         parent[1].append((entry["attributes"], tuple(entry["dos"][:3]), guest_alias(entry), name))
         if entry["attributes"] & DIRECTORY:
             host.mkdir(exist_ok=True)

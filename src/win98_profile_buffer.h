@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "win98_code_pages.h"
 namespace Win98Profile {
 using U=unsigned;using W=unsigned short;constexpr U Missing=~0u;
 inline unsigned char Lower(unsigned char c){
  // KRNL386 -> AB70 and original default table4:2162.
+ const auto&page=Win98CodePages::session;if(page.ansi->number!=1252)return page.lower[c];
  if(c>='A'&&c<='Z')return c+32;
  if((c>=0xc0&&c<=0xd6)||(c>=0xd8&&c<=0xde))return c+32;
  if(c==0x8a||c==0x8c)return c+16;return c;

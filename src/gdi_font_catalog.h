@@ -42,9 +42,11 @@ unsigned InstallTrueType(const char *file);
 bool Installed(const char *file);
 void SetRole(Role, const char *file);
 const Face *RoleFace(Role);
-// WIN.INI [FontSubstitutes]: a face name that stands for another.
+// WIN.INI [FontSubstitutes]: a face name that stands for another, for every
+// character set or for one ("Arial Cyr,204=Arial,204"). `name` gets the face
+// to take, the one asked for when no pair names it.
 void AddSubstitute(const char *from, const char *to);
-const char *Substitute(const char *face);
+void Substitute(const char *face, unsigned &charset, char (&name)[32]);
 bool SameFace(const char *a, const char *b);
 // The physical font for a logical request, following the rules of
 // Null when no installed face carries the name. With `scale` the mapper may

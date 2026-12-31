@@ -846,7 +846,20 @@ bool TranslateMessage(const Message *);
 // returns it, negative for a dead key. Uses the thread's key state.
 int TranslateKey(unsigned virtual_key, unsigned lparam, unsigned char out[2], const unsigned char *state = nullptr);
 void SetKeyboardLanguage(unsigned language);
+// Windows with more than one keyboard layout (src/x86_keyboard_layout.cpp):
+// each thread has its own. The provider answers with a layout handle: the one
+// of the thread, the one after it, or the one of a language when the thread
+// has another; Toggle is the number of the keys that change it (1 for left
+// ALT and SHIFT, 2 for CTRL and SHIFT). 0 when there is only one layout.
+enum class KeyboardQuestion { Layout, Next, OfLanguage, Toggle };
+using KeyboardLayouts = unsigned (*)(unsigned thread, KeyboardQuestion, unsigned language);
+void SetKeyboardLayouts(KeyboardLayouts);
+// The language of the layout the next key goes by: the one of the thread that
+// has the focus.
 unsigned KeyboardLanguage();
+// The keyboard of the host has changed to this language: the program with the
+// focus follows when Windows has a layout for it.
+void RequestKeyboardLanguage(unsigned language);
 // Reconcile visible regions, draw USER-owned frames, EDIT, SCROLLBAR and
 // desktop background, then publish the host image. Never calls into the
 // guest.

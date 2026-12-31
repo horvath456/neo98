@@ -147,7 +147,7 @@ def main():
               for l in lines))
     check('no restart for the media', 'NEO98 HOST restart' not in log and log.count('NEO98 HOST running') == 1)
     check('host posted to the guest windows', re.search(r'MEDIA D: WM_DEVICECHANGE DBT_DEVICEARRIVAL to [1-9]', log))
-    check('image detached at the end', 'hdiutil detach' in log)
+    check('ISO files are read without a mount', 'hdiutil' not in log)
     check('first run ends with exit code 0', code == 0)
 
     # 2. Autorun through Explorer.

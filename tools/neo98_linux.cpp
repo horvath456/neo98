@@ -646,7 +646,6 @@ int main(int argc, char **argv)
     });
     LinuxHost::native_input = [&](const std::string &action,const std::string &value) { return seamless.Input(action,value); };
     User::ShowPointer(true);
-    const unsigned language = HostKeymap::Language();
     HostMenu::State menu;
     LinuxScroll::Wheel host_wheel;
     LinuxHost::scroll_input = [&](bool trackpad, double up, double right, bool first, bool momentum) {
@@ -1608,6 +1607,8 @@ int main(int argc, char **argv)
             else if (event.type == SDL_KEYDOWN && (event.key.keysym.mod & KMOD_CTRL) &&
                      (event.key.keysym.mod & KMOD_SHIFT) && event.key.keysym.sym == SDLK_p)
                 HostMenu::Perform("pause", nullptr);
+            else if (event.type == SDL_KEYMAPCHANGED)
+                HostKeymap::Follow();
             else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)
             {
                 const auto mods = event.key.keysym.mod;
@@ -1615,6 +1616,7 @@ int main(int argc, char **argv)
                                (mods & KMOD_LALT ? 4 : 0) | (mods & KMOD_LGUI ? 8 : 0) |
                                (mods & KMOD_RCTRL ? 16 : 0) | (mods & KMOD_RSHIFT ? 32 : 0) |
                                (mods & KMOD_RALT ? 64 : 0) | (mods & KMOD_RGUI ? 128 : 0);
+                const unsigned language = HostKeymap::Language();
                 if (language != 0x409 && (mods & KMOD_RALT))
                     usb |= 1;
                 if (!machine_paused) session.app->KeyboardModifiers(usb);

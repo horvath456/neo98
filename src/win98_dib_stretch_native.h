@@ -172,7 +172,10 @@ unsigned CompatibleBitmap(DibIO &io,unsigned dc,unsigned width,unsigned height,b
  // palette. The port's DDB has no table of its own, so it gets the one the
  // display has now; without it neither a colour nor a blit onto a 32-bit
  // window surface could resolve its pixels.
- if(handle&&DisplayLikeDC(dc)&&DisplayDepth()<=8)AttachDisplayColors(handle);
+ // A memory DC of the display that holds a color bitmap makes such a bitmap too
+ // (COMCTL32's toolbar strips); its monochrome ones keep black and white.
+ const auto *made=handle?Find(handle,BitmapObject):nullptr;
+ if(made&&DisplayDepth()<=8&&!context->device_info&&(!context->memory_dc||made->bitmap.depth>1))AttachDisplayColors(handle);
  return handle;
 }
 bool StretchStorageOverlap(const DibEng::Bitmap &a,const DibEng::Bitmap &b){

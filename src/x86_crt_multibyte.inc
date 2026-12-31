@@ -2,11 +2,12 @@
 // Included inside Application::CrtApi. This family uses the CRT multibyte
 // codepage, independently of the existing LC_CTYPE conversion provider.
 API_CASE("_setmbcp"){
+ if(!InitializeNls())return ~0u;
  struct Configuration{
   Application&app;
   void Lock(unsigned id){app.CrtLock(true,id);}void Unlock(unsigned id){app.CrtLock(false,id);}
-  unsigned Ansi(){return 1252;}unsigned Oem(){return 437;}unsigned LocalePage(){return app.LocaleCodePage();}
-  bool CpInfo(unsigned page,unsigned&maximum,unsigned char*){if(page!=1252&&page!=437&&page!=850)return false;maximum=1;return true;}
+  unsigned Ansi(){return app.system_locale.ansi;}unsigned Oem(){return app.system_locale.oem;}unsigned LocalePage(){return app.LocaleCodePage();}
+  bool CpInfo(unsigned page,unsigned&maximum,unsigned char*){if(!app.CodePageTable(page))return false;maximum=1;return true;}
   void CaseTable(Win98CrtMultibyte::State&){/* NLS case-map construction is outside this case-sensitive family. */}
  }e{*this};auto result=Win98CrtMultibyte::SetPage(e,crt_multibyte,a[0]);crt_code_page=crt_multibyte.page;return result;
 }

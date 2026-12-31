@@ -310,6 +310,7 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             if (h && SameText(h->name, "DRWATSON.VXD")) return app.DrWatsonVxdControl(a);
             if (h && SameText(h->name, "ENABLE")) return app.EnableVxdControl(a);
             if (h && SameText(h->name, "SHRINK33")) return app.ShrinkerVxdControl(a);
+            if (h && SameText(h->name, "VFIXMEM.VXD")) return app.FixedMemoryVxdControl(a);
             // The kernel's own lists (processes, VxDs) are not handed out.
             if (h && SameText(h->name, "MSISYS.VXD")) return 50;
             if (h && SameText(h->name, "HWINFOD.VXD"))
@@ -492,6 +493,14 @@ unsigned Application::KernelPipesApi(ApiName name, const unsigned *a)
             const unsigned handle = a[5] & 0x00800000u ? S::AddGlobal(S::Device, "QUARTZ.VXD") : ps.Add(S::Device, 0, "QUARTZ.VXD", false);
             if (!handle) { last_error = 4; return ~0u; }
             ps.Find(handle)->overlapped = (a[5] & 0x40000000u) != 0;
+            return handle;
+        }
+        // \\.\VFIXMEM.VXD, the memory of Titanic: Adventure Out of Time
+        // (src/x86_memory.cpp, FixedMemoryVxdControl).
+        if (SameText(path, "VFIXMEM.VXD"))
+        {
+            const unsigned handle = ps.Add(S::Device, 0, "VFIXMEM.VXD", false);
+            if (!handle) { last_error = 4; return ~0u; }
             return handle;
         }
         // \\.\enable, the device of the accessibility VxD that the status

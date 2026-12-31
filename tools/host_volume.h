@@ -121,60 +121,55 @@ class AliasTails
     }
 };
 // A guest file name is a string of single bytes in the ANSI code page; a macOS
-// directory wants UTF-8 and refuses a name that is not. Every byte above 127
-// therefore travels as the two-byte UTF-8 form of the code point with the same
-// number, which is reversible for all 256 byte values.
+// directory wants UTF-8 and refuses a name that is not. On a machine of code
+// page 1252 every byte above 127 travels as the two-byte UTF-8 form of the
+// code point with the same number, which is reversible for all 256 byte
+// values. On a machine of another page (Win98CodePages::session, from
+// UseCodePages) it is the letter itself, so a Russian name is a Russian name
+// in Finder as well.
 // A name this runtime did not write may be spelled otherwise. macOS keeps an
 // umlaut as the letter and a combining mark in what its own programs and many
 // archives write, and a copy of a FAT disk has the quotes, dashes and the
-// euro sign of the code page (1252) as their real code points. Both become
-// the byte Windows knows; what has none becomes a filler byte. Drive::Folder
-// remembers the spelling on the disk (`spelled`), so the entry opens.
+// euro sign of code page 1252 as their real code points. Both become the byte
+// Windows knows, and so does a code point below 100h that the page has no
+// letter for: the name of a machine that was made before its page was known.
+// What has none becomes a filler byte. Drive::Folder remembers the spelling
+// on the disk (`spelled`), so the entry opens.
 inline std::string ToHost(const std::string &guest)
 {
     std::string out;
+    const auto &page = *Win98CodePages::session.ansi;
     for (unsigned char c : guest)
     {
-        if (c < 0x80)
-            out += char(c);
+        const U code = page.number == 1252 ? c : Win98CodePages::Wide(page, c);
+        if (code < 0x80)
+            out += char(code);
+        else if (code < 0x800)
+        {
+            out += char(0xc0 | (code >> 6));
+            out += char(0x80 | (code & 0x3f));
+        }
         else
         {
-            out += char(0xc0 | (c >> 6));
-            out += char(0x80 | (c & 0x3f));
+            out += char(0xe0 | (code >> 12));
+            out += char(0x80 | ((code >> 6) & 0x3f));
+            out += char(0x80 | (code & 0x3f));
         }
     }
     return out;
 }
-// The byte of a code point above 7Fh in code page 1252, or 0.
+// The byte of a code point above 7Fh in the ANSI code page, or 0.
 inline U AnsiByte(U code)
 {
-    static const unsigned short high[32] = {
-        0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
-        0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178};
-    if (code < 0x100)
-        return code;
-    for (U i = 0; i < 32; ++i)
-        if (high[i] == code)
-            return 0x80 + i;
-    return 0;
+    const U byte = Win98CodePages::Narrow(*Win98CodePages::session.ansi, code);
+    return byte ? byte : code < 0x100 ? code : 0;
 }
 // The byte of a letter with a combining mark, or 0.
 inline U ComposedByte(char letter, U mark)
 {
-    static const struct { U mark; const char *letters; const char *bytes; } marks[] = {
-        {0x300, "AEIOUaeiou", "\xc0\xc8\xcc\xd2\xd9\xe0\xe8\xec\xf2\xf9"},
-        {0x301, "AEIOUYaeiouy", "\xc1\xc9\xcd\xd3\xda\xdd\xe1\xe9\xed\xf3\xfa\xfd"},
-        {0x302, "AEIOUaeiou", "\xc2\xca\xce\xd4\xdb\xe2\xea\xee\xf4\xfb"},
-        {0x303, "ANOano", "\xc3\xd1\xd5\xe3\xf1\xf5"},
-        {0x308, "AEIOUYaeiouy", "\xc4\xcb\xcf\xd6\xdc\x9f\xe4\xeb\xef\xf6\xfc\xff"},
-        {0x30a, "Aa", "\xc5\xe5"},
-        {0x30c, "SZsz", "\x8a\x8e\x9a\x9e"},
-        {0x327, "Cc", "\xc7\xe7"}};
-    for (const auto &known : marks)
-        if (known.mark == mark)
-            if (const char *at = letter ? strchr(known.letters, letter) : nullptr)
-                return (unsigned char)known.bytes[at - known.letters];
-    return 0;
+    const auto &page = *Win98CodePages::session.ansi;
+    const U whole = Win98CodePages::Compose(Win98CodePages::Wide(page, (unsigned char)letter), mark);
+    return whole ? Win98CodePages::Narrow(page, whole) : 0;
 }
 inline std::string ToGuest(const std::string &host)
 {
@@ -210,6 +205,28 @@ inline std::string ToGuest(const std::string &host)
         out += byte ? char(byte) : '_';
     }
     return out;
+}
+// The code pages of a machine whose ANSI page is not 1252: one line with the
+// ANSI and the OEM page ("1251 866") in .neo98-codepage at the root of its
+// drive C:. The names of its files need them before its registry can be read.
+// Setup and the import of a PC write the line, and so does every start whose
+// registry says something else (HostRegistry::NoteCodePages). `below` is the
+// drive under a write layer.
+inline void UseCodePages(const std::string &root, const std::string &below = {})
+{
+    unsigned ansi = 1252, oem = 850;
+    for (const std::string &folder : {root, below})
+    {
+        FILE *file = folder.empty() ? nullptr : fopen((folder + "/.neo98-codepage").c_str(), "r");
+        if (!file)
+            continue;
+        if (fscanf(file, "%u %u", &ansi, &oem) != 2)
+            ansi = 1252, oem = 850;
+        fclose(file);
+        break;
+    }
+    if (!Win98CodePages::Choose(ansi, oem))
+        Win98CodePages::Choose(1252, 850);
 }
 // FAT date and time words out of a host timestamp and back.
 inline void Encode(time_t when, U &date, U &time)
@@ -326,6 +343,7 @@ class Drive final : public Volume::Backend
     bool Volatile() override { return true; }
     U Stamp(const char *directory) override
     {
+        Guard guard(gate);
         Place place;
         if (!Locate(directory, place, true) || !EnterFresh(place.relative, place.host))
             return ~0u;
@@ -333,6 +351,7 @@ class Drive final : public Volume::Backend
     }
     bool Find(const char *absolute, Volume::Entry &out) override
     {
+        Guard guard(gate);
         Place place;
         if (!Locate(absolute, place, true) || !place.record)
             return false;
@@ -341,6 +360,7 @@ class Drive final : public Volume::Backend
     // The host file behind a guest path; empty when there is none.
     std::string HostFile(const char *absolute)
     {
+        Guard guard(gate);
         Place place;
         if (!Locate(absolute, place, true) || (place.record ? place.record->tombstone : !place.relative.empty()))
             return std::string();
@@ -348,6 +368,7 @@ class Drive final : public Volume::Backend
     }
     bool Child(const char *directory, U index, Volume::Entry &out) override
     {
+        Guard guard(gate);
         Place place;
         if (!Locate(directory, place, !index))
             return false;
@@ -360,6 +381,7 @@ class Drive final : public Volume::Backend
     }
     U Read(const char *absolute, U offset, void *buffer, U size, U &done) override
     {
+        Guard guard(gate);
         done = 0;
         Place place;
         if (!Locate(absolute, place) || !place.record || place.record->tombstone)
@@ -416,6 +438,7 @@ class Drive final : public Volume::Backend
 #endif
     U Write(const char *absolute, U offset, const void *buffer, U size, U &done) override
     {
+        Guard guard(gate);
         done = 0;
         if (!writable)
             return 19;
@@ -434,6 +457,7 @@ class Drive final : public Volume::Backend
     }
     U Resize(const char *absolute, U size) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         Place place;
@@ -447,6 +471,7 @@ class Drive final : public Volume::Backend
     }
     U Create(const char *absolute, U attributes, bool directory, Volume::Entry &out) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         Provision(absolute);
@@ -510,6 +535,7 @@ class Drive final : public Volume::Backend
     }
     U Remove(const char *absolute, bool directory, bool tombstone) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         // A tombstone for an entry of the read-only tree may be the first
@@ -566,6 +592,7 @@ class Drive final : public Volume::Backend
     }
     U Rename(const char *source, const char *destination) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         // The directory the entry moves into may so far exist only in the
@@ -676,6 +703,7 @@ class Drive final : public Volume::Backend
     void Below(Drive *lower) { below = lower; }
     bool Import(const char *absolute) override
     {
+        Guard guard(gate);
         if (!writable || !below)
             return false;
         Place place, source;
@@ -701,6 +729,7 @@ class Drive final : public Volume::Backend
     }
     U SetAttributes(const char *absolute, U attributes) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         Place place;
@@ -724,6 +753,7 @@ class Drive final : public Volume::Backend
     }
     U SetTimes(const char *absolute, const Files::TimeStamp *times) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         Place place;
@@ -742,6 +772,7 @@ class Drive final : public Volume::Backend
     }
     void Space(unsigned long long &total, unsigned long long &available) override
     {
+        Guard guard(gate);
         total = available = 0;
         struct statvfs info;
         if (statvfs(root.c_str(), &info))
@@ -753,6 +784,7 @@ class Drive final : public Volume::Backend
     const char *Label() override { return label.c_str(); }
     bool SetLabel(const char *text) override
     {
+        Guard guard(gate);
         if (!writable)
             return false;
         label = text ? text : "";
@@ -764,14 +796,54 @@ class Drive final : public Volume::Backend
     U Serial() override { return serial; }
     void Flush() override
     {
+        Guard guard(gate);
         for (auto &entry : folders)
             if (entry.second.dirty)
                 Save(entry.second);
         Release("");
     }
     const char *Description() const override { return description.c_str(); }
+    // The same drive for the DOS machines, whose calls come from threads of
+    // their own: what they change, the store has not done itself and has to
+    // notice (Stamp).
+    Volume::Backend *Foreign()
+    {
+        foreign.owner = this;
+        return &foreign;
+    }
 
   private:
+    using Guard = std::lock_guard<std::recursive_mutex>;
+    struct Outside final : Volume::Backend
+    {
+        Drive *owner = nullptr;
+        U Noted(U error)
+        {
+            Guard guard(owner->gate);
+            if (!error)
+                ++owner->outside_changes;
+            return error;
+        }
+        bool Volatile() override { return true; }
+        bool Find(const char *a, Volume::Entry &o) override { return owner->Find(a, o); }
+        bool Child(const char *d, U i, Volume::Entry &o) override { return owner->Child(d, i, o); }
+        U Stamp(const char *d) override { return owner->Stamp(d); }
+        U Read(const char *a, U o, void *b, U s, U &d) override { return owner->Read(a, o, b, s, d); }
+        U Write(const char *a, U o, const void *b, U s, U &d) override { return Noted(owner->Write(a, o, b, s, d)); }
+        U Resize(const char *a, U s) override { return Noted(owner->Resize(a, s)); }
+        U Create(const char *a, U t, bool d, Volume::Entry &o) override { return Noted(owner->Create(a, t, d, o)); }
+        U Remove(const char *a, bool d, bool t) override { return Noted(owner->Remove(a, d, t)); }
+        U Rename(const char *s, const char *d) override { return Noted(owner->Rename(s, d)); }
+        U SetAttributes(const char *a, U t) override { return Noted(owner->SetAttributes(a, t)); }
+        U SetTimes(const char *a, const Files::TimeStamp *t) override { return Noted(owner->SetTimes(a, t)); }
+        void Space(unsigned long long &t, unsigned long long &a) override { owner->Space(t, a); }
+        const char *Label() override { return owner->Label(); }
+        bool SetLabel(const char *t) override { return owner->SetLabel(t); }
+        U Serial() override { return owner->Serial(); }
+        void Flush() override { owner->Flush(); }
+        const char *Description() const override { return owner->Description(); }
+    } foreign;
+    std::recursive_mutex gate;
     struct Record
     {
         std::string name, alias;
@@ -2751,6 +2823,18 @@ inline Layered *&Layer(char letter)
     return layers[(Fold((unsigned char)letter) - 'A') % 26];
 }
 
+// The drive as the DOS machines of a Windows of another code page have to see
+// it: through the provider, which knows the letters of the names. DOSBox
+// reads a folder of this computer itself, and takes the bytes of a name as
+// they are; so far every machine of page 1252 works that way. Null for one.
+inline Volume::Backend *DosNames(char letter)
+{
+    if (Win98CodePages::session.ansi->number == 1252 || Volume::Type(letter) == Volume::Cdrom)
+        return nullptr;
+    auto *drive = dynamic_cast<Drive *>(Volume::Mounted(letter));
+    return drive ? drive->Foreign() : nullptr;
+}
+
 // What a runner accepts on the command line. The host and the probe default to
 // the writable host volume; a test that wants the RAM volume passes --ram-drive.
 struct Options
@@ -2915,6 +2999,7 @@ inline bool Mount(const Options &options, const char *default_root = nullptr)
     if (!options.ram)
     {
         const char *root = options.drive_c ? options.drive_c : default_root ? default_root : DefaultDriveC();
+        UseCodePages(root, SystemTree::Mounted() && TreeDrive() ? TreeRoot() : std::string());
         // Drive C: is the Win98 folder itself: everything the tree below
         // would lend is already here, and a write must not copy a file of the
         // folder onto itself. The tree layer goes.

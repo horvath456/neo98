@@ -11,6 +11,7 @@
 // the imported Win98 installation and compares with the aliases the FAT
 // directories actually carry.
 #pragma once
+#include "win98_code_pages.h"
 namespace Win98ShortAlias
 {
 using U = unsigned;
@@ -18,14 +19,9 @@ inline U Fold(U c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 // Two names are the same file when they match without regard to case. VFAT
 // compares long names in Unicode, so the letters of the ANSI code page above
 // 127 match too: a directory written as "Zubeh\xf6r" is found as "ZUBEH\xd6R".
-inline U NameFold(U c)
-{
-    if (c >= 0xe0 && c <= 0xfe && c != 0xf7) return c - 32;
-    if (c == 0x9a || c == 0x9c || c == 0x9e) return c - 16;
-    return c == 0xff ? 0x9f : Fold(c);
-}
+inline U NameFold(U c) { return Win98CodePages::session.upper[c & 0xff]; }
 // Characters a FAT short name cannot hold. Everything else, including bytes
-// above 127, is taken as it is; this port has no OEM conversion table.
+// above 127, is taken as it is.
 inline bool Invalid(U c)
 {
     if (c < 32 || c == 127)
@@ -35,6 +31,12 @@ inline bool Invalid(U c)
         if (c == (unsigned char)*p)
             return true;
     return false;
+}
+// The directory keeps the alias in the OEM page, which has not every letter of
+// the ANSI page. Machines of page 1252 keep the byte, as they always did here.
+inline bool Foreign(U c)
+{
+    return c >= 0x80 && Win98CodePages::session.ansi->number != 1252 && Win98CodePages::OemByte(char(c)) == '_';
 }
 // True when the name already is a short name. Such an entry gets no alias; the
 // directory stores it with the case flags VFAT keeps for exactly this case.
@@ -78,7 +80,7 @@ inline void Basis(const char *name, char (&base)[9], char (&extension)[4])
         if (c == ' ' || c == '.')
             continue;
         if (n < 8)
-            base[n++] = char(Invalid(c) ? '_' : c);
+            base[n++] = char(Invalid(c) || Foreign(c) ? '_' : c);
     }
     base[n] = 0;
     n = 0;
@@ -88,7 +90,7 @@ inline void Basis(const char *name, char (&base)[9], char (&extension)[4])
             const U c = NameFold((unsigned char)*p);
             if (c == ' ' || c == '.')
                 continue;
-            extension[n++] = char(Invalid(c) ? '_' : c);
+            extension[n++] = char(Invalid(c) || Foreign(c) ? '_' : c);
         }
     extension[n] = 0;
     // An empty base cannot be stored; one filler character stands in.

@@ -4085,6 +4085,36 @@ bool Application::Win16ToThirtyTwo(unsigned hwnd, unsigned &message, unsigned &w
         lparam = Win16Linear(lparam >> 16, lparam & 0xffff);
         return true;
     }
+    // WM_COPYDATA: the structure has the same three DWORDs on both sides, and
+    // names its bytes by a far pointer on this one. Only a send carries it.
+    if (message == 0x4a && lparam >> 16 && transfer)
+    {
+        const unsigned block = Win16Linear(lparam >> 16, lparam & 0xffff), bytes = Read32(block + 4);
+        unsigned data = Read32(block + 8);
+        data = data >> 16 ? Win16Linear(data >> 16, data & 0xffff) : 0u;
+        // The icon of a taskbar symbol, as Shell_NotifyIcon packs it for the
+        // tray, is a word of the image aliases here (DESKCP16.DLL).
+        const bool symbol = data && bytes >= 32 && Read32(block) == 1 && Read32(data) == 0x34753423 && (Read32(data + 20) & 2);
+        const unsigned wide = Allocate(symbol ? 12 + bytes : 12);
+        if (!wide) return false;
+        if (symbol)
+        {
+            unsigned char part[256];
+            for (unsigned i = 0, n = 0; i < bytes; i += n)
+            {
+                n = bytes - i < sizeof part ? bytes - i : (unsigned)sizeof part;
+                if (!Read(data + i, part, n) || !Store(wide + 12 + i, part, n)) return false;
+            }
+            Write32(wide + 12 + 28, Win16ImageNative(Read32(data + 28) & 0xffff));
+            data = wide + 12;
+        }
+        Write32(wide, Read32(block));
+        Write32(wide + 4, bytes);
+        Write32(wide + 8, data);
+        *transfer = {lparam, wide, 0, Win16C::None};
+        lparam = wide;
+        return true;
+    }
     // PSM_ADDPAGE to the native frame of a 16-bit sheet carries a 16-bit page
     // handle; the frame takes a native one (src/win16_property_sheet.cpp).
     if (message == 0x467 && PropertySheetWindow(hwnd))

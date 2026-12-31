@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <stdlib.h>
 #include "pe32.h"
+#include "win98_code_pages.h"
 #include "win98_exports.h"
 #include "win98_resource_language.h"
 namespace Pe32 {
@@ -11,14 +12,8 @@ static U32 RoundPage(U32 size) { return (size + 4095) & ~4095u; }
 // KERNEL32 compares a resource name without regard to case: the search helper
 // folds every
 // character below 0x587 through the upcase table of the NLS data before it
-// subtracts. The port folds the Latin-1 range, like Upper in
-// win98_version_info.h, because no wider table is implemented yet.
-static unsigned FoldName(unsigned c)
-{
-    if (c >= 'a' && c <= 'z') return c - 32;
-    if ((c >= 0xe0 && c <= 0xf6) || (c >= 0xf8 && c <= 0xfe)) return c - 32;
-    return c;
-}
+// subtracts. The names here are Unicode.
+static unsigned FoldName(unsigned c) { return c < 0x587 ? Win98CodePages::Capital(c) : c; }
 
 bool Image::Parse(const void *file, Size size)
 {
@@ -82,7 +77,10 @@ bool Image::Parse(const void *file, Size size)
     }
     if (directories > 2) {
         resources = U32At(bytes + directory + 16); resource_size = U32At(bytes + directory + 20);
-        if (!Fits(resources, resource_size, image_size)) return false;
+        // Windows never compares the size with the image, and the linker of
+        // Visual Basic 6's MRT7FRA.DLL wrote 103750h into an image of 86000h.
+        if (!Fits(resources, 0, image_size)) return false;
+        if (resource_size > image_size - resources) resource_size = image_size - resources;
     }
     relocations = relocation_size = tls = tls_size = 0;
     if (directories > 5) {

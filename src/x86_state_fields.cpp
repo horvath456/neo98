@@ -74,6 +74,24 @@ enum Kind : uint32_t { Scalar = 0, Pointer = 2, Function = 3, Array = 4, Struct 
                        Vector = 11, Unique = 12, Shared = 13, Map = 14, String = 15 };
 enum Rule : uint32_t { None = 0, OfHost = 1, Skip = 2, Auto = 3, Count = 4, Bytes = 5, CString = 6, Tail = 7, Custom = 8, As = 9, Headed = 10, Bind = 12, End = 13 };
 
+// Whether a symbol is private to its file (static, or in a namespace without a
+// name): two files may each have one of this name.
+bool OfOneFile(const char *symbol)
+{
+    if (strstr(symbol, "_GLOBAL__N_"))
+        return true;
+    symbol += strspn(symbol, "_");
+    if (*symbol != 'Z')
+        return false;
+    for (symbol += strspn(symbol, "ZNKVr"); *symbol >= '0' && *symbol <= '9';)
+    {
+        char *name = nullptr;
+        const size_t length = strtoul(symbol, &name, 10);
+        symbol = name + strnlen(name, length);
+    }
+    return *symbol == 'L' && symbol[1] >= '0' && symbol[1] <= '9';
+}
+
 struct Layout
 {
     std::vector<unsigned char> bytes;
@@ -2114,6 +2132,17 @@ struct FieldReader
                 for (uint32_t i = 0; i < l.header->variables && !found; ++i)
                     if (name == l.Text(l.variables[i].name) && source == l.Text(l.variables[i].source))
                         found = &l.variables[i];
+                // An inline variable is listed under the first file that uses
+                // it, which may be another one in the next version.
+                if (!found)
+                {
+                    uint32_t named = 0;
+                    for (uint32_t i = 0; i < l.header->variables; ++i)
+                        if (name == l.Text(l.variables[i].name) && !OfOneFile(l.Text(l.variables[i].symbol)))
+                            found = &l.variables[i], ++named;
+                    if (named != 1)
+                        found = nullptr;
+                }
                 uint64_t offset = 0;
                 if (!found || !Resolve(l, found->type, path, offset, false))
                     return Fail("a pointer to a variable this NEO98 no longer has: " + name + path);

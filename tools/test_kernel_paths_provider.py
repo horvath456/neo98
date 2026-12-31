@@ -16,6 +16,7 @@ instrumented=source.replace('malloc(', 'path_malloc(').replace('free(', 'path_fr
 #include "files.h"
 #include "win98_path_family.h"
 #include <cstring>
+namespace Win98Nls { struct Table; }
 namespace X86 {
 class Application {
 public:
@@ -48,6 +49,7 @@ public:
  U Api(ApiName,const U*){return 0;}
  U FindProcessEnvironment(const char*){return 0;} // This OOM fixture has an empty environment.
  bool InitializeNls(){return true;}
+ const Win98Nls::Table *CodePageTable(U page);
  static unsigned long long Now(){return 0;}
  void KernelPathLock(bool acquire,U id){if(id>1){Fail("lock");return;}if(acquire){++depths[id];if(depths[id]>maximum_depth)maximum_depth=depths[id];}else if(depths[id])--depths[id];else Fail("unlock");}
  U KernelPathApi(ApiName,const U*);
@@ -71,6 +73,12 @@ static std::set<void*> owned;
 static void *path_malloc(std::size_t n){if(++attempt==fail_at)return nullptr;void*p=std::malloc(n);if(p)assert(owned.insert(p).second);return p;}
 static void path_free(void*p){if(p){assert(owned.erase(p)==1);std::free(p);}}
 #include "adapter.cpp"
+const Win98Nls::Table *X86::Application::CodePageTable(U page)
+{
+ static const Win98Nls::Table ansi{OriginalCodePage1252,ResourceCapacity(OriginalCodePage1252)},oem{OriginalCodePage437,ResourceCapacity(OriginalCodePage437)};
+ const auto *table=page==1252?&ansi:page==437?&oem:nullptr;
+ return table&&table->Valid()?table:nullptr;
+}
 // A synthetic SBCS pair: ASCII plus e-acute at E9h (ANSI) or 82h (OEM).
 static void codepage(Win98LocalizedBytes<16384> &page, unsigned accent)
 {

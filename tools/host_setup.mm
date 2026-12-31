@@ -408,7 +408,7 @@ void AssistantMenu()
                             NSMakeRect(18, 16, 210, 32));
     cancelButton = Button(view, Tr(@"Quit"), self, @selector(cancel:), NSMakeRect(w - 24 - 220, 16, 100, 32));
     installButton = Button(view, Tr(@"Install"), self, @selector(install:), NSMakeRect(w - 24 - 112, 16, 112, 32));
-    detailsButton = Button(view, Tr(@"Show details"), self, @selector(toggleDetails:), NSMakeRect(18, 16, 120, 32));
+    detailsButton = Button(view, Tr(@"Show details"), self, @selector(toggleDetails:), NSMakeRect(18, 16, 160, 32));
     cancelButton.keyEquivalent = @"\e";
     installButton.keyEquivalent = @"\r";
     [self showForm:YES];
@@ -442,8 +442,8 @@ void AssistantMenu()
     descriptionLabel.frame = NSMakeRect(24, height - 100, 552, 34);
     titleLabel.stringValue = Tr(!form && importing ? @"Import Windows 98" : @"Install Windows 98");
     descriptionLabel.stringValue = Tr(form
-        ? @"Install from an English, German or Spanish Windows 98 SE full-version ISO, ZIP or 7z. For the Windows of "
-          @"an old PC, choose the copy of its drive C: with “Use existing installation…”."
+        ? @"Install from a full-version Windows 98 SE ISO, ZIP or 7z in English, German, Spanish or French. "
+          @"For an old PC, choose the copy of its drive C: with “Use existing installation…”."
         : importing ? @"Neo98 copies the installation. The original stays as it is."
         : screen ? @"Windows Setup will restart several times."
                     : @"This usually takes 2 to 4 minutes.");
@@ -1126,7 +1126,7 @@ void ShowPreferences(const Info &info)
             .textColor = NSColor.secondaryLabelColor;
         Button(view, Tr(@"Choose another machine folder …"), preferences_target, @selector(chooseMachine:),
                NSMakeRect(18, 12, 270, 32));
-        Button(view, Tr(@"Show in Finder"), preferences_target, @selector(reveal:), NSMakeRect(292, 12, 150, 32));
+        Button(view, Tr(@"Show in Finder"), preferences_target, @selector(reveal:), NSMakeRect(292, 12, 180, 32));
         Button(view, Tr(@"Close"), preferences_target, @selector(close:), NSMakeRect(w - 24 - 110, 12, 110, 32))
             .keyEquivalent = @"\r";
         [preferences center];

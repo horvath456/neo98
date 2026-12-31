@@ -16,6 +16,7 @@
 #pragma once
 #include "neo98_hardware.h"
 #include "win98_creg.h"
+#include "win98_code_pages.h"
 #include <new>
 #include <string.h>
 namespace Registry
@@ -72,19 +73,8 @@ struct Str
 };
 inline Str Text(const char *z) { return {z, (U)strlen(z)}; }
 inline U Fold(U c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-// Python's str.lower for text decoded as cp1252.
-inline U Lower1252(U c)
-{
-    if (c >= 'A' && c <= 'Z')
-        return c + 32;
-    if (c >= 0xc0 && c <= 0xde && c != 0xd7)
-        return c + 32;
-    if (c == 0x8a || c == 0x8c || c == 0x8e)
-        return c + 16;
-    if (c == 0x9f)
-        return 0xff;
-    return c;
-}
+// Python's str.lower for text in the ANSI code page of the machine.
+inline U Lower(U c) { return Win98CodePages::session.lower[c & 0xff]; }
 inline bool Same(Str a, Str b) { return a.n == b.n && !memcmp(a.p, b.p, a.n); }
 inline bool SameFolded(Str a, Str b)
 {
@@ -160,7 +150,7 @@ struct Builder
     {
         Str copy = Copy(text);
         for (U i = 0; i < copy.n; ++i)
-            ((char *)copy.p)[i] = (char)Lower1252((unsigned char)copy.p[i]);
+            ((char *)copy.p)[i] = (char)Lower((unsigned char)copy.p[i]);
         return copy;
     }
 };

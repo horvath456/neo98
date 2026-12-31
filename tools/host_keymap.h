@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Which keyboard map a machine runs with. The runtime translates keys with
-// the tables of five layouts of Windows 98: German (KBDGR.KBD, 00000407), US
+// the tables of seven layouts of Windows 98: German (KBDGR.KBD, 00000407), US
 // English (KBDUS.KBD, 00000409), Spanish (KBDSP.KBD, 0000040A), Latin
-// American (KBDLA.KBD, 0000080A) and Norwegian (KBDNO.KBD, 00000414). The host
+// American (KBDLA.KBD, 0000080A), Norwegian (KBDNO.KBD, 00000414), French
+// (KBDFR.KBD, 0000040C) and Russian (KBDRU.KBD, 00000419). The host
 // turns the physical key into a Windows key by the same layout
 // (src/usb_keys.h), so a key types what its cap shows when the map is the
 // layout of the keyboard in front of the host. This header decides the map
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace HostKeymap
 {
@@ -31,7 +33,7 @@ inline std::string Trim(const std::string &text)
     return text.substr(first, last - first);
 }
 
-// The map a person names (NEO98_KEYMAP): DE, US, ES, LA or NO, in either case.
+// The map a person names (NEO98_KEYMAP): DE, US, ES, LA, NO, FR or RU, in either case.
 inline const char *Named(const char *name)
 {
     if (!name) return nullptr;
@@ -41,13 +43,16 @@ inline const char *Named(const char *name)
     if (text == "es") return "ES";
     if (text == "no") return "NO";
     if (text == "la") return "LA";
+    if (text == "fr") return "FR";
+    if (text == "ru") return "RU";
     return nullptr;
 }
 
 // An XKB layout list ("at,us") with its variants ("nodeadkeys,"): the first
 // layout is the one a session starts with. German and Austrian are the
 // German layout; a variant that only changes the dead keys keeps it. Any
-// other variant (Neo, Dvorak, ...) puts other characters on the keys.
+// other variant (Neo, Dvorak, ...) puts other characters on the keys. The
+// variants of the French layout add characters to AltGr and keep the rest.
 inline const char *FromXkb(const std::string &layouts, const std::string &variants = "")
 {
     const std::string layout = Lower(Trim(layouts.substr(0, layouts.find(','))));
@@ -56,6 +61,10 @@ inline const char *FromXkb(const std::string &layouts, const std::string &varian
                                        "mac", "mac_nodeadkeys", "intl", "alt-intl", "euro"};
     bool plain = false;
     for (const char *name : same) plain = plain || variant == name;
+    if (layout == "fr" && (plain || variant == "azerty" || variant == "latin9" || variant == "latin9_nodeadkeys" ||
+                           variant == "oss" || variant == "oss_latin9" || variant == "oss_nodeadkeys")) return "FR";
+    // The variants of the Russian layout for PC keyboards differ in some signs.
+    if (layout == "ru" && (plain || variant == "winkeys" || variant == "legacy")) return "RU";
     if (!plain) return nullptr;
     if (layout == "de" || layout == "at") return "DE";
     if (layout == "us") return "US";
@@ -67,7 +76,8 @@ inline const char *FromXkb(const std::string &layouts, const std::string &varian
 
 // A keymap of the Linux console (KEYMAP= of /etc/vconsole.conf): "de",
 // "de-latin1-nodeadkeys", "at-nodeadkeys" are German, "us" is US English,
-// "es" Spanish, "la-latin1" Latin American; "de_CH-latin1" is Swiss and none of them.
+// "es" Spanish, "la-latin1" Latin American, "fr-latin9" French ("fr-bepo" is
+// another layout); "de_CH-latin1" is Swiss and none of them.
 inline const char *FromConsole(const std::string &keymap)
 {
     const std::string name = Lower(Trim(keymap));
@@ -77,6 +87,8 @@ inline const char *FromConsole(const std::string &keymap)
     if (base == "es") return "ES";
     if (base == "no") return "NO";
     if (base == "la") return "LA";
+    if (base == "ru" || base == "ruwin_alt" || base == "ruwin_cplk" || base == "ruwin_ct_sh") return "RU";
+    if (base == "fr" && name.find("bepo") == std::string::npos && name.find("dvorak") == std::string::npos) return "FR";
     return nullptr;
 }
 
@@ -89,6 +101,8 @@ inline const char *FromWindows(const std::string &id)
     if (name == "0000040a") return "ES";
     if (name == "00000414") return "NO";
     if (name == "0000080a") return "LA";
+    if (name == "0000040c") return "FR";
+    if (name == "00000419") return "RU";
     return nullptr;
 }
 
@@ -98,17 +112,26 @@ inline const char *WindowsId(const char *map)
     if (map && !strcmp(map, "ES")) return "0000040A";
     if (map && !strcmp(map, "NO")) return "00000414";
     if (map && !strcmp(map, "LA")) return "0000080A";
+    if (map && !strcmp(map, "FR")) return "0000040C";
+    if (map && !strcmp(map, "RU")) return "00000419";
     return "00000409";
 }
 
-// What the layout of the session puts on four keys without a modifier, as
-// characters: the key right of T, right of 0, right of L and left of
-// Backspace. German gives z, sharp s and o umlaut, US English y, minus and
+// What the layout of the session puts on five keys without a modifier, as
+// characters: the key right of T, right of 0, right of L, left of Backspace
+// and left of Return (above it on a keyboard with a wide Return). German gives z, sharp s and o umlaut, US English y, minus and
 // semicolon. Both Spanish layouts give y, apostrophe and n tilde; the fourth
 // key is an inverted question mark in Latin America and an inverted
-// exclamation mark in Spain.
-inline const char *FromKeys(unsigned right_of_t, unsigned right_of_zero, unsigned right_of_l, unsigned left_of_backspace)
+// exclamation mark in Spain. French gives y, a closing parenthesis, m and an
+// equals sign. A Mac's French keyboard has a minus there, as a Belgian PC's has,
+// and is told from it by the fifth key: a grave accent, not a micro sign.
+// Russian gives the letters en and zhe, and a minus.
+inline const char *FromKeys(unsigned right_of_t, unsigned right_of_zero, unsigned right_of_l, unsigned left_of_backspace,
+                            unsigned left_of_return)
 {
+    if (right_of_t == 'y' && right_of_zero == ')' && right_of_l == 'm' &&
+        (left_of_backspace == '=' || (left_of_backspace == '-' && left_of_return == '`'))) return "FR";
+    if (right_of_t == 0x43d && right_of_zero == '-' && right_of_l == 0x436) return "RU";
     if (right_of_t == 'y' && right_of_zero == '+' && right_of_l == 0xf8) return "NO";
     if (right_of_t == 'z' && right_of_zero == 0xdf && right_of_l == 0xf6) return "DE";
     if (right_of_t == 'y' && right_of_zero == '-' && right_of_l == ';') return "US";
@@ -210,6 +233,51 @@ inline const char *FromSystem(const std::string &root, std::string &detail)
     return nullptr;
 }
 
+// The layouts a session has, by the map of the keyboard and the ones Windows
+// has in HKCU\Keyboard Layout\Preload\1, 2 and so on. A machine of a Latin
+// script has the one of the map. The Russian layout has no Latin letters, so
+// Windows has another beside it and changes between them (left ALT and
+// SHIFT): both stay. A map Windows does not have yet takes the place of the
+// Latin layout; with Russian as the only one, US English is the other.
+inline std::vector<const char *> Layouts(const char *map, const std::vector<std::string> &preload)
+{
+    const auto russian = [](const char *name) { return !strcmp(name, "RU"); };
+    std::vector<const char *> list;
+    bool several = russian(map), has_map = false;
+    for (const auto &id : preload)
+        if (const char *name = FromWindows(id))
+        {
+            bool known = false;
+            for (const char *other : list) known = known || !strcmp(other, name);
+            if (known) continue;
+            list.push_back(name);
+            several = several || russian(name);
+            has_map = has_map || !strcmp(name, map);
+        }
+    if (!several) return {map};
+    if (!has_map)
+    {
+        size_t at = 0;
+        while (at < list.size() && (russian(map) || russian(list[at]))) ++at;
+        if (russian(map)) list.insert(list.begin(), map);
+        else if (at < list.size()) list[at] = map;
+        else list.push_back(map);
+    }
+    if (list.size() == 1) list.push_back("US");
+    return list;
+}
+// The same as one text for ConfigureKeyboardLayout, the layout programs start
+// with first.
+inline std::string Joined(const std::vector<const char *> &layouts, const char *first)
+{
+    std::string text;
+    for (const char *name : layouts)
+        if (!strcmp(name, first)) text = name;
+    for (const char *name : layouts)
+        if (text != name && strcmp(name, first)) text += (text.empty() ? "" : ",") + std::string(name);
+    return text;
+}
+
 struct Choice
 {
     const char *map = "US";
@@ -221,7 +289,7 @@ struct Choice
 // In this order: the map a person named (NEO98_KEYMAP), the layout of the
 // session the host has its window in, the keyboard configured for the
 // system, the layout installed in Windows, US English. A source that names
-// a layout no table has (French, Swiss, Dvorak) gives way to the next.
+// a layout no table has (Belgian, Swiss, Dvorak) gives way to the next.
 inline Choice Decide(const char *named, const char *session, const std::string &session_detail, const char *system,
                      const std::string &system_detail, const char *windows, const std::string &windows_detail)
 {

@@ -98,6 +98,12 @@ def parts(guest: str) -> list[str]:
     return [part for part in text.split("/") if part and part != "."]
 
 
+def _host_name(guest: str, folder: Path | None) -> str:
+    import win98_names
+    ansi = win98_names.pages(FOLDER if folder is None else folder)[0]
+    return guest if ansi == 1252 else guest.encode("latin-1").decode(f"cp{ansi}", "windows")
+
+
 def _aliases(directory: Path) -> dict[str, str]:
     """8.3 alias -> long name of one directory, out of its sidecar."""
     out = {}
@@ -168,8 +174,8 @@ def _path(names: list[str], folder: Path | None) -> Path | None:
         name = next((n for n in names if unicodedata.normalize("NFC", n).upper() == upper and not metadata_name(n)), None)
         if name is None:
             long = _aliases(current).get(upper)
-            # Sidecar names are guest bytes; the host spells them as the code
-            # points of the same numbers (tools/host_volume.h ToHost).
+            # Sidecar names are guest bytes (tools/host_volume.h ToHost).
+            if long is not None: long = _host_name(long, folder)
             name = next((n for n in names if long is not None and
                          unicodedata.normalize("NFC", n).upper() == long.upper()), None)
         if name is None:

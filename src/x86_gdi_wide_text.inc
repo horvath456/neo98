@@ -11,7 +11,7 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
     if(count>4096||(flags&~0x16u)){last_error=50;return 0;}
     if(count&&(!source||!virtual_memory.Access(source,count*2,false))){last_error=87;return 0;}
     Gdi::TEXTMETRICA metrics{};
-    if(count&&(!Gdi::GetTextMetricsA(a[0],&metrics)||(metrics.tmCharSet!=0&&metrics.tmCharSet!=2))){last_error=50;return 0;}
+    if(count&&(!Gdi::GetTextMetricsA(a[0],&metrics)||(metrics.tmCharSet!=2&&!Win98CodePages::OfCharacterSet(metrics.tmCharSet)))){last_error=50;return 0;}
     Gdi::RECT rect{};int advances[4096];const Gdi::RECT*rectangle=nullptr;const int*dx=nullptr;
     if(extended&&a[4]){int input[4];if(!Read(a[4],input,16))return 0;
         rect={Win98GdiWideText::SignedWord(input[0]),Win98GdiWideText::SignedWord(input[1]),Win98GdiWideText::SignedWord(input[2]),Win98GdiWideText::SignedWord(input[3])};rectangle=&rect;}
@@ -31,8 +31,10 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
             for(U i=0;i<bytes/2;++i)glyphs[i]=GdiTrueType::UnicodeIndex(*outline,glyphs[i]);
             converted_glyphs=true;return 0;
         }
-        U CharsetTable(U charset){return charset==0?0x10000:0;}
-        U Read16(U p){if(p>=0x10000)return OriginalGdiAnsiCharset[(p-0x10000)/2];
+        // The table of the character set of the font, one WORD for each code.
+        const Win98CodePages::Page *page=nullptr;
+        U CharsetTable(U charset){page=charset?Win98CodePages::OfCharacterSet(charset):nullptr;return charset==0||page?0x10000:0;}
+        U Read16(U p){if(p>=0x10000)return page?Win98CodePages::Wide(*page,(p-0x10000)/2):OriginalGdiAnsiCharset[(p-0x10000)/2];
             unsigned short ch=0;if(!app.Read(mapped_source+p,&ch,2))failed=true;return ch;}
         void Write8(U p,U value){bytes[p-1]=char(value);}
         U Convert(U charset,U n,U input,U output,U options){mapped_source=input;

@@ -496,7 +496,7 @@ unsigned Application::PifPagesThunk(unsigned which, const unsigned *words, unsig
             if (wide) Read(files_at + 2 * i, &c, 2);
             else { unsigned char b = 0; Read(files_at + i, &b, 1); c = b; }
             if (!c) break;
-            path[i] = c < 0x100 ? (char)c : '?';
+            path[i] = wide ? Win98CodePages::AnsiByte(c) : (char)c;
         }
         unsigned handles[10] = {};
         const unsigned count = path[0] ? PifPagesCreate(path, 0, handles, 10, true) : 0;

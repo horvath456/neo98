@@ -11,6 +11,7 @@
 #include "legacy_data.h"
 #include "../src/files.h"
 #include "../src/registry.h"
+#include "../src/win98_code_pages.h"
 #include "../src/win98_version_info.h"
 #include <cstdio>
 #include <cstring>
@@ -111,6 +112,33 @@ inline bool FinishImportedSetup(Registry::Store &store, const char *root)
     if (store.Open(store.roots[2], key, true, migration, created)) return false;
     const unsigned finished = 1;
     return !store.Set(migration, "Finished", 4, &finished, sizeof finished);
+}
+
+// The names of the files need the code pages of the machine before there is a
+// registry (HostVolume::UseCodePages), so they stand in a line of their own on
+// the drive. A machine that has none yet, or whose Regional Settings have
+// changed since, gets the line of its registry here, for its next start.
+inline void NoteCodePages(Registry::Store &store, const char *root)
+{
+    if (!root || !*root || store.import_error) return;
+    unsigned node = 0;
+    bool created = false;
+    if (store.Open(store.roots[2], "System\\CurrentControlSet\\Control\\Nls\\Codepage", false, node, created)) return;
+    unsigned pages[2] = {};
+    const char *const names[2] = {"ACP", "OEMCP"};
+    for (unsigned i = 0; i < 2; ++i) {
+        const Registry::Value *value = nullptr;
+        if (store.Query(node, names[i], value) || value->type != 1) return;
+        for (unsigned at = 0; at < value->size && value->data[at] >= '0' && value->data[at] <= '9' && at < 5; ++at)
+            pages[i] = pages[i] * 10 + (value->data[at] - '0');
+    }
+    if (!Win98CodePages::Find(pages[0]) || !Win98CodePages::Find(pages[1])) return;
+    const auto &now = Win98CodePages::session;
+    if (pages[0] == now.ansi->number && (pages[0] == 1252 || pages[1] == now.oem->number)) return;
+    if (FILE *file = fopen((std::string(root) + "/.neo98-codepage").c_str(), "w")) {
+        fprintf(file, "%u %u\n", pages[0], pages[1]);
+        fclose(file);
+    }
 }
 
 // A folder populated with the redistributable's files can still have the

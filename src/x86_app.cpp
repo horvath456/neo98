@@ -3829,6 +3829,7 @@ void Application::BindUserProviders()
     User::SetShellHooks([](void *p, unsigned code, unsigned hwnd, unsigned parameter) {
         static_cast<Application *>(p)->ShellHook(code, hwnd, parameter);
     });
+    User::SetKeyboardLayouts(KeyboardAnswer);
     User::SetCommonDraw(this,[](void *p,unsigned h,unsigned dc,const Gdi::RECT &r){static_cast<Application*>(p)->DrawCommon(h,dc,r);});
     User::SetControlCallbacks(
         this,
@@ -6499,7 +6500,7 @@ unsigned Application::ParseMenu(const unsigned char *data, unsigned length, unsi
             position += 2;
             if (!ch)
                 break;
-            label[n++] = ch < 256 ? ch : '?';
+            label[n++] = Win98CodePages::AnsiByte(ch);
         }
         label[n] = 0;
         if (!n && !(flags & 16))

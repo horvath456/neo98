@@ -305,6 +305,60 @@ unsigned Application::CommitMappingPages(unsigned page, unsigned pages, unsigned
     MemoryBackend e(*this);
     return virtual_memory.CommitMapping(e, page, pages, flags);
 }
+// \\.\VFIXMEM.VXD ("Non-swapping memory allocation device"), which the games
+// of CyberFlix carry in themselves: Titanic: Adventure Out of Time opens it on
+// Windows 95 and 98, writes it out of its resources when it is not there, and
+// takes its memory from it. Without the device the game ends with "0K
+// available contiguous memory". The codes, read out of the VxD: 1 answers the
+// version 100h; 2 how many pages can be locked (EDX of _PageGetAllocInfo);
+// 3 takes a page count and answers the address of that many fixed pages, or 0
+// (_PageAllocate); 4 frees them (_PageFree). 5 and 6 lock and unlock pages of
+// the caller with the wrong arguments, which fails, and any other code is
+// refused with the same error 50. A code without its four bytes in or out
+// succeeds and does nothing. Nothing is swapped here, so the pages are
+// ordinary ones of the process and go with it.
+unsigned Application::FixedMemoryVxdControl(const unsigned *a)
+{
+    // a: handle, code, in, in bytes, out, out bytes, returned, overlapped
+    const bool asked = a[3] >= 4 && a[2] && virtual_memory.Access(a[2], 4, false);
+    const bool room = a[5] >= 4 && a[4] && virtual_memory.Access(a[4], 4, true);
+    switch (a[1])
+    {
+    case ~0u:
+    case 0:
+        return 0;
+    case 1:
+        if (room)
+        {
+            Write32(a[4], 0x100);
+            if (a[6] && virtual_memory.Access(a[6], 4, true)) Write32(a[6], 4);
+        }
+        return 0;
+    case 2:
+    {
+        unsigned info[12] = {};
+        if (room) Write32(a[4], DpmiFreeMemoryInfo(info) ? info[2] : 0);
+        return 0;
+    }
+    case 3:
+        if (asked && room)
+        {
+            const unsigned pages = Read32(a[2]);
+            const unsigned block[] = {0, pages << 12, 0x3000, 4}; // MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE
+            Write32(a[4], pages && pages < 0x80000 ? Api("VirtualAlloc", block) : 0);
+        }
+        return 0;
+    case 4:
+        if (asked)
+        {
+            const unsigned block[] = {Read32(a[2]), 0, 0x8000}; // MEM_RELEASE
+            Api("VirtualFree", block);
+        }
+        return 0;
+    default:
+        return 50;
+    }
+}
 // \\.\QUARTZ.VXD of DirectX. QUARTZ.DLL opens it on Windows 95 and 98 for
 // its ring buffers (the MPEG splitters read their stream through one): code 1
 // takes a page count N and answers a private reservation of 2N pages whose

@@ -100,8 +100,9 @@ threads:
 
 lParam of `HSHELL_WINDOWACTIVATED` is 0, nonzero for a window that covers
 the screen. Which windows count is the taskbar's rule (`ShellVisibility`).
-Before, Neo98 refused the hook. `HSHELL_LANGUAGE` is not sent, as no
-keyboard layout switch is.
+Before, Neo98 refused the hook. `HSHELL_LANGUAGE` (8) comes when the layout
+of the program with the focus changes, on a Windows with more than one
+([KEYBOARD-MAP.md](KEYBOARD-MAP.md)); INTERNAT.EXE shows its indicator by it.
 
 ## Journal hooks
 

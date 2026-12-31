@@ -126,6 +126,7 @@ inline int GameMachineCommand(int argc, char **argv)
     request.source = source;
     std::string roots[26];
     roots[2] = RealPath(HostSettings::DriveC(machine));
+    HostVolume::UseCodePages(roots[2]);
     for (int i = 3; i < 26; ++i)
         if (!source.drives[i].empty()) roots[i] = RealPath(source.drives[i]);
     const std::string given = create;

@@ -258,6 +258,9 @@ bool ProtectedStockBrush(HBRUSH);
 bool SameObject(HGDIOBJ, HGDIOBJ);
 bool SolidBrushInfo(HBRUSH, unsigned (&logbrush)[3]);
 COLORREF GetPixel(HDC, int x, int y);
+// The pixel of a bitmap as a memory DC sees it, also while the bitmap is
+// selected into another DC, where SelectObject would refuse it.
+COLORREF BitmapPixel(HDC memory, HBITMAP bitmap, int x, int y);
 HBRUSH CreatePatternBrush(HBITMAP); // Original DDB snapshots; native realization supports 1/32 bpp.
 HBRUSH CreateDibPatternBrush(const unsigned char *dib, unsigned size, unsigned usage); // GDI
 HFONT CreateFontResource(unsigned index); // native factory: six original MS Sans Serif FNTs

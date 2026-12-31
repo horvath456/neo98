@@ -818,7 +818,11 @@ bool Application::StartDosVm(const unsigned char *font, unsigned font_length, co
             {0x407, "gr"}, {0x409, "us"}, {0x809, "uk"}, {0x40c, "fr"}, {0x80c, "be"}, {0x410, "it"}, {0x40a, "sp"}, {0x80a, "la"},
             {0x413, "nl"}, {0x807, "sg"}, {0x41d, "sv"}, {0x414, "no"}, {0x406, "dk"}, {0x40b, "su"}, {0x816, "po"},
             {0x416, "br"}, {0x405, "cz"}, {0x415, "pl"}, {0x40e, "hu"}, {0x419, "ru"}};
-        const unsigned language = keyboard_layout_state.entries[0].layout & 0xffff;
+        unsigned language = keyboard_layout_state.entries[0].layout & 0xffff;
+        // The Russian one has the Latin letters too and its own keys to change
+        // between them, as KEYB.COM's.
+        for (unsigned i = 0; i < keyboard_layout_state.count; ++i)
+            if ((keyboard_layout_state.entries[i].layout & 0xffff) == 0x419) language = 0x419;
         for (const auto &entry : layouts)
             if (entry.language == language) snprintf(d.launch.keyboard_layout, sizeof d.launch.keyboard_layout, "%s", entry.layout);
     }
@@ -3453,6 +3457,7 @@ void Application::RunDosVm()
     // the card itself, in software. NEO98_VOODOO_SOFTWARE asks for that too.
     d.launch.voodoo_host = gpu_backend && gpu_backend->Glide() && provider->VoodooFrame && !getenv("NEO98_VOODOO_SOFTWARE");
 #endif
+    DosCountry(); // the machine takes it from DosVm::Country
     d.session = provider->Start(provider->owner, d.launch, error, sizeof error);
     if (log)
     {
@@ -4510,7 +4515,7 @@ unsigned Application::DosVmWindowMessage(unsigned hwnd, unsigned message, unsign
                     unsigned c = 0;
                     Read(drop + files + (wide ? i * 2 : i), &c, wide ? 2 : 1);
                     if (!c) break;
-                    name[i] = (char)(c < 0x100 ? c : '?');
+                    name[i] = wide ? Win98CodePages::AnsiByte(c) : (char)c;
                 }
                 if (name[0])
                 {

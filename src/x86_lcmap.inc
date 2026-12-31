@@ -100,7 +100,7 @@ unsigned Application::LcMapStringApi(const unsigned *a)
             void Unsupported(const char *what) {app.Fail(what);}
         } sort(*this);
         const auto *table=sort.Table(descriptor);
-        if(!table || nls_system->locale.page!=1252 || !sort.order.Load(table,resolved)) {
+        if(!table || !sort.order.Load(table,resolved)) {
             Fail("LCMapStringA sort/removal locale provider is not installed");return 0;
         }
         const unsigned result=route==Win98LcMap::SortKeyRoute

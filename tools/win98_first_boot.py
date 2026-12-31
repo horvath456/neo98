@@ -70,7 +70,7 @@ def saved(folder):
     for lower, (full, name, path, values) in hive.items():
         if path.lower() != parent:
             continue
-        fields = {value.lower(): payload.rstrip(b"\0").decode("cp1252") for value, kind, payload in values}
+        fields = {value.lower(): payload.rstrip(b"\0").decode("cp1252", "windows") for value, kind, payload in values}
         root = ROOTS.get(fields.get("rootkey", "").upper())
         if root is None or "subkey" not in fields:
             continue
@@ -90,7 +90,7 @@ def setup_values(folder):
     hive = import_registry.parse(system)["tree"]
     for lower, (full, name, path, values) in hive.items():
         if full.lower() == SETUP.lower():
-            return {value.lower(): payload.rstrip(b"\0").decode("cp1252") for value, kind, payload in values}
+            return {value.lower(): payload.rstrip(b"\0").decode("cp1252", "windows") for value, kind, payload in values}
     return {}
 
 
@@ -107,7 +107,7 @@ def wallpaper_records(folder):
     # the terminating zero, and an empty string reads back as one byte
     # (tools/program_walk_fixture.c).
     for name, data in (("TileWallpaper", values.get("tilewallpaper", "1")), ("Wallpaper", values.get("wallpaper", ""))):
-        raw = data.encode("cp1252") + b"\0"
+        raw = data.encode("cp1252", "windows") + b"\0"
         out.append(win98_folder.journal_record(3, DESKTOP, name) + struct.pack("<II", REG_SZ, len(raw)) + raw)
     return out
 
@@ -147,7 +147,7 @@ def records(folder):
     out = []
     for key, root, subkey, name, data in rows:
         path = root + "\\" + subkey
-        raw = data.encode("cp1252") + b"\0"
+        raw = data.encode("cp1252", "windows") + b"\0"
         out.append(win98_folder.journal_record(1, path))
         out.append(win98_folder.journal_record(3, path, name) + struct.pack("<II", REG_SZ, len(raw)) + raw)
         out.append(win98_folder.journal_record(2, "HKEY_LOCAL_MACHINE\\" + key))

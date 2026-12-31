@@ -23,6 +23,7 @@ import tempfile
 import time
 import zipfile
 import win98_c
+import win98_names
 
 # What the host needs to start the desktop. HoldsWindows in
 # tools/host_setup.mm looks for the same files.
@@ -131,6 +132,12 @@ def import_machine(source, target):
             if journal.is_file(): shutil.copy2(journal, Path(temporary) / 'C.registry')
         capitals(staging)
         validate(staging)
+        # A machine of another code page than 1252 has the names of its files
+        # in the letters of that page.
+        pages = win98_names.pages(staging) if (staging / win98_names.MARKER).is_file() else win98_names.installed(staging)
+        win98_names.use(pages)
+        win98_names.mark(staging, pages)
+        win98_names.respell(staging)
         # An imported original gets the same host settings as an ISO install.
         # An existing NEO98 machine retains its journal and configuration.
         if not win98_c.ready(staging):

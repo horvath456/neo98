@@ -2,6 +2,7 @@
 // Timed input through the same application input methods as the SDL host.
 #pragma once
 #include "linux_session.h"
+#include "host_text.h"
 #include "../src/usb_keys.h"
 #include "host_menu_linux.h"
 #include "guest_screen_scale.h"
@@ -375,17 +376,8 @@ class Script
                     const unsigned key = strtoul(step.value.c_str(), nullptr, 16);
                     Press(app, key, key == 0x0d ? '\r' : 0, 0, language);
                 }
-                else for (size_t i = 0; i < step.value.size(); ++i)
+                else for (const unsigned char c : HostText::FromUtf8(step.value))
                 {
-                    // The script is UTF-8; the guest page is Windows-1252,
-                    // which agrees with Latin-1 above A0h and has the euro at 80h.
-                    unsigned c = (unsigned char)step.value[i];
-                    if (c >= 0xc0 && c < 0xe0 && i + 1 < step.value.size())
-                        c = ((c & 0x1f) << 6) | ((unsigned char)step.value[++i] & 0x3f);
-                    else if (c == 0xe2 && i + 2 < step.value.size() && (unsigned char)step.value[i + 1] == 0x82 &&
-                             (unsigned char)step.value[i + 2] == 0xac)
-                        c = 0x80, i += 2;
-                    if (c > 255) continue;
                     // VkKeyScan of the installed layout.
                     const unsigned scanned = app.KeyScan(c);
                     if (scanned != 0xffff) Press(app, scanned & 255, c, (scanned >> 8) & 7, language);

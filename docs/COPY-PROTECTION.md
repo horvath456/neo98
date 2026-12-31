@@ -7,8 +7,9 @@ decides for itself. An image without the marks of the original disc is still
 refused.
 
 Tried with GTA2 (SafeDisc 1) from a BIN/CUE image of an original disc, on the
-Mac: the start, the film, the menu and a game. Later versions of SafeDisc and
-other protections have not been tried.
+Mac: the start, the film, the menu and a game. Linux has what the check needs
+from Neo98 0.2.45 on; our test program passes there, and no game has been tried
+yet. Later versions of SafeDisc and other protections have not been tried.
 
 ## The disc
 

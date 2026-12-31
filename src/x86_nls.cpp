@@ -174,6 +174,14 @@ const Win98Nls::Table *Application::DriveCodePage(unsigned page)
     loaded[count++] = record;
     return record.table.data ? &loaded[count - 1].table : nullptr;
 }
+const Win98Nls::Table *Application::CodePageTable(unsigned page)
+{
+    if (!InitializeNls())
+        return nullptr;
+    NlsEnvironment data(*this);
+    const auto *table = data.CodePage(page);
+    return table && table->Valid() ? table : nullptr;
+}
 // KERNEL32's IsValidCodePage: the ANSI and the OEM code page of the system,
 // 65000 and 65001, and every page whose table loads from the file its value
 // under Nls\CodePage names. A page Windows lists without a file (866 in
@@ -413,9 +421,9 @@ struct Application::NlsSystem
             }
         return 14;
     }
-    // The page of a locale whose case and type routes read the shared tables
-    // of code page 1252, or 0. The weights of a locale with a sort order of
-    // its own (French, Spanish, the Nordic ones) come from Win98SortOrder.
+    // The page of a locale, whose table holds what the case and type routes
+    // read, or 0. The weights of a locale with a sort order of its own
+    // (French, Spanish, the Nordic ones) come from Win98SortOrder.
     unsigned SharedPage(unsigned lcid)
     {
         const char *id = Win98Locale::SystemInfo(lcid, 1);
@@ -428,7 +436,7 @@ struct Application::NlsSystem
         const auto *table = data.CodePage(page);
         if (!table)
             return 0;
-        return lcid == 0x409 || page == 1252 ? page : 0;
+        return page;
     }
     unsigned LoadLocale(unsigned lcid, unsigned &out, bool create)
     {

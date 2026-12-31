@@ -25,7 +25,7 @@ static bool MessageText(const unsigned char *table, unsigned size, unsigned iden
       const unsigned value = entry.text[i] | unsigned(entry.text[i + 1]) << 8;
       if (!value)
         break;
-      out[written++] = value < 256 ? char(value) : '?';
+      out[written++] = Win98CodePages::AnsiByte(value);
     }
   } else {
     while (written < entry.bytes && written + 1 < capacity && entry.text[written]) {

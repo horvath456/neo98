@@ -161,8 +161,9 @@ unsigned Application::FontCreateApi(ApiName name,const unsigned*a){
                 // Win98's own driver realizes the face at the requested size,
                 // width, weight and slant (src/gdi_truetype.cpp); the lines
                 // and the slant are part of the realization.
+                U set=logical[13];char mapped[32];GdiFonts::Substitute(physical,set,mapped);
                 const auto*tt=GdiTrueType::Realize(face->truetype,height,width,Win98FontCreate::Word(logical+8),
-                                                    italic,underline,strikeout,false,escapement);
+                                                    italic,underline,strikeout,false,escapement,set);
                 f.handle=tt?Gdi::CreateFontOutline(tt->view):0;
                 if(f.handle){memcpy(f.logfont,data,60);f.requested_charset=env.requested;
                     Gdi::SetFontQuality(f.handle,((const unsigned char*)data)[26]);}

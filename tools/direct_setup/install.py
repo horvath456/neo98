@@ -83,6 +83,11 @@ class Steps:
                               capture_output=True, text=True, errors='replace', env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))
         self.note(f'--- win98_import {source}\n{done.stdout}{done.stderr}'); self.need(done, 'the files could not be made a drive of Neo98')
 
+    def pages(self, folder):
+        """The code pages of the CD's language on a drive (tools/win98_names.py), for the names of its files."""
+        ansi, oem = os.environ['NEO98_DIRECT_PAGES'].split()
+        if ansi != '1252': (folder / '.neo98-codepage').write_text(f'{ansi} {oem}\n')
+
     def spelled(self, folder, name):
         return next((p for p in folder.iterdir() if p.name.lower() == name.lower()), folder / name)
 
@@ -105,6 +110,7 @@ class Steps:
         (c / 'NEOINF/NEO98V.INF').open('w', newline='').write(plan.varldid_inf())
         (c / 'NEOINF/NEO98W.INF').open('w', newline='', encoding='latin-1').write(plan.winver_inf())
         for name in ('NEO98SRC.INF', 'NEO98F.INF'): shutil.copyfile(work / name, c / 'NEOINF' / name)
+        self.pages(c)
         self.imported(c, self.drive); shutil.rmtree(c)
         # The values Setup's code writes before any INF runs.
         self.section('NEO98SRC.INF', 'Src'); self.section('NEO98F.INF', 'F'); self.section('NEO98V.INF', 'V')
@@ -221,6 +227,7 @@ class Steps:
             path.unlink(missing_ok=True)   # Neo98's own, written again at each start
         # From here the folder is this run's (direct_setup.install removes it after a failure): noted before the import,
         # which may be stopped between making the folder and returning, and only when nobody else has made one meanwhile.
+        self.pages(source)
         if not Path(os.environ['NEO98_DIRECT_TARGET']).exists(): (self.work / 'target-made').touch()
         self.imported(source, os.environ['NEO98_DIRECT_TARGET'])
         self.need(self.tool('neo98steps.py', os.environ['NEO98_DIRECT_TOOLS'], os.environ['NEO98_DIRECT_TARGET'], os.environ['NEO98_DIRECT_ISO']),

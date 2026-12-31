@@ -113,7 +113,7 @@ unsigned Application::InstallableDriverOpen(const unsigned *a, bool wide)
                 unsigned short c = 0;
                 if (!Read(address + i * 2, &c, 2) || !c)
                     break;
-                out[i] = c < 0x100 ? char(c) : '?';
+                out[i] = Win98CodePages::AnsiByte(c);
             }
             out[i] = 0;
         }

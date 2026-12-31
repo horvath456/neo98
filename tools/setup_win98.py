@@ -40,6 +40,7 @@ import win98_time_zone    # noqa: E402
 import win98_glide_driver    # noqa: E402
 import win98_cabs    # noqa: E402
 import win98_iso    # noqa: E402
+import win98_names    # noqa: E402
 import win98_source    # noqa: E402
 SECTOR = 512
 CD_SECTOR = 2048
@@ -233,6 +234,17 @@ LANGUAGES = {
                        ("clave del producto windows", ("ret",), "product key confirmed"),
                        ("98 ha guardado toda la", ("ret",), "start wizard finished"),
                        ("el horario de verano", ("ret",), "date and time confirmed"))},
+    "FR": {"setup": win98_iso.SETUP_PROGRAMS["FR"], "locale": "L040C", "keyboard": "KEYBOARD_0000040C",
+           "key_rejected": r"de produit entr.{1,3} est incorrecte|installation sans cl|piracy@|"
+                           r"pour les installations automatis",
+           "dialogs": (("informations utilisateur", ("ret",), "user information confirmed"),
+                       ("contrat de licence", ("tab", "space", "ret"), "license accepted"),
+                       ("de produit windows", ("ret",), "product key confirmed"),
+                       ("toutes les informations", ("ret",), "start wizard finished"),
+                       ("observation automatique", ("ret",), "date and time confirmed"))},
+    # No words of the pages: the OCR model reads no Cyrillic, so this CD is installed without QEMU or not at all.
+    "RU": {"setup": win98_iso.SETUP_PROGRAMS["RU"], "locale": "L0419", "keyboard": "KEYBOARD_00000419",
+           "pages": (1251, 866)},
 }
 # The language of the CD being installed; _setup_iso sets it from the ISO.
 language = "EN"
@@ -244,6 +256,11 @@ def iso_language(record):
         return record["language"]
     profiles = json.loads(win98_c.SUPPORTED_ISOS.read_text())["content_profiles"]
     return next((p["language"] for p in profiles if p["id"] == record.get("profile")), "EN")
+
+
+def code_pages(record):
+    """The ANSI and the OEM code page the Setup of a checked ISO chooses."""
+    return LANGUAGES[iso_language(record)].get("pages", win98_names.WESTERN)
 
 
 def answer_file(product_key):
@@ -828,7 +845,9 @@ def import_folder(disk, iso, folder=None, user=False, iso_path=None):
     journal = win98_c.journal(folder)
     journal.unlink(missing_ok=True)
     print(f"setup: copying the installation into {folder}", flush=True)
+    win98_names.use(code_pages(iso))
     report = win98_folder.copy_tree(disk, PARTITION_OFFSET, folder, quiet=True)
+    win98_names.mark(folder, code_pages(iso))
     if report["truncated"]:
         raise RuntimeError("Truncated files on the installed disk: " + ", ".join(report["truncated"][:10]))
     win98_folder.cleanup(folder, folder, journal)
@@ -1023,9 +1042,13 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
                 finish_folder(folder, pinned, win98_c.journal(folder), user, iso)
                 print(f"Windows 98 ready: drive C: is {folder}", flush=True)
                 return 0
+        if "dialogs" not in LANGUAGES[language]:
+            raise RuntimeError(f"Windows 98 could not be installed: {reason}")
         if user:
             print("progress: none", flush=True)   # the setup windows: from here on nobody knows how far it is
         print(f"setup: {reason}; installing in a QEMU machine", flush=True)
+    elif "dialogs" not in LANGUAGES[language]:
+        raise RuntimeError("The Windows 98 of this CD cannot be installed in a QEMU machine")
     require_commands()
     bootstrap = False
     try:

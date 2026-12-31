@@ -3,6 +3,7 @@
 #include "win98_font_width.h"
 #include "win98_font_query.h"
 #include "gdi_truetype.h"
+#include "win98_code_pages.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
 #else
@@ -51,28 +52,29 @@ unsigned Application::FontWidthApi(ApiName name,const unsigned*a){
     }
     int probe=0;Gdi::TEXTMETRICA metrics{};
     if(a[3]&&count&&first<=last&&last!=65535&&Gdi::GetTextMetricsA(a[0],&metrics)&&
-       metrics.tmCharSet==0&&Gdi::GetCharWidth32A(a[0],0,0,&probe)){
+       Win98CodePages::OfCharacterSet(metrics.tmCharSet)&&Gdi::GetCharWidth32A(a[0],0,0,&probe)){
         struct E:Memory{
-            U dc;
+            U dc,charset;
             bool NeedsUpdate(){return false;}void Update(){}bool Realize(){return true;}
             U Allocate(U size){return app.Allocate(size);}void Free(U lease){app.Free(lease);}
             U Glyphs(U,U,U){return 0xffffffffu;}
             U Convert(U charset,U count,U source,U output,U flags){
                 struct C{Application&app;U character;
-                    U CharsetTable(U charset){return charset==0?0x100:0;}
-                    U Read16(U p){return p==0?character:OriginalGdiAnsiCharset[(p-0x100)/2];}
+                    const Win98CodePages::Page*page=nullptr;
+                    U CharsetTable(U charset){page=charset?Win98CodePages::OfCharacterSet(charset):nullptr;return charset==0||page?0x100:0;}
+                    U Read16(U p){return p==0?character:page?Win98CodePages::Wide(*page,(p-0x100)/2):OriginalGdiAnsiCharset[(p-0x100)/2];}
                     void Write8(U p,U v){const unsigned char b=v;app.Store(p,&b,1);}
                 }c{app,source};
                 return Win98FontWidth::ConvertBytes(c,charset,count,0,output,flags);
             }
             U ConvertCharacter(U character,U&flags){
-                const Win98FontWidth::RunState state{0,0,0,0,0,0,0,0};
+                const Win98FontWidth::RunState state{0,0,0,0,0,0,0,charset};
                 return Win98FontWidth::ConvertRun(*this,state,character,1,1,flags);
             }
             U Measure(U lease,U){unsigned char ch=0;app.Read(lease,&ch,1);int width=0;
                 Gdi::GetCharWidth32A(dc,ch,ch,&width);return width;}
             bool Mapped(){return false;}U MapWidth(U value){return value;}
-        }e{{*this},a[0]};
+        }e{{*this},a[0],metrics.tmCharSet};
         result=Win98FontWidth::Widths(e,first,last,a[3]);
     }
     Win98FontQuery::ExpandWidths(memory,a[3],count);return result;

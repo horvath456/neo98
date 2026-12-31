@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "../src/win98_code_pages.h"
 #include "../src/windows_runtime_locale.h"
 #include <deque>
 namespace HostWindowsData {
@@ -148,13 +149,15 @@ inline unsigned field(Reader &r, unsigned base, unsigned type) {
 // 1024 up and the RCDATA resources named by a language identifier, each a
 // text of UTF-16 characters, here in code page 1252 (the names are those of
 // the installation's language).
+// The names are in the language of the Windows, so in the machine's page.
 inline bool loadKernelNames(Reader &kernel) {
     auto text = [](const Bytes &utf16, size_t at, size_t chars) {
         std::string out;
         for (size_t i = 0; i < chars && at + 2 * i + 1 < utf16.size(); ++i) {
             const unsigned c = utf16[at + 2 * i] | utf16[at + 2 * i + 1] << 8;
             if (!c) break;
-            out.push_back(char(narrow(c)));
+            const auto &ansi = *Win98CodePages::session.ansi;
+            out.push_back(char(ansi.number == 1252 ? narrow(c) : Win98CodePages::Narrow(ansi, c)));
         }
         return out;
     };

@@ -623,6 +623,8 @@ unsigned Application::ImageApi(ApiName name, const unsigned *a) {
     // ICONINFO {fIcon, xHotspot, yHotspot, hbmMask, hbmColor}. The two GDI
     // bitmaps are read pixel by pixel into a native image: mask white is
     // transparent; without a colour bitmap the mask carries AND above XOR.
+    // A program may still have them selected: INTERNAT.EXE, the language
+    // indicator of the taskbar, has its mask in the DC it drew it with.
     unsigned info[5];
     if(!virtual_memory.Access(a[0],20,false)||!Read(a[0],info,20)){last_error=87;return 0;}
     const unsigned mask=info[3],color=info[4];
@@ -640,13 +642,11 @@ unsigned Application::ImageApi(ApiName name, const unsigned *a) {
     image->color=static_cast<unsigned*>(calloc(w*h,4));image->mask=static_cast<unsigned*>(calloc(w*h,4));
     if(!image->color||!image->mask){delete image;last_error=8;return 0;}
     const auto dc=Gdi::CreateCompatibleDC(0);if(!dc){delete image;last_error=8;return 0;}
-    const auto keep=Gdi::SelectObject(dc,mask);
-    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)image->mask[y*w+x]=(Gdi::GetPixel(dc,(int)x,(int)y)&0xffffff)?0xffffffffu:0u; // same convention as resource icons: all ones = transparent
+    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)image->mask[y*w+x]=(Gdi::BitmapPixel(dc,mask,(int)x,(int)y)&0xffffff)?0xffffffffu:0u; // same convention as resource icons: all ones = transparent
     if(color){
-      Gdi::SelectObject(dc,color);
-      for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){const unsigned c=Gdi::GetPixel(dc,(int)x,(int)y);image->color[y*w+x]=((c&0xff)<<16)|(c&0xff00)|((c>>16)&0xff);}
-    }else for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)image->color[y*w+x]=(Gdi::GetPixel(dc,(int)x,(int)(y+h))&0xffffff)?0xffffffu:0u;
-    Gdi::SelectObject(dc,keep);Gdi::DeleteDC(dc);
+      for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){const unsigned c=Gdi::BitmapPixel(dc,color,(int)x,(int)y);image->color[y*w+x]=((c&0xff)<<16)|(c&0xff00)|((c>>16)&0xff);}
+    }else for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)image->color[y*w+x]=(Gdi::BitmapPixel(dc,mask,(int)x,(int)(y+h))&0xffffff)?0xffffffu:0u;
+    Gdi::DeleteDC(dc);
     const unsigned handle=NewIcon(image,0,false);
     if(handle){auto*icon=FindIcon(handle);icon->cursor=!info[0];icon->hotspot_x=info[0]?w/2:info[1];icon->hotspot_y=info[0]?h/2:info[2];}
     return handle;

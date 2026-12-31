@@ -1,5 +1,5 @@
 {
-  "comment": "Exact image hashes are a fast path. Other image layouts must match a validated English, German or Spanish Windows 98 SE Full install SKU and every original critical file pin of that language. Upgrade, First Edition, other languages and unprofiled SKUs are unsupported. Content compatibility does not establish bootability.",
+  "comment": "Exact image hashes are a fast path. Other image layouts must match a validated English, German, Spanish, French or Russian Windows 98 SE Full install SKU and every original critical file pin of that language. Upgrade, First Edition, other languages and unprofiled SKUs are unsupported. Content compatibility does not establish bootability.",
   "isos": [
     {
       "name": "Windows 98 Second Edition",
@@ -224,6 +224,142 @@
         "EXPLORER.EXE": {
           "size": 180224,
           "sha256": "305f5842941d0bed336638cd60eeda5a72219b5ad23e99e7b08582f73e62f8a7"
+        }
+      }
+    },
+    {
+      "id": "win98se-fr-4.10.2222",
+      "name": "Windows 98 Second Edition (compatible French Full install content)",
+      "language": "FR",
+      "os_version": "4,10,0,2222",
+      "full_product_types": [
+        "1",
+        "9"
+      ],
+      "upgrade_product_types": [
+        "2"
+      ],
+      "media_evidence": [
+        {
+          "name": "Windows 98 Second Edition (French).iso",
+          "sha256": "ebd94a2e9c5fcd9a85cd61ebfb3ad9dabc2960c5ac66b4bd83e3bec4bc52dee0",
+          "product_type": "1",
+          "critical_files_match": true,
+          "el_torito_descriptor": false
+        },
+        {
+          "name": "Windows 98 Second Edition (French OEM).iso",
+          "sha256": "8a43fd6dd4c6da6c599d2df747e56683bb60e6bd6bfea1f3a919d48adf10b5c4",
+          "product_type": "9",
+          "critical_files_match": true,
+          "el_torito_descriptor": true
+        }
+      ],
+      "files": {
+        "USER.EXE": {
+          "size": 621251,
+          "sha256": "99391ccf8a731e6acff33b73edb8f00001417d69d59bec3a13f3edfad57be019",
+          "note": "Setup personalizes USER.EXE with the registered name NEO98. sha256 pins the original cabinet bytes."
+        },
+        "DIBENG.DLL": {
+          "size": 202800,
+          "sha256": "b7c0b676cd8c9960da4c53deae8de846d1251e9534ef4e4b2f05c988306dd2bd"
+        },
+        "KERNEL32.DLL": {
+          "size": 479232,
+          "sha256": "95253f944fff71eb2cd2b7a69db876c78e786002c41ddbd31a2f818fb55feac0"
+        },
+        "LOCALE.NLS": {
+          "size": 174996,
+          "sha256": "6b3ad917b262fd4a098ac8830703c6f2d20364253399d4c728a2a91b7550e74d"
+        },
+        "CP_1252.NLS": {
+          "size": 9866,
+          "sha256": "6ac031ebf6b0acb242f1791035614b691ecba93360ebb3ec2bed464379771470"
+        },
+        "MSVCRT.DLL": {
+          "size": 266293,
+          "sha256": "2d5670881a6d13a100e37da297f6eeb876f68b63073a28eb5d650625c60f9bf7"
+        },
+        "UNICODE.NLS": {
+          "size": 34676,
+          "sha256": "3d8d27915d9e0d7d9e5ae9fe31038239818f57a48471a933d4c5fc86d8c3492d"
+        },
+        "USER32.DLL": {
+          "size": 69632,
+          "sha256": "3c30af0548ef5c8c67ae6cde09bca937e6a35072ace0da3418a4647bb0704eff"
+        },
+        "SHELL32.DLL": {
+          "size": 1417216,
+          "sha256": "47d7d56a173095999aebe72a2120e9255644035d3ec9a1066d751b8e24d94bb5"
+        },
+        "EXPLORER.EXE": {
+          "size": 180224,
+          "sha256": "2f55f2853d6b0d4e9deff6f722025f67b4a478ef243bedb750a5835e6d660de7"
+        }
+      }
+    },
+    {
+      "id": "win98se-ru-4.10.2222",
+      "name": "Windows 98 Second Edition (compatible Russian Full install content)",
+      "language": "RU",
+      "os_version": "4,10,0,2222",
+      "full_product_types": [
+        "9"
+      ],
+      "upgrade_product_types": [
+        "2"
+      ],
+      "media_evidence": [
+        {
+          "name": "Windows 98 Second Edition (Russian OEM).iso",
+          "sha256": "e8003f0810e9739164dbf1802b31bd37b4523a282f52af982f13a8bd74724765",
+          "product_type": "9",
+          "critical_files_match": true,
+          "el_torito_descriptor": true
+        }
+      ],
+      "files": {
+        "USER.EXE": {
+          "size": 620703,
+          "sha256": "6213fdc4b2cbe3735bc739d31b525c32cc3c27164793131c4ae0985e61af1753",
+          "note": "Setup personalizes USER.EXE with the registered name NEO98. sha256 pins the original cabinet bytes."
+        },
+        "DIBENG.DLL": {
+          "size": 202800,
+          "sha256": "b7c0b676cd8c9960da4c53deae8de846d1251e9534ef4e4b2f05c988306dd2bd"
+        },
+        "KERNEL32.DLL": {
+          "size": 471040,
+          "sha256": "34273503c3b8379536a08354dcf0142da4e1c8d4b6082473802c60208fd38e93"
+        },
+        "LOCALE.NLS": {
+          "size": 174996,
+          "sha256": "6b3ad917b262fd4a098ac8830703c6f2d20364253399d4c728a2a91b7550e74d"
+        },
+        "CP_1252.NLS": {
+          "size": 9866,
+          "sha256": "6ac031ebf6b0acb242f1791035614b691ecba93360ebb3ec2bed464379771470"
+        },
+        "MSVCRT.DLL": {
+          "size": 266293,
+          "sha256": "2d5670881a6d13a100e37da297f6eeb876f68b63073a28eb5d650625c60f9bf7"
+        },
+        "UNICODE.NLS": {
+          "size": 34676,
+          "sha256": "3d8d27915d9e0d7d9e5ae9fe31038239818f57a48471a933d4c5fc86d8c3492d"
+        },
+        "USER32.DLL": {
+          "size": 69632,
+          "sha256": "29edd0386b3216324a7a0249cb9ba0eb39bf44d7b5fc549879e7b9af197c473a"
+        },
+        "SHELL32.DLL": {
+          "size": 1400832,
+          "sha256": "7b8b0a09996bc81c594e539623b65e919d48e6de03439b259bba58b2c85585d2"
+        },
+        "EXPLORER.EXE": {
+          "size": 180224,
+          "sha256": "eac8ddb4970f8af985742973d6f0e06902d42a3684d791789c5b665a478a79c9"
         }
       }
     }

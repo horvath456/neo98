@@ -146,6 +146,10 @@ inline Result Realize(System &s, Win98GdiPalette::Palette &p, U mode, bool is_de
 // foreground, with separate handling if another palette has intervened.
 inline Result RealizePalette(System &s, U handle, Win98GdiPalette::Palette &p, bool is_default, bool modern = true)
 {
+    // SetPaletteEntries and ResizePalette leave the slots of the old colors
+    // behind: the palette is realized again, even as the last one realized.
+    // 3D Movie Maker selects an all-black palette and fills it afterwards.
+    if (p.dirty) { p.dirty = false; p.state = 0; if (handle == s.last) s.last = 0; }
     if (handle == s.last) return {};
     const U previous = s.last;
     s.last = handle;

@@ -39,7 +39,7 @@ The project is young. Plenty of programs already work, some don't yet. If you ru
 You need:
 
 - A Mac with Apple Silicon (M1 or newer) and macOS 15 or later, or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
-- A Windows 98 Second Edition CD image in English, German or Spanish. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
+- A Windows 98 Second Edition CD image in English, German, Spanish, French or Russian. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
 - The product key that came with your copy of Windows
 - About 2 GB of free disk space
 
@@ -57,7 +57,7 @@ Neo98 contains no Microsoft software. Setup takes everything it needs from your 
 
 **4. Let Windows Setup run.** Setup now runs by itself: Windows' own Setup engine installs Windows inside Neo98, without a virtual machine and without restarts. The window shows how far it is in percent. It takes about four minutes on a Mac with an M1.
 
-The CD that came with a PC (OEM) installs this way. With a CD from a shop, or when something goes wrong on the way, Neo98 runs the whole Windows Setup in a virtual machine instead. You can watch along in the window, Windows restarts a few times, and it takes about 20 minutes. Start Neo98 with `--setup-qemu` to choose this setup yourself.
+When something goes wrong on the way, Neo98 runs the whole Windows Setup in a virtual machine instead (not with the Russian CD). You can watch along in the window, Windows restarts a few times, and it takes about 20 minutes. Start Neo98 with `--setup-qemu` to choose this setup yourself.
 
 <p align="center"><img src="docs/images/setup-progress.png" width="560" alt="Windows 98 Setup running inside the Neo98 setup assistant"></p>
 
@@ -131,7 +131,7 @@ Not every program runs yet, and some run with glitches. If you find one, please 
 
 Some limits you should know about:
 
-- Only the English, the German and the Spanish Windows 98 Second Edition CD can be installed for now. The German and the Spanish one are new and have seen little testing.
+- Only the English, the German, the Spanish, the French and the Russian Windows 98 Second Edition CD can be installed for now. The German, the Spanish, the French and the Russian one are new and have seen little testing.
 - Saving a game's state doesn't work in every situation yet.
 - The Linux version is newer than the Mac version and has seen fewer programs so far.
 - [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md) lists what Windows 98 SE does and Neo98 does not do yet, one line each.

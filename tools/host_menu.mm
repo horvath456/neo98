@@ -1147,9 +1147,11 @@ bool Hdiutil(NSArray<NSString *> *arguments, NSData **output, std::string &error
         *output = data;
     if (task.terminationStatus)
     {
-        error = std::string((const char *)message.bytes, message.length);
-        while (!error.empty() && (error.back() == '\n' || error.back() == '\r'))
-            error.pop_back();
+        // Without the advice of a newer macOS to use diskutil.
+        NSString *text = [[NSString alloc] initWithData:message encoding:NSUTF8StringEncoding] ?: @"";
+        for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+            if (line.length && ![line hasPrefix:@"hdiutil: WARNING:"])
+                error += (error.empty() ? "" : "\n") + Utf8(line);
         if (error.empty())
             error = "hdiutil exit " + std::to_string(task.terminationStatus);
         return false;

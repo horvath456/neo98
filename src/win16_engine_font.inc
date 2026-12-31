@@ -44,8 +44,9 @@ case 315:
     const unsigned weight=word(lf,8);
     const auto *face=GdiFonts::Match(name,height,weight,lf[10]!=0,lf[13]);
     if (!face || !face->truetype) return true;
+    unsigned set=lf[13];char mapped[32];GdiFonts::Substitute(name,set,mapped);
     const auto *font=GdiTrueType::Realize(face->truetype,height,short(word(lf,2)),weight,
-        lf[10]!=0,lf[11]!=0,lf[12]!=0,false,short(word(lf,4)));
+        lf[10]!=0,lf[11]!=0,lf[12]!=0,false,short(word(lf,4)),set);
     if (!font) return true;
     unsigned char fi[0xd3]{};
     auto put=[&](unsigned at,unsigned v){fi[at]=v;fi[at+1]=v>>8;};

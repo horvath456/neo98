@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "dialog_template.h"
+#include "win98_code_pages.h"
 namespace DialogResource
 {
 namespace
@@ -57,7 +58,7 @@ struct Reader
                 valid = false;
                 break;
             }
-            out[n++] = word < 256 ? (char)word : '?';
+            out[n++] = Win98CodePages::AnsiByte(word);
             word = Word();
         }
         out[n] = 0;

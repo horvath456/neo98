@@ -256,15 +256,16 @@ bool Application::Win16DosMore(unsigned &result)
         if ((Register(Reg::Edx) & 0xffff) == 0xffff)
         {
             const unsigned wanted = al == 0xff ? Register(Reg::Ebx) & 0xffff : al;
-            return wanted == 1 || wanted == 0 ? ok(1) : fail(2); // AX the country
+            return wanted == DosCountryNumber() || wanted == 0 ? ok(DosCountryNumber()) : fail(2); // AX the country
         }
-        if (al != 0 && al != 1 && !(al == 0xff && (Register(Reg::Ebx) & 0xffff) == 1))
+        const unsigned country = DosCountryNumber();
+        if (al != 0 && (al == 0xff ? Register(Reg::Ebx) & 0xffff : al) != country)
             return fail(2);
         const unsigned buffer = Win16Linear(Register(Reg::Ds), Register(Reg::Edx) & 0xffff);
         if (buffer)
             Store(buffer, machine.country_info + 4, 0x18); // 24 bytes (measured)
-        low(Reg::Ebx, 1);
-        return ok(1);
+        low(Reg::Ebx, country);
+        return ok(country);
     }
     case 0x58: // The allocation strategy (00h, 01h) and the link of the upper
                // memory blocks (02h, 03h); there are none to link.
@@ -339,8 +340,8 @@ bool Application::Win16DosMore(unsigned &result)
                // 437 and 850).
         if (al == 0x01)
         {
-            low(Reg::Ebx, 437);
-            low(Reg::Edx, 437);
+            low(Reg::Ebx, DosCountryPage());
+            low(Reg::Edx, DosCountryPage());
             return ok(ax);
         }
         return fail(1);
@@ -1030,7 +1031,7 @@ bool Application::Win16DosCountryMore(unsigned &result)
                                          (unsigned char)(address >> 4), (unsigned char)(address >> 12)};
         Store(buffer, answer, sizeof answer);
         Register(Reg::Ecx, (Register(Reg::Ecx) & 0xffff0000u) | 5u);
-        return ok(437); // AX the code page (measured)
+        return ok(DosCountryPage()); // AX the code page (measured)
     }
     // AL is the last character the capitals were made of (measured: 6520h
     // of 'a' 6541h, 6521h of "ab\x84z" 655Ah, 6522h 6500h); the functions of

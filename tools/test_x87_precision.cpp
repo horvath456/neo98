@@ -6,7 +6,8 @@
 // code divides 1 by 3 and stores the result as an 80-bit value, before and
 // after FLDCW 037Fh, with a value on the stack across the switch. The control
 // word of the CRT's math functions (133Fh) does not switch, and a process that
-// has left 64-bit precision with an empty stack returns to doubles.
+// has left 64-bit precision with an empty stack returns to doubles: soon, also
+// after several such switches, unless they follow each other closely.
 // Build: tools/test_x87_precision.py.
 #include "../src/x86_cpu.h"
 #include <cassert>
@@ -100,15 +101,34 @@ int main()
     unsigned control = 0;
     okay(cpu->Get(Reg::Fpcw, control));
     assert(control == 0x037f);
-    // Back at 53 bits with an empty stack: a second later the process has
+    // Back at 53 bits with an empty stack: a moment later the process has
     // doubles again, which the same computation shows on FEXCore (80-bit
     // values would give it 64 bits).
-    okay(cpu->Run(0x1300, 0x1300 + sizeof leave_full - 1, 100));
+    // Asks for 64-bit precision, leaves it, and says whether the process has
+    // doubles again after that time.
+    auto doubles_after = [&](unsigned microseconds) {
+        okay(cpu->Run(0x1000, 0x1000 + sizeof code - 1, 100));
+        assert(ReadTen(cpu, 0x2120).mantissa == 0xaaaaaaaaaaaaaaabull);
+        okay(cpu->Run(0x1300, 0x1300 + sizeof leave_full - 1, 100));
+        okay(cpu->Run(0x1380, 0x1380 + sizeof idle - 1, 100));
+        usleep(microseconds);
+        okay(cpu->Run(0x1200, 0x1200 + sizeof crt_code - 1, 100));
+        const Ten value = ReadTen(cpu, 0x2140);
+        assert(value.top == 0x3ffd);
+        return value.mantissa == 0xaaaaaaaaaaaaa800ull;
+    };
+    const bool first = doubles_after(1100000);
+    // A second switch right after waits longer (half a second), and once the
+    // program has had doubles for five seconds the wait is short again.
+    const bool hurried = doubles_after(300000);
+    usleep(300000);
     okay(cpu->Run(0x1380, 0x1380 + sizeof idle - 1, 100));
-    usleep(1100000);
-    okay(cpu->Run(0x1200, 0x1200 + sizeof crt_code - 1, 100));
-    const Ten crt_after = ReadTen(cpu, 0x2140);
-    assert(crt_after.top == 0x3ffd && crt_after.mantissa == crt_mantissa);
+    usleep(5100000);
+    const bool third = doubles_after(400000);
+    usleep(5100000);
+    const bool fourth = doubles_after(400000);
+    printf("doubles again: first %d, hurried %d, third %d, fourth %d\n", first, hurried, third, fourth);
+    assert(first == fex && !hurried && third == fex && fourth == fex);
     printf("X87 PRECISION PASS engine=%s 53-bit %016llx 64-bit %016llx\n",
            cpu->Backend() == X86::CpuBackend::Fex ? "fex" : "unicorn", (unsigned long long)rounded.mantissa,
            (unsigned long long)exact.mantissa);

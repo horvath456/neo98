@@ -11,18 +11,22 @@ namespace X86 {
 using namespace Win98KeyboardTranslate;
 
 // KEYBOARD.DRV resolves a layout handle to its table and answers with a
-// null table when the handle is not installed. NEO98 installs exactly the one
-// layout its input provider is configured for.
+// null table when the handle is not installed. NEO98 installs the layouts its
+// input provider is configured for, and without a handle the one of the
+// calling thread counts.
 const Layout *Application::KeyboardTranslationLayout(unsigned hkl)
 {
-    const unsigned installed = keyboard_layout_state.entries[0].layout;
-    if (hkl && hkl != installed && (hkl & 65535) != (installed & 65535)) return nullptr;
-    return FindLayout(hkl ? hkl : installed);
+    const auto &layouts = keyboard_layout_state;
+    if (!hkl) return FindLayout(layouts.count > 1 ? threads[current_thread].keyboard_layout : layouts.entries[0].layout);
+    for (unsigned i = 0; i < layouts.count; ++i)
+        if ((layouts.entries[i].layout & 65535) == (hkl & 65535)) return FindLayout(hkl);
+    return nullptr;
 }
 
 unsigned Application::KeyScan(unsigned character)
 {
-    const Layout *layout = KeyboardTranslationLayout(0);
+    // The host types into the program that has the focus.
+    const Layout *layout = keyboard_layout_state.count > 1 ? FindLayout(User::KeyboardLanguage()) : KeyboardTranslationLayout(0);
     return layout ? VkKeyScan(*layout, character) : 0xffff;
 }
 

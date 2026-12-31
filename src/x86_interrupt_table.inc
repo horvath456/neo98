@@ -92,7 +92,10 @@ bool Application::ChangedInterruptHandler(unsigned vector)
         }
         if (opcode != 0xcf || depth != 3) return false;
         const unsigned target = stack[2], selector = stack[1] & 0xffff, flags = stack[0];
-        if (selector != Ring0Code && selector != user_code) return false;
+        // On Linux the program runs on a code selector of the system there and
+        // reads that one from CS (user_code is the one this port gives it), so
+        // any selector of ring 3 is the way back.
+        if (selector != Ring0Code && selector != user_code && (selector & 3) != 3) return false;
         for (int i = 0; i < 8; ++i) if (i != 4) Register(Reg::Eax + i, registers[i]);
         Register(Reg::Eflags, flags);
         Register(Reg::Eip, target);
