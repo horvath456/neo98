@@ -101,6 +101,13 @@ instructions a clock. What helps is to touch less.
   the guest where nobody has to wait. With FEX they do so without a visit of the
   host now (`fex/patches/0022-plain-gates.patch`, `FexCpu::PlainGate`). A program
   that reads a file byte by byte makes half a million such calls a second.
+- Code on a page the program also writes to checks its own bytes while it runs.
+  It did so again after every instruction that touched memory. Loads no longer
+  count, and a store compares its address first
+  (`fex/patches/0023-checks-after-stores.patch`). Programs made with Blitz Basic,
+  such as Wonderland, keep their variables between their code.
+  `tools/test_cpu_self_patch.py` compares programs that change themselves with
+  the results of a real x86 processor.
 - Walks over all windows end at the highest slot in use.
 
 "My Computer" on the Zero 2 W, from the double click to the last picture:
