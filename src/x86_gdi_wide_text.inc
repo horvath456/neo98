@@ -74,7 +74,7 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
             return (U(size.cx)&65535)|((U(size.cy)&65535)<<16);}
         bool Mapped(){return false;}U Map(U v,U){return v;}
     }e{*this,a[0],extent?0:Win98GdiWideText::SignedWord(a[1]),extent?0:Win98GdiWideText::SignedWord(a[2]),rectangle,dx,outline,metrics.tmCharSet};
-    if(count&&Win98CjkFont::page.Multibyte()){
+    if(count&&Win98CjkFont::page.Multibyte()&&!(flags&0x10u)){
         unsigned bytes=0;
         int mapped_dx[4096];
         for(U i=0;i<count;++i){

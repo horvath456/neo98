@@ -48,6 +48,32 @@ struct Reader {
         if (offset > length || size > length - offset) { ok = false; return {}; }
         return slice((size_t(get(entry, 2)) << shift) + offset, size);
     }
+    Bytes segmentAll(unsigned number) {
+        unsigned at = ne(), shift = get(at + 50, 2);
+        unsigned count = get(at + 28, 2), table = at + get(at + 34, 2);
+        if (!number || number > count || shift > 16) { ok = false; return {}; }
+        unsigned entry = table + (number - 1) * 8;
+        unsigned length = get(entry + 2, 2); if (!length) length = 65536;
+        return slice(size_t(get(entry, 2)) << shift, length);
+    }
+    Bytes segmentTable(unsigned number, unsigned fallback, unsigned size,
+                       const unsigned char *needle, unsigned needleSize, unsigned lead,
+                       unsigned extraOffset = 0, const unsigned char *extra = nullptr, unsigned extraSize = 0) {
+        const Bytes seg = segmentAll(number);
+        if (!ok || seg.size() < size) { ok = false; return {}; }
+        auto matches = [&](size_t start) {
+            if (start + size > seg.size() || start + lead + needleSize > seg.size()) return false;
+            if (std::memcmp(seg.data() + start + lead, needle, needleSize) != 0) return false;
+            if (extra && (start + extraOffset + extraSize > seg.size() ||
+                          std::memcmp(seg.data() + start + extraOffset, extra, extraSize) != 0)) return false;
+            return true;
+        };
+        if (matches(fallback)) return Bytes(seg.begin() + fallback, seg.begin() + fallback + size);
+        for (size_t start = 0; start + size <= seg.size(); ++start)
+            if (matches(start)) return Bytes(seg.begin() + start, seg.begin() + start + size);
+        if (fallback + size <= seg.size()) return Bytes(seg.begin() + fallback, seg.begin() + fallback + size);
+        ok = false; return {};
+    }
     unsigned rva(unsigned address, unsigned size) {
         unsigned pe = get(60, 4), count = get(pe + 6, 2);
         unsigned table = pe + 24 + get(pe + 20, 2);
@@ -347,8 +373,11 @@ template<class Read> bool Load(Read read, std::string &error) {
     if (!copy(OriginalAtomUpper, krnl.segment(4, 0x20e2, 128)) || !krnl.ok) return invalid("KRNL386.EXE");
     if (!file("GDI.EXE", data)) return false;
     Reader gdi{data};
-    if (!copy(OriginalGdiAnsiCharset, gdi.segment(11, 0x6ee, 512)) ||
-        !copy(Win98GdiPalette::DefaultColors, gdi.segment(11, 0x25da, 80)) ||
+    static const unsigned char ansiRun[12] = {0x20, 0, 0x21, 0, 0x22, 0, 0x23, 0, 0x24, 0, 0x25, 0};
+    static const unsigned char ansiEuro[2] = {0xac, 0x20};
+    static const unsigned char defaultPal[20] = {0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0x80, 0, 0, 0x80, 0x80, 0, 0, 0, 0, 0x80, 0};
+    if (!copy(OriginalGdiAnsiCharset, gdi.segmentTable(11, 0x6ee, 512, ansiRun, sizeof ansiRun, 0x40, 0x100, ansiEuro, sizeof ansiEuro)) ||
+        !copy(Win98GdiPalette::DefaultColors, gdi.segmentTable(11, 0x25da, 80, defaultPal, sizeof defaultPal, 0)) ||
         !copy(Win98GdiPalette::HalftoneColors, gdi.segment(2, 0x118a, 1024)) || !gdi.ok) return invalid("GDI.EXE");
     if (!file("GDI32.DLL", data)) return false;
     Reader gdi32{data};
@@ -358,9 +387,21 @@ template<class Read> bool Load(Read read, std::string &error) {
     unsigned offsets = gdi32.peOperand({0x81, 0xfa, 7, 0, 0, 0, 0x77, 0x0f, 0x4a, 0x8a, 0x92}, 11);
     if (!types) types = 0x4d95;
     if (!offsets) offsets = 0x4791;
+    // Locate OriginalGdiCharsetInfo[3][14] (charsets, code pages, fs masks)
+    // dynamically because DBCS GDI32.DLL shifts the table past 0x1f300.
+    static const unsigned char charsetHead[24] = {0, 0, 0, 0, 128, 0, 0, 0, 129, 0, 0, 0, 130, 0, 0, 0, 134, 0, 0, 0, 136, 0, 0, 0};
+    static const unsigned char cp1252[4] = {0xe4, 0x04, 0, 0};
+    Bytes charsetInfo;
+    for (size_t i = 0; i + 168 <= data.size(); ++i)
+        if (!std::memcmp(data.data() + i, charsetHead, sizeof charsetHead) &&
+            !std::memcmp(data.data() + i + 56, cp1252, sizeof cp1252)) {
+            charsetInfo.assign(data.begin() + i, data.begin() + i + 168);
+            break;
+        }
+    if (charsetInfo.empty()) charsetInfo = gdi32.peData(0x1f300, 168);
     if (!copy(OriginalGdiObjectTypes, gdi32.peData(types, 13)) ||
         !copy(OriginalGdiCurrentOffsets, gdi32.peData(offsets - 1, 8)) ||
-        !copy(OriginalGdiCharsetInfo, gdi32.peData(0x1f300, 168)) || !gdi32.ok) return invalid("GDI32.DLL");
+        !copy(OriginalGdiCharsetInfo, charsetInfo) || !gdi32.ok) return invalid("GDI32.DLL");
     if (!file("USER.EXE", data)) return false;
     std::vector<Resource> user;
     if (!resources(data, user)) return invalid("USER.EXE");
@@ -374,7 +415,8 @@ template<class Read> bool Load(Read read, std::string &error) {
     if (!copy(OriginalSystemMenu1, menu(find(user, 4, 1))) || !copy(OriginalSystemMenu2, menu(find(user, 4, 2))) ||
         !copy(OriginalEditMenu, menu(find(user, 4, 3)))) return invalid("USER.EXE menus");
     Reader usr{data};
-    if (!copy(Win98UserResources::StripCalls, usr.segment(21, 0xb87, 364)) || !usr.ok) return invalid("USER.EXE OEM strip");
+    static const unsigned char stripHead[16] = {1, 0, 0, 0, 1, 0, 0, 2, 1, 0, 0, 0x10, 1, 0, 0, 1};
+    if (!copy(Win98UserResources::StripCalls, usr.segmentTable(21, 0xb87, 364, stripHead, sizeof stripHead, 0)) || !usr.ok) return invalid("USER.EXE OEM strip");
     const auto &group = find(user, 14, 105); Reader icons{group};
     unsigned count = icons.get(4, 2);
     if (count > 32) return invalid("USER.EXE icon group");
