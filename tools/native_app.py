@@ -127,6 +127,18 @@ def linux_arm64():
     return sys.platform == 'linux' and platform.machine() == 'aarch64'
 
 
+def is_rpi5():
+    if not linux_arm64():
+        return False
+    if os.environ.get('NEO98_RPI5') == '1':
+        return True
+    model = Path('/proc/device-tree/model')
+    try:
+        return model.is_file() and 'raspberry pi 5' in model.read_text(errors='ignore').lower()
+    except OSError:
+        return False
+
+
 def linux_host():
     """Whether the hosts are those of Linux (tools/neo98_linux.cpp). Which
     engine runs the x86 code is another question: native_x64."""
@@ -566,6 +578,8 @@ if native_x64():
     FLAGS += ['-DNEO98_NO_UNICORN']
     FAST_FLAGS += ['-DNEO98_NO_UNICORN']
 if linux_arm64():
+    if is_rpi5():
+        FAST_FLAGS += ['-mcpu=cortex-a76']
     # `char` is signed on Linux x64 and on the Mac, and unsigned here by default.
     # The sources are written and tested with the signed one, and a saved state
     # tells text (`char`) from bytes (`unsigned char`) by it.

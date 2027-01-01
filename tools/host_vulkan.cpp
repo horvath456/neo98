@@ -2446,7 +2446,12 @@ class Vulkan final : public Gpu::Backend, private Batch
     }
     bool ContinueBatch()
     {
-        if (descriptor_sets.size() < 1024 && transform_sets.size() < TransformSets && draws.taken + uploads.taken < BatchBytes)
+        // Broadcom VideoCore VII (Raspberry Pi 5 V3DV, 0x14e4) is a tile-based mobile GPU:
+        // use balanced mid-size batches to avoid spilling tile/descriptor memory.
+        const bool is_broadcom_v3dv = properties.vendorID == 0x14e4;
+        const size_t max_descs = is_broadcom_v3dv ? 512 : 1024;
+        const size_t max_bytes = is_broadcom_v3dv ? (BatchBytes / 2) : BatchBytes;
+        if (descriptor_sets.size() < max_descs && transform_sets.size() < TransformSets && draws.taken + uploads.taken < max_bytes)
             return true;
         const auto saved_target = target, saved_depth = depth;
         Gpu::Surface saved_textures[8];

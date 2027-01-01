@@ -52,6 +52,18 @@ def compatibility_flags():
     return ['-idirafter', str(COMPAT), '-include', str(COMPAT / 'fex_darwin_prelude.h')] if MACOS else []
 
 
+def is_rpi5_host():
+    if sys.platform != 'linux':
+        return False
+    if os.environ.get('NEO98_RPI5') == '1':
+        return True
+    model = Path('/proc/device-tree/model')
+    try:
+        return model.is_file() and 'raspberry pi 5' in model.read_text(errors='ignore').lower()
+    except OSError:
+        return False
+
+
 def cmake_arguments():
     flags = ' '.join(compatibility_flags())
     return ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF', '-DBUILD_THUNKS=OFF',
@@ -63,9 +75,9 @@ def cmake_arguments():
             '-DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON', '-DCMAKE_DISABLE_FIND_PACKAGE_xxhash=ON',
             '-DCMAKE_DISABLE_FIND_PACKAGE_range-v3=ON', '-DCMAKE_DISABLE_FIND_PACKAGE_unordered_dense=ON',
             # Tuned for every Apple silicon Mac, not only the one that builds.
-            # On Linux plain ARMv8.0, which the Raspberry Pi 4 has; what the
-            # translated code uses is decided at run time (host_fex_platform.h).
-            '-DTUNE_CPU=' + ('apple-m1' if MACOS else 'none'),
+            # On Linux plain ARMv8.0 supports Raspberry Pi 4; cortex-a76 tunes
+            # for Raspberry Pi 5 (--target rpi5 / NEO98_RPI5=1).
+            '-DTUNE_CPU=' + ('apple-m1' if MACOS else ('cortex-a76' if is_rpi5_host() else 'none')),
             # Plain objects, not LTO bitcode: every runner links FEXCore, and
             # bitcode ties the link to the exact LLVM that compiled it.
             '-DENABLE_LTO=OFF',
@@ -81,8 +93,11 @@ def include_directories():
 
 
 def compile_flags():
-    return ['-std=gnu++20', '-DARCHITECTURE_arm64=1', '-DFEX_DISABLE_TELEMETRY=1',
-            *compatibility_flags(), *[f'-I{d}' for d in include_directories()]]
+    flags = ['-std=gnu++20', '-DARCHITECTURE_arm64=1', '-DFEX_DISABLE_TELEMETRY=1',
+             *compatibility_flags()]
+    if is_rpi5_host():
+        flags += ['-mcpu=cortex-a76']
+    return [*flags, *[f'-I{d}' for d in include_directories()]]
 
 
 def compiler_version(env):
