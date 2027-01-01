@@ -93,7 +93,11 @@ inline Glyph LookupAt(U id, U wanted) {
 
 inline Glyph Lookup(U code, U height) {
     const U id = glyphIds[code & 65535];
-    Glyph g = LookupAt(id, height);
+    // MS Sans Serif / standard Win98 UI fonts report a 13px cell height that
+    // includes leading; picking 12x12 keeps CJK balanced with Latin glyphs
+    // and prevents dialog/desktop labels from overflowing.
+    const U wanted = (height == 13 || height == 14) ? 12 : height;
+    Glyph g = LookupAt(id, wanted);
     // If requested height is smaller than the smallest embedded strike (e.g. 10px),
     // fall back to the smallest strike available so CJK glyphs never disappear.
     if (!g.bits && id) {

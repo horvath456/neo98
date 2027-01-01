@@ -821,8 +821,15 @@ int main(int argc, char **argv)
         printf("NEO98 HOST MS-DOS mode: %s\n", options.exe.c_str());
         fflush(stdout);
     }
+#ifdef _WIN32
+    // Opt into per-monitor DPI awareness so Windows does not bitmap-scale the
+    // window at non-100% display scaling (e.g. 125% / 150%).
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#endif
     // A game that recentres the pointer must keep ordinary warps. SDL would
     // otherwise turn those warps into relative mode and leave the pointer caught.
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     SDL_SetHint("SDL_MOUSE_EMULATE_WARP_WITH_RELATIVE", "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
@@ -909,10 +916,15 @@ int main(int argc, char **argv)
     const int scale = int(options.scale ? options.scale : 1);
     int win_w = width * scale, win_h = height * scale;
     GuestScreenScale::WindowForCanvas(width, height, scale, usable.w, usable.h, win_w, win_h);
-    Uint32 window_flags = SDL_WINDOW_RESIZABLE;
+    Uint32 window_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (options.fullscreen)
         window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-    SDL_Window *window = SDL_CreateWindow("Neo98 Windows ARM64", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+#if defined(__x86_64__) || defined(_M_X64)
+    const char *window_title = "Neo98 Windows x64";
+#else
+    const char *window_title = "Neo98 Windows ARM64";
+#endif
+    SDL_Window *window = SDL_CreateWindow(window_title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           win_w, win_h, window_flags);
     if (!window)
     {

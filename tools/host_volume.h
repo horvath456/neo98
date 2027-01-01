@@ -28,6 +28,7 @@
 #include "host_cd_disc.h"
 #include "host_cd_image.h"
 #include "../src/win98_short_alias.h"
+#include "../src/win98_cjk_font.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -139,11 +140,26 @@ class AliasTails
 // on the disk (`spelled`), so the entry opens.
 inline std::string ToHost(const std::string &guest)
 {
+#ifdef _WIN32
+    // MSYS2/MinGW POSIX file APIs (FindFirstFileA/open/stat) use the host ANSI
+    // code page; when a matching CJK DBCS page is active, pass guest bytes raw.
+    if (Win98CjkFont::page.Multibyte())
+        return guest;
+#endif
     std::string out;
     const auto &page = *Win98CodePages::session.ansi;
-    for (unsigned char c : guest)
+    for (size_t i = 0; i < guest.size(); ++i)
     {
-        const U code = page.number == 1252 ? c : Win98CodePages::Wide(page, c);
+        const unsigned char c = (unsigned char)guest[i];
+        U code = 0;
+        if (Win98CjkFont::page.Multibyte() && Win98CjkFont::page.Lead(c) && i + 1 < guest.size() &&
+            guest[i + 1] != 0)
+        {
+            const U mb = (U(c) << 8) | (unsigned char)guest[++i];
+            code = Win98CjkFont::page.Wide(mb);
+        }
+        else
+            code = page.number == 1252 ? c : Win98CodePages::Wide(page, c);
         if (code < 0x80)
             out += char(code);
         else if (code < 0x800)
@@ -175,6 +191,10 @@ inline U ComposedByte(char letter, U mark)
 }
 inline std::string ToGuest(const std::string &host)
 {
+#ifdef _WIN32
+    if (Win98CjkFont::page.Multibyte())
+        return host;
+#endif
     std::string out;
     for (size_t i = 0; i < host.size(); ++i)
     {
@@ -202,6 +222,21 @@ inline std::string ToGuest(const std::string &host)
         {
             out.back() = char(whole);
             continue;
+        }
+        if (Win98CjkFont::page.Multibyte() && code >= 0x80)
+        {
+            const U mb = Win98CjkFont::page.Narrow(code);
+            if (mb > 255)
+            {
+                out += char(mb >> 8);
+                out += char(mb & 255);
+                continue;
+            }
+            if (mb)
+            {
+                out += char(mb);
+                continue;
+            }
         }
         const U byte = AnsiByte(code);
         out += byte ? char(byte) : '_';
