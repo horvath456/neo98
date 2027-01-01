@@ -122,6 +122,10 @@ int mainCRTStartup(void)
     check(handle != 0, 19);
     check(opened == 1, 20);
 
+    /* The pedal goes down, and midiOutReset lifts it again. */
+    check(midiOutShortMsg(handle, 0x40b0 | (127u << 16)) == 0, 78);
+    check(midiOutReset(handle) == 0, 79);
+
     /* A note of 440 Hz on channel 1 with the piano program. */
     check(midiOutShortMsg(handle, 0xc0) == 0, 21);              /* program 0 */
     check(midiOutShortMsg(handle, 0x07b0 | (100u << 16)) == 0, 22); /* volume 100 */

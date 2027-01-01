@@ -98,6 +98,9 @@ int main(int argc, char **argv)
     Stretch note;
     assert(Find(0, frames, 44100 / 5, note));
     assert(note.span > 44100 / 8);
+    // The guest holds it for 400 ms. With the pedal still down it would sound
+    // until the reset before the close, 260 ms after that.
+    assert(note.span < 44100 * 6 / 10);
     assert(note.peak > 1000);
     // 440 Hz crosses zero 880 times a second. The envelope only changes the
     // amplitude, not the period.

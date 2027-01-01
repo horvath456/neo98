@@ -571,10 +571,13 @@ unsigned Application::MidiOutApi(ApiName name, const unsigned *a)
     {
         if (!MidiDeviceOfHandle(a[0], MidiStreamType, opaque)) return InvalidHandle;
         auto &device = *(MidiDevice *)opaque;
-        // The driver sends note off on every key of every channel and hands
-        // every queued header back; that is what midiOutReset promises.
+        // The driver sends note off on every key of every channel, lifts the
+        // sustain pedal of each and hands every queued header back; that is
+        // what midiOutReset promises.
         Sound::Lock();
         device.synth.AllNotesOff();
+        for (unsigned channel = 0; channel < Sound::MidiChannels; ++channel)
+            device.synth.ShortMessage(0xb0 | channel | 64 << 8);
         Sound::Unlock();
         while (device.head != device.tail)
             RetireMidiHeader(&device, device.queue[device.head % QueuedHeaders]);
