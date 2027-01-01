@@ -123,18 +123,29 @@ enum CalcSizeLayout : U
 {
     CalcSizeRects = 0, CalcSizePosition = 24, CalcSizeBytes = 28
 };
-// TEXTMETRIC of the 16-bit GDI: eleven signed words, then seven bytes.
+// TEXTMETRIC of the 16-bit GDI: eight signed words, the nine bytes from
+// tmItalic on, then tmOverhang and the two aspects. The 32-bit record has the
+// overhang and the aspects before the bytes, and the bytes in another order.
+// Write of Windows 3.1 and NT takes the overhang at 25 off every width.
 enum TextMetricLayout : U
 {
     TextMetricHeight = 0, TextMetricAscent = 2, TextMetricDescent = 4,
     TextMetricInternalLeading = 6, TextMetricExternalLeading = 8,
     TextMetricAverageWidth = 10, TextMetricMaxWidth = 12, TextMetricWeight = 14,
-    TextMetricOverhang = 16, TextMetricDigitizedX = 18, TextMetricDigitizedY = 20,
-    TextMetricFirstChar = 22, TextMetricLastChar = 23, TextMetricDefaultChar = 24,
-    TextMetricBreakChar = 25, TextMetricItalic = 26, TextMetricUnderlined = 27,
-    TextMetricStruckOut = 28, TextMetricPitchAndFamily = 29, TextMetricCharSet = 30,
+    TextMetricItalic = 16, TextMetricUnderlined = 17, TextMetricStruckOut = 18,
+    TextMetricFirstChar = 19, TextMetricLastChar = 20, TextMetricDefaultChar = 21,
+    TextMetricBreakChar = 22, TextMetricPitchAndFamily = 23, TextMetricCharSet = 24,
+    TextMetricOverhang = 25, TextMetricDigitizedX = 27, TextMetricDigitizedY = 29,
     TextMetricBytes = 31
 };
+// The nine bytes of the 32-bit record (tmFirstChar, Last, Default, Break,
+// Italic, Underlined, StruckOut, PitchAndFamily, CharSet) in the 16-bit order.
+inline void TextMetricTail(const unsigned char *from, unsigned char (&to)[9])
+{
+    const unsigned order[9] = {4, 5, 6, 0, 1, 2, 3, 7, 8};
+    for (unsigned i = 0; i < 9; ++i)
+        to[i] = from[order[i]];
+}
 
 // ------------------------------------------------------------- the messages
 // The messages whose two parameters are packed differently on the two sides.

@@ -14,7 +14,7 @@
 ; fonts  GDI.613 EnumFontFamiliesEx with a 16-bit LOGFONT of
 ;        DEFAULT_CHARSET: the far callback gets the LONG, ENUMLOGFONTEX with
 ;        the script name behind the style and NEWTEXTMETRICEX with an empty
-;        font signature
+;        font signature; TEXTMETRIC of GDI.93 and of the procedure
 ;
 ; Each part writes the result file again when it is done, so a part that
 ; stops the run leaves the words of the parts before it. The last word is
@@ -205,6 +205,11 @@ code_start:
         API 3, 52
         mov [hdc], ax
         KEEPNZ
+        ; GDI.93 GetTextMetrics(hdc, metrics) of the System font
+        push word [hdc]
+        push ds
+        push word metrics
+        API 3, 93
         push word [hdc]
         push ds
         push word logfont
@@ -303,6 +308,13 @@ font_proc:
         mov cx, 16
         rep movsw
         pop ds
+        ; the 31 bytes of TEXTMETRIC
+        push ds
+        lds si, [bp + 0ch]
+        mov di, family_metrics
+        mov cx, 31
+        rep movsb
+        pop ds
 .done:
         mov ax, 1
         pop di
@@ -341,6 +353,8 @@ fout    db 'C:\SVC16OUT.TXT', 0
 res     times 32 dw -1                ; a part that never ran reads as FFFFh
 face    times 32 db 0
 script  times 32 db 0
+metrics times 32 db 0
+family_metrics times 32 db 0
 out_end:
         times 512 db 0
 data_end:

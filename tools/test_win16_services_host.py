@@ -13,7 +13,9 @@ gates:
          that is not allocated is 8022h, a system descriptor 8021h
   fonts  GDI.613 EnumFontFamiliesEx calls the far procedure with the LONG,
          ENUMLOGFONTEX with the script name and NEWTEXTMETRICEX with an empty
-         font signature, and takes its nine words off the stack
+         font signature, and takes its nine words off the stack; its metrics
+         and those of GDI.93 GetTextMetrics have the 16-bit order: eight
+         words, the nine bytes from tmItalic on, tmOverhang and the aspects
 
 The program writes its words again after each part, so a part that stops the
 run leaves the ones before it; the log line of the stop is printed.
@@ -46,6 +48,14 @@ import win98_c  # noqa: E402
 WORDS = 27
 
 
+def ordered(metrics):
+    """Regular weight or bold, upright, a space to break at, no overhang, 96 dots per inch."""
+    height, ascent, descent, weight = *metrics[:3], metrics[7]
+    italic, underlined, struck = metrics[8:11]
+    return (height == ascent + descent > 0 and weight in range(100, 901) and not (italic or underlined or struck)
+            and metrics[14] == 32 and metrics[17:] == (0, 96, 96))
+
+
 def main():
     pristine = win98_c.use_pristine()
     out = neo98.output_directory('win16-services')
@@ -70,11 +80,12 @@ def main():
     written = win98_c.path('C:\\SVC16OUT.TXT', drive)
     data = written.read_bytes() if written else b''
     shutil.rmtree(drive, ignore_errors=True)
-    if len(data) < 128:
+    if len(data) < 192:
         print('FAIL the program wrote its results', len(data), 'bytes\n    log:', out / 'log.txt')
         return 1
     w = struct.unpack_from(f'<{WORDS}H', data)
     face, script = (data[64 + i * 32:96 + i * 32].split(b'\0')[0] for i in range(2))
+    metrics = [struct.unpack_from('<8h9B3h', data, at) for at in (128, 160)]
     checks = {
         'flat: __FLATDS is a selector': w[0] == 1,
         'flat: __FLATDS reaches 4 GiB': (w[1], w[2]) == (0xffff, 0xffff),
@@ -95,6 +106,8 @@ def main():
         'fonts: the far procedure gets the LONG': w[21] > 0 and (w[22], w[23]) == (0x5678, 0x1234),
         'fonts: ENUMLOGFONTEX carries the face and the script name': len(face) > 0 and len(script) > 0,
         'fonts: TrueType families come with an empty font signature': w[24] & 4 and w[25] == 0,
+        'fonts: GDI.93 GetTextMetrics has the 16-bit order': ordered(metrics[0]),
+        'fonts: the metrics of the procedure have the 16-bit order': ordered(metrics[1]),
         'every call took its word count off the stack': w[26] == 0,
     }
     for name, passed in checks.items():
@@ -102,7 +115,7 @@ def main():
     if not all(checks.values()):
         text = (out / 'log.txt').read_text(errors='replace').splitlines()
         stops = [line for line in text if 'not ported' in line or 'no native provider' in line]
-        print('    words:', [hex(v) for v in w], '\n    names:', face, script,
+        print('    words:', [hex(v) for v in w], '\n    names:', face, script, '\n    metrics:', metrics,
               '\n    stop:', stops[:1], '\n    log:', out / 'log.txt')
     print(f'win16 services host: {sum(map(bool, checks.values()))} of {len(checks)} checks passed')
     return 0 if all(checks.values()) else 1

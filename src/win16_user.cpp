@@ -292,8 +292,10 @@ unsigned Application::Win16FontCallback(unsigned far_pointer, const unsigned cha
                           metrics.tmAveCharWidth, metrics.tmMaxCharWidth, metrics.tmWeight,
                           metrics.tmOverhang, metrics.tmDigitizedAspectX, metrics.tmDigitizedAspectY};
     for (unsigned i = 0; i < 11; ++i)
-        Win16Word(base + metrics_at + i * 2, values[i]);
-    Store(base + metrics_at + Win16U::TextMetricFirstChar, &metrics.tmFirstChar, 9);
+        Win16Word(base + metrics_at + (i < 8 ? i * 2 : Win16U::TextMetricOverhang + (i - 8) * 2), values[i]);
+    unsigned char tail[9];
+    Win16U::TextMetricTail(&metrics.tmFirstChar, tail);
+    Store(base + metrics_at + Win16U::TextMetricItalic, tail, sizeof tail);
     Store(base + metrics_at + Win16U::TextMetricBytes, &extra[0], 4);
     for (unsigned i = 1; i < 4; ++i)
         Win16Word(base + metrics_at + Win16U::TextMetricBytes + 2 + i * 2, extra[i]);
@@ -6085,10 +6087,11 @@ bool Application::Win16GdiCall(unsigned ordinal, const Win16Frame &frame, unsign
         if (!result || !at)
             return true;
         for (unsigned i = 0; i < 11; ++i)
-            Win16Word(at + i * 2, Read32(scratch + i * 4));
-        unsigned char tail[9] = {};
-        Read(scratch + 44, tail, sizeof tail);
-        Store(at + Win16U::TextMetricFirstChar, tail, sizeof tail);
+            Win16Word(at + (i < 8 ? i * 2 : Win16U::TextMetricOverhang + (i - 8) * 2), Read32(scratch + i * 4));
+        unsigned char bytes[9] = {}, tail[9];
+        Read(scratch + 44, bytes, sizeof bytes);
+        Win16U::TextMetricTail(bytes, tail);
+        Store(at + Win16U::TextMetricItalic, tail, sizeof tail);
         return true;
     }
     // ------------------------------------------------- the breadth of part four
