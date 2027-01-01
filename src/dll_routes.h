@@ -67,7 +67,7 @@ inline bool Win16System(const char *module)
     static const char *const names[] = {"KERNEL",  "USER",   "GDI",   "KEYBOARD", "SOUND",
                                         "SYSTEM",  "SHELL",  "TOOLHELP", "COMMDLG", "COMMCTRL",
                                         "DISPLAY", "MOUSE",  "MMSYSTEM", "WIN87EM", "VER",
-                                        "DCIMAN"};
+                                        "DCIMAN",  "IMM"};
     for (const char *name : names)
     {
         const char *a = name, *b = module;

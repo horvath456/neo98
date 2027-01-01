@@ -2629,6 +2629,57 @@ bool Application::Win16Call(Import &item, const Win16Frame &frame, unsigned &res
         return Win16VersionCall(ordinal, frame, result, words);
     if (Same(item.dll, "TOOLHELP"))
         return Win16ToolhelpCall(ordinal, frame, result, words);
+    if (Same(item.dll, "IMM"))
+    {
+        // Native no-IME stub for 16-bit IMM.DLL (SYSDM.CPL, COMMCTRL.DLL,
+        // MAINCP16.DLL, WINNLS.DLL): matches the native 32-bit IMM32.DLL stub
+        // and avoids loading DBCS IMM.DLL which calls unimplemented KERNEL.208.
+        result = 0;
+        switch (ordinal)
+        {
+        case 4:   // ImmGetDefaultIMEWnd(HWND)
+        case 37:  // ImmGetContext(HWND)
+        case 141:
+            words = 1; return true;
+        case 17:  // ImmIsIME(HKL)
+        case 53:  // ImmGetOpenStatus(HIMC)
+        case 110: // ImmLockIMC(HIMC)
+        case 118: // ImmLockIMCC(HIMCC)
+        case 140:
+        case 142:
+        case 146:
+        case 190:
+            words = 2; return true;
+        case 38:  // ImmReleaseContext(HWND, HIMC)
+        case 39:  // ImmAssociateContext(HWND, HIMC)
+        case 54:  // ImmSetOpenStatus(HIMC, BOOL)
+        case 144:
+            words = 3; return true;
+        case 11:  // ImmInstallIMEA(LPCSTR, LPCSTR)
+        case 92:  // ImmSetCandidateWindow(HIMC, LPCANDIDATEFORM)
+        case 111: // ImmUnlockIMC(HIMC)
+        case 119: // ImmUnlockIMCC(HIMCC)
+        case 143:
+            words = 4; return true;
+        case 145:
+            words = 5; return true;
+        case 26:  // ImmSetHotKey(DWORD, UINT, UINT, HKL)
+        case 51:  // ImmGetConversionStatus(HIMC, LPDWORD, LPDWORD)
+        case 52:  // ImmSetConversionStatus(HIMC, DWORD, DWORD)
+            words = 6; return true;
+        case 61:  // ImmConfigureIMEA(HKL, HWND, DWORD, LPVOID)
+        case 63:  // ImmEscapeA(HKL, HIMC, UINT, LPVOID)
+            words = 7; return true;
+        case 25:  // ImmGetHotKey(DWORD, LPUINT, LPUINT, LPHKL)
+        case 43:  // ImmGetCompositionStringA(HIMC, DWORD, LPVOID, DWORD)
+        case 65:  // ImmNotifyIME(HIMC, DWORD, DWORD, DWORD)
+            words = 8; return true;
+        case 44:  // ImmSetCompositionStringA(HIMC, DWORD, LPVOID, DWORD, LPVOID, DWORD)
+            words = 12; return true;
+        default:
+            return false;
+        }
+    }
     if (Same(item.dll, "DISPLAY") && ordinal == 24)
     {
         // SetPaletteTranslate(lpIndexes): the table between the colours of
