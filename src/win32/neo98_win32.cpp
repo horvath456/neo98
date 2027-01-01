@@ -288,7 +288,7 @@ int FailWsa()
     const int error = WSAGetLastError();
     switch (error)
     {
-    case WSAEWOULDBLOCK: errno = EAGAIN; break;
+    case WSAEWOULDBLOCK: errno = EWOULDBLOCK; break;
     case WSAEINPROGRESS: errno = EINPROGRESS; break;
     case WSAEALREADY: errno = EALREADY; break;
     case WSAENOTSOCK: errno = ENOTSOCK; break;
