@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The single-byte code pages a Windows 98 installation can have, and the
-// pair this machine has: the ANSI page of its registry (ACP) and the OEM
-// page of its DOS programs (OEMCP).
+// The single-byte code pages a Windows 98 installation can have, plus the
+// CP936 DBCS page, and the ANSI/OEM pair of the current machine.
 // Windows itself converts texts through the CP_*.NLS files of the
 // installation (src/win98_nls.h). What stands here is for the parts that run
 // before the registry and those files are read, or beside them: the names of
@@ -11,6 +10,10 @@
 // installations. tools/test_code_pages.py compares the tables with the ones
 // of Python.
 #pragma once
+#include <iconv.h>
+#include <limits>
+#include <string>
+#include <vector>
 namespace Win98CodePages
 {
 struct Page
@@ -18,6 +21,7 @@ struct Page
     unsigned short number;
     unsigned short high[128]; // the code points of the bytes from 80h
 };
+inline constexpr Page SimplifiedChinesePage{936, {}};
 inline constexpr Page Pages[] = {
     {1250,
      {
@@ -193,7 +197,33 @@ constexpr const Page *Find(unsigned number)
     for (const Page &page : Pages)
         if (page.number == number)
             return &page;
+    if (number == SimplifiedChinesePage.number)
+        return &SimplifiedChinesePage;
     return nullptr;
+}
+inline bool Convert936(const std::string &input, std::string &output, bool to_utf8)
+{
+    if (input.empty())
+    {
+        output.clear();
+        return true;
+    }
+    if (input.size() > (std::numeric_limits<size_t>::max() - 4) / 4)
+        return false;
+    iconv_t converter = iconv_open(to_utf8 ? "UTF-8" : "CP936", to_utf8 ? "CP936" : "UTF-8");
+    if (converter == reinterpret_cast<iconv_t>(-1))
+        converter = iconv_open(to_utf8 ? "UTF-8" : "GBK", to_utf8 ? "GBK" : "UTF-8");
+    if (converter == reinterpret_cast<iconv_t>(-1))
+        return false;
+    std::vector<char> source_data(input.begin(), input.end()), converted(input.size() * 4 + 4);
+    char *source = source_data.data(), *destination = converted.data();
+    size_t source_left = source_data.size(), destination_left = converted.size();
+    const size_t result = iconv(converter, &source, &source_left, &destination, &destination_left);
+    iconv_close(converter);
+    if (result == static_cast<size_t>(-1) || source_left)
+        return false;
+    output.assign(converted.data(), converted.size() - destination_left);
+    return true;
 }
 // The capital of a letter in Unicode, for the scripts of the pages above.
 constexpr unsigned Capital(unsigned c)
@@ -316,8 +346,8 @@ struct Session
 inline Session session{1252, 850};
 // The character sets of fonts and the page each stands for: 0 is the page of
 // Western Windows, 1 (DEFAULT_CHARSET) the one of this machine, 255 its OEM
-// page. Null for a set of another kind (symbols, East Asian scripts).
-inline constexpr unsigned CharacterSets[][2] = {{0, 1252},   {238, 1250}, {204, 1251}, {161, 1253},
+// page. Null for a set of another kind (symbols and other East Asian scripts).
+inline constexpr unsigned CharacterSets[][2] = {{0, 1252},   {134, 936},  {238, 1250}, {204, 1251}, {161, 1253},
                                                 {162, 1254}, {186, 1257}};
 inline unsigned CharacterSet()
 {

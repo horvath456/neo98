@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <cassert>
+#include <cstring>
 namespace Expected {
 #include "../build/crt-locale/crt_locale_data.h"
 #include "../build/property-sheet-assets/templates.h"
@@ -239,6 +240,11 @@ int main(int argc, char **argv) {
     // A missing input must reject startup even after a successful import.
     assert(!HostWindowsData::Load([](const char *, HostWindowsData::Bytes &) { return false; }, error));
     assert(error.find("CP_1252.NLS") != std::string::npos);
+    error.clear();
+    assert(HostWindowsData::Load([&](const char *path, HostWindowsData::Bytes &bytes) {
+        return std::strcmp(path, "C:\\WINDOWS\\SYSTEM\\CP_866.NLS") != 0 && read(path, bytes);
+    }, error));
+    assert(error.empty() && !OriginalCodePage866.size);
     for (unsigned size = 0; size < 16; ++size) {
         HostWindowsData::Bytes truncated(size);
         std::vector<HostWindowsData::Resource> rs;

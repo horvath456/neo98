@@ -21,7 +21,8 @@ def main():
     binary = out / 'test'
     subprocess.run(['clang++', '-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
                     '-fno-sanitize-recover=all', '-DNEO98_RUNTIME_CONTENT', str(ROOT / 'tools/test_code_page_import.cpp'),
-                    str(ROOT / 'src/win98_nls.cpp'), '-o', str(binary)], cwd=ROOT, check=True)
+                    str(ROOT / 'src/win98_nls.cpp'), *(['-liconv'] if sys.platform == 'darwin' else []),
+                    '-o', str(binary)], cwd=ROOT, check=True)
     subprocess.run([str(binary)], check=True, timeout=60)
 
 

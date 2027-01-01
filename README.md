@@ -39,7 +39,7 @@ The project is young. Plenty of programs already work, some don't yet. If you ru
 You need:
 
 - A Mac with macOS 15 or later, best with Apple Silicon (M1 or newer; [Intel Macs](#on-an-intel-mac) work too, but slower), or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
-- A Windows 98 Second Edition CD image in English, German, Spanish, French or Russian. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
+- A Windows 98 Second Edition CD image in English, German, Spanish, French or Russian, or the supported Simplified Chinese OEM CD. It has to be a supported full-install version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
 - The product key that came with your copy of Windows
 - About 2 GB of free disk space
 

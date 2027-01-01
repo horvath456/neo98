@@ -25,7 +25,7 @@ def main():
         runner = Path(out) / 'sort-order'
         subprocess.run(['clang++', '-std=c++17', '-g', '-fsanitize=address,undefined',
                         str(ROOT / 'tools/test_sort_order_native.cpp'), str(ROOT / 'src/win98_nls.cpp'),
-                        '-o', str(runner)], check=True)
+                        *(['-liconv'] if sys.platform == 'darwin' else []), '-o', str(runner)], check=True)
         return subprocess.run([str(runner), str(table)]).returncode
 
 

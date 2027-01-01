@@ -245,6 +245,9 @@ LANGUAGES = {
     # No words of the pages: the OCR model reads no Cyrillic, so this CD is installed without QEMU or not at all.
     "RU": {"setup": win98_iso.SETUP_PROGRAMS["RU"], "locale": "L0419", "keyboard": "KEYBOARD_00000419",
            "pages": (1251, 866)},
+    # Simplified Chinese uses the US keyboard layout and code page 936 for both ACP and OEMCP.
+    "CN": {"setup": win98_iso.SETUP_PROGRAMS["CN"], "locale": "L0804", "keyboard": "KEYBOARD_00000409",
+           "pages": (936, 936)},
 }
 # The language of the CD being installed; _setup_iso sets it from the ISO.
 language = "EN"

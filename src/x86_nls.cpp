@@ -107,12 +107,12 @@ struct Application::NlsEnvironment final : Win98Nls::Environment
         unsigned index = page == 1252 ? 0 : page == 437 ? 1 : page == 850 ? 2 : page == 866 ? 3 : 4;
         if (index == 4)
             return app.DriveCodePage(page);
-        if (!tables[index].Valid())
-        {
-            app.Fail("Invalid original Win98 NLS table");
-            return nullptr;
-        }
-        return &tables[index];
+        if (tables[index].Valid())
+            return &tables[index];
+        if (index == 3)
+            return app.DriveCodePage(page);
+        app.Fail("Invalid original Win98 NLS table");
+        return nullptr;
     }
 };
 // The data of a code page's value under Nls\CodePage: the name of its file
@@ -160,7 +160,7 @@ const Win98Nls::Table *Application::DriveCodePage(unsigned page)
         unsigned char *bytes = !files.Size(handle, size) && size ? new unsigned char[size] : nullptr;
         if (bytes && !files.Read(handle, bytes, size, done) && done == size)
         {
-            record.table = {bytes, size};
+            record.table = {bytes, size, page};
             if (!record.table.Valid())
             {
                 delete[] bytes;
@@ -692,10 +692,14 @@ struct Application::CharacterTypeEnvironment {
         if (!table) { app.Fail("Missing native locale character-type table"); return 0; }
         return table->Half(table->Offset(type == 1 ? 15 : type == 2 ? 16 : 17) + index * 2);
     }
-    // The shared locale loader currently installs the original US/SBCS locale.
-    // The implemented generic DBCS core can use a future locale-table provider.
-    bool Multibyte(unsigned) { return false; }
-    bool LocaleLead(unsigned, unsigned) { return false; }
+    bool Multibyte(unsigned descriptor) {
+        const auto *table = tables.CodePage(app.nls_system->LocaleCodePage(descriptor));
+        return table && table->Half(table->Offset(1)) == 2;
+    }
+    bool LocaleLead(unsigned descriptor, unsigned byte) {
+        const auto *table = tables.CodePage(app.nls_system->LocaleCodePage(descriptor));
+        return table && table->Offset(4) && table->Half(table->Offset(4) + byte * 2);
+    }
     bool SystemLead(unsigned byte) {
         const auto *table = tables.CodePage(app.system_locale.ansi);
         return table && table->Offset(4) && table->Half(table->Offset(4) + byte * 2);

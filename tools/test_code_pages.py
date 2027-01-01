@@ -54,6 +54,10 @@ int main()
         }
         printf("\n");
     }
+    if (!Choose(936, 936) || CharacterSet() != 134 ||
+        HostVolume::ToGuest(HostVolume::ToHost(std::string("\xd6\xd0", 2))) != std::string("\xd6\xd0", 2))
+        return 2;
+    Choose(1257, 775);
     if (Choose(932, 932) || session.ansi->number != 1257) return 1;
     Choose(1251, 866);
     char alias[13] = {};
@@ -72,7 +76,8 @@ def main():
     out.mkdir(parents=True)
     (out / 'pages.cpp').write_text(SOURCE)
     binary = out / 'pages'
-    subprocess.run(['clang++', '-std=c++17', '-O1', '-Wall', '-I', str(ROOT / 'src'), '-I', str(ROOT / 'tools'), str(out / 'pages.cpp'), '-o', str(binary)],
+    subprocess.run(['clang++', '-std=c++17', '-O1', '-Wall', '-I', str(ROOT / 'src'), '-I', str(ROOT / 'tools'), str(out / 'pages.cpp'),
+                    *(['-liconv'] if sys.platform == 'darwin' else []), '-o', str(binary)],
                    env=neo98.tool_environment(), check=True)
     lines = [line.split(b' ') for line in subprocess.run([str(binary)], stdout=subprocess.PIPE, check=True).stdout.splitlines()]
     pages, upper, oem, ansi, host, aliases = {}, {}, {}, {}, {}, []

@@ -11,8 +11,15 @@ sys.path.insert(0, str(Path(__file__).parent)); import mkpid
 KEY = r'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion'
 def run(tree, exe, command):
     env = dict(os.environ, NEO98_SETTINGS_DIR=str(tree / 'cfg'), NEO98_LOG_TO_FILE='0', SDL_AUDIODRIVER='dummy', SDL_VIDEODRIVER='dummy')
-    subprocess.run([os.environ['NEO98_DIRECT_CLI'], '--drive-c', str(tree / 'C'), '--exe', exe,
-                    '--command', command, '--time-limit', '60'], env=env, capture_output=True, timeout=120, check=True)
+    args = [os.environ['NEO98_DIRECT_CLI'], '--drive-c', str(tree / 'C'), '--exe', exe,
+            '--command', command, '--time-limit', '60']
+    done = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
+    if done.returncode:
+        output = '\n'.join(part for part in (done.stdout, done.stderr) if part).strip()
+        if output:
+            output = re.sub(r'\b[0-9A-Z]{5}(?:-[0-9A-Z]{5}){4}\b', '<redacted-key>', output, flags=re.I)
+            print(output, file=sys.stderr)
+        raise subprocess.CalledProcessError(done.returncode, args)
 def check(tree, key):
     """True when Windows accepts the key; it is then in the registry of the tree."""
     drive = tree / 'C'

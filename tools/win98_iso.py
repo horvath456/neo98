@@ -28,7 +28,7 @@ MIN_FREE_SPACE = 64 << 20
 MANIFEST = Path(__file__).with_name('win98_isos.json')
 # Recognizing the installer lets us read SETUPPP.INF and report an
 # unsupported language (e.g. Norwegian). Only a content profile can match it.
-SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE', 'FR': 'INSTALL.EXE', 'NO': 'INSTALL.EXE', 'RU': 'SETUP.EXE'}
+SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE', 'FR': 'INSTALL.EXE', 'NO': 'INSTALL.EXE', 'RU': 'SETUP.EXE', 'CN': 'SETUP.EXE'}
 SAFE_NAME = re.compile(r'[A-Z0-9_][A-Z0-9_.-]{0,126}\Z')
 
 
@@ -377,11 +377,11 @@ def _extract(cabinet, filename, expected_size):
 
 
 def _sources(index, filename):
-    # MINI.CAB holds the separate minimal setup environment, including a
+    # MINI*.CAB holds the separate minimal setup environment, including a
     # different USER.EXE. It is not a source for installed system files.
     matches = [(name, size, folder) for name, info in index.items()
                for item, size, folder in info['files']
-               if item == filename and name != 'MINI.CAB']
+               if item == filename and not name.startswith('MINI')]
     if not matches:
         return None
     if len({index[name]['set'] for name, _, _ in matches}) != 1:

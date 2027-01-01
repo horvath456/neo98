@@ -166,7 +166,9 @@ def of_the_cd(iso, record):
     """What the steps have to know about the CD. The record of a CD known by its checksum (tools/win98_isos.json) is
     shorter than the one of a CD known by its files."""
     import setup_win98
-    return {'NEO98_DIRECT_LOCALE': setup_win98.LANGUAGES[setup_win98.iso_language(record)]['locale'],   # L0409, L0407, L080A, L040C
+    settings = setup_win98.LANGUAGES[setup_win98.iso_language(record)]
+    return {'NEO98_DIRECT_LOCALE': settings['locale'],
+            'NEO98_DIRECT_KEYBOARD': settings['keyboard'],
             'NEO98_DIRECT_PRODUCT': record.get('product_type') or win98_iso.product_type(iso),
             'NEO98_DIRECT_PAGES': '%d %d' % setup_win98.code_pages(record)}
 

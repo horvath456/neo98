@@ -61,7 +61,7 @@ def pages(folder):
     """The (ANSI, OEM) pages the drive names."""
     try: ansi, oem = map(int, (Path(folder) / MARKER).read_text().split())
     except (OSError, ValueError): return WESTERN
-    return (ansi, oem) if ansi in ANSI and oem in OEM else WESTERN
+    return (ansi, oem) if (ansi in ANSI and oem in OEM) or (ansi, oem) == (936, 936) else WESTERN
 
 
 def mark(folder, chosen):
@@ -82,7 +82,7 @@ def installed(folder):
     values = {name.upper(): data.rstrip(b'\0') for name, kind, data in key[3]} if key else {}
     try: found = int(values['ACP']), int(values['OEMCP'])
     except (KeyError, ValueError): return WESTERN
-    return found if found[0] in ANSI and found[1] in OEM else WESTERN
+    return found if (found[0] in ANSI and found[1] in OEM) or found == (936, 936) else WESTERN
 
 
 def guest_name(name):

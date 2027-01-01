@@ -154,22 +154,80 @@ class DirectSetupTest(unittest.TestCase):
         class Empty:
             name = 'empty.inf'
             def items(self, section): return []
-        for locale in ('L0409', 'L0407', 'L080A', 'L040C'):
+        for locale in ('L0409', 'L0407', 'L080A', 'L040C', 'L0804'):
             plan = direct.Plan.__new__(direct.Plan)
             plan.setup, plan.infs = Empty(), collections.defaultdict(Empty)
             plan.sections, plan.missing, plan.files, plan.ldid = [], [], {}, {11: 'WINDOWS/SYSTEM', 25: 'WINDOWS'}
-            with patch.dict(os.environ, NEO98_DIRECT_LOCALE=locale):
+            keyboard = {'L0804': 'KEYBOARD_00000409'}.get(locale)
+            with patch.dict(os.environ, NEO98_DIRECT_LOCALE=locale,
+                            NEO98_DIRECT_KEYBOARD=keyboard or 'KEYBOARD_0000' + locale[1:]):
                 plan.select()
-            self.assertIn('KEYBOARD_0000' + locale[1:], [section for _, section in plan.sections])
-            self.assertEqual(setup_win98.LANGUAGES[{'L0409': 'EN', 'L0407': 'DE', 'L080A': 'ES', 'L040C': 'FR'}[locale]]['keyboard'], 'KEYBOARD_0000' + locale[1:])
+            self.assertIn(keyboard or 'KEYBOARD_0000' + locale[1:], [section for _, section in plan.sections])
+            expected = {'L0804': 'KEYBOARD_00000409'}.get(locale, 'KEYBOARD_0000' + locale[1:])
+            language = {'L0409': 'EN', 'L0407': 'DE', 'L080A': 'ES', 'L040C': 'FR', 'L0804': 'CN'}[locale]
+            self.assertEqual(setup_win98.LANGUAGES[language]['keyboard'], expected)
+
+    def test_productkey_logs_cli_failures_without_a_key(self):
+        sys.path.insert(0, str(direct_setup.SCRIPTS / 'tools'))
+        import productkey
+        error = io.StringIO()
+        with patch.dict(os.environ, NEO98_DIRECT_CLI='/neo98-cli'), \
+             patch.object(productkey.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, KEY, 'CLI error')), \
+             contextlib.redirect_stderr(error):
+            with self.assertRaises(subprocess.CalledProcessError):
+                productkey.run(Path('/tree'), 'C:\\NEOPID.EXE', 'NEOPID.EXE')
+        self.assertIn('<redacted-key>', error.getvalue())
+        self.assertIn('CLI error', error.getvalue())
+        self.assertNotIn(KEY, error.getvalue())
 
     def test_cd_known_by_its_checksum_and_by_its_files(self):
         with patch.object(win98_iso, 'product_type', return_value='9'):
             known = [direct_setup.of_the_cd('cd.iso', dict(entry, validation='sha256')) for entry in setup_win98.win98_c.supported_isos()]
             russian = direct_setup.of_the_cd('cd.iso', dict(RECORD, language='RU', product_type='1'))
-        self.assertEqual([cd['NEO98_DIRECT_LOCALE'] for cd in known], ['L0409', 'L0407'])
-        for cd in known: self.assertEqual((cd['NEO98_DIRECT_PRODUCT'], cd['NEO98_DIRECT_PAGES']), ('9', '1252 850'))
-        self.assertEqual(russian, {'NEO98_DIRECT_LOCALE': 'L0419', 'NEO98_DIRECT_PRODUCT': '1', 'NEO98_DIRECT_PAGES': '1251 866'})
+        self.assertEqual([cd['NEO98_DIRECT_LOCALE'] for cd in known], ['L0409', 'L0407', 'L0804'])
+        self.assertEqual([(cd['NEO98_DIRECT_PRODUCT'], cd['NEO98_DIRECT_PAGES']) for cd in known],
+                         [('9', '1252 850'), ('9', '1252 850'), ('9', '936 936')])
+        self.assertEqual(russian, {
+            'NEO98_DIRECT_LOCALE': 'L0419',
+            'NEO98_DIRECT_KEYBOARD': 'KEYBOARD_00000419',
+            'NEO98_DIRECT_PRODUCT': '1',
+            'NEO98_DIRECT_PAGES': '1251 866',
+        })
+
+    def test_chinese_cd_selects_936_and_the_us_keyboard(self):
+        with patch.dict(RECORD, language='CN'):
+            self.assertEqual(setup_win98.code_pages(RECORD), (936, 936))
+            with patch.object(win98_iso, 'product_type', return_value='9'):
+                self.assertEqual(direct_setup.of_the_cd('cd.iso', RECORD), {
+                    'NEO98_DIRECT_LOCALE': 'L0804',
+                    'NEO98_DIRECT_KEYBOARD': 'KEYBOARD_00000409',
+                    'NEO98_DIRECT_PRODUCT': '9',
+                    'NEO98_DIRECT_PAGES': '936 936',
+                })
+        import win98_names
+        with tempfile.TemporaryDirectory() as temporary:
+            drive = Path(temporary)
+            win98_names.mark(drive, (936, 936))
+            self.assertEqual(win98_names.pages(drive), (936, 936))
+            try:
+                win98_names.use((936, 936))
+                guest = win98_names.guest_name('中文文档')
+                self.assertEqual(win98_names.host_name(guest), '中文文档')
+            finally:
+                win98_names.use()
+
+    def test_cp936_uppercase_preserves_unrepresentable_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            drive = Path(temporary) / 'C'
+            drive.mkdir()
+            index = drive / '.neo98-index'
+            original = b'0\t0\t0\tFILE.TXT\t' + '\u0101'.encode('cp936') + b'\n'
+            index.write_bytes(original)
+            script = Path(__file__).parent / 'direct_setup/tools/upper83.py'
+            subprocess.run([sys.executable, str(script), temporary], check=True,
+                           env=os.environ | {'NEO98_DIRECT_PAGES': '936 936'},
+                           stdout=subprocess.DEVNULL)
+            self.assertEqual(index.read_bytes(), original)
 
     def test_refused_key_is_exit_code_3_and_keeps_the_tree_before_the_key(self):
         with tempfile.TemporaryDirectory() as temporary:

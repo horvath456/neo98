@@ -540,6 +540,8 @@ def build_test(source, name, *, prepare_assets=True, dos_vm=False, vulkan=None):
     temporary = out / f'.{name}.{os.getpid()}'
     inputs = [*objects, *metal, *extra, library]
     link_flags = [*(['-Wl,-rpath,' + str(library.parent)] if library else ['-ldl', '-pthread']), *frameworks]
+    if sys.platform == 'darwin':
+        link_flags.append('-liconv')
     compile_flags = [*stamp_flags(FLAGS), *gpu_flags]
     # A hundred tests link the same source against the same objects under a
     # name of their own: they get clones of one program (85 MB each otherwise).
@@ -692,8 +694,8 @@ def build_fast(source, name, *, compile_flags=(), link_flags=(), extra_inputs=()
     """
     replaced = replaced or {}
     hives_only = source in ('neo98_linux.cpp', 'neo98_cli.cpp', 'neo98_kms.cpp')
-    if source == 'neo98_cli.cpp' and sys.platform == 'darwin':
-        link_flags = [*link_flags, '-liconv']   # the console's code pages; a library of its own on macOS
+    if sys.platform == 'darwin':
+        link_flags = [*link_flags, '-liconv']
     # The headless probe of the tests and the runner of the Linux session's
     # cursor bounds are built as the hosts are too: they read the tables of
     # drive C: when they start (tools/probe_application.cpp,
@@ -902,7 +904,8 @@ def build_host(source='neo98_host.cpp', name='neo98-host', replaced=None, saniti
     with cached_runner(binary, fast, [*stamp_flags(fast), *cflags], source,
                        [*metal, *dos_vm, library],
                        [*(['-Wl,-rpath,' + str(library.parent)] if library else ['-ldl', '-pthread']),
-                        '-lz', *libs, *frameworks, *map(str, objects)], env, out / cache_name,
+                        '-lz', *libs, *frameworks, *(['-liconv'] if sys.platform == 'darwin' else []),
+                        *map(str, objects)], env, out / cache_name,
                        ('.layout',) if name.startswith('neo98-host') else ()) as temporary:
         if temporary is not None:
             if runtime_content:

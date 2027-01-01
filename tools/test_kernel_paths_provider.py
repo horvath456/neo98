@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Andreas Horvath
 """Inject allocator failures into the native path adapter with model guest/lock providers."""
 from pathlib import Path
-import hashlib,json,subprocess
+import hashlib,json,subprocess,sys
 root=Path(__file__).resolve().parents[1];out=root/'build/path-family/runtime-oom'
 out.mkdir(parents=True,exist_ok=True)
 source=(root/'src/x86_kernel_paths.cpp').read_text()
@@ -152,7 +152,7 @@ int main()
  std::printf("Path runtime OOM: all %u allocation sites roll back and retry; recursive lock calls balance; %u trace lines\n",ALLOCATIONS,traced);
 }
 ''')
-command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined','-DNEO98_RUNTIME_CONTENT','-DNEO98_NO_REGISTRY_IMAGE','-fno-omit-frame-pointer','-I'+str(root/'src'),str(out/'test.cpp'),str(root/'src/files.cpp'),str(root/'src/volume.cpp'),str(root/'src/system_tree.cpp'),str(root/'src/win98_nls.cpp'),'-o',str(out/'test')]
+command=['clang++','-std=c++17','-O1','-g','-fsanitize=address,undefined','-DNEO98_RUNTIME_CONTENT','-DNEO98_NO_REGISTRY_IMAGE','-fno-omit-frame-pointer','-I'+str(root/'src'),str(out/'test.cpp'),str(root/'src/files.cpp'),str(root/'src/volume.cpp'),str(root/'src/system_tree.cpp'),str(root/'src/win98_nls.cpp'),*(['-liconv'] if sys.platform == 'darwin' else []),'-o',str(out/'test')]
 subprocess.run(command,check=True)
 subprocess.run([str(out/'test')],check=True,env=__import__('os').environ|{'UBSAN_OPTIONS':'halt_on_error=1'})
 report={'adapter_sha256':hashlib.sha256(source.encode()).hexdigest(),'allocation_failures':8,'success_case':1,'checks':['entire native adapter with allocator calls instrumented','adapter trace logging through the Application logger','object and seven buffer allocations','zero retained allocations after every failed initialization','successful retry on same Application','balanced recursive lock provider calls','private tokens denied when used; ignored zero-capacity output remains legal','ASan and UBSan'],'boundary':'Guest memory/Application context and lock scheduling are model providers; native Files::Store and full path adapter/core are compiled. This does not replace integrated guest or contended-lock verification.'}

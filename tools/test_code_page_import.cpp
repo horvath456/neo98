@@ -3,7 +3,10 @@
 // code page made here: 256 characters, each its own byte value.
 #include "host_windows_data.h"
 #include "../src/win98_nls.h"
+#include "../src/win98_character_type.h"
+#include "../src/win98_code_pages.h"
 #include <cstdio>
+#include <cstring>
 #include <functional>
 
 using HostWindowsData::Bytes;
@@ -39,6 +42,80 @@ static Bytes Page(unsigned best_fit)
     return file;
 }
 
+static Bytes DbcsPage()
+{
+    Bytes file = Page(0);
+    constexpr unsigned info = 76, lead = 4096;
+    Put(file, 0, 1);
+    Put(file, info, 2);
+    Put(file, 16, lead / 2);
+    file.resize(lead + 512);
+    file[info + 10] = 0x81;
+    file[info + 11] = 0xfe;
+    for (unsigned byte = 0x81; byte <= 0xfe; ++byte)
+        Put(file, lead + byte * 2, 1);
+    return file;
+}
+
+class NlsEnvironment final : public Win98Nls::Environment
+{
+    using U = Win98Nls::U;
+    Bytes memory = Bytes(256);
+    Bytes page = DbcsPage();
+    Win98Nls::Table table{page.data(), unsigned(page.size()), 936};
+
+  public:
+    unsigned error = 0;
+    U Ansi() override { return 936; }
+    U Oem() override { return 936; }
+    const Win98Nls::Table *CodePage(U number) override { return number == 936 ? &table : nullptr; }
+    void Error(U code) override { error = code; }
+    void Unsupported(const char *) override { error = 120; }
+    bool Read(U address, void *out, U bytes) override
+    {
+        if (address > memory.size() || bytes > memory.size() - address) return false;
+        std::memcpy(out, memory.data() + address, bytes);
+        return true;
+    }
+    bool Write(U address, const void *input, U bytes) override
+    {
+        if (address > memory.size() || bytes > memory.size() - address) return false;
+        std::memcpy(memory.data() + address, input, bytes);
+        return true;
+    }
+    U Resize(U, U, U) override { return 0; }
+    bool Free(U, U) override { return false; }
+    int Compare(U, U, U, U) override { return 0; }
+    void Set(U address, const void *input, U bytes) { Write(address, input, bytes); }
+    U Get(U address, U bytes)
+    {
+        U value = 0;
+        Read(address, &value, bytes);
+        return value;
+    }
+    unsigned SystemLocale() { return 0x804; }
+    unsigned UserLocale() { return 0x804; }
+    unsigned SystemTable() { return 1; }
+    unsigned LookupLocale(unsigned) { return 0; }
+    const Win98Nls::Table *Table(unsigned descriptor) { return descriptor == 1 ? &table : nullptr; }
+    bool Multibyte(unsigned descriptor) { return descriptor == 1 && table.Half(table.Offset(1)) == 2; }
+    bool LocaleLead(unsigned descriptor, unsigned byte) {
+        return descriptor == 1 && table.Offset(4) && table.Half(table.Offset(4) + byte * 2);
+    }
+    bool SystemLead(unsigned byte) { return LocaleLead(1, byte); }
+    unsigned Read8(unsigned address) { return Get(address, 1); }
+    void Write16(unsigned address, unsigned value) { Set(address, &value, 2); }
+    unsigned Length(unsigned source) {
+        for (unsigned i = 0; i < memory.size(); ++i)
+            if (!Read8(source + i)) return i;
+        return 0;
+    }
+    unsigned TypeWord(unsigned descriptor, unsigned type, unsigned index) {
+        const auto *page_table = Table(descriptor);
+        return page_table ? page_table->Half(page_table->Offset(type == 1 ? 15 : type == 2 ? 16 : 17) + index * 2) : 0;
+    }
+};
+
 int main()
 {
     int failed = 0;
@@ -65,6 +142,55 @@ int main()
     check("two bytes for a character", !taken([](Bytes &b) { b[76] = 2; }));
     check("a page of the way back behind the end", !taken([](Bytes &b) { Put(b, 610 + 0x20 * 2, 0xfff0); }));
     check("a row of the way back behind the end", !taken([](Bytes &b) { Put(b, 610 + (256 + 3) * 2, 0xfff0); }));
+
+    check("a structurally valid DBCS page is accepted", HostWindowsData::codePage(DbcsPage()));
+    Bytes dbcs_bytes = DbcsPage();
+    Win98Nls::Table dbcs{dbcs_bytes.data(), unsigned(dbcs_bytes.size()), 936};
+    check("the DBCS NLS table is valid", dbcs.Valid());
+    std::string utf8;
+    check("CP936 host names decode to UTF-8",
+          Win98CodePages::Convert936(std::string("\xd6\xd0", 2), utf8, true) && utf8 == "\xe4\xb8\xad");
+    std::string cp936;
+    check("UTF-8 host names encode to CP936",
+          Win98CodePages::Convert936("\xe4\xb8\xad", cp936, false) && cp936 == std::string("\xd6\xd0", 2));
+    check("the ANSI and OEM CP936 pair can be selected", Win98CodePages::Choose(936, 936));
+    Win98CodePages::Choose(1252, 850);
+
+    NlsEnvironment nls;
+    const Win98Nls::U cp_info_args[] = {936, 80};
+    check("GetCPInfo reports the DBCS width and lead-byte range",
+          Win98Nls::Call(nls, 318, cp_info_args) == 1 && nls.Get(80, 4) == 2 &&
+              nls.Get(86, 2) == 0xfe81 && nls.Get(88, 1) == 0);
+    const Win98Nls::U lead_byte_args[] = {936, 0x81};
+    const Win98Nls::U trail_byte_args[] = {936, 0x40};
+    check("DBCS lead-byte queries use the NLS lead table",
+          Win98Nls::Call(nls, 538, lead_byte_args) == 1 && Win98Nls::Call(nls, 538, trail_byte_args) == 0);
+    const unsigned char multibyte[] = {0xd6, 0xd0, 0};
+    nls.Set(16, multibyte, sizeof multibyte);
+    const Win98Nls::U multibyte_to_wide[] = {936, 0, 16, 2, 64, 16, 0, 0};
+    check("MultiByteToWideChar decodes a DBCS pair",
+          Win98Nls::Call(nls, 594, multibyte_to_wide) == 1 && nls.Get(64, 2) == 0x4e2d && !nls.error);
+    const unsigned short wide[] = {0x4e2d, 0};
+    nls.Set(16, wide, sizeof wide);
+    const Win98Nls::U wide_to_multibyte[] = {936, 0, 16, 1, 64, 16, 0, 0};
+    check("WideCharToMultiByte encodes a DBCS pair",
+          Win98Nls::Call(nls, 811, wide_to_multibyte) == 2 && nls.Get(64, 2) == 0xd0d6 && !nls.error);
+    const Win98Nls::U wide_size_query[] = {936, 0, 16, 1, 0, 0, 0, 0};
+    check("WideCharToMultiByte supports a size query",
+          Win98Nls::Call(nls, 811, wide_size_query) == 2 && !nls.error);
+    const Win98Nls::U multibyte_size_query[] = {936, 0, 64, 2, 0, 0, 0, 0};
+    check("MultiByteToWideChar supports a size query",
+          Win98Nls::Call(nls, 594, multibyte_size_query) == 1 && !nls.error);
+    nls.Set(16, multibyte, 2);
+    const unsigned short sentinel = 0xabcd;
+    nls.Set(66, &sentinel, 2);
+    check("GetStringTypeA classifies a DBCS pair as one character",
+          Win98CharacterType::Query(nls, 0x804, 1, 16, 2, 64) == 1 && nls.Get(66, 2) == sentinel);
+    const unsigned char dangling_lead = 0x81;
+    nls.Set(16, &dangling_lead, 1);
+    check("GetStringTypeA rejects a truncated DBCS character",
+          Win98CharacterType::Query(nls, 0x804, 1, 16, 1, 64) == 0 && nls.error == 87);
+    nls.error = 0;
 
     // The storage: the bytes behind the file are zero, also after a longer
     // one, and a table set up before the import reads the imported file.

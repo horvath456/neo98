@@ -2,6 +2,9 @@
 #include "win98_nls.h"
 #include "win98_nls_composite.h"
 #include "win98_nls_decompose.h"
+#include <cerrno>
+#include <iconv.h>
+#include <vector>
 namespace Win98Nls
 {
 U Table::Half(U offset) const
@@ -22,12 +25,15 @@ U Table::Narrow(U character) const
 }
 bool Table::Valid() const
 {
-    if (!data || size < 512 || Half(0) || Half(2))
+    if (!data || size < 512 || Half(2) || Half(0) > 1)
         return false;
     for (U i = 1; i <= 5; ++i)
         if ((i == 1 || i == 2 || i == 5) && (!Offset(i) || Offset(i) >= size))
             return false;
-    return Offset(1) <= size - 22 && Offset(2) <= size - 512 && Half(Offset(1)) == 1;
+    const U character_size = Half(Offset(1));
+    return Offset(1) <= size - 22 && Offset(2) <= size - 512 &&
+           ((character_size == 1 && Half(0) == 0) ||
+            (character_size == 2 && number == 936 && Half(0) == 1 && Offset(4) && Offset(4) <= size - 512));
 }
 namespace
 {
@@ -304,6 +310,44 @@ U Utf7Encode(Environment &e, U input, U count, U output, U capacity)
         close();
     return full ? Error(e, 122) : produced;
 }
+U DbcsConvert(Environment &e, const Table &table, const U *a, bool to_multibyte, U count)
+{
+    if (table.number != 936)
+    {
+        e.Unsupported("NLS conversion for this DBCS code page is unavailable");
+        return 0;
+    }
+    const U capacity = a[5];
+    const U input_bytes = count * (to_multibyte ? 2 : 1);
+    const U maximum_output = count * 2;
+    const U requested_output = capacity ? capacity * (to_multibyte ? 1 : 2) : maximum_output;
+    const U output_limit = requested_output < maximum_output ? requested_output : maximum_output;
+    std::vector<char> input(input_bytes), output(output_limit);
+    if (!input_bytes || !e.Read(a[2], input.data(), input_bytes))
+        return Error(e, 87);
+    iconv_t converter = iconv_open(to_multibyte ? "CP936" : "UTF-16LE",
+                                   to_multibyte ? "UTF-16LE" : "CP936");
+    if (converter == reinterpret_cast<iconv_t>(-1))
+    {
+        e.Unsupported("CP936 conversion is unavailable on the host");
+        return 0;
+    }
+    char *source = input.data(), *destination = output.data();
+    size_t input_left = input.size(), output_left = output.size();
+    const size_t result = iconv(converter, &source, &input_left, &destination, &output_left);
+    const int conversion_error = result == static_cast<size_t>(-1) ? errno : 0;
+    iconv_close(converter);
+    const U produced = U(output.size() - output_left);
+    if (produced && capacity && !e.Write(a[4], output.data(), produced))
+        return Error(e, 87);
+    if (conversion_error == E2BIG)
+        return Error(e, 122);
+    if (conversion_error)
+        return Error(e, 1113);
+    if (!to_multibyte && (produced & 1))
+        return Error(e, 1113);
+    return to_multibyte ? produced : produced / 2;
+}
 U Convert(Environment &e, const U *a, bool wide)
 {
     U page = a[0], flags = a[1], input = a[2], count = a[3], output = a[4], capacity = a[5];
@@ -333,6 +377,8 @@ U Convert(Environment &e, const U *a, bool wide)
     if (unicode)
         return wide ? Utf8Encode(e, input, count, output, capacity)
                     : Utf8Decode(e, input, count, output, capacity);
+    if (table->Half(table->Offset(1)) == 2)
+        return DbcsConvert(e, *table, a, wide, count);
     if (wide && (flags & 0x200))
     {
         const auto *composition = e.Unicode();

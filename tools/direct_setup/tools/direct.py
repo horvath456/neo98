@@ -144,9 +144,10 @@ class Plan:
         locale = os.environ.get('NEO98_DIRECT_LOCALE', 'L0409')
         # What Setup's code picks by itself, not through BaseWinOptions.
         # shortcut: fixed to a clean installation on a machine without network; SETUPLOG.TXT of an installation names them (GenInstall, Winver).
+        keyboard = os.environ.get('NEO98_DIRECT_KEYBOARD', 'KEYBOARD_0000' + locale[1:])
         for name, section in (('predrv.inf', 'AlwaysInstall'), ('predrv.inf', 'CleanInstall'), ('predrv.inf', 'BaseCabInstall'),
                               ('predrv.inf', 'BaseClassWithoutNet'), ('winver.inf', 'winClean'),
-                              ('locale.inf', locale), ('multilng.inf', 'KEYBOARD_0000' + locale[1:]), ('fonts.inf', 'INSTALL_SMALL_FONTS')):
+                              ('locale.inf', locale), ('multilng.inf', keyboard), ('fonts.inf', 'INSTALL_SMALL_FONTS')):
             self.install(self.infs[name], section)
         # The network installer NETDI.DLL, as NETLOG.TXT of an installation records it: Dial-Up Adapter, TCP/IP and
         # Microsoft Family Logon, and Winsock from Setup's temporary folder (QueueNdiFileCopy).

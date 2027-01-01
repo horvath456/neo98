@@ -27,7 +27,8 @@ shutil.rmtree(out, ignore_errors=True)
 out.mkdir(parents=True)
 binary = out / 'test-host-volume-names'
 subprocess.run(['clang++', '-std=c++17', '-O1', '-g', '-fsanitize=address,undefined',
-                str(ROOT / 'tools/test_host_volume_names.cpp'), '-o', str(binary)],
+                str(ROOT / 'tools/test_host_volume_names.cpp'), *(['-liconv'] if sys.platform == 'darwin' else []),
+                '-o', str(binary)],
                check=True, env=neo98.tool_environment(), cwd=ROOT)
 drive = out / 'drive'
 drive.mkdir()

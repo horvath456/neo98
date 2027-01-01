@@ -191,6 +191,10 @@ class IsoValidationTests(unittest.TestCase):
         self.make(extra=[('MINI.CAB', cabinet([('USER.EXE', b'minimal setup user')]))])
         self.assertEqual(self.validate()['media_type'], 'full')
 
+    def test_mini1_cab_user_is_not_installed_user(self):
+        self.make(extra=[('MINI1.CAB', cabinet([('USER.EXE', b'minimal setup user')]))])
+        self.assertEqual(self.validate()['media_type'], 'full')
+
     def test_duplicate_iso_name(self):
         self.make(extra=[('setup.exe', b'other')])
         with self.assertRaisesRegex(w.CompatibilityError, 'Duplicate ISO9660'):

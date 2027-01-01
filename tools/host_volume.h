@@ -138,6 +138,8 @@ inline std::string ToHost(const std::string &guest)
 {
     std::string out;
     const auto &page = *Win98CodePages::session.ansi;
+    if (page.number == 936 && Win98CodePages::Convert936(guest, out, true))
+        return out;
     for (unsigned char c : guest)
     {
         const U code = page.number == 1252 ? c : Win98CodePages::Wide(page, c);
@@ -173,6 +175,8 @@ inline U ComposedByte(char letter, U mark)
 inline std::string ToGuest(const std::string &host)
 {
     std::string out;
+    if (Win98CodePages::session.ansi->number == 936 && Win98CodePages::Convert936(host, out, false))
+        return out;
     for (size_t i = 0; i < host.size(); ++i)
     {
         const unsigned char c = (unsigned char)host[i];

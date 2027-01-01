@@ -10,6 +10,7 @@ struct Table
 {
     const unsigned char *data = nullptr;
     U size = 0;
+    U number = 0;
     U Half(U offset) const;
     U Offset(U index) const;
     U Wide(U byte, bool glyphs = false) const;

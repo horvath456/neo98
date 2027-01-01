@@ -11,7 +11,7 @@ def capitals(name):
     # Python's tools spell a file with the characters whose numbers are the bytes of its name, also where those are of another page.
     if PAGE == 'cp1252': return name.upper()
     try: return name.encode('latin-1').decode(PAGE).upper().encode(PAGE).decode('latin-1')
-    except UnicodeError: return name.upper()
+    except UnicodeError: return name
 for folder, folders, files in os.walk(drive, topdown=False):
     if 'NEOINF' in Path(folder).relative_to(drive).parts[:1]: continue
     for name in files + folders:
@@ -28,6 +28,8 @@ for index in drive.rglob('.neo98-index'):
     for i, line in enumerate(lines):
         fields = line.split(b'\t'); name = fields[-1].decode(PAGE, 'replace')
         if len(fields) >= 5 and not line.startswith(b'#') and RULE.fullmatch(name) and '\ufffd' not in name and name != name.upper() and (name == name.lower() or not int(fields[1]) & 16):
-            fields[-1] = name.upper().encode(PAGE); lines[i] = b'\t'.join(fields); changed = True
+            try: fields[-1] = name.upper().encode(PAGE)
+            except UnicodeError: continue
+            lines[i] = b'\t'.join(fields); changed = True
     if changed: index.write_bytes(b'\n'.join(lines))
 print(f'{count} names in capitals')
