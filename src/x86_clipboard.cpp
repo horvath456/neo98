@@ -139,6 +139,11 @@ struct Application::ClipboardContext final : Win98Clipboard::Environment {
     void TranslateText(const unsigned char*src,unsigned char*dst,bool to_oem)override {
         if(const auto*tables=app.KeyboardDriverTables()){Win98KeyboardXlat::Translate(*tables,src,dst,to_oem);return;}
         const auto ansi=app.ClipboardPage(false),oem=app.ClipboardPage(true);
+        if(ansi.Multibyte() && oem.Multibyte() && ansi.size==oem.size && ansi.data && oem.data &&
+           !memcmp(ansi.data,oem.data,ansi.size)){
+            do { *dst++=*src; } while(*src++);
+            return;
+        }
         const auto&from=to_oem?ansi:oem;const auto&to=to_oem?oem:ansi;
         do { *dst++=static_cast<unsigned char>(to.Narrow(from.Wide(*src))); } while(*src++);
     }
@@ -340,11 +345,22 @@ void Application::RenderHostClipboard(unsigned wanted) {
     if(format==TextFormat || format==UnicodeFormat) {
         uint16_t *units=nullptr;unsigned count=0;
         if(!shared.provider->Text(shared.provider->context,&units,&count))return;
-        // Twice the room: a lone CR or LF becomes the pair.
-        if(count<ByteQuota/8)bytes=static_cast<unsigned char*>(malloc((size_t(count)*2+1)*(format==UnicodeFormat?2:1)));
+        // Twice the room: a lone CR or LF becomes the pair, and DBCS chars can emit 2 bytes.
+        const auto ansi=ClipboardPage(false);
+        const size_t per_unit=(format==UnicodeFormat || ansi.Multibyte())?2:1;
+        if(count<ByteQuota/8)bytes=static_cast<unsigned char*>(malloc(size_t(count)*2*per_unit+per_unit));
         if(bytes) {
-            const auto ansi=ClipboardPage(false);
-            auto put=[&](unsigned c){ if(format==UnicodeFormat){bytes[size++]=c&255;bytes[size++]=(c>>8)&255;}else bytes[size++]=static_cast<unsigned char>(c<128?c:ansi.Narrow(c)); };
+            auto put=[&](unsigned c){
+                if(format==UnicodeFormat){bytes[size++]=c&255;bytes[size++]=(c>>8)&255;}
+                else if(c<128){bytes[size++]=static_cast<unsigned char>(c);}
+                else {
+                    const unsigned mb=ansi.Narrow(c);
+                    if(ansi.Multibyte() && mb>255){
+                        bytes[size++]=static_cast<unsigned char>(mb>>8);
+                        bytes[size++]=static_cast<unsigned char>(mb&255);
+                    } else bytes[size++]=static_cast<unsigned char>(mb?mb:'?');
+                }
+            };
             for(unsigned i=0;i<count && units[i];++i) {
                 const unsigned c=units[i];
                 if(c=='\r'){put('\r');put('\n');if(i+1<count && units[i+1]=='\n')++i;}
@@ -393,9 +409,20 @@ void Application::PublishClipboard() {
         const auto ansi=ClipboardPage(false),oem=ClipboardPage(true);
         if(format) if(auto*d=e.Data(Win98Clipboard::Get(e,s,format,0))) {
             const unsigned limit=format==UnicodeFormat?d->size/2:d->size;
+            const auto &cp=format==7?oem:ansi;
             text=static_cast<uint16_t*>(malloc((size_t(limit)+1)*2));
             for(unsigned i=0;text && i<limit;++i) {
-                const unsigned c=format==UnicodeFormat?unsigned(d->bytes[i*2]|d->bytes[i*2+1]<<8):(format==7?oem:ansi).Wide(d->bytes[i]);
+                unsigned c=0;
+                if(format==UnicodeFormat)c=unsigned(d->bytes[i*2]|d->bytes[i*2+1]<<8);
+                else if(!d->bytes[i])break;
+                else if(cp.Multibyte() && i+1<limit && cp.Lead(d->bytes[i]) && d->bytes[i+1]){
+                    c=cp.Wide((unsigned(d->bytes[i])<<8)|d->bytes[i+1]);
+                    ++i;
+                    if(!c)c='?';
+                } else {
+                    c=cp.Wide(d->bytes[i]);
+                    if(!c)c='?';
+                }
                 if(!c)break;
                 text[units++]=uint16_t(c);
             }
