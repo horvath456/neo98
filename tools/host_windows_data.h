@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Andreas Horvath
 #pragma once
 #include "../src/windows_runtime_data.h"
+#include "../src/win98_cjk_font.h"
 #include <cstring>
 #include <algorithm>
 #include <string>
@@ -214,13 +215,30 @@ inline unsigned wide(unsigned c) {
     unsigned at = (OriginalCodePage1252[8] | unsigned(OriginalCodePage1252[9]) << 8 | unsigned(OriginalCodePage1252[10]) << 16 | unsigned(OriginalCodePage1252[11]) << 24) * 2 + c * 2;
     return at + 1 < OriginalCodePage1252.size ? OriginalCodePage1252[at] | unsigned(OriginalCodePage1252[at + 1]) << 8 : 0;
 }
+inline void appendWideText(const std::string &text, Bytes &out) {
+    const bool mb = Win98CjkFont::page.Multibyte();
+    for (size_t i = 0; i < text.size(); ++i) {
+        const unsigned char b = static_cast<unsigned char>(text[i]);
+        if (mb && i + 1 < text.size() && Win98CjkFont::Pair(b, static_cast<unsigned char>(text[i + 1]))) {
+            const unsigned char trail = static_cast<unsigned char>(text[++i]);
+            word(out, Win98CjkFont::page.Wide((unsigned(b) << 8) | trail));
+        } else if (mb && b >= 0x80) {
+            word(out, Win98CjkFont::page.Wide(b));
+        } else {
+            word(out, wide(b));
+        }
+    }
+    word(out, 0);
+}
 inline bool menuItems(Reader &r, unsigned &at, Bytes &out, unsigned depth) {
     if (depth > 16) return false;
     for (unsigned i = 0; i < 1024 && r.ok; ++i) {
         unsigned flags = r.get(at, 2); at += 2; word(out, flags);
         if (!(flags & 16)) { word(out, r.get(at, 2)); at += 2; }
+        std::string text;
         unsigned c;
-        do { c = r.get(at++, 1); word(out, wide(c)); } while (c && r.ok);
+        while ((c = r.get(at++, 1)) && r.ok) text.push_back(char(c));
+        appendWideText(text, out);
         if ((flags & 16) && !menuItems(r, at, out, depth + 1)) return false;
         if (flags & 128) return r.ok;
     }
@@ -237,8 +255,7 @@ inline void dialogString(Reader &r, unsigned &at, Bytes &out, bool klass = false
     std::string text;
     while ((c = r.get(at++, 1)) && r.ok) text.push_back(char(c));
     if (klass && text == "msctls_trackbar") text = "msctls_trackbar32";
-    for (unsigned char ch : text) word(out, wide(ch));
-    word(out, 0);
+    appendWideText(text, out);
 }
 inline Bytes dialog(const Bytes &data) {
     Reader r{data}; unsigned style = r.get(0, 4), count = r.get(4, 1), at = 13; Bytes out;
@@ -276,6 +293,16 @@ inline bool icon(const Bytes &data, unsigned *out, unsigned width) {
 } // namespace HostWindowsData
 #include "host_windows_locale.h"
 namespace HostWindowsData {
+template<class Read> void ReloadLocalizedMenus(Read read) {
+    if (!Win98CjkFont::page.Multibyte()) return;
+    Bytes data;
+    if (!read("C:\\WINDOWS\\SYSTEM\\USER.EXE", data)) return;
+    std::vector<Resource> user;
+    if (!resources(data, user)) return;
+    copy(OriginalSystemMenu1, menu(find(user, 4, 1)));
+    copy(OriginalSystemMenu2, menu(find(user, 4, 2)));
+    copy(OriginalEditMenu, menu(find(user, 4, 3)));
+}
 // Read must resolve a guest path through the mounted volume, including overlays.
 // Fail closed: no guest or renderer may run after an unsuccessful import.
 template<class Read> bool Load(Read read, std::string &error) {

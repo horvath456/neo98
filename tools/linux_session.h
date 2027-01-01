@@ -434,6 +434,10 @@ class Session
                 HostCjkFont::LoadFromDrive([&](const char *path, HostCjkFont::Bytes &bytes) {
                     return HostRegistry::ReadGuestFile(files, path, bytes);
                 }, acp, status_stream);
+                if (Win98CjkFont::page.Multibyte())
+                    HostWindowsData::ReloadLocalizedMenus([&](const char *path, HostWindowsData::Bytes &bytes) {
+                        return HostRegistry::ReadGuestFile(files, path, bytes);
+                    });
             }
         }
 #endif
