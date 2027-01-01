@@ -270,10 +270,15 @@ class Desktop final : public Painter
     {
         if ((!swapchain || extent.width != unsigned(w) || extent.height != unsigned(h)) && !MakeSwapchain(w, h)) return false;
         const unsigned next = (turn + 1) % Turns;
-        auto result = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired[next], VK_NULL_HANDLE, &index);
+        auto result = vkAcquireNextImageKHR(device, swapchain, 2000000000ull, acquired[next], VK_NULL_HANDLE, &index);
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             if (!MakeSwapchain(w, h)) return false;
-            result = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired[next], VK_NULL_HANDLE, &index);
+            result = vkAcquireNextImageKHR(device, swapchain, 2000000000ull, acquired[next], VK_NULL_HANDLE, &index);
+        }
+        if (result == VK_TIMEOUT || result == VK_NOT_READY) {
+            fprintf(stderr, "NEO98 Vulkan acquire timeout (%d)\n", int(result));
+            fflush(stderr);
+            return false;
         }
         if (result != VK_SUBOPTIMAL_KHR && !Good(result, "acquire")) return false;
         turn = next;

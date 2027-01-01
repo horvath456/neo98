@@ -435,7 +435,18 @@ class Vulkan final : public Gpu::Backend, private Batch
         if (!batch.pending)
             return !failed;
         RenderProfile::Scope profile(RenderProfile::GpuWait);
-        if (!Good(vkWaitForFences(device, 1, &batch.fence, VK_TRUE, UINT64_MAX), "fence wait"))
+        const VkResult wait_result = vkWaitForFences(device, 1, &batch.fence, VK_TRUE, 5000000000ull);
+        if (wait_result == VK_TIMEOUT)
+        {
+            char msg[128];
+            snprintf(msg, sizeof msg, "fence wait timeout (5s) submitted=%llu draws=%llu", submitted, draw_count);
+            LogLine(msg);
+            fprintf(stderr, "NEO98 Vulkan: %s\n", msg);
+            fflush(stderr);
+            failed = true;
+            return false;
+        }
+        if (!Good(wait_result, "fence wait"))
             return false;
         batch.pending = false;
         return true;
