@@ -168,7 +168,7 @@ def has_fex():
 
 
 def fiber_source():
-    return ROOT / ('src/fiber_x86_64.S' if platform.machine() == 'x86_64' else 'src/fiber_aarch64.S')
+    return ROOT / ('src/fiber_x86_64.S' if platform.machine().lower() in ('x86_64', 'amd64') else 'src/fiber_aarch64.S')
 
 
 def runtime_sources():
@@ -221,6 +221,26 @@ def smb_objects(flags, cache):
     from native_build import compile_objects
     ensure('libsmb2')
     source = ROOT / 'third_party/libsmb2'
+    if sys.platform == 'win32':
+        clean = []
+        skip_next = False
+        for f in flags:
+            if skip_next:
+                skip_next = False
+                continue
+            if f in ('-std=c++17',):
+                continue
+            if f == '-include':
+                skip_next = True
+                continue
+            clean.append(f)
+        win_found = ('STDINT_H STDLIB_H STRING_H FCNTL_H ERRNO_H TIME_H SYS_TYPES_H SYS_STAT_H '
+                     'SOCKADDR_STORAGE LINGER').split()
+        options = ['-x', 'c', *clean, '-w', '-D_WINDOWS', '-DWIN32_LEAN_AND_MEAN', '-D_ASPRINTF_H_',
+                   '-I' + str(source / 'include'), '-I' + str(source / 'include/smb2'),
+                   '-I' + str(source / 'lib'), '-D_FILE_OFFSET_BITS=64', '-DSTDC_HEADERS',
+                   '-D_U_=__attribute__((unused))', *[f'-DHAVE_{name}' for name in win_found]]
+        return compile_objects(ROOT, [source / 'lib' / f'{name}.c' for name in SMB_SOURCES], options, neo98.tool_environment(), cache)
     found = [*SMB_FOUND, 'SOCKADDR_LEN' if sys.platform == 'darwin' else 'SYS_RANDOM_H']
     options = ['-x', 'c', *[f for f in flags if f != '-std=c++17'], '-w', '-I' + str(source / 'include'), '-I' + str(source / 'include/smb2'),
                '-I' + str(source / 'lib'), '-D_FILE_OFFSET_BITS=64', '-D_GNU_SOURCE', '-DSTDC_HEADERS',
@@ -231,9 +251,10 @@ def smb_objects(flags, cache):
 def network_objects(flags, cache):
     """The shared folders of the network (tools/host_network) with their client."""
     from native_build import compile_objects
+    extra_defs = ['-D_WINDOWS'] if sys.platform == 'win32' else []
     return [*smb_objects(flags, cache),
             *compile_objects(ROOT, [ROOT / 'tools/host_smb.cpp', ROOT / 'tools/host_network/discovery.cpp', ROOT / 'tools/host_network/service.cpp'],
-                             [*flags, '-I' + str(ROOT / 'third_party/libsmb2/include')], neo98.tool_environment(), cache)]
+                             [*flags, *extra_defs, '-I' + str(ROOT / 'third_party/libsmb2/include')], neo98.tool_environment(), cache)]
 
 
 def link_runner(flags, compile_flags, source, inputs, link_flags, temporary, env):
@@ -664,7 +685,7 @@ STATE_FLAGS = ['-mllvm', '-opt-disable=globalopt', '-mllvm', '-opt-bisect-verbos
 if sys.platform == 'win32':
     # Function-local statics otherwise vanish from DWARF, and the layout
     # table cannot see the pointers a saved state has to follow.
-    STATE_FLAGS = ['-fstandalone-debug', '-mllvm', '-opt-disable=globalopt']
+    STATE_FLAGS = ['-fstandalone-debug', '-mllvm', '-opt-disable=globalopt', '-mllvm', '-opt-bisect-verbose=0']
 if linux_host() or intel_mac():
     # LLVM 18, which does not know the option, runs O2 through an explicit pipeline without globalopt.
     # The globals then retain the objects described by their DWARF types.
@@ -894,6 +915,8 @@ def build_windows_host(name='neo98-host', replaced=None, vulkan=None):
     Vulkan is linked when the caller asks for it and the sources compile."""
     from native_build import compile_objects
     export_contract_assets()
+    from unicorn_dependencies import ensure
+    ensure('unicorn')
     if name == 'neo98-host':
         name = 'neo98-host.exe'
     fast = [*FAST_FLAGS, '-DNEO98_RUNTIME_CONTENT']
@@ -932,13 +955,14 @@ def build_windows_host(name='neo98-host', replaced=None, vulkan=None):
     except (subprocess.CalledProcessError, RuntimeError, OSError, SystemExit) as error:
         print(f'DOSBox Pure was not built: {error}', file=sys.stderr)
     extra += fex_objects(fast, out / 'object-cache-fast')
+    extra += network_objects(fast, out / 'object-cache-fast')
     library = unicorn_library()
     binary = out / name
     # The interactive host runs guest threads and exception dispatch on the
     # process stack. The PE default of 1 MiB overflows once Explorer starts.
     link = [*unicorn_link(library), '-lz', *libs, '-lcomdlg32', '-lgdi32', '-luser32', '-lole32', '-lshell32',
             '-lmincore', '-lsynchronization', '-ladvapi32', '-lwinpthread', '-lwlanapi', '-lsetupapi',
-            '-lmfplat', '-lmfreadwrite', '-lmfuuid', '-lmf', '-liphlpapi', '-Wl,/STACK:16777216']
+            '-lmfplat', '-lmfreadwrite', '-lmfuuid', '-lmf', '-liphlpapi', '-lws2_32', '-Wl,/STACK:16777216']
     with cached_runner(binary, fast, [*stamp_flags(fast), *cflags], 'neo98_windows.cpp',
                        [*extra, *objects], link, env, out / 'object-cache-fast') as temporary:
         if temporary is not None:

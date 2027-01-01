@@ -2137,4 +2137,24 @@ void cfmakeraw(struct termios *out)
         *out = {};
 }
 
+long random(void)
+{
+    return long(rand()) ^ (long(rand()) << 15);
+}
+
+void srandom(unsigned int seed)
+{
+    srand(seed);
+}
+
+int getlogin_r(char *buf, size_t bufsize)
+{
+    if (!buf || bufsize == 0)
+        return EINVAL;
+    DWORD length = DWORD(bufsize);
+    if (GetUserNameA(buf, &length))
+        return 0;
+    return GetLastError() == ERROR_INSUFFICIENT_BUFFER ? ERANGE : EIO;
+}
+
 } // extern "C"

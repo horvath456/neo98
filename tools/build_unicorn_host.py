@@ -33,12 +33,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'third_party/unicorn'
 OUT = ROOT / 'build/unicorn-host'
+WORK = (Path(r'C:\msys64\tmp\neo98-unicorn-host')
+        if sys.platform == 'win32' and (' ' in str(ROOT)) and Path(r'C:\msys64\tmp').is_dir()
+        else OUT)
 LIBRARY_NAME = ('libunicorn.2.dylib' if sys.platform == 'darwin' else
                 'unicorn.dll' if sys.platform == 'win32' else 'libunicorn.so.2')
 CMAKE_ARGUMENTS = ['-DCMAKE_BUILD_TYPE=Release', '-DUNICORN_ARCH=x86', '-DBUILD_SHARED_LIBS=ON',
                    '-DUNICORN_BUILD_TESTS=OFF', '-DUNICORN_INSTALL=OFF',
-                   f'-DCMAKE_C_FLAGS=-ffile-prefix-map={ROOT}=.',
-                   f'-DCMAKE_CXX_FLAGS=-ffile-prefix-map={ROOT}=.']
+                   *([f'-DCMAKE_C_FLAGS=-ffile-prefix-map={ROOT}=.',
+                      f'-DCMAKE_CXX_FLAGS=-ffile-prefix-map={ROOT}=.'] if ' ' not in str(ROOT) else [])]
 
 
 def patch_uc_c(text):
@@ -868,6 +871,15 @@ def patch_os_win32_h(text):
     return text.replace(old, new, 1)
 
 
+def patch_int128_h(text):
+    """Avoid redefining __int128_t when Clang already provides __int128."""
+    old = '#if !(defined(_MSC_VER) && defined(__clang__))'
+    new = '#if !(defined(_MSC_VER) && defined(__clang__)) && !defined(__SIZEOF_INT128__)'
+    if old not in text:
+        raise SystemExit('int128.h __int128_t guard changed')
+    return text.replace(old, new, 1)
+
+
 def patched_sources(without=()):
     """The patched text of every file this build changes, keyed by relative path.
 
@@ -887,6 +899,8 @@ def patched_sources(without=()):
     if sys.platform == 'win32':
         name = 'qemu/include/sysemu/os-win32.h'
         texts[name] = patch_os_win32_h((SOURCE / name).read_text())
+        name = 'qemu/include/qemu/int128.h'
+        texts[name] = patch_int128_h((SOURCE / name).read_text())
         name = 'qemu/accel/tcg/translate-all.c'
         texts[name] = patch_translate_all_c_arm64_seh(texts.get(name) or (SOURCE / name).read_text())
         name = 'qemu/tcg/aarch64/tcg-target.inc.c'
@@ -941,18 +955,18 @@ def library(force=False, without=()):
                 return result
         except (OSError, ValueError, KeyError):
             pass
-    source, build = OUT / 'source', OUT / 'build'
+    source, build = WORK / 'source', WORK / 'build'
     clone_tree(source)
     for name, text in patched.items():
         (source / name).write_text(text)
     shutil.rmtree(build, ignore_errors=True)
     environment = dict(os.environ)
     subprocess.run(['cmake', '-S', str(source), '-B', str(build), '-G', 'Ninja', *CMAKE_ARGUMENTS],
-                   check=True, env=environment, cwd=ROOT)
+                   check=True, env=environment, cwd=WORK)
     # The machine has 8 GB: two unbounded QEMU builds at once (two tests
     # starting together) helped exhaust memory and swap on 2026-10-24.
     jobs = os.environ.get('NEO98_NATIVE_JOBS', '4')
-    subprocess.run(['cmake', '--build', str(build), '--parallel', jobs], check=True, env=environment, cwd=ROOT)
+    subprocess.run(['cmake', '--build', str(build), '--parallel', jobs], check=True, env=environment, cwd=WORK)
     result.parent.mkdir(parents=True, exist_ok=True)
     built = build / LIBRARY_NAME
     if not built.exists() and sys.platform == 'win32':
