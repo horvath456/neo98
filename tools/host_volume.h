@@ -1737,7 +1737,7 @@ class Drive final : public Volume::Backend
             {
                 char text[64] = {};
                 unsigned value = 0;
-                if (sscanf(line, "%x\t%63[^\n]", &value, text) >= 1)
+                if (sscanf(line, "%x\t%63[^\r\n]", &value, text) >= 1)
                 {
                     serial = value;
                     if (*text)
