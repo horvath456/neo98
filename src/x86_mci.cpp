@@ -103,7 +103,8 @@ bool media_used[MediaSlots] = {};
 
 // One event of a sequence, in the packing midiStream uses: the tick it falls
 // on and a MIDIEVENT event word, so MEVT_SHORTMSG is a channel message and
-// MEVT_TEMPO a tempo change.
+// MEVT_TEMPO a tempo change. Type 2 is a system exclusive block, with the
+// place of its length in the file.
 struct SequenceEvent
 {
     unsigned tick, event;
@@ -270,6 +271,16 @@ static unsigned ReadVariable(const unsigned char *bytes, unsigned length, unsign
     return value;
 }
 
+// The block of an event of type 2; the file has it without its F0.
+static void PlayExclusive(Sound::Synth &synth, const unsigned char *bytes, unsigned at)
+{
+    unsigned char block[256] = {0xf0};
+    const unsigned size = ReadVariable(bytes, MediaBytes, at);
+    if (size >= sizeof block || size > MediaBytes - at) return;
+    memcpy(block + 1, bytes + at, size);
+    synth.LongMessage(block, size + 1);
+}
+
 // Reads a standard MIDI file out of the slot and leaves the merged events in
 // the same slot, behind the file. MCISEQ.DRV does the same walk over MThd and
 // MTrk; the merge is a k way pass over the tracks, so nothing is sorted.
@@ -344,8 +355,11 @@ unsigned Application::ParseSequence(void *opaque, unsigned length)
         }
         else if (status == 0xf0 || status == 0xf7)
         {
-            const unsigned size = ReadVariable(bytes, cursor.end, cursor.at);
-            cursor.at += size;
+            const unsigned begin = cursor.at, size = ReadVariable(bytes, cursor.end, cursor.at);
+            // F7 continues a block in pieces, which no synthesizer here follows.
+            if (status == 0xf0 && size && size <= cursor.end - cursor.at && begin < 0x1000000)
+                out[written++] = SequenceEvent{cursor.tick, 0x02000000u | begin};
+            cursor.at = size < cursor.end - cursor.at ? cursor.at + size : cursor.end;
         }
         else
         {
@@ -460,7 +474,8 @@ void Application::PumpMciDevices()
                 else
                 {
                     Sound::Lock();
-                    device.synth.ShortMessage(event.event);
+                    if ((event.event >> 24) == 2) PlayExclusive(device.synth, media[device.slot], event.event & 0xffffff);
+                    else device.synth.ShortMessage(event.event);
                     Sound::Unlock();
                 }
             }
@@ -711,6 +726,12 @@ unsigned Application::MciCommand(unsigned identifier, unsigned message, unsigned
             {
                 const SequenceEvent &event = events[device.next++];
                 if ((event.event >> 24) == 1) device.tempo = event.event & 0xffffff;
+                else if ((event.event >> 24) == 2)
+                {
+                    Sound::Lock();
+                    PlayExclusive(device.synth, media[device.slot], event.event & 0xffffff);
+                    Sound::Unlock();
+                }
                 else if ((event.event & 0xf0) != 0x90 && (event.event & 0xf0) != 0x80)
                 {
                     Sound::Lock();

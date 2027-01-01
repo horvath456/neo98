@@ -64,13 +64,15 @@ static int same(const char *a, const char *b)
     return *a == *b;
 }
 
-/* A standard MIDI file of format 0: tempo 500.000, program 0, volume 100,
+/* A standard MIDI file of format 0: tempo 500.000, a system exclusive block
+ * with the master volume at a half, program 0, volume 100,
  * note 69 on at tick 0 and off at tick 96, which is one quarter note at a
  * division of 96 and therefore half a second. */
-static const unsigned char sequence[48] = {
+static const unsigned char sequence[58] = {
     'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 0x60,
-    'M', 'T', 'r', 'k', 0, 0, 0, 0x1a,
+    'M', 'T', 'r', 'k', 0, 0, 0, 0x24,
     0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20,
+    0x00, 0xf0, 0x07, 0x7f, 0x7f, 0x04, 0x01, 0x00, 0x40, 0xf7,
     0x00, 0xc0, 0x00,
     0x00, 0xb0, 0x07, 0x64,
     0x00, 0x90, 0x45, 0x7f,

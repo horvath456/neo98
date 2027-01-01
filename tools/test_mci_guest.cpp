@@ -107,7 +107,8 @@ int main(int argc, char **argv)
         at = current.first + current.span + 1;
     }
     assert(last.span > 44100 / 8);
-    assert(last.peak > 1000);
+    // 4700 at full volume; the file asks for a half.
+    assert(last.peak > 1000 && last.peak < 3500);
     const int expected = 2 * 440 * (int)last.span / 44100;
     assert(last.crossings > expected - 6 && last.crossings < expected + 6);
 
