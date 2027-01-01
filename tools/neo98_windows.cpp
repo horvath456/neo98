@@ -58,6 +58,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <propsys.h>
 #ifdef PostMessage
 #undef PostMessage
 #endif
@@ -252,6 +253,7 @@ struct SeamlessWindow
     unsigned last_serial = ~0u;
     bool popup = false, taskbar = false, minimized = false, full_rgn = false;
     std::string title;
+    std::string app_id;
 };
 
 struct SeamlessState
@@ -341,15 +343,72 @@ void UpdateSeamlessShape(HWND hwnd, SeamlessWindow &slot, int mask_w, int mask_h
     slot.full_rgn = false;
 }
 
-void UpdateSeamlessIcon(SeamlessWindow &slot)
+void ApplySeamlessAppId(HWND hwnd, const std::string &app_id)
+{
+    if (!hwnd || app_id.empty())
+        return;
+    using Fn = HRESULT(WINAPI *)(HWND, REFIID, void **);
+    static Fn get_store = []() -> Fn {
+        HMODULE mod = LoadLibraryA("shell32.dll");
+        return mod ? reinterpret_cast<Fn>(GetProcAddress(mod, "SHGetPropertyStoreForWindow")) : nullptr;
+    }();
+    if (!get_store)
+        return;
+    static const IID iid_store = {0x886d8eeb, 0x8cf2, 0x4446, {0x8d, 0x02, 0xcd, 0xba, 0x1d, 0xbd, 0xcf, 0x99}};
+    static const PROPERTYKEY key_id = {{0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}, 5};
+    static const PROPERTYKEY key_prevent_pin = {{0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}, 9};
+    IPropertyStore *store = nullptr;
+    if (FAILED(get_store(hwnd, iid_store, reinterpret_cast<void **>(&store))) || !store)
+        return;
+    std::wstring wide(app_id.begin(), app_id.end());
+    PROPVARIANT pv_id{};
+    pv_id.vt = VT_LPWSTR;
+    pv_id.pwszVal = wide.data();
+    store->SetValue(key_id, pv_id);
+    PROPVARIANT pv_pin{};
+    pv_pin.vt = VT_BOOL;
+    pv_pin.boolVal = VARIANT_TRUE;
+    store->SetValue(key_prevent_pin, pv_pin);
+    store->Commit();
+    store->Release();
+}
+
+void UpdateSeamlessIdentity(HWND hwnd, SeamlessWindow &slot)
 {
     unsigned process = 0;
     char program[256] = {};
     int iw = 0, ih = 0;
     unsigned picture[128 * 128];
-    if (!X86::Application::HostWindowProgram(slot.item.id, process, program, sizeof program, iw, ih, picture, 128 * 128))
-        return;
-    if (iw <= 0 || ih <= 0 || iw > 128 || ih > 128)
+    const bool have_icon = X86::Application::HostWindowProgram(slot.item.id, process, program, sizeof program, iw, ih, picture, 128 * 128);
+    std::string app_id;
+    if (program[0])
+    {
+        std::string name;
+        for (const char *p = program; *p; ++p)
+        {
+            unsigned char c = static_cast<unsigned char>(*p);
+            if (c == '\\' || c == '/')
+                name.clear();
+            else if (c >= 'a' && c <= 'z')
+                name.push_back(char(c - 32));
+            else if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')
+                name.push_back(char(c));
+            else
+                name.push_back('_');
+        }
+        if (!name.empty())
+            app_id = "Neo98.Guest." + name;
+    }
+    else if (process)
+    {
+        app_id = "Neo98.Guest.PID." + std::to_string(process);
+    }
+    if (!app_id.empty() && app_id != slot.app_id)
+    {
+        ApplySeamlessAppId(hwnd, app_id);
+        slot.app_id = std::move(app_id);
+    }
+    if (!have_icon || iw <= 0 || ih <= 0 || iw > 128 || ih > 128)
         return;
     const size_t count = size_t(iw) * size_t(ih);
     if (iw == slot.icon_w && ih == slot.icon_h && slot.icon_pixels.size() == count &&
@@ -456,7 +515,7 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
             item.title = GuestWindowTitle(item.id);
         const bool popup = SeamlessIsPopup(item.id);
         const bool taskbar = SeamlessClassIs(item.id, "Shell_TrayWnd");
-        if (taskbar || popup || item.through)
+        if (taskbar || popup || (item.through && !item.minimized))
             item.listed = false;
 
         live.insert(item.id);
@@ -464,14 +523,16 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
         const bool fresh = !slot.window;
         if (fresh)
         {
-            if (item.minimized)
+            if (item.minimized && !item.listed)
             {
                 state.windows.erase(item.id);
                 live.erase(item.id);
                 continue;
             }
-            const int w = item.frame.right - item.frame.left;
-            const int h = item.frame.bottom - item.frame.top;
+            const int x = item.minimized ? state.area.x : state.area.x + item.frame.left;
+            const int y = item.minimized ? state.area.y : state.area.y + item.frame.top;
+            const int w = item.minimized ? 160 : item.frame.right - item.frame.left;
+            const int h = item.minimized ? 40 : item.frame.bottom - item.frame.top;
             unsigned flags = SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIDDEN | SDL_WINDOW_ALLOW_HIGHDPI;
             if (!item.listed)
                 flags |= SDL_WINDOW_SKIP_TASKBAR;
@@ -480,8 +541,7 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
             else if (popup)
                 flags |= SDL_WINDOW_POPUP_MENU;
             slot.window = SDL_CreateWindow(item.title.empty() ? "Neo98" : item.title.c_str(),
-                                           state.area.x + item.frame.left, state.area.y + item.frame.top,
-                                           w, h, flags);
+                                           x, y, w, h, flags);
             if (!slot.window)
             {
                 state.windows.erase(item.id);
@@ -507,7 +567,7 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
                 SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
                 LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                if (item.through)
+                if (item.through && !item.minimized)
                     ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED) & ~WS_EX_APPWINDOW;
                 else if (popup)
                     ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) & ~WS_EX_APPWINDOW;
@@ -518,22 +578,38 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
                 else
                     ex = (ex | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW;
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-                if (item.through)
+                if (item.through && !item.minimized)
                     SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
                 DisableWin11Rounding(hwnd);
                 SetWindowPos(hwnd, (popup || item.through || taskbar) ? HWND_TOPMOST : HWND_NOTOPMOST,
-                             state.area.x + item.frame.left, state.area.y + item.frame.top, w, h,
-                             SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                             x, y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
             slot.title = item.title;
-            any_created = true;
+            slot.item = item;
+            if (!item.minimized)
+                any_created = true;
         }
 
         if (item.minimized)
         {
-            if (!slot.minimized)
+            HWND hwnd = NativeHwnd(slot.window);
+            if (slot.title != item.title)
             {
-                SDL_MinimizeWindow(slot.window);
+                SDL_SetWindowTitle(slot.window, item.title.empty() ? "Neo98" : item.title.c_str());
+                slot.title = item.title;
+            }
+            slot.item = item;
+            if (item.listed && (fresh || slot.app_id.empty() || now - slot.icon_checked >= 1000))
+            {
+                UpdateSeamlessIdentity(hwnd, slot);
+                slot.icon_checked = now;
+            }
+            if (fresh || !slot.minimized)
+            {
+                if (hwnd)
+                    ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+                else
+                    SDL_MinimizeWindow(slot.window);
                 slot.minimized = true;
             }
             continue;
@@ -541,8 +617,8 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
 
         const int w = item.frame.right - item.frame.left;
         const int h = item.frame.bottom - item.frame.top;
-        const bool moved = fresh || slot.item.frame.left != item.frame.left || slot.item.frame.top != item.frame.top;
-        const bool resized = fresh || w != slot.width || h != slot.height;
+        const bool moved = fresh || slot.minimized || slot.item.frame.left != item.frame.left || slot.item.frame.top != item.frame.top;
+        const bool resized = fresh || slot.minimized || w != slot.width || h != slot.height;
         const bool shape_changed = fresh || slot.shape.size() != item.rects.size() ||
                                    (!item.rects.empty() && memcmp(slot.shape.data(), item.rects.data(),
                                                                   item.rects.size() * sizeof(HostSeamless::Rect)) != 0);
@@ -574,12 +650,12 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
             SDL_SetWindowTitle(slot.window, item.title.empty() ? "Neo98" : item.title.c_str());
             slot.title = item.title;
         }
-        if (item.listed && (fresh || title_changed || now - slot.icon_checked >= 1000))
+        HWND hwnd = NativeHwnd(slot.window);
+        if (item.listed && (fresh || title_changed || slot.app_id.empty() || now - slot.icon_checked >= 1000))
         {
-            UpdateSeamlessIcon(slot);
+            UpdateSeamlessIdentity(hwnd, slot);
             slot.icon_checked = now;
         }
-        HWND hwnd = NativeHwnd(slot.window);
         if (shape_changed || moved || resized)
         {
             UpdateSeamlessShape(hwnd, slot, state.mask.width, state.mask.height);
