@@ -14,7 +14,7 @@
 .type neo98_switch_context,@function
 #endif
 #ifdef _WIN32
-// Microsoft x64 ABI: from=%rcx, to=%rdx. Callee-saved: rbx, rbp, rdi, rsi, r12-r15.
+// Microsoft x64 ABI: from=%rcx, to=%rdx. Callee-saved: rbx, rbp, rdi, rsi, r12-r15, xmm6-xmm15.
 SYM(neo98_switch_context):
     movq %rbx, 0(%rcx)
     movq %r12, 8(%rcx)
@@ -30,6 +30,16 @@ SYM(neo98_switch_context):
     movq %rax, 96(%rcx)
     stmxcsr 176(%rcx)
     fnstcw 184(%rcx)
+    movdqu %xmm6, 192(%rcx)
+    movdqu %xmm7, 208(%rcx)
+    movdqu %xmm8, 224(%rcx)
+    movdqu %xmm9, 240(%rcx)
+    movdqu %xmm10, 256(%rcx)
+    movdqu %xmm11, 272(%rcx)
+    movdqu %xmm12, 288(%rcx)
+    movdqu %xmm13, 304(%rcx)
+    movdqu %xmm14, 320(%rcx)
+    movdqu %xmm15, 336(%rcx)
     movq 0(%rdx), %rbx
     movq 8(%rdx), %r12
     movq 16(%rdx), %r13
@@ -41,6 +51,16 @@ SYM(neo98_switch_context):
     movq 96(%rdx), %rsp
     ldmxcsr 176(%rdx)
     fldcw 184(%rdx)
+    movdqu 192(%rdx), %xmm6
+    movdqu 208(%rdx), %xmm7
+    movdqu 224(%rdx), %xmm8
+    movdqu 240(%rdx), %xmm9
+    movdqu 256(%rdx), %xmm10
+    movdqu 272(%rdx), %xmm11
+    movdqu 288(%rdx), %xmm12
+    movdqu 304(%rdx), %xmm13
+    movdqu 320(%rdx), %xmm14
+    movdqu 336(%rdx), %xmm15
     jmp *88(%rdx)
 #else
 SYM(neo98_switch_context):

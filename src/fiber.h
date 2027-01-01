@@ -75,6 +75,10 @@ class Fiber
     struct alignas(16) Context
     {
         unsigned long long words[24] = {};
+#if defined(_WIN32) && defined(__x86_64__)
+        // Microsoft x64 ABI treats xmm6-xmm15 as callee-saved.
+        unsigned long long xmm[20] = {};
+#endif
     } caller, callee;
     Entry entry = nullptr;
     void *argument = nullptr;
