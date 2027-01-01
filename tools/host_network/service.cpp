@@ -69,7 +69,7 @@ std::unique_ptr<Volume::Backend> OpenShare(const std::string &server, const std:
             if (who >> only.user >> only.password && (only.user != login.user || only.password != login.password))
             { error = login.user.empty() ? HostSmb::AccessDenied : HostSmb::LogonFailure; return nullptr; }
             auto volume = std::make_unique<HostVolume::Drive>();
-            if (volume->Open(one.path().c_str(), true, "")) { error = 0; return volume; }
+            if (volume->Open(one.path().string().c_str(), true, "")) { error = 0; return volume; }
         }
     error = HostSmb::BadNetName;
     return nullptr;
