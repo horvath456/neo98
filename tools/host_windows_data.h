@@ -371,6 +371,11 @@ template<class Read> bool Load(Read read, std::string &error) {
     if (!file("KRNL386.EXE", data)) return false;
     Reader krnl{data};
     if (!copy(OriginalAtomUpper, krnl.segment(4, 0x20e2, 128)) || !krnl.ok) return invalid("KRNL386.EXE");
+    // DBCS KRNL386.EXE leaves the 0x80..0xFF upper-case table zero-filled on
+    // disk; keep identity mapping so non-ASCII atom/class bytes never collapse
+    // to 0 and falsely collide in Win98Atoms::Search.
+    if (std::all_of(std::begin(OriginalAtomUpper), std::end(OriginalAtomUpper), [](unsigned char b) { return b == 0; }))
+        for (unsigned i = 0; i < 128; ++i) OriginalAtomUpper[i] = static_cast<unsigned char>(0x80 + i);
     if (!file("GDI.EXE", data)) return false;
     Reader gdi{data};
     static const unsigned char ansiRun[12] = {0x20, 0, 0x21, 0, 0x22, 0, 0x23, 0, 0x24, 0, 0x25, 0};
