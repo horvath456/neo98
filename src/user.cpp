@@ -1612,21 +1612,6 @@ void PaintControlContent(HWND h, Window &w, Gdi::HDC dc)
             // with SS_CENTERIMAGE. The window text names the resource and is
             // not displayed. SS_BITMAP uses the corresponding bitmap
             // placement.
-            if(!w.button&&(w.style&0x1f)==0xe)
-            {
-                unsigned info[6]={};
-                if(w.image&&Gdi::BitmapInfo(w.image,info))
-                    if(const auto memory=Gdi::CreateCompatibleDC(dc)){
-                        const int cx=int(info[1]),cy=int(info[2]);
-                        int ix=p.x,iy=p.y;
-                        if(w.style&0x200){ix+=(client.right-cx)/2;iy+=(client.bottom-cy)/2;}
-                        const auto keep=Gdi::SelectObject(memory,w.image);
-                        Gdi::BitBlt(dc,ix,iy,cx,cy,memory,0,0,0xcc0020);
-                        Gdi::SelectObject(memory,keep);
-                        Gdi::DeleteDC(memory);
-                    }
-                image_drawn=true;
-            }
             if(!w.button&&(w.style&0x1f)==3)
             {
                 // DrawIconEx stretches the symbol over the whole

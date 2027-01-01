@@ -608,7 +608,19 @@ bool BitmapDimensions(HBITMAP handle, int &width, int &height)
 bool BitmapInfo(HBITMAP handle, unsigned (&info)[6])
 {
     auto *o = Find(handle, BitmapObject);
-    if (!o || !o->original_bitmap) return false;
+    if (!o) return false;
+    if (!o->original_bitmap)
+    {
+        if (!o->dib) return false;
+        const auto &b = o->bitmap;
+        info[0] = 0;
+        info[1] = unsigned(b.width);
+        info[2] = unsigned(b.height);
+        info[3] = unsigned(b.stride < 0 ? -b.stride : b.stride);
+        info[4] = 1u | (unsigned(b.depth) << 16);
+        info[5] = 0;
+        return true;
+    }
     struct Query
     {
         unsigned char *output;
