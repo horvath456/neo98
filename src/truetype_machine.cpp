@@ -53,7 +53,7 @@ struct Import
 struct State
 {
     X86::Cpu *cpu = nullptr;
-    bool started = false, tried = false, stopped = false;
+    bool started = false, tried = false, stopped = false, dbcs_entries = false;
     char failure[200] = {};
     Import imports[160] = {};
     U import_count = 0;
@@ -605,6 +605,7 @@ U Long(const unsigned char *p) { return Word(p) | Word(p + 2) << 16; }
 // (FF 25). The checksum is that of the interface with these 35 entries, so
 // another one has no known order and is refused.
 constexpr U FontThunkChecksum = 0x000a8e4e;
+constexpr U DbcsFontThunkChecksum = 0x000b2ad1;
 bool FindEntries(const unsigned char *image, U size, U text, U text_end)
 {
     static const char name[] = "FdThkConnectionDataSL";
@@ -614,18 +615,27 @@ bool FindEntries(const unsigned char *image, U size, U text, U text_end)
     for (U i = text; i + sizeof name <= text_end && !title; ++i)
         if (!memcmp(image + i, name, sizeof name))
             title = i;
-    U table = 0;
+    U table = 0, shift = 0;
     for (U i = text; title && i + 17 <= text_end && !table; ++i)
-        if (image[i] == 0x68 && Long(image + i + 1) == FontThunkChecksum && image[i + 5] == 0x68 &&
+        if (image[i] == 0x68 && image[i + 5] == 0x68 &&
             Long(image + i + 6) == ImageBase + title && image[i + 10] == 0x68 && image[i + 15] == 0x52 &&
             image[i + 16] == 0xe9)
-            table = Long(image + i + 11) - ImageBase;
-    if (table < text || table >= text_end || text_end - table < EntryEnd * 4)
+        {
+            const U checksum = Long(image + i + 1);
+            if (checksum == FontThunkChecksum || checksum == DbcsFontThunkChecksum)
+            {
+                table = Long(image + i + 11) - ImageBase;
+                shift = checksum == DbcsFontThunkChecksum ? 1 : 0;
+                machine.dbcs_entries = shift != 0;
+            }
+        }
+    if (table < text || table >= text_end || text_end - table < (EntryEnd + shift) * 4)
         return false;
     for (U n = FileView; n < EntryEnd; ++n)
     {
-        const U stub = Long(image + table + n * 4) - ImageBase;
-        const U end = n + 1 < EntryEnd ? Long(image + table + (n + 1) * 4) - ImageBase : stub + 0x60;
+        const U slot = n + shift;
+        const U stub = Long(image + table + slot * 4) - ImageBase;
+        const U end = slot + 1 < EntryEnd + shift ? Long(image + table + (slot + 1) * 4) - ImageBase : stub + 0x60;
         if (stub < text || end > text_end || stub >= end)
             return false;
         U found = 0;
@@ -753,6 +763,7 @@ void SetReader(Reader reader) { machine.reader = reader; }
 void SetQuery(Query query) { machine.query = query; }
 void SetLocale(U locale) { machine.locale = locale; }
 bool Started() { return machine.started; }
+bool DbcsEntries() { return machine.dbcs_entries; }
 const char *Failure() { return machine.failure; }
 
 bool Start()

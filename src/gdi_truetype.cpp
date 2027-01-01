@@ -282,11 +282,22 @@ const Face *Install(const char *name)
     for (const char *p = name; *p && n + 1 < sizeof path; ++p)
         path[n++] = *p;
     path[n] = 0;
-    // Entry 34 opens and maps the file.
+    // Entry 34 (35 in DBCS GDI32) opens and maps the file.
     const U text = M::String(path);
-    const U file = text ? Call(M::OpenFile, text, 0) : ~0u;
+    U file = ~0u;
     if (text)
+    {
+        if (M::DbcsEntries())
+        {
+            const U info = M::Allocate(16);
+            file = info ? Call(M::OpenFile, text, 0, info) : ~0u;
+            if (info)
+                M::Release(info);
+        }
+        else
+            file = Call(M::OpenFile, text, 0);
         M::Release(text);
+    }
     if (!file || file == ~0u)
         return nullptr;
     Face &f = faces[face_count];
@@ -294,31 +305,39 @@ const Face *Install(const char *name)
     f.file = file;
     for (U i = 0; i + 1 < sizeof f.leaf && leaf[i]; ++i)
         f.leaf[i] = leaf[i];
-    // Entry 31 : the header, then header and strings together.
-    // The total is the header plus every string length.
+    // Entry 31 (32 in DBCS GDI32): the header (0x9a SBCS, 0xa2 DBCS), then
+    // header and strings together. The total is the header plus every string length.
+    const U header_size = M::DbcsEntries() ? 0xa2u : 0x9au;
+    const U tail = M::DbcsEntries() ? 8u : 0u;
     const U scratch = M::Allocate(0x400);
-    const U got = Call(M::FileHeader, file, 0, scratch, 0x9a);
-    if (got != 0x9a)
+    const U got = Call(M::FileHeader, file, 0, scratch, header_size);
+    if (got != header_size)
     {
         M::Release(scratch);
-        Call(M::CloseFile, file);
+        if (M::DbcsEntries())
+            Call(M::CloseFile, file, 1);
+        else
+            Call(M::CloseFile, file);
         return nullptr;
     }
-    M::Read(scratch, f.header, 0x9a);
+    M::Read(scratch, f.header, header_size);
     const unsigned char *h = f.header;
-    const U total = 0x9a + UWord(h, 0x8c) + UWord(h, 0x90) + UWord(h, 0x94) + UWord(h, 0x98);
+    const U total = header_size + UWord(h, 0x8c + tail) + UWord(h, 0x90 + tail) + UWord(h, 0x94 + tail) + UWord(h, 0x98 + tail);
     unsigned char all[0x400] = {};
     if (total <= sizeof all && Call(M::FileHeader, file, 0, scratch, total) == total)
     {
         M::Read(scratch, all, total);
-        NameAt(all, total, 0x8a, f.family, sizeof f.family);
-        NameAt(all, total, 0x92, f.style, sizeof f.style);
-        NameAt(all, total, 0x8e, f.full, sizeof f.full);
+        NameAt(all, total, 0x8a + tail, f.family, sizeof f.family);
+        NameAt(all, total, 0x92 + tail, f.style, sizeof f.style);
+        NameAt(all, total, 0x8e + tail, f.full, sizeof f.full);
     }
     M::Release(scratch);
     if (!f.family[0])
     {
-        Call(M::CloseFile, file);
+        if (M::DbcsEntries())
+            Call(M::CloseFile, file, 1);
+        else
+            Call(M::CloseFile, file);
         return nullptr;
     }
     // The 'gasp' table of the file, for the sizes font smoothing draws in
@@ -373,7 +392,7 @@ const Face *Install(const char *name)
     f.weight = UWord(h, 6);
     if (f.weight >= 1 && f.weight <= 9)
         f.weight *= 100;
-    f.charset = h[0x5a];
+    f.charset = h[0x5a + tail];
     // the family from PANOSE bFamilyType, bSerifStyle (table
     // ) and bProportion; bit 0 is set for a proportional font, bits 1
     // and 2 are TMPF_VECTOR and TMPF_TRUETYPE.
@@ -1158,14 +1177,16 @@ U OutlineTextMetrics(const Font &font, const Gdi::TEXTMETRICA &tm, unsigned char
     const Face &face = *font.face;
     // the header and the four names behind it; makes
     // each UTF-16 name an ANSI string with its terminator.
+    const U header_size = M::DbcsEntries() ? 0xa2u : 0x9au;
+    const U tail = M::DbcsEntries() ? 8u : 0u;
     const unsigned char *h = face.header;
-    const U units = UWord(h, 0x8c) + UWord(h, 0x90) + UWord(h, 0x94) + UWord(h, 0x98);
+    const U units = UWord(h, 0x8c + tail) + UWord(h, 0x90 + tail) + UWord(h, 0x94 + tail) + UWord(h, 0x98 + tail);
     const U size16 = (units >> 1) + 0x72;   //
     // GDI32 adds 62h, the growth from the Win16 to the Win32 layout.
     if (!buffer)
         return size16 + 0x62;
     unsigned char all[0x400] = {};
-    const U total = 0x9a + units;
+    const U total = header_size + units;
     const U scratch = M::Allocate(0x400);
     if (!scratch || total > sizeof all || Call(M::FileHeader, face.file, 0, scratch, total) != total)
     {
@@ -1227,7 +1248,7 @@ U OutlineTextMetrics(const Font &font, const Gdi::TEXTMETRICA &tm, unsigned char
     put32(192, U(short(scale(0x54, false))));
     // The names: family (ID 1), face (ID 4), style (ID 2) and full (ID 3),
     // in this order behind the structure.
-    static const unsigned char slots[4] = {0x8a, 0x8e, 0x92, 0x96};
+    const unsigned char slots[4] = {U8(0x8a + tail), U8(0x8e + tail), U8(0x92 + tail), U8(0x96 + tail)};
     U at = 0xd4;
     for (U i = 0; i < 4; ++i)
     {

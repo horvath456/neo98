@@ -31,6 +31,7 @@ void SetLocale(U);
 // the JIT has no slot left or the driver failed; Failure says which.
 bool Start();
 bool Started();
+bool DbcsEntries();
 const char *Failure();
 
 // The driver entries: their index in the target table of the font-driver

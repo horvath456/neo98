@@ -34,7 +34,7 @@ struct Face
     char style[32] = {};        // name ID 2
     char full[64] = {};         // name ID 4
     U file = 0;                 // driver file object (entry 34)
-    unsigned char header[0x9a] = {};
+    unsigned char header[0xa2] = {};
     int upem = 0, ascent = 0, cell = 0, internal = 0, external = 0, average = 0, maximum = 0;
     U weight = 0, charset = 0, pitch = 0, type = 0;
     bool italic = false, underline = false, strikeout = false;
