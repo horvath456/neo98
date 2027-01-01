@@ -588,7 +588,25 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
         const bool need_paint = fresh || shape_changed || resized || slot.last_serial != serial;
         if (slot.texture && need_paint)
         {
-            HostSeamless::ComposeItem(item, pixels, state.mask.width, state.mask.height, slot.pixels);
+            int pw = 0, ph = 0, stride = 0;
+            const unsigned char *bits = (item.id < 0xffff0000u && User::HostWindowSurfaces())
+                                            ? User::HostWindowPixels(item.id, pw, ph, stride)
+                                            : nullptr;
+            if (bits && pw == w && ph == h && stride > 0)
+            {
+                slot.pixels.resize(size_t(w) * size_t(h));
+                for (int y = 0; y < h; ++y)
+                {
+                    const auto *src = reinterpret_cast<const unsigned *>(bits + size_t(y) * stride);
+                    unsigned *dst = slot.pixels.data() + size_t(y) * size_t(w);
+                    for (int x = 0; x < w; ++x)
+                        dst[x] = src[x] | 0xff000000u;
+                }
+            }
+            else
+            {
+                HostSeamless::ComposeItem(item, pixels, state.mask.width, state.mask.height, slot.pixels);
+            }
             SDL_UpdateTexture(slot.texture, nullptr, slot.pixels.data(), w * 4);
             SDL_RenderClear(slot.renderer);
             SDL_RenderCopy(slot.renderer, slot.texture, nullptr, nullptr);
@@ -1444,7 +1462,7 @@ int main(int argc, char **argv)
             return;
         seamless = next;
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, seamless ? "1" : "0");
-        User::SetHostWindowSurfaces(false);
+        User::SetHostWindowSurfaces(seamless);
         User::ShowPointer(!seamless);
         User::SetHostPointerWindow(0);
         if (seamless)
@@ -1494,7 +1512,7 @@ int main(int argc, char **argv)
         set_seamless(true);
     else
     {
-        User::SetHostWindowSurfaces(false);
+        User::SetHostWindowSurfaces(seamless);
         User::ShowPointer(true);
     }
     const auto started = std::chrono::steady_clock::now();

@@ -115,8 +115,12 @@ const unsigned char *HostWindowPixels(HWND h, int &width, int &height, int &stri
     const auto bitmap = HostBitmap(h);
     if (bitmap.depth != 32)
         return nullptr;
-    const auto frame = WindowScreenRect(*Find(h));
-    if (frame.left < 0 || frame.top < 0 || frame.right > bitmap.width || frame.bottom > bitmap.height)
+    auto frame = WindowScreenRect(*Find(h));
+    if (frame.left < 0) frame.left = 0;
+    if (frame.top < 0) frame.top = 0;
+    if (frame.right > bitmap.width) frame.right = bitmap.width;
+    if (frame.bottom > bitmap.height) frame.bottom = bitmap.height;
+    if (frame.left >= frame.right || frame.top >= frame.bottom)
         return nullptr;
     width = frame.right - frame.left;
     height = frame.bottom - frame.top;
