@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native Windows ABI adapter. New infrastructure, with native USER behavior.
 #include "x86_app.h"
+#include "win98_cjk_font.h"
 #include "win98_nonclient.h"
 #include "win16_machine.h"
 #include "linux_shared_memory.h"
@@ -6442,7 +6443,11 @@ unsigned Application::ParseMenu(const unsigned char *data, unsigned length, unsi
             position += 2;
             if (!ch)
                 break;
-            label[n++] = Win98CodePages::AnsiByte(ch);
+            if (!Win98CjkFont::AppendAnsi(label, n, sizeof label, ch))
+            {
+                Fail("Invalid menu label");
+                return 0;
+            }
         }
         label[n] = 0;
         if (!n && !(flags & 16))
@@ -8966,12 +8971,25 @@ unsigned Application::Api(ApiName name, const unsigned *a)
                     Fail("String resource too long");
                     return 0;
                 }
+                unsigned out_len = 0;
                 for (unsigned j = 0; j < n; ++j)
                 {
                     unsigned ch = word(at + j * 2);
-                    text[j] = AnsiNarrow(ch);
+                    const unsigned mb = AnsiNarrow(ch);
+                    if (mb > 255)
+                    {
+                        if (out_len + 2 >= sizeof text)
+                        {
+                            Fail("String resource too long");
+                            return 0;
+                        }
+                        text[out_len++] = char(mb >> 8);
+                        text[out_len++] = char(mb & 255);
+                    }
+                    else
+                        text[out_len++] = char(mb);
                 }
-                text[n] = 0;
+                text[out_len] = 0;
                 return PutString(a[2], text, a[3]);
             }
             at += n * 2;

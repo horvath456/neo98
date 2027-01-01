@@ -73,7 +73,7 @@ unsigned Application::StatusMessage(unsigned hwnd, unsigned message, unsigned wp
         }
         char converted[256]{};
         const char *text=nullptr;
-        if(message==0x40b){unsigned n=0;for(;n<256;++n){unsigned short ch=0;if(lp&&!Read(lp+n*2,&ch,2))return 0;if(!ch)break;if(n==255)return 0;converted[n]=AnsiNarrow(ch);}text=converted;}
+        if(message==0x40b){unsigned n=0,out_n=0;for(;n<256;++n){unsigned short ch=0;if(lp&&!Read(lp+n*2,&ch,2))return 0;if(!ch)break;const unsigned mb=AnsiNarrow(ch);if(mb>255){if(out_n+2>=256)return 0;converted[out_n++]=char(mb>>8);converted[out_n++]=char(mb&255);}else{if(out_n+1>=256)return 0;converted[out_n++]=char(mb);}}text=converted;}
         else text=ReadString(lp);
         if (strlen(text) >= 256)
             return 0;

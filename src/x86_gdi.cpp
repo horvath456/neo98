@@ -13,6 +13,7 @@ extern "C" void neo98_aligned_free(void *block);
 #include "win98_gdi_clip_box.h"
 #include "win98_gdi_wide_text.h"
 #include "win98_font_width.h"
+#include "win98_cjk_font.h"
 #include "gdi_truetype.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"

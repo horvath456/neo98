@@ -1,6 +1,7 @@
 #ifdef NEO98_RUNTIME_CONTENT
 #include "host_windows_data.h"
 #include "host_windows_state_data.h"
+#include "host_cjk_font.h"
 #endif
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Shared Linux launch, drive, registry, network, serial and printing providers.
@@ -417,6 +418,25 @@ class Session
         if (HostRegistry::FinishImportedSetup(Registry::System(), drives.ram ? nullptr : drives.drive_c ? drives.drive_c : root))
             fprintf(status_stream, "NEO98 HOST imported Windows setup completed\n");
         HostRegistry::NoteCodePages(Registry::System(), drives.ram ? nullptr : drives.drive_c ? drives.drive_c : root);
+#ifdef NEO98_RUNTIME_CONTENT
+        {
+            unsigned node = 0, acp = 0;
+            bool created = false;
+            const Registry::Value *value = nullptr;
+            auto &store = Registry::System();
+            if (!store.Open(store.roots[2], "SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", false, node, created) &&
+                !store.Query(node, "ACP", value) && value && value->type == 1 && value->size)
+                for (unsigned i = 0; i < value->size && value->data[i]; ++i)
+                    if (value->data[i] >= '0' && value->data[i] <= '9') acp = acp * 10 + (value->data[i] - '0');
+            if (acp == 950 || acp == 936)
+            {
+                Files::Session files(Files::System());
+                HostCjkFont::LoadFromDrive([&](const char *path, HostCjkFont::Bytes &bytes) {
+                    return HostRegistry::ReadGuestFile(files, path, bytes);
+                }, acp, status_stream);
+            }
+        }
+#endif
         Win98Wininit::Run(Files::System(), Log);
         if (HostRegistry::SyncDirectXVersion())
             fprintf(status_stream, "NEO98 HOST DirectX version repaired from installed 9.0c runtime files\n");

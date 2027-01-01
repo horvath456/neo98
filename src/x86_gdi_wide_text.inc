@@ -11,7 +11,7 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
     if(count>4096||(flags&~0x16u)){last_error=50;return 0;}
     if(count&&(!source||!virtual_memory.Access(source,count*2,false))){last_error=87;return 0;}
     Gdi::TEXTMETRICA metrics{};
-    if(count&&(!Gdi::GetTextMetricsA(a[0],&metrics)||(metrics.tmCharSet!=2&&!Win98CodePages::OfCharacterSet(metrics.tmCharSet)))){last_error=50;return 0;}
+    if(count&&(!Gdi::GetTextMetricsA(a[0],&metrics)||(!Win98CjkFont::page.Multibyte()&&metrics.tmCharSet!=2&&!Win98CodePages::OfCharacterSet(metrics.tmCharSet)))){last_error=50;return 0;}
     Gdi::RECT rect{};int advances[4096];const Gdi::RECT*rectangle=nullptr;const int*dx=nullptr;
     if(extended&&a[4]){int input[4];if(!Read(a[4],input,16))return 0;
         rect={Win98GdiWideText::SignedWord(input[0]),Win98GdiWideText::SignedWord(input[1]),Win98GdiWideText::SignedWord(input[2]),Win98GdiWideText::SignedWord(input[3])};rectangle=&rect;}
@@ -74,6 +74,22 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
             return (U(size.cx)&65535)|((U(size.cy)&65535)<<16);}
         bool Mapped(){return false;}U Map(U v,U){return v;}
     }e{*this,a[0],extent?0:Win98GdiWideText::SignedWord(a[1]),extent?0:Win98GdiWideText::SignedWord(a[2]),rectangle,dx,outline,metrics.tmCharSet};
+    if(count&&Win98CjkFont::page.Multibyte()){
+        unsigned bytes=0;
+        for(U i=0;i<count;++i){
+            unsigned short ch=0;
+            if(!Read(source+i*2,&ch,2)){e.failed=true;return 0;}
+            if(!Win98CjkFont::AppendAnsi(e.bytes,bytes,sizeof e.bytes,ch))break;
+        }
+        e.bytes[bytes]=0;
+        if(extent){
+            Gdi::SIZE size{};
+            return a[3]&&Gdi::GetTextExtentPoint32A(a[0],e.bytes,bytes,&size)&&Store(a[3],&size,8);
+        }
+        const U result=e.Draw(0,bytes,flags);
+        if(result)User::DrawingChanged(a[0]);
+        return result;
+    }
     if(extent){U packed=0;U result=Win98GdiWideText::ExtentPoint(e,source,count,packed);
         Gdi::SIZE size{Win98GdiWideText::SignedWord(packed),Win98GdiWideText::SignedWord(packed>>16)};
         if(!a[3]||!Store(a[3],&size,8))return 0;return e.failed?0:result;}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "dialog_template.h"
 #include "win98_code_pages.h"
+#include "win98_cjk_font.h"
 namespace DialogResource
 {
 namespace
@@ -53,12 +54,11 @@ struct Reader
         unsigned n = 0;
         while (valid && word)
         {
-            if (n + 1 >= capacity)
+            if (!Win98CjkFont::AppendAnsi(out, n, capacity, word))
             {
                 valid = false;
                 break;
             }
-            out[n++] = Win98CodePages::AnsiByte(word);
             word = Word();
         }
         out[n] = 0;

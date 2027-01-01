@@ -7,6 +7,7 @@
 #include "../build/generated/win98_message_table.h"
 #endif
 #include "win98_format_message.h"
+#include "win98_cjk_font.h"
 #include "x86_app.h"
 #include <stdio.h>
 #include <string.h>
@@ -25,7 +26,8 @@ static bool MessageText(const unsigned char *table, unsigned size, unsigned iden
       const unsigned value = entry.text[i] | unsigned(entry.text[i + 1]) << 8;
       if (!value)
         break;
-      out[written++] = Win98CodePages::AnsiByte(value);
+      if (!Win98CjkFont::AppendAnsi(out, written, capacity, value))
+        break;
     }
   } else {
     while (written < entry.bytes && written + 1 < capacity && entry.text[written]) {
@@ -248,15 +250,23 @@ unsigned Application::FormatMessage(const unsigned *a) {
         const bool wide = kind == 'S' ? digits_at[digits] != 'h' : digits_at[digits] == 'l';
         const char *text;
         if (wide) {
-          unsigned n = 0;
+          unsigned n = 0, out_n = 0;
           for (;;) {
             unsigned short ch = 0;
             if (!Read(argument + n * 2, &ch, sizeof ch)) return 0;
             if (!ch) break;
-            if (n == sizeof converted - 1) { last_error = 122; return 0; }
-            converted[n++] = char(AnsiNarrow(ch));
+            ++n;
+            const unsigned mb = AnsiNarrow(ch);
+            if (mb > 255) {
+              if (out_n + 2 >= sizeof converted) { last_error = 122; return 0; }
+              converted[out_n++] = char(mb >> 8);
+              converted[out_n++] = char(mb & 255);
+            } else {
+              if (out_n + 1 >= sizeof converted) { last_error = 122; return 0; }
+              converted[out_n++] = char(mb);
+            }
           }
-          converted[n] = 0;
+          converted[out_n] = 0;
           text = converted;
         } else text = ReadString(argument);
         const unsigned length = (unsigned)strlen(text);
