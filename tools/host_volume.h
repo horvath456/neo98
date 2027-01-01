@@ -51,6 +51,9 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include "../src/win32/neo98_win32.h"
+#endif
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -257,6 +260,9 @@ inline time_t Decode(U date, U time)
 // the clone is refused (another volume, another file system), the bytes are
 // copied. Linux asks the filesystem for a reflink with FICLONE. The mode
 // bits come along.
+#ifdef CopyFile
+#undef CopyFile
+#endif
 inline bool CopyFile(const std::string &from, const std::string &to)
 {
     unlink(to.c_str());
@@ -265,6 +271,10 @@ inline bool CopyFile(const std::string &from, const std::string &to)
     // NEO98_COPY_PLAIN=1 leaves the clone out: the tests take the way of a
     // medium that cannot clone as well.
     if (!plain && !clonefile(from.c_str(), to.c_str(), 0))
+        return true;
+#endif
+#ifdef _WIN32
+    if (!plain && neo98_copy_file(from.c_str(), to.c_str()))
         return true;
 #endif
     struct stat info;
@@ -927,13 +937,17 @@ class Drive final : public Volume::Backend
 
     static U Mode(U attributes) { return attributes & 1 ? 0444u : 0644u; }
     // The attributes of an entry that came into the folder without the guest.
-    static U Attributes(const struct stat &info)
+    static U Attributes(const struct stat &info, const char *path = nullptr)
     {
         U attributes = S_ISDIR(info.st_mode) ? 16u : ((info.st_mode & 0222) ? 32u : 33u);
 #ifdef __APPLE__
         // macOS shows the hidden attribute of a FAT disk as this flag, and
         // what is copied off the disk of an old PC keeps it.
         if (info.st_flags & UF_HIDDEN)
+            attributes |= 2;
+#endif
+#ifdef _WIN32
+        if (path && neo98_file_hidden(path))
             attributes |= 2;
 #endif
         return attributes;
@@ -943,6 +957,8 @@ class Drive final : public Volume::Backend
     {
 #ifdef __APPLE__
         return info.st_mtimespec;
+#elif defined(_WIN32)
+        return timespec{info.st_mtime, 0};
 #else
         return info.st_mtim;
 #endif
@@ -1389,7 +1405,7 @@ class Drive final : public Volume::Backend
                     struct stat child;
                     if (!stat((host + "/" + disk).c_str(), &child))
                     {
-                        record.attributes = Attributes(child);
+                        record.attributes = Attributes(child, (host + "/" + disk).c_str());
                         U date = 0, time = 0;
                         Encode(child.st_mtime, date, time);
                         record.created = Files::TimeStamp{date, time, 0};
@@ -1409,7 +1425,7 @@ class Drive final : public Volume::Backend
             struct stat child;
             if (!stat((host + "/" + disk).c_str(), &child))
             {
-                record.attributes = Attributes(child);
+                record.attributes = Attributes(child, (host + "/" + disk).c_str());
                 U date = 0, time = 0;
                 Encode(child.st_mtime, date, time);
                 record.created = Files::TimeStamp{date, time, 0};
@@ -2264,6 +2280,9 @@ class Layered final : public Volume::Backend
 #ifdef __APPLE__
         file.seconds = info.st_mtimespec.tv_sec;
         file.nanoseconds = info.st_mtimespec.tv_nsec;
+#elif defined(_WIN32)
+        file.seconds = info.st_mtime;
+        file.nanoseconds = 0;
 #else
         file.seconds = info.st_mtim.tv_sec;
         file.nanoseconds = info.st_mtim.tv_nsec;

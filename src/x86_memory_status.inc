@@ -25,6 +25,8 @@ bool PlatformMemoryPages(unsigned&physical,unsigned&free){
  mach_port_deallocate(mach_task_self(),host);if(!okay)return false;available=static_cast<unsigned long long>(statistics.free_count)*page;
 #elif defined(__linux__)
  struct sysinfo info{};if(sysinfo(&info))return false;total=static_cast<unsigned long long>(info.totalram)*info.mem_unit;available=static_cast<unsigned long long>(info.freeram)*info.mem_unit;
+#elif defined(_WIN32)
+ if(!neo98_host_memory(&total,&available))return false;
 #endif
  if(available>total)available=total;total>>=12;available>>=12;if(!total||total>0xffffffffull)return false;
  physical=unsigned(total);free=unsigned(available);return true;

@@ -142,6 +142,24 @@ inline Key Map(unsigned usage, unsigned language, bool numlock)
         return {0xe2, 0x56, false};
     case 0x65:
         return {0x5d, 0x5d, true};
+    // HID modifiers. Host RawKey wants the generic VK; the scan code and the
+    // extended bit tell the left key from the right one.
+    case 0xe0:
+        return {0x11, 0x1d, false}; // left Ctrl
+    case 0xe1:
+        return {0x10, 0x2a, false}; // left Shift
+    case 0xe2:
+        return {0x12, 0x38, false}; // left Alt
+    case 0xe3:
+        return {0x5b, 0x5b, true}; // left Windows
+    case 0xe4:
+        return {0x11, 0x1d, true}; // right Ctrl
+    case 0xe5:
+        return {0x10, 0x36, false}; // right Shift
+    case 0xe6:
+        return {0x12, 0x38, true}; // right Alt
+    case 0xe7:
+        return {0x5c, 0x5c, true}; // right Windows
     default:
         return {};
     }

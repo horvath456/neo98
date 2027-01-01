@@ -5,8 +5,51 @@
 #include <stdio.h>
 #include <string.h>
 #include "win98_user_name.h"
+#include "host_cpu_name.h"
 namespace X86
 {
+namespace
+{
+bool SameText(const char *a, const char *b)
+{
+    if (!a || !b)
+        return false;
+    for (;; ++a, ++b)
+    {
+        unsigned char x = (unsigned char)*a, y = (unsigned char)*b;
+        if (x >= 'a' && x <= 'z')
+            x = (unsigned char)(x - 32);
+        if (y >= 'a' && y <= 'z')
+            y = (unsigned char)(y - 32);
+        if (x != y)
+            return false;
+        if (!x)
+            return true;
+    }
+}
+
+// System Properties and Device Manager display these values. SYSDM.CPL writes
+// the x86 family line into Identifier, so the live host name replaces that
+// text. VendorIdentifier is the vendor this PC reports for its processor.
+bool ProcessorIdentifier(Registry::Store &store, unsigned key, const char *name, char *brand, unsigned size)
+{
+    const bool identifier = SameText(name, "Identifier");
+    const bool vendor = SameText(name, "VendorIdentifier");
+    if ((!identifier && !vendor) ||
+        (identifier && !neo98_cpu_brand(brand, size)) ||
+        (vendor && !neo98_cpu_vendor(brand, size)))
+        return false;
+    char path[260] = {};
+    if (!store.Path(key, path, sizeof path))
+        return false;
+    const char *tail = "Hardware\\Description\\System\\CentralProcessor\\0";
+    const unsigned path_length = unsigned(strlen(path)), tail_length = unsigned(strlen(tail));
+    if (path_length < tail_length)
+        return false;
+    return SameText(path + path_length - tail_length, tail);
+}
+}
+
 // ADVAPI32. The decisions are in src/win98_user_name.h; the store and
 // the handle table below are the same ones every other Reg* entry uses.
 unsigned Application::UserNameApi(const unsigned *a)
@@ -165,9 +208,18 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
             delete[] bytes;
             return 87;
         }
-        result = store.Set(key, ReadString(a[1]), a[3], bytes, size);
+        char brand[64] = {};
+        const char *value_name = ReadString(a[1]);
+        if (a[3] == 1 && ProcessorIdentifier(store, key, value_name, brand, sizeof brand))
+        {
+            delete[] bytes;
+            size = unsigned(strlen(brand) + 1);
+            bytes = new unsigned char[size];
+            memcpy(bytes, brand, size);
+        }
+        result = store.Set(key, value_name, a[3], bytes, size);
         if (!result)
-            GuestRegistryWrite(key, ReadString(a[1]));
+            GuestRegistryWrite(key, value_name);
         if (!result && log)
         {
             unsigned hash = 2166136261u;
@@ -238,8 +290,23 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
         const unsigned capacity = a[5] ? Read32(a[5]) : 0;
         if (a[3]) Write32(a[3], 0);
         const Registry::Value *value = nullptr;
-        result = store.Query(key, ReadString(a[1]), value);
-        if (result == 2 && !*ReadString(a[1]) && a[5])
+        const char *value_name = ReadString(a[1]);
+        result = store.Query(key, value_name, value);
+        char brand[64] = {};
+        unsigned char brand_bytes[64] = {};
+        Registry::Value shown{};
+        if (ProcessorIdentifier(store, key, value_name, brand, sizeof brand))
+        {
+            const unsigned brand_size = unsigned(strlen(brand) + 1);
+            memcpy(brand_bytes, brand, brand_size);
+            shown.type = 1;
+            shown.size = brand_size;
+            shown.data = brand_bytes;
+            shown.name = value_name;
+            value = &shown;
+            result = 0;
+        }
+        else if (result == 2 && !*value_name && a[5])
         {
             // Windows 98 has a default value for every key: one never set is the empty text. SETUPX.DLL's AddReg
             // with the flag "only when not set" (2) writes over that, and writes nothing when the query fails.
@@ -258,7 +325,7 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
             {
                 char detail[384];
                 snprintf(detail, sizeof detail, "Registry query failed key=%08x name=%s result=%u", a[0],
-                         a[1] ? ReadString(a[1]) : "", result);
+                         value_name ? value_name : "", result);
                 log(detail);
             }
             return result;
@@ -314,6 +381,19 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
         result = store.EnumValue(key, a[1], value);
         if (result)
             return result;
+        char brand[64] = {};
+        unsigned char brand_bytes[64] = {};
+        Registry::Value shown{};
+        if (ProcessorIdentifier(store, key, value->name, brand, sizeof brand))
+        {
+            const unsigned brand_size = unsigned(strlen(brand) + 1);
+            memcpy(brand_bytes, brand, brand_size);
+            shown = *value;
+            shown.type = 1;
+            shown.size = brand_size;
+            shown.data = brand_bytes;
+            value = &shown;
+        }
         unsigned length = strlen(value->name), capacity = Read32(a[3]),
                  data_capacity = a[7] ? Read32(a[7]) : 0;
         if (a[5])

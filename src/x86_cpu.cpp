@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <dlfcn.h>
 #include <stdio.h>
 #endif
@@ -149,7 +149,7 @@ unsigned long long counter_pause = 0;
 void SetCounterPause(unsigned long long microseconds)
 {
     __atomic_store_n(&counter_pause, microseconds, __ATOMIC_RELAXED);
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     // Unicorn answers RDTSC from its clock in nanoseconds; the patched engine
     // of the host takes this much off (tools/build_unicorn_host.py, "tscpause").
     // FEXCore reads CounterPause before every run (tools/host_fex_cpu.cpp).
@@ -190,7 +190,7 @@ CpuBackend ProcessCpuBackend()
 unsigned CreateCpu(CpuBackend backend, Cpu *&cpu, const char *purpose)
 {
     cpu = nullptr;
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     static const bool trace = getenv("NEO98_TRACE_CPU") != nullptr;
     if (trace)
         fprintf(stderr, "CPU engine=%s purpose=%s\n",

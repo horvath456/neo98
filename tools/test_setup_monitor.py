@@ -42,7 +42,7 @@ def main():
         assert screen.exists() and screen.stat().st_size>1000
         setup_win98.send_keys(monitor,'tab','ret');thread.join(5)
         assert not thread.is_alive() and not errors,errors
-        assert commands==[f'screendump "{screen}"','sendkey tab','sendkey ret'],commands
+        assert commands==[f'screendump "{screen.resolve().as_posix()}"','sendkey tab','sendkey ret'],commands
     left,right=socket.socketpair();right.close()
     try:
         try:setup_win98.monitor_reply(left)

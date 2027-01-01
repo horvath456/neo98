@@ -46,7 +46,7 @@ inline void PanelSize(int panel_width, int panel_height, int halves, int &width,
 }
 // A panel that is not square is offered upright and lying, as the driver of
 // a display that can be turned does.
-constexpr U FixedModes = 14, PanelModes = 16;
+constexpr U FixedModes = 34, PanelModes = 16;
 inline const Mode *Table(U &count)
 {
     static Mode modes[FixedModes + PanelModes] = {
@@ -56,13 +56,18 @@ inline const Mode *Table(U &count)
         // Low-resolution RGB is an ordinary linear framebuffer, not VGA
         // Mode X. Keep the existing mode indices stable. Half-Life's default
         // fullscreen selection requires this mode; when absent it continues
-        // drawing a 320x240 image into the previous 640x480 primary surface.
+        // drawing a 320x240 image into the previous 640x400 primary surface.
         {320, 240, 16},
         // Linear indexed SVGA mode. Original DDRAW validates SetDisplayMode
         // against this driver list before calling the HAL. Doom95 keeps
         // drawing indexed rows even when that validation rejects its mode.
         // Append to preserve the existing fixed mode indices.
         {640, 400, 8},
+        {1280, 720, 8},  {1280, 720, 16},  {1280, 720, 24},  {1280, 720, 32},
+        {1280, 1024, 8}, {1280, 1024, 16}, {1280, 1024, 24}, {1280, 1024, 32},
+        {1600, 900, 8},  {1600, 900, 16},  {1600, 900, 24},  {1600, 900, 32},
+        {1600, 1200, 8}, {1600, 1200, 16}, {1600, 1200, 24}, {1600, 1200, 32},
+        {1920, 1080, 8}, {1920, 1080, 16}, {1920, 1080, 24}, {1920, 1080, 32},
     };
     count = FixedModes;
     const Panel &panel = PanelMode();

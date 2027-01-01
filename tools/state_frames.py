@@ -65,6 +65,7 @@ import state_layout  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / ('src/state_rules/frames.linux.calls' if sys.platform.startswith('linux')
+               else 'src/state_rules/frames.windows.calls' if sys.platform == 'win32'
                else 'src/state_rules/frames.calls')
 CACHE = ROOT / 'build/native-app/state-frames-cache'
 KINDS = ('loop', 'entry', 'resumable', 'restart', 'transient')
@@ -228,7 +229,10 @@ def compilers_of(binary):
         text = subprocess.run(['readelf', '-p', '.comment', str(binary)], capture_output=True, text=True,
                               errors='replace', env=dict(os.environ, LC_ALL='C')).stdout
     except OSError:
-        return set()
+        text = ''
+    if 'clang version' not in text and sys.platform == 'win32':
+        text = subprocess.run(['llvm-strings', str(binary)], capture_output=True, text=True,
+                              errors='replace').stdout
     return {int(version) for version in re.findall(r'clang version (\d+)\.', text)}
 
 
@@ -321,10 +325,12 @@ def instruction_calls(binary, objects):
     def tool(name):
         return str(tools / name) if (tools / name).exists() else name
 
-    macho = binary.read_bytes()[:4] in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe')
+    header = binary.read_bytes()[:4]
+    macho = header in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe')
+    pe = header[:2] == b'MZ'
     # Mach-O symbols carry a leading underscore the debug information has not.
     symbol = (lambda name: name[1:] if name.startswith('_') else name) if macho else (lambda name: name)
-    nm = tool('llvm-nm') if macho else 'nm'
+    nm = tool('llvm-nm') if macho or pe else 'nm'
     symbols = set()
     for obj in objects:
         for line in subprocess.check_output([nm, '--defined-only', str(obj)], text=True).splitlines():
@@ -332,7 +338,7 @@ def instruction_calls(binary, objects):
             # ltmp marks the start of a section in a Mach-O object.
             if len(row) == 3 and row[1] in 'tTwW' and not re.match(r'ltmp\d+$', row[2]):
                 symbols.add(symbol(row[2]))
-    objdump = tool('llvm-objdump') if macho else 'objdump'
+    objdump = tool('llvm-objdump') if macho or pe else 'objdump'
     process = subprocess.Popen([objdump, '-d', '--no-show-raw-insn', str(binary)],
                                stdout=subprocess.PIPE, text=True, errors='replace')
     calls = []

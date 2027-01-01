@@ -33,6 +33,12 @@
 #include <string>
 #include <sys/resource.h>
 #include <vector>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 // What this host calls itself: in its title, its help and its crash reports.
 #if defined(__x86_64__)
@@ -178,7 +184,15 @@ inline bool Parse(int argc, char **argv, Options &out)
 }
 inline void Help(bool window)
 {
+#ifdef _WIN32
+#if defined(_M_ARM64) || defined(__aarch64__)
+    printf("Neo98 on Windows ARM64, FEX and Unicorn\n"
+#else
+    printf("Neo98 on Windows x64, Unicorn\n"
+#endif
+#else
     printf("Neo98 on " NEO98_LINUX_NAME "\n"
+#endif
            "Usage: %s --exe 'C:\\WINDOWS\\NOTEPAD.EXE' [options]\n"
            "  --drive-c FOLDER       Drive C:; defaults to NEO98_WIN98_ROOT or build/win98-c\n"
            "  --game-machine FOLDER  Start a game machine\n"
@@ -201,7 +215,12 @@ inline void Help(bool window)
            "  --refresh-rate N      Refresh rate of Windows, 60 (the default) to 240, or monitor\n"
            "  --screenshot FILE    Save the screen as PNG\n"
            "  --verbose             Log API calls\n", window ? "neo98-host" : "neo98-cli");
-    if (window) puts("  --seamless             Show guest windows on the Linux desktop\n"
+    if (window) puts(
+#ifdef _WIN32
+                     "  --seamless             Show guest windows on the Windows desktop\n"
+#else
+                     "  --seamless             Show guest windows on the Linux desktop\n"
+#endif
                      "  --no-seamless          Show the guest desktop in one window\n"
                      "  --game-machine FOLDER  Game machine with separate write layers\n"
                      "  --state-save FILE      Where the test step wstate=save writes the machine\n"
@@ -281,11 +300,13 @@ class Session
     // no surface of DirectDraw is made. Nothing here uses select.
     static void RaiseDescriptorLimit()
     {
+#ifndef _WIN32
         constexpr rlim_t wanted = 65536;
         struct rlimit limit;
         if (getrlimit(RLIMIT_NOFILE, &limit) || limit.rlim_cur >= wanted) return;
         limit.rlim_cur = std::min(limit.rlim_max, wanted);
         if (setrlimit(RLIMIT_NOFILE, &limit)) perror("NEO98 limit of open files");
+#endif
     }
     ~Session()
     {
@@ -329,12 +350,22 @@ class Session
             {
                 if (lock == HostSingle::Result::Running && allow_forward && options.command.empty())
                 {
-                    char process[64], executable[PATH_MAX] = {}, own[PATH_MAX] = {};
+                    char executable[PATH_MAX] = {}, own[PATH_MAX] = {};
+#ifdef _WIN32
+                    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(owner));
+                    DWORD length = PATH_MAX;
+                    const ssize_t count = process && QueryFullProcessImageNameA(process, 0, executable, &length)
+                                              ? ssize_t(length) : -1;
+                    if (process)
+                        CloseHandle(process);
+#else
+                    char process[64];
                     snprintf(process, sizeof process, "/proc/%ld/exe", owner);
                     const ssize_t count = readlink(process, executable, sizeof executable - 1);
                     // A package update can replace the executable while its
                     // machine is running. procfs then appends " (deleted)" to
                     // the old image's path; it is still our handoff peer.
+#endif
                     const bool resolved = count > 0 && realpath(argv[0], own);
                     if (resolved && strcmp(executable, own))
                     {
@@ -343,7 +374,12 @@ class Session
                         if (length >= suffix && !strcmp(executable + length - suffix, deleted))
                             executable[length - suffix] = 0;
                     }
-                    if (resolved && !strcmp(executable, own) &&
+#ifdef _WIN32
+                    const bool same_image = resolved && !_stricmp(executable, own);
+#else
+                    const bool same_image = resolved && !strcmp(executable, own);
+#endif
+                    if (same_image &&
                         HostSingle::Hand(drive, !options.open_host.empty() ? options.open_host :
                             !options.game_machine.empty() || !strcasecmp(options.exe.c_str(), "C:\\WINDOWS\\EXPLORER.EXE") ? "" : options.exe,
                             options.program_action.empty() ? "open" : options.program_action.c_str()))
@@ -466,15 +502,32 @@ class Session
     }
     void Describe() const
     {
-        fprintf(stderr, "NEO98 Linux state=%u calls=%u callbacks=%u windows=%u children=%u error=%s\n",
+        fprintf(stderr, "NEO98 %s state=%u calls=%u callbacks=%u windows=%u children=%u error=%s\n",
+#ifdef _WIN32
+                "Windows",
+#else
+                "Linux",
+#endif
                 app->Status(), app->ApiCalls(), app->Callbacks(), User::LiveWindows(), X86::Application::LiveChildren(), app->Error());
         for (unsigned i = 0; const char *failure = X86::Application::FailedChild(i); ++i)
-            fprintf(stderr, "NEO98 Linux child failed: %s\n", failure);
+            fprintf(stderr, "NEO98 %s child failed: %s\n",
+#ifdef _WIN32
+                    "Windows",
+#else
+                    "Linux",
+#endif
+                    failure);
     }
     // A successful exec keeps the descriptor. The next process reclaims it.
     void PrepareRestart()
     {
+#ifdef _WIN32
+        // A new process cannot take the kept descriptor of the old one.
+        // Release the folder before the replacement host starts.
+        if (!locked_root.empty()) { HostSingle::Release(locked_root); locked_root.clear(); }
+#else
         HostSingle::KeepAcrossExec(); locked_root.clear();
+#endif
     }
     bool Screenshot(const std::string &path)
     {
@@ -504,7 +557,17 @@ class Session
     void Report(const char *reason, X86::Application &process)
     {
         auto report = std::make_unique<CrashReport::Report>();
-        CrashFiles::Describe(*report, reason, NEO98_LINUX_ENGINE, argc, argv);
+        CrashFiles::Describe(*report, reason,
+#ifdef _WIN32
+#if defined(_M_ARM64) || defined(__aarch64__)
+                             "windows-arm64",
+#else
+                             "windows-x64",
+#endif
+#else
+                             NEO98_LINUX_ENGINE,
+#endif
+                             argc, argv);
         process.CollectCrashReport(*report); int width, height; User::PixelsSize(width, height); char path[1024];
         CrashFiles::Write(*report, options.reports.c_str(), User::Pixels(), width, height, path, sizeof path);
     }

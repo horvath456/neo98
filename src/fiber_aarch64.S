@@ -45,6 +45,6 @@ NAME(neo98_fiber_entry):
     mov x0, x19
     bl NAME(neo98_fiber_run)
     brk #0
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
 .section .note.GNU-stack,"",%progbits
 #endif

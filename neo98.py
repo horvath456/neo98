@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NEO98 on macOS ARM64, Linux x64 and Linux ARM64 (Raspberry Pi): set up, build and run the host.
+"""NEO98 on macOS ARM64, Linux x64, Linux ARM64 (Raspberry Pi) and Windows ARM64: set up, build and run the host.
 
 `python3 neo98.py` (or `run`) starts Explorer in the host window,
 `build` builds that host.
@@ -56,7 +56,13 @@ def generated_assets(name, regenerate, message, headers=()):
 
 def analysis_python():
     environment = BUILD / "analysis-venv"
-    python = environment / "bin/python"
+    # Official Windows CPython uses Scripts; MSYS2 clangarm64 keeps bin.
+    if sys.platform == "win32":
+        choices = [environment / "Scripts/python.exe", environment / "bin/python.exe",
+                   environment / "bin/python"]
+    else:
+        choices = [environment / "bin/python"]
+    python = next((path for path in choices if path.exists()), choices[0])
     modules = "pefile, unicorn, capstone, PIL" + (", dmgbuild" if sys.platform == "darwin" else "")
     probe = subprocess.run([str(python), "-c", "import " + modules],
                            capture_output=True) if python.exists() else None
@@ -64,6 +70,7 @@ def analysis_python():
         # An existing environment only gets the packages it lacks.
         if not python.exists():
             venv.EnvBuilder(with_pip=True).create(environment)
+            python = next((path for path in choices if path.exists()), choices[0])
         subprocess.run([str(python), "-m", "pip", "install", "--no-cache-dir",
                         "-r", str(ROOT / "tools/requirements.txt")], check=True)
     return python
@@ -326,6 +333,13 @@ def tool_environment():
     local_llvm = BUILD / 'toolchain/usr/lib/llvm-18/bin'
     if local_llvm.is_dir():
         candidates.append(str(local_llvm))
+    if sys.platform == "win32":
+        # Native ARM64 clang, QEMU and the setup tools. The x86_64 mtools live
+        # in ucrt64 and run under the system's x64 support.
+        candidates += [r"C:\msys64\clangarm64\bin", r"C:\msys64\ucrt64\bin", r"C:\msys64\usr\bin"]
+        tessdata = Path(r"C:\msys64\clangarm64\share\tessdata")
+        if tessdata.is_dir():
+            env.setdefault("TESSDATA_PREFIX", str(tessdata))
     candidates += ["/opt/homebrew/opt/llvm/bin", "/opt/homebrew/opt/lld/bin",
                    "/usr/local/opt/llvm/bin", "/usr/local/opt/lld/bin"]
     # build_fast also installs this PATH for generators. Keep repeated calls
@@ -335,7 +349,7 @@ def tool_environment():
     for tool in ["git", "make", "clang", "clang++", "ld.lld", "llvm-ar",
                  "llvm-objcopy", "llvm-objdump", "llvm-cxxfilt"]:
         if not shutil.which(tool, path=env["PATH"]):
-            raise RuntimeError(f"Missing {tool}. On Linux install clang, llvm and lld, or set NEO98_LLVM_BIN. On macOS: brew install llvm lld")
+            raise RuntimeError(f"Missing {tool}. On Linux install clang, llvm and lld, or set NEO98_LLVM_BIN. On macOS: brew install llvm lld. On Windows ARM64 use the MSYS2 clangarm64 toolchain.")
     return env
 
 
@@ -348,7 +362,10 @@ def host_command(args, build_only=False):
     `run` starts Explorer: host_run.py has it as its default, so --app only
     travels when the caller names a profile.
     """
-    command = [str(analysis_python()), str(ROOT / "tools/host_run.py")]
+    # Launching the already-built Windows host does not import the analysis
+    # packages. Those wheels are only needed by asset generators.
+    python = sys.executable if sys.platform == "win32" else str(analysis_python())
+    command = [python, str(ROOT / "tools/host_run.py")]
     command += ["--target", args.target, "--gpu", args.gpu]
     if build_only:
         return command + ["--build-only"]
@@ -452,7 +469,7 @@ def main():
         sys.argv = ["neo98.py sdk-build", *sys.argv[2:]]
         return arm64_sdk.main()
     parser = argparse.ArgumentParser(
-        description="NEO98: Windows 98 programs on macOS ARM64, Linux x64 or Linux ARM64. Without a command: run.",
+        description="NEO98: Windows 98 programs on macOS ARM64, Linux x64, Linux ARM64 or Windows ARM64. Without a command: run.",
         epilog="run/host: start Explorer in the host window; build: build the host; "
                "cli/build-cli: Linux terminal runtime; app: platform app package; dmg: macOS disk image; "
                "test: the host test suite (same as test-host).")
@@ -529,6 +546,11 @@ def main():
         if args.command == "setup":
             # Without --iso setup only completes a finished folder with the
             # steps a newer setup adds (tools/setup_win98.py, complete).
+            if sys.platform == "win32":
+                env = tool_environment()
+                os.environ["PATH"] = env["PATH"]
+                if env.get("TESSDATA_PREFIX"):
+                    os.environ["TESSDATA_PREFIX"] = env["TESSDATA_PREFIX"]
             from tools import native_app
             from tools.setup_win98 import setup
             if args.iso and not args.qemu and (native_app.native_x64() or sys.platform == "darwin"):
@@ -541,7 +563,10 @@ def main():
                     built = False
                 # Without a runner of these sources the setup is the one in QEMU (an earlier build's is not theirs).
                 args.qemu = args.qemu or not built
-            return setup(args.iso, args.setup_timeout, args.reset, qemu=args.qemu)
+            # The Windows assistant writes the key to this pipe. A terminal
+            # stays a terminal, and setup asks for the key itself.
+            key = None if sys.stdin.isatty() else sys.stdin.readline()
+            return setup(args.iso, args.setup_timeout, args.reset, product_key=key, qemu=args.qemu)
         if args.command == "import-user":
             user_assets(refresh=True)
             return 0

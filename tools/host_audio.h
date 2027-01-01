@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 // Only macOS asks for a permission before the microphone opens; Linux opens
 // it at once (PulseAudio, PipeWire or ALSA through SDL). Defining
 // NEO98_MICROPHONE_WITHOUT_PERMISSION compiles the Linux path on a Mac, for a
@@ -27,6 +28,16 @@
 
 namespace HostAudio
 {
+inline std::string &SelectedInputDevice()
+{
+    static std::string name;
+    return name;
+}
+inline std::string &SelectedOutputDevice()
+{
+    static std::string name;
+    return name;
+}
 // The microphone of the host, the wave input of the sound card
 // (src/sound.h, Sound::Input). It is an SDL capture device at the one input
 // format of the ring, mono 16 bit at 44.100 Hz; SDL converts from whatever
@@ -143,7 +154,8 @@ class Microphone
         want.callback = [](void *, unsigned char *stream, int bytes) {
             Sound::Microphone::Push((const short *)stream, (unsigned)bytes / 2);
         };
-        device = SDL_OpenAudioDevice(nullptr, 1, &want, &have, 0);
+        const std::string &wanted = SelectedInputDevice();
+        device = SDL_OpenAudioDevice(wanted.empty() ? nullptr : wanted.c_str(), 1, &want, &have, 0);
         if (!device)
         {
             fprintf(stderr, "SDL microphone: %s\n", SDL_GetError());
@@ -166,16 +178,28 @@ class Microphone
         if (lock) SDL_LockAudioDevice(device);
         else SDL_UnlockAudioDevice(device);
     }
+  public:
+    void SelectDevice(const char *name)
+    {
+        SelectedInputDevice() = name ? name : "";
+        if (device)
+        {
+            Stop();
+            Start();
+        }
+    }
 };
 
 class Device
 {
   public:
+    Microphone *active_mic = nullptr;
     // Registers this device with the mixer. Nothing is opened yet; the first
     // source that wants to play opens it. The microphone comes with it.
     void Install()
     {
         static Microphone microphone;
+        active_mic = &microphone;
         microphone.Install();
         Sound::Output output;
         output.owner = this;
@@ -225,7 +249,8 @@ class Device
         // program sounded like in the host.
         if (const char *path = getenv("NEO98_AUDIO_TAP"))
             if ((tap = fopen(path, "wb"))) setvbuf(tap, nullptr, _IONBF, 0);
-        device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+        const std::string &wanted = SelectedOutputDevice();
+        device = SDL_OpenAudioDevice(wanted.empty() ? nullptr : wanted.c_str(), 0, &want, &have, 0);
         if (!device)
         {
             fprintf(stderr, "SDL audio: %s\n", SDL_GetError());
@@ -251,6 +276,24 @@ class Device
         if (!device) return;
         if (lock) SDL_LockAudioDevice(device);
         else SDL_UnlockAudioDevice(device);
+    }
+  public:
+    void SelectOutput(const char *name)
+    {
+        SelectedOutputDevice() = name ? name : "";
+        refused = false;
+        if (device)
+        {
+            Stop();
+            Start();
+        }
+    }
+    void SelectInput(const char *name)
+    {
+        if (active_mic)
+            active_mic->SelectDevice(name);
+        else
+            SelectedInputDevice() = name ? name : "";
     }
 };
 } // namespace HostAudio

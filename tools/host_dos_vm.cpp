@@ -28,6 +28,9 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #ifdef __APPLE__
 #include <copyfile.h>
 #include <mach-o/dyld.h>
@@ -49,7 +52,11 @@
 #include <vector>
 
 #ifndef NEO98_DOSBOX_CORE
+#ifdef _WIN32
+#define NEO98_DOSBOX_CORE "build/dosbox-pure-host/lib/dosbox-pure.dll"
+#else
 #define NEO98_DOSBOX_CORE "build/dosbox-pure-host/lib/libdosbox-pure.dylib"
+#endif
 #endif
 #ifndef NEO98_DOS_CORE_ID
 #define NEO98_DOS_CORE_ID "unknown"
@@ -164,13 +171,37 @@ bool LoadDosCore(unsigned slot, Core &core, char *error, unsigned capacity)
         }
     }
 #endif
+#ifdef _WIN32
+    if (!library || !*library)
+    {
+        char executable[4096] = {};
+        const DWORD count = GetModuleFileNameA(nullptr, executable, sizeof executable);
+        if (count > 0 && count < sizeof executable)
+        {
+            const auto base = std::filesystem::path(executable).parent_path();
+            for (const char *relative : {"dosbox-pure.dll", "../dosbox-pure-host/lib/dosbox-pure.dll"})
+            {
+                const auto candidate = base / relative;
+                if (std::filesystem::is_regular_file(candidate)) { packaged = candidate.string(); break; }
+            }
+        }
+    }
+#endif
     if (!library || !*library) library = packaged.empty() ? NEO98_DOSBOX_CORE : packaged.c_str();
+#ifdef _WIN32
+    const char *temporary = getenv("TEMP");
+    if (!temporary || !*temporary) temporary = getenv("TMP");
+    char copy[1024];
+    snprintf(copy, sizeof copy, "%s\\neo98-dos-core-%d-%u.dll", temporary && *temporary ? temporary : ".", (int)getpid(), slot);
+    DeleteFileA(copy);
+#else
     const char *temporary = getenv("TMPDIR");
     char copy[1024];
     snprintf(copy, sizeof copy, "%s/neo98-dos-core-%d-%u.dylib", temporary && *temporary ? temporary : "/tmp", (int)getpid(), slot);
     for (char *p = copy; *p; ++p)
         if (p[0] == '/' && p[1] == '/') memmove(p, p + 1, strlen(p));
     unlink(copy);
+#endif
 #ifdef __APPLE__
     const bool copied = !copyfile(library, copy, nullptr, COPYFILE_DATA);
 #else
@@ -188,7 +219,9 @@ bool LoadDosCore(unsigned slot, Core &core, char *error, unsigned capacity)
         return false;
     }
     core.handle = dlopen(copy, RTLD_NOW | RTLD_LOCAL);
+#ifndef _WIN32
     unlink(copy);
+#endif
     if (!core.handle)
     {
         snprintf(error, capacity, "the DOS machine could not be loaded: %s", dlerror());

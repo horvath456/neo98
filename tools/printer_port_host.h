@@ -18,7 +18,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 namespace PrinterPortHost
 {
@@ -130,8 +132,9 @@ class Directory final : public PrinterPort::Sink
                 return "ps2pdf";
         }
         // Neo98.app started from the Finder has no Homebrew in its PATH, so
-        // Ghostscript is also looked for where Homebrew puts it.
-        for (const char *gs : {"gs", "/opt/homebrew/bin/gs", "/usr/local/bin/gs"})
+        // Ghostscript is also looked for where Homebrew puts it. On Windows
+        // the same converter is gswin64c or gswin32c when Ghostscript is installed.
+        for (const char *gs : {"gs", "gswin64c", "gswin32c", "/opt/homebrew/bin/gs", "/usr/local/bin/gs"})
         {
             const std::string out = "-sOutputFile=" + pdf;
             const char *argv[] = {gs, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite",

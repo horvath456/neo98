@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "linux_shared_memory.h"
 #include "session_dib_memory.h"
+#ifdef _WIN32
+extern "C" void neo98_aligned_free(void *block);
+#endif
 // New x86 ABI adapter for native GDI objects and implemented drawing paths.
 #include "x86_app.h"
 #include "win98_dc_information.h"
@@ -835,9 +838,9 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
 namespace
 {
 constexpr unsigned SessionDibBase = 0xa0000000u, SessionDibLimit = 0xb0000000u;
-// FEXCore shares whole host pages of 16 KiB; a block is
-// a multiple of that at a multiple of that, so no private guest page shares a
-// host page with it.
+// FEXCore shares whole host pages (16 KiB on Apple, 64 KiB on Windows); a
+// block is a multiple of that at a multiple of that, so no private guest page
+// shares a host page with it.
 constexpr unsigned SessionDibStep = SessionDibMemory::Alignment;
 struct SessionDib
 {
@@ -1030,7 +1033,11 @@ bool Application::AllocateSessionDib(unsigned bytes, Gdi::DibLease &lease)
 #if defined(__linux__) && defined(__x86_64__)
     if (!LinuxSharedMemory::Free(storage))
 #endif
+#ifdef _WIN32
+    neo98_aligned_free(storage);
+#else
     free(storage);
+#endif
     return false;
 }
 // CreateDIBSection with a section: the bits are the bytes of the view GDI

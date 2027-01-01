@@ -33,7 +33,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'third_party/unicorn'
 OUT = ROOT / 'build/unicorn-host'
-LIBRARY_NAME = 'libunicorn.2.dylib' if sys.platform == 'darwin' else 'libunicorn.so.2'
+LIBRARY_NAME = ('libunicorn.2.dylib' if sys.platform == 'darwin' else
+                'unicorn.dll' if sys.platform == 'win32' else 'libunicorn.so.2')
 CMAKE_ARGUMENTS = ['-DCMAKE_BUILD_TYPE=Release', '-DUNICORN_ARCH=x86', '-DBUILD_SHARED_LIBS=ON',
                    '-DUNICORN_BUILD_TESTS=OFF', '-DUNICORN_INSTALL=OFF',
                    f'-DCMAKE_C_FLAGS=-ffile-prefix-map={ROOT}=.',
@@ -757,6 +758,116 @@ PATCHES = {
 }
 
 
+def patch_translate_all_c_arm64_seh(text):
+    """Commit the code buffer from an ARM64 vectored handler.
+
+    The Windows trampoline is x86-64 machine code under _WIN64. Windows ARM64
+    also defines _WIN64, so the first touch of the reserved translation buffer
+    entered that trampoline as ARM64, never committed the page, and the fault
+    path recursed until the host stack was gone. The replacement loads the
+    engine and the handler from the closure and calls them with the ARM64
+    convention: ExceptionInfo in x0, the engine in x1.
+    """
+    marker = '''#ifdef _WIN64
+    ptr = closure;
+    *ptr = 0x48; // REX.w
+'''
+    if text.count(marker) != 1:
+        raise SystemExit('translate-all.c Windows trampoline form changed')
+    start = text.index(marker)
+    end = text.index('#endif\n\n    uc->seh_handle = AddVectoredExceptionHandler', start)
+    arm = r'''#if defined(__aarch64__)
+    /* NEO98: x86-64 trampoline bytes are not executable on Windows ARM64. */
+    {
+        static const uint32_t tramp[] = {
+            0xa9bf7bfd, /* stp x29, x30, [sp, #-16]! */
+            0x10003fe9, /* adr x9, .+2044; data sits 2048 bytes into the closure */
+            0xf9400521, /* ldr x1, [x9, #8] */
+            0xf9400930, /* ldr x16, [x9, #16] */
+            0xd63f0200, /* blr x16 */
+            0xa8c17bfd, /* ldp x29, x30, [sp], #16 */
+            0xd65f03c0, /* ret */
+        };
+        memcpy(closure, tramp, sizeof tramp);
+        (void)ptr;
+    }
+    memcpy(data + 0x8, (void *)&uc, 8);
+    memcpy(data + 0x10, (void *)&handler, 8);
+    FlushInstructionCache(GetCurrentProcess(), closure, CLOSURE_SIZE);
+#elif defined(_WIN64)
+'''
+    # Keep the original x86-64 and x86 trampolines after the ARM64 branch.
+    body = text[start + len('#ifdef _WIN64\n'):end]
+    result = text[:start] + arm + body + text[end:]
+    # Fix Unicorn's Windows lazy-commit handler bounds bug (base_end - base
+    # stayed 4 MiB even past right, failing VirtualAlloc at the end of the
+    # buffer) and page-align base down before committing.
+    old_commit = '''        if (left && base >= left && base < right) {
+            // It's our region
+            uint8_t* base_end = base + COMMIT_COUNT * 4096;
+            uint32_t size = COMMIT_COUNT * 4096;
+            if (base_end >= right) {
+                size = base_end - base;
+                // whoops, we are almost run out of memory! Commit all instead
+            }'''
+    new_commit = '''        if (left && base >= left && base < right) {
+            // It's our region
+            base = (uint8_t *)((uintptr_t)base & ~(uintptr_t)4095);
+            uint8_t* base_end = base + COMMIT_COUNT * 4096;
+            uint32_t size = COMMIT_COUNT * 4096;
+            if (base_end >= right) {
+                size = (uint32_t)(right - base);
+            }'''
+    if result.count(old_commit) != 1:
+        raise SystemExit('translate-all.c code_gen_buffer_handler form changed')
+    result = result.replace(old_commit, new_commit, 1)
+    old_veh = 'uc->seh_handle = AddVectoredExceptionHandler(0, (PVECTORED_EXCEPTION_HANDLER)closure);'
+    new_veh = 'uc->seh_handle = AddVectoredExceptionHandler(1, (PVECTORED_EXCEPTION_HANDLER)closure);'
+    if result.count(old_veh) != 1:
+        raise SystemExit('translate-all.c AddVectoredExceptionHandler form changed')
+    return result.replace(old_veh, new_veh, 1)
+
+
+def patch_tcg_target_inc_c_movi(text):
+    """Keep 64-bit immediates intact on a Windows host.
+
+    tcg_out_movi masks with 0xffffUL. unsigned long is 32 bits on Windows, so a
+    shift of that mask past bit 31 drops the high half of a helper address.
+    The generated call then jumps to the low 32 bits, which is what faulted
+    Unicorn execution on this ARM64 host. 0xffffull is 64 bits everywhere.
+    """
+    old = '0xffffUL'
+    new = '0xffffull'
+    if text.count(old) != 2:
+        raise SystemExit('aarch64 tcg_out_movi mask form changed')
+    return text.replace(old, new)
+
+
+def patch_os_win32_h(text):
+    """Keep Unicorn longjmp from unwinding through generated code.
+
+    x64 MinGW passes NULL to _setjmp so longjmp restores registers and leaves
+    the SEH frames alone. clang ARM64 defines __SEH__, so the default setjmp
+    is _setjmpex and longjmp walks every frame. Generated TCG code has no
+    function table, and that walk raises STATUS_BAD_FUNCTION_TABLE as soon as
+    a translated block returns through cpu_loop_exit. __mingw_setjmp and
+    __mingw_longjmp are the ARM64 pair that restore registers without unwinding.
+    """
+    old = '#define setjmp(env) _setjmp(env, NULL)'
+    new = ('#include <setjmp.h>\n'
+           '#if defined(__aarch64__)\n'
+           '#undef setjmp\n'
+           '#undef longjmp\n'
+           '#define setjmp(env) __mingw_setjmp(env)\n'
+           '#define longjmp __mingw_longjmp\n'
+           '#else\n'
+           '#define setjmp(env) _setjmp(env, NULL)\n'
+           '#endif')
+    if old not in text:
+        raise SystemExit('os-win32.h setjmp form changed')
+    return text.replace(old, new, 1)
+
+
 def patched_sources(without=()):
     """The patched text of every file this build changes, keyed by relative path.
 
@@ -773,6 +884,13 @@ def patched_sources(without=()):
             continue
         for name, function in files.items():
             texts[name] = function(texts.get(name) or (SOURCE / name).read_text())
+    if sys.platform == 'win32':
+        name = 'qemu/include/sysemu/os-win32.h'
+        texts[name] = patch_os_win32_h((SOURCE / name).read_text())
+        name = 'qemu/accel/tcg/translate-all.c'
+        texts[name] = patch_translate_all_c_arm64_seh(texts.get(name) or (SOURCE / name).read_text())
+        name = 'qemu/tcg/aarch64/tcg-target.inc.c'
+        texts[name] = patch_tcg_target_inc_c_movi((SOURCE / name).read_text())
     return texts
 
 
@@ -802,7 +920,9 @@ def clone_tree(target):
     # shares main's imports), cp -R would copy the link, and the patches would
     # then be written into the pinned source itself.
     origin = SOURCE.resolve()
-    if subprocess.run(['cp', '-Rc', str(origin), str(target)], capture_output=True).returncode:
+    if sys.platform == 'win32':
+        shutil.copytree(origin, target, symlinks=False)
+    elif subprocess.run(['cp', '-Rc', str(origin), str(target)], capture_output=True).returncode:
         subprocess.run(['cp', '-R', str(origin), str(target)], check=True, capture_output=True)
     if target.is_symlink() or target.resolve() == origin:
         raise SystemExit(f'{target} is not a copy of {origin}; refusing to patch the pinned source')
@@ -834,7 +954,23 @@ def library(force=False, without=()):
     jobs = os.environ.get('NEO98_NATIVE_JOBS', '4')
     subprocess.run(['cmake', '--build', str(build), '--parallel', jobs], check=True, env=environment, cwd=ROOT)
     result.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(build / LIBRARY_NAME, result)
+    built = build / LIBRARY_NAME
+    if not built.exists() and sys.platform == 'win32':
+        for candidate in (build / 'libunicorn.dll', build / 'unicorn.dll', build / 'libunicorn.dll.a'):
+            if candidate.exists() and candidate.suffix == '.dll':
+                built = candidate
+                break
+        else:
+            found = list(build.rglob('*.dll'))
+            dlls = [p for p in found if 'unicorn' in p.name.lower()]
+            if dlls:
+                built = dlls[0]
+    shutil.copy2(built, result)
+    if sys.platform == 'win32':
+        for extra in (build / 'libunicorn.dll.a', build / 'unicorn.dll.a'):
+            if extra.exists():
+                shutil.copy2(extra, result.parent / extra.name)
+                break
     if sys.platform == 'darwin':
         # The runners link with -rpath on this directory, so the library has to
         # name itself the way the loader will look it up.

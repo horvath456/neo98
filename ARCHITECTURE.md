@@ -1,8 +1,8 @@
 # How Neo98 works
 
 A Windows 98 program needs three things: its own code in memory, the Windows
-system around it, and a PC underneath. Neo98 provides all three on a Mac
-and on a Linux PC, without booting Windows. This page explains the main parts and where they
+system around it, and a PC underneath. Neo98 provides all three on a Mac,
+on a Linux PC and on Windows 11 ARM64, without booting Windows. This page explains the main parts and where they
 live in the source.
 
 ## Loading a program
@@ -15,9 +15,10 @@ dialogs, menus and icons are read from the same files.
 
 ## Running x86 code
 
-On the Mac, FEX translates the program's x86 code to ARM64 in blocks and
-caches the result (`tools/host_fex_cpu.cpp`). Unicorn, which is based on
-QEMU, runs 16-bit code and serves as a second backend for 32-bit code.
+On the Mac and on Windows 11 ARM64, FEX translates the program's x86 code to
+ARM64 in blocks and caches the result (`tools/host_fex_cpu.cpp`). Unicorn,
+which is based on QEMU, runs 16-bit code and serves as a second backend for
+32-bit code.
 A 64-bit Raspberry Pi uses the same two
 ([docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md)); what they need of the system
 below is in `tools/host_fex_platform.h`.
@@ -33,6 +34,12 @@ sit behind one interface, `X86::Cpu` in
 When a program calls a Windows function that Neo98 implements, execution
 leaves the translated code and continues in C++. Guest addresses are always
 32 bits wide, and no Windows handle ever exposes a pointer of the host.
+
+The guest processor stays x86, which is the instruction set Windows 98
+programs run. CPUID vendor, family, model and stepping describe that x86
+processor. The vendor and processor name Windows 98 displays in System
+Properties are the vendor and name the host reports for its own processor.
+The CPUID brand string is that same host name.
 
 ## Which parts of Windows are Neo98's own
 
@@ -71,23 +78,28 @@ done in software, the way Windows 98's own display drivers did it. Direct3D,
 OpenGL and Glide go to the GPU through one interface, `Gpu::Backend` in
 `src/gpu_backend.h`: on the Mac through Metal (`tools/host_metal.mm`), with
 Direct3D shaders translated to the Metal shading language
-(`src/d3d_shader_msl.cpp`), on Linux through Vulkan (`tools/host_vulkan.cpp`).
+(`src/d3d_shader_msl.cpp`), on Linux and on Windows through Vulkan (`tools/host_vulkan.cpp`).
 
 A picture the GPU drew stays there as long as no program reads its bytes. For
 a full-screen program on Linux it then goes to the screen without a copy
 through memory (`tools/vulkan_present.h`): into the X11 window, or, in
-`neo98-kms`, as a buffer the display shows as it is. Where the pointer, a gamma
+`neo98-kms`, as a buffer the display shows as it is. On Windows the same
+path presents into the host window (`HostVulkan::AttachWin32`). Where the pointer, a gamma
 ramp or an overlay lies over it, and where the display does not take the
 buffer, the picture is read back and drawn by the CPU.
 `NEO98_VULKAN_PRESENT=copy` always does that.
 
 Sound from all programs is mixed in `src/sound*` and played through SDL. SDL
-also provides the window and input. The menu bar is native on both: AppKit on
-the Mac (`tools/host_menu.mm`), GTK on Linux (`tools/host_gtk_linux.h`).
+also provides the window and input. The menu bar is native: AppKit on
+the Mac (`tools/host_menu.mm`), GTK on Linux (`tools/host_gtk_linux.h`),
+Win32 on Windows (`tools/windows_host_ui.cpp`).
 
 ## Drives, registry and machines
 
-Drive C: and any other drive is a normal folder on the host. The registry
+Drive C: and any other hard disk is a normal folder on the host. A CD-ROM
+is an ISO image, a CUE sheet with its track files, or a folder. On Windows,
+Linux and the Mac the host can insert or eject that disc while Windows 98
+is running. The registry
 starts from the hives in `C:\WINDOWS`, and Neo98 writes changes into a
 journal file next to the drive instead of rewriting the hives. Programs of
 the host may write into a drive's folder while Windows runs;
@@ -107,7 +119,8 @@ property pages.
 
 On the Mac, programs compiled for Windows on ARM run directly on the
 processor, right next to x86 programs on the same desktop. [docs/ARM64-APPS.md](docs/ARM64-APPS.md)
-explains how that works and how to build such programs.
+explains how that works and how to build such programs. The Windows and
+Linux hosts run the x86 and 16-bit programs of Windows 98.
 
 ## Finding your way around
 
@@ -120,8 +133,9 @@ explains how that works and how to build such programs.
 | `src/win98_*` | Windows 98 behavior that doesn't depend on the host |
 | `src/virtual_memory.*`, `src/x86_memory.cpp` | Memory reservations and page protection |
 | `src/files.*`, `src/registry*` | Drives, files and the registry |
-| `tools/neo98_host.cpp`, `tools/host_*` | The Mac side and what both hosts share: window, menus, input, sound, graphics, devices |
+| `tools/neo98_host.cpp`, `tools/host_*` | The Mac side and what the hosts share: window, menus, input, sound, graphics, devices |
 | `tools/neo98_linux.cpp`, `tools/linux_*`, `tools/host_*_linux.h` | The Linux side |
+| `tools/neo98_windows.cpp`, `tools/windows_*`, `src/win32/` | The Windows ARM64 side |
 | `tools/mac_app.py`, `tools/linux_app.py`, `tools/native_app.py` | Building the host and the app |
 | `sdk/` | The SDK for native ARM64 Windows programs |
 | `tools/test_*.py` | Tests |

@@ -3,7 +3,7 @@
 #include <new>
 #include <stddef.h>
 #include <stdlib.h>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <unistd.h>
 #endif
 #include "gdi_state.h"

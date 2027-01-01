@@ -55,7 +55,8 @@ LIBRARY_NAME = 'libdosbox-pure.a'
 # The same objects as a dynamic library that exports the libretro entry points
 # and the shared state alone. The host loads one copy of it per DOS session,
 # because the core keeps its machine in globals.
-DYLIB_NAME = 'libdosbox-pure.so' if sys.platform.startswith('linux') else 'libdosbox-pure.dylib'
+DYLIB_NAME = ('dosbox-pure.dll' if sys.platform == 'win32' else
+              'libdosbox-pure.so' if sys.platform.startswith('linux') else 'libdosbox-pure.dylib')
 EXPORTS = ['_retro_set_environment', '_retro_set_video_refresh', '_retro_set_audio_sample',
            '_retro_set_audio_sample_batch', '_retro_set_input_poll', '_retro_set_input_state', '_retro_init',
            '_retro_deinit', '_retro_load_game', '_retro_unload_game', '_retro_run', '_retro_get_system_av_info',
@@ -88,11 +89,16 @@ FLAGS = ['-std=gnu++11', '-O2', '-flto', '-DNDEBUG', '-fomit-frame-pointer', '-f
 # exception that ends a DOS machine whose program still runs
 # (Neo98DosShutdown) ended the whole host instead.
 MACHINE_FLAGS = ['-fno-omit-frame-pointer'] if sys.platform == 'darwin' and platform.machine() == 'x86_64' else []
-if sys.platform.startswith('linux'):
+if sys.platform.startswith('linux') or sys.platform == 'win32':
     sys.path.insert(0, str(ROOT))
     import neo98
     CXX = shutil.which('clang++', path=neo98.tool_environment()['PATH'])
     FLAGS += ['-fPIC']
+if sys.platform == 'win32':
+    DYLIB_NAME = 'dosbox-pure.dll'
+    if platform.machine().lower() in ('arm64', 'aarch64'):
+        FLAGS += ['-ffixed-x18']
+    FLAGS += ['-DWIN32', '-D_WIN32', '-include', str(ROOT / 'tools/dosbox_windows_prelude.h')]
 
 
 def replace_once(text, marker, replacement):
@@ -1078,6 +1084,18 @@ static inline void dyn_mem_execute(void) {}
 static inline void dyn_cache_invalidate(const void *start, size_t size) { __builtin___clear_cache((char *)start, (char *)start + size); }
 #endif
 '''
+if sys.platform == 'win32':
+    JIT_HELPERS = JIT_HELPERS.replace(
+        'static inline void dyn_cache_invalidate(const void *start, size_t size) { sys_icache_invalidate(const_cast<void *>(start), size); }\n#else',
+        'static inline void dyn_cache_invalidate(const void *start, size_t size) { sys_icache_invalidate(const_cast<void *>(start), size); }\n'
+        '#elif defined(_WIN32)\n'
+        '#include <windows.h>\n'
+        'static inline void dyn_mem_write(void) {}\n'
+        'static inline void dyn_mem_execute(void) {}\n'
+        'static inline void dyn_cache_invalidate(const void *start, size_t size) {\n'
+        '    FlushInstructionCache(GetCurrentProcess(), start, size);\n'
+        '}\n#else',
+        1)
 
 
 def patch_dyn_cache(text):
@@ -1165,17 +1183,18 @@ def patch_decoder(text):
 def patch_armv8(text):
     """The instruction cache after each block through the call of macOS; the
     DC CIVAC/IC IVAU loop of the backend is written for Linux."""
+    guard = '#if defined(DBP_NEO98_MAP_JIT) || defined(_WIN32)' if sys.platform == 'win32' else '#if defined(DBP_NEO98_MAP_JIT)'
     return replace_once(text, '''static void cache_block_closing(const Bit8u* block_start,Bitu block_size) {
 	//flush cache
 	cache_flush((char *)block_start, (char *)(block_start+block_size));
-}''', '''static void cache_block_closing(const Bit8u* block_start,Bitu block_size) {
+}''', f'''static void cache_block_closing(const Bit8u* block_start,Bitu block_size) {{
 	//flush cache
-#if defined(DBP_NEO98_MAP_JIT)
+{guard}
 	dyn_cache_invalidate(block_start, block_size); // NEO98
 #else
 	cache_flush((char *)block_start, (char *)(block_start+block_size));
 #endif
-}''')
+}}''')
 
 
 def patch_voodoo(text):
@@ -2013,7 +2032,7 @@ EXTRA['neo98_resume.h'] = ROOT / 'tools/dosbox_pure_resume.h'
 EXTRA['neo98_resume.inc'] = ROOT / 'tools/dosbox_pure_resume.inc'
 INCLUDED_BY['neo98_resume.inc'] = 'src/cpu/callback.cpp'
 EXTRA['neo98_dynrec_unwind.h'] = ROOT / ('tools/dosbox_pure_dynrec_unwind_linux.h'
-                                         if sys.platform != 'darwin' and platform.machine() in ('aarch64', 'arm64')
+                                         if sys.platform.startswith('linux') and platform.machine().lower() in ('aarch64', 'arm64')
                                          else 'tools/dosbox_pure_dynrec_unwind.h')
 INCLUDED_BY['neo98_dynrec_unwind.h'] = 'src/cpu/core_dynrec.cpp'
 EXPORTS += ['_DBP_Neo98ResumeSize', '_DBP_Neo98ResumeSave', '_DBP_Neo98ResumeLoad', '_DBP_Neo98ResumeLegacySafe']
@@ -2441,7 +2460,7 @@ def sources():
     src/*/*.cpp and src/*/*/*.cpp, relative to the tree."""
     names = []
     for pattern in ('*.cpp', 'src/*.cpp', 'src/*/*.cpp', 'src/*/*/*.cpp'):
-        names += [str(p.relative_to(SOURCE)) for p in SOURCE.glob(pattern)]
+        names += [p.relative_to(SOURCE).as_posix() for p in SOURCE.glob(pattern)]
     return sorted(names)
 
 
@@ -2581,7 +2600,9 @@ def clone_tree(target):
     # that shares main's imports), cp -R would copy the link, and the patches
     # would then be written into the pinned source itself.
     origin = SOURCE.resolve()
-    if subprocess.run(['cp', '-Rc', str(origin), str(target)], capture_output=True).returncode:
+    if sys.platform == 'win32':
+        shutil.copytree(origin, target)
+    elif subprocess.run(['cp', '-Rc', str(origin), str(target)], capture_output=True).returncode:
         subprocess.run(['cp', '-R', str(origin), str(target)], check=True, capture_output=True)
     if target.is_symlink() or target.resolve() == origin:
         raise SystemExit(f'{target} is not a copy of {origin}; refusing to patch the pinned source')
@@ -2652,20 +2673,27 @@ def library(force=False, jobs=None):
     result.parent.mkdir(parents=True, exist_ok=True)
     if result.exists():
         result.unlink()
-    archiver = 'llvm-ar' if sys.platform.startswith('linux') else 'ar'
+    archiver = 'llvm-ar' if sys.platform.startswith('linux') or sys.platform == 'win32' else 'ar'
     subprocess.run([archiver, 'rcs', str(result), *map(str, built)], check=True,
                    env=neo98.tool_environment() if sys.platform.startswith('linux') else environment)
     dylib = OUT / 'lib' / DYLIB_NAME
     exports = OUT / 'lib' / 'exports.txt'
-    if sys.platform.startswith('linux'):
+    if sys.platform.startswith('linux') or sys.platform == 'win32':
         exports.write_text('{ global: ' + ' '.join(name[1:] + ';' for name in EXPORTS) + ' local: *; };\n')
     else:
         exports.write_text('\n'.join(EXPORTS) + '\n')
-    temporary = dylib.with_suffix(f'.{os.getpid()}.dylib')
-    link_flags = ['-shared', '-fuse-ld=lld', '-Wl,-Bsymbolic', '-Wl,--version-script=' + str(exports)] if sys.platform.startswith('linux') else [
-        '-dynamiclib', '-Wl,-exported_symbols_list,' + str(exports), '-install_name', '@rpath/' + DYLIB_NAME]
-    subprocess.run([CXX, *link_flags, '-pthread', '-flto', '-O2', *map(str, built), '-o', str(temporary)], check=True,
-                   env=neo98.tool_environment() if sys.platform.startswith('linux') else environment)
+    temporary = dylib.with_name(f'{dylib.stem}.{os.getpid()}{dylib.suffix}')
+    if sys.platform == 'win32':
+        link_flags = ['-shared', '-fuse-ld=lld', '-Wl,--export-all-symbols']
+    elif sys.platform.startswith('linux'):
+        link_flags = ['-shared', '-fuse-ld=lld', '-Wl,-Bsymbolic', '-Wl,--version-script=' + str(exports)]
+    else:
+        link_flags = ['-dynamiclib', '-Wl,-exported_symbols_list,' + str(exports), '-install_name', '@rpath/' + DYLIB_NAME]
+    link_libs = ['-lws2_32', '-lwinmm'] if sys.platform == 'win32' else []
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from native_build import run_tool
+    run_tool([CXX, *link_flags, '-pthread', '-flto', '-O2', *map(str, built), *link_libs, '-o', str(temporary)], check=True,
+             env=neo98.tool_environment() if sys.platform.startswith('linux') or sys.platform == 'win32' else environment)
     os.replace(temporary, dylib)
     stamp_path.write_text(json.dumps({'identity': want,
                                       'version': json.loads((SOURCE / 'neo98-import.json').read_text())['version'],

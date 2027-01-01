@@ -1,0 +1,38 @@
+NEO98: the Windows host publishes the processor name Windows reports.
+CPUID brand leaves use that name instead of the short MIDR label.
+
+diff --git a/FEXCore/Source/Interface/Core/CPUID.cpp b/FEXCore/Source/Interface/Core/CPUID.cpp
+--- a/FEXCore/Source/Interface/Core/CPUID.cpp
++++ b/FEXCore/Source/Interface/Core/CPUID.cpp
+@@ -21,6 +21,9 @@
+ #include "git_version.h"
+ 
+ #include <cstring>
++#ifdef _WIN32
++#include <cstdlib>
++#endif
+ 
+ namespace FEXCore {
+ namespace ProductNames {
+@@ -408,11 +411,22 @@
+         PerCPUData[i].ProductName = MIDROption->ProductName ?: ProductNames::ARM_UNKNOWN;
+       } else {
+         PerCPUData[i].ProductName = ProductNames::ARM_UNKNOWN;
+       }
+     }
+   }
++#ifdef _WIN32
++  // The embedder copies the name Windows reports into NEO98_CPU_BRAND.
++  // CPUID brand leaves return 48 bytes, so a longer name is shortened here.
++  if (const char* brand = getenv("NEO98_CPU_BRAND"); brand && brand[0]) {
++    static char published[49];
++    strncpy(published, brand, 48);
++    published[48] = 0;
++    for (auto& Data : PerCPUData)
++      Data.ProductName = published;
++  }
++#endif
+ }
+ 
+ #else
+ uint64_t GetCycleCounterFrequency() {

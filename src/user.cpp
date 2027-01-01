@@ -855,7 +855,7 @@ static void ExposeFrame(Window &w, const Gdi::RECT *exposed, unsigned count, con
 Gdi::POINT Origin(const Window &w,unsigned depth=0);
 void FreeWindowDCs(Window &w);
 // Paint tracing is enabled with NEO98_TRACE_PAINT.
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 static const bool trace_paint = getenv("NEO98_TRACE_PAINT") != nullptr;
 #define USER_TRACE(...) do { if (trace_paint) fprintf(stderr, __VA_ARGS__); } while (0)
 #else
@@ -8256,6 +8256,17 @@ bool Render()
     // lock. Leave the request pending.
     if(ScreenLockedElsewhere(CurrentProcess(),CurrentThread()))return false;
     SettleGeometry();
+    // Drain any uncovered windows marked by SettleGeometry outside SetWindowPos
+    // so guest threads (such as Explorer's desktop) wake and erase immediately.
+    unsigned due[64];
+    const unsigned found = TakeSyncPaints(due, 64);
+    for (unsigned i = 0; i < found; ++i)
+    {
+        const HWND hwnd = due[i];
+        if (!IsWindow(hwnd) || !IsVisible(hwnd) || SyncPaintPosted(hwnd)) continue;
+        SetSyncPaintPosted(hwnd, true);
+        PostMessage(hwnd, 0x88, 0, 0);
+    }
     // USER paints in every display mode, clipped to visible regions. An
     // exclusive DirectDraw window covers the screen, leaving no visible area
     // for other windows.

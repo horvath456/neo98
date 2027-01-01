@@ -32,6 +32,9 @@
 #include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include "../src/win32/neo98_win32.h"
+#endif
 
 namespace HostComm
 {
@@ -275,7 +278,11 @@ class Ports
     }
     void ConnectDevice(Port &p)
     {
+#ifdef _WIN32
+        const int fd = neo98_com_open(p.endpoint.c_str());
+#else
         const int fd = open(p.endpoint.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+#endif
         if (fd < 0) return;
         p.fd = fd;
         p.device = true;

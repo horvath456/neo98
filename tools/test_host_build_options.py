@@ -97,7 +97,7 @@ class HostBuildOptions(unittest.TestCase):
 
     def test_unsupported_architecture_rejected(self):
         self.host('linux', 'riscv64')
-        with self.assertRaisesRegex(RuntimeError, 'Linux x86_64 or Linux ARM64'):
+        with self.assertRaisesRegex(RuntimeError, 'Windows ARM64 or Windows x64'):
             options.resolve()
 
     def test_build_only_forwards_options(self):

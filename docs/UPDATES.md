@@ -85,7 +85,7 @@ version removes it.
 | File | What it does |
 | --- | --- |
 | `tools/update_app.py` | asks, downloads, verifies and exchanges; runs with the Python in the package |
-| `tools/host_update.h` | decides when, at the start and in the main loop of both hosts |
+| `tools/host_update.h` | decides when, at the start and in the main loop of the Mac and Linux hosts. The Windows host does not update itself yet |
 | `tools/make_update_feed.py` | writes `latest.json` in the release workflow |
 | `tools/test_update_app.py` | tests both with small stand-in packages |
 | `tools/test_update_package.py` | updates a real package from one version to the next |

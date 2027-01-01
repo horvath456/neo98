@@ -1,0 +1,48 @@
+NEO98: the Windows host reports one guest processor, but
+GetCurrentProcessorNumber is the Snapdragon core the thread happens
+to run on. CPUID brand leaves then index past the one-entry CPU table
+and read a freed product-name pointer.
+
+diff --git a/FEXCore/Source/Interface/Core/CPUID.cpp b/FEXCore/Source/Interface/Core/CPUID.cpp
+--- a/FEXCore/Source/Interface/Core/CPUID.cpp
++++ b/FEXCore/Source/Interface/Core/CPUID.cpp
+@@ -103,7 +103,12 @@
+ static uint32_t GetCPUID_Syscall() {
+   uint32_t CPU {};
+   FHU::Syscalls::getcpu(&CPU, nullptr);
++#ifdef _WIN32
++  // NEO98: one guest processor. The host core number is not a guest CPU index.
++  return 0;
++#else
+   return CPU;
++#endif
+ }
+ 
+ struct CPUFamily {
+@@ -1133,6 +1138,8 @@
+ 
+ FEXCore::CPUID::FunctionResults CPUIDEmu::Function_8000_0002h(uint32_t Leaf, uint32_t CPU) const {
+   FEXCore::CPUID::FunctionResults Res {};
++  if (CPU >= PerCPUData.size())
++    CPU = 0;
+   auto& Data = PerCPUData[CPU];
+   memcpy(&Res, Data.ProductName, std::min(strlen(Data.ProductName), sizeof(FEXCore::CPUID::FunctionResults)));
+   return Res;
+@@ -1140,6 +1147,8 @@
+ 
+ FEXCore::CPUID::FunctionResults CPUIDEmu::Function_8000_0003h(uint32_t Leaf, uint32_t CPU) const {
+   FEXCore::CPUID::FunctionResults Res {};
++  if (CPU >= PerCPUData.size())
++    CPU = 0;
+   auto& Data = PerCPUData[CPU];
+   const auto RemainingStringSize = std::max<ssize_t>(0, strlen(Data.ProductName) - 16);
+   memcpy(&Res, Data.ProductName + 16, std::min<size_t>(RemainingStringSize, sizeof(FEXCore::CPUID::FunctionResults)));
+@@ -1148,6 +1157,8 @@
+ 
+ FEXCore::CPUID::FunctionResults CPUIDEmu::Function_8000_0004h(uint32_t Leaf, uint32_t CPU) const {
+   FEXCore::CPUID::FunctionResults Res {};
++  if (CPU >= PerCPUData.size())
++    CPU = 0;
+   auto& Data = PerCPUData[CPU];
+   const auto RemainingStringSize = std::max<ssize_t>(0, strlen(Data.ProductName) - 32);
+   memcpy(&Res, Data.ProductName + 32, std::min<size_t>(RemainingStringSize, sizeof(FEXCore::CPUID::FunctionResults)));

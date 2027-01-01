@@ -14,7 +14,7 @@
 #include "x86_app.h"
 #include "x86_state_parts.h"
 #include "linux_shared_memory.h"
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <string.h>
 #include <sys/mman.h>
 #endif
@@ -22,7 +22,7 @@ namespace X86
 {
 namespace
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 // On a host with an MMU the host bytes of a block lie in one reserved window
 // at the offset of the block's guest address. Two blocks next to each other in
 // the guest are then next to each other in the host too, and an engine whose
@@ -365,7 +365,7 @@ bool Application::HoldsSessionBlock(const SessionBlock &block) const
 // of them in one host page do not contradict each other. ~0 without room.
 unsigned Application::SessionImageWindow(unsigned base, unsigned bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     const unsigned size = (bytes + (Granularity - 1)) & ~(Granularity - 1);
     if (!size || size > Win98SessionArena::SharedArena) return ~0u;
     // The end of the block in the way, zero when there is none.
@@ -415,7 +415,7 @@ Application::SessionBlock *Application::CreateSessionBlock(unsigned kind, unsign
         // guest address does, with a granule to spare on both sides: a host
         // with larger pages than the guest's 4 KiB (FEXCore on Apple silicon) shares whole host pages, and each of them then
         // maps the right bytes to the right guest addresses.
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
         unsigned char *storage = nullptr, *host = WindowStorage(window ? window : address, size);
         if (!host) return nullptr;
 #else
@@ -836,7 +836,7 @@ void Application::ShareImageSections(unsigned module)
     // Where the image lies in the window of the host: with the sections of it
     // the session already has.
     unsigned window = InSharedArena(base) ? base : ~0u;
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     for (unsigned i = 0; i < count && window == ~0u; ++i)
     {
         char name[NameBytes];

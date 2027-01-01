@@ -45,12 +45,17 @@ def run_logged(command):
 def machine_runs(drive_c):
     """Whether a host already runs on this drive C: (tools/host_single.h): it
     holds a lock on the file <folder>.host-lock beside the folder."""
-    import fcntl
     lock = Path(str(Path(drive_c).resolve()) + '.host-lock')
     try:
         with lock.open('r') as handle:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if sys.platform == 'win32':
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 return True
     except OSError:
@@ -153,7 +158,8 @@ def main():
         drives.append('--no-registry-file')
     from app_programs import application
     from native_app import build_host
-    binary = ROOT / 'build/native-app/neo98-host' if args.no_build else build_host(vulkan=gpu == 'vulkan')
+    built = ROOT / 'build/native-app' / ('neo98-host.exe' if sys.platform == 'win32' else 'neo98-host')
+    binary = built if args.no_build else build_host(vulkan=gpu == 'vulkan')
     if args.game_machine:
         command = [str(binary), '--game-machine', args.game_machine]
         if args.scale is not None: command += ['--scale', str(args.scale)]
@@ -189,7 +195,7 @@ def main():
         command.append('--seamless')
     if args.no_seamless:
         command.append('--no-seamless')
-    platform = {'linux-x64': 'Linux x64', 'linux-arm64': 'Linux ARM64'}.get(target, 'macOS')
+    platform = {'linux-x64': 'Linux x64', 'linux-arm64': 'Linux ARM64', 'windows-arm64': 'Windows ARM64', 'windows-x64': 'Windows x64'}.get(target, 'macOS')
     menu_hint = 'Ctrl+Shift+M opens the machine menu.' if sys.platform.startswith('linux') else 'Use the Machine menu for restart, media and reports.'
     print(hint if args.exe else
           f"Windows 98 {entry['window']} in a {platform} host window. {menu_hint} Close the window to exit.", flush=True)

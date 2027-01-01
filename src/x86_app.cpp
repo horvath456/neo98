@@ -4,6 +4,9 @@
 #include "win98_nonclient.h"
 #include "win16_machine.h"
 #include "linux_shared_memory.h"
+#ifdef _WIN32
+extern "C" void neo98_aligned_free(void *block);
+#endif
 #include "pc_vga.h"
 #include "arm64_cpu.h"
 #include "arm64_machine.h"
@@ -2363,8 +2366,12 @@ Application::~Application()
 #if defined(__linux__) && defined(__x86_64__)
     if (system_vm_shared) LinuxSharedMemory::Free(system_vm_storage);
     else free(system_vm_storage);
-#elif defined(__APPLE__) || defined(__linux__)
+#elif defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
+#ifdef _WIN32
+    neo98_aligned_free(system_vm_storage);
+#else
     free(system_vm_storage);
+#endif
 #else
     delete[] system_vm_storage;
 #endif

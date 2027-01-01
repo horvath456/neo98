@@ -41,14 +41,27 @@
 #include <cstdint>
 #include <dirent.h>
 #include <fcntl.h>
+#include <filesystem>
 #include <spawn.h>
 #include <string>
 #include <sys/file.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <vector>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
+#ifdef CopyFile
+#undef CopyFile
+#endif
+
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 namespace HostGameMachine
 {
@@ -78,6 +91,8 @@ inline std::string Leaf(const std::string &path)
 inline std::string Launcher(const std::string &folder) { return folder + "/" + Leaf(folder) +
 #ifdef __APPLE__
     ".app";
+#elif defined(_WIN32)
+    ".cmd";
 #else
     ".desktop";
 #endif
@@ -219,7 +234,7 @@ inline std::vector<Entry> List(const std::string &machine)
 inline std::string Resolve(const std::string &given, const std::string &machine)
 {
     HostSettings::Settings settings;
-    if (given.find('/') != std::string::npos)
+    if (given.find('/') != std::string::npos || given.find('\\') != std::string::npos)
     {
         std::string folder = given;
         while (folder.size() > 1 && folder.back() == '/')
@@ -466,7 +481,10 @@ inline std::string LauncherScript(const std::string &folder)
 }
 inline bool WriteLauncher(const std::string &folder, const std::string &executable)
 {
-#ifndef __APPLE__
+#ifdef _WIN32
+    const std::string command = "@echo off\r\n\"" + executable + "\" --game-machine \"" + folder + "\"\r\n";
+    return WriteText(folder + "/" + Leaf(folder) + ".cmd", command, 0755);
+#elif !defined(__APPLE__)
     const auto quote = [](const std::string &text) {
         std::string value = "\"";
         for (char c : text) { if (c == '\\' || c == '"' || c == '`' || c == '$') value += '\\'; value += c; if (c == '%') value += '%'; }
@@ -529,6 +547,19 @@ inline bool WriteLauncher(const std::string &folder, const std::string &executab
 // Whether the launcher of this folder starts `executable` with this folder.
 inline bool LauncherCurrent(const std::string &folder, const std::string &executable)
 {
+#ifdef _WIN32
+    std::string text;
+    if (FILE *file = fopen(Launcher(folder).c_str(), "r"))
+    {
+        char block[4096];
+        size_t got;
+        while ((got = fread(block, 1, sizeof block, file)) > 0)
+            text.append(block, got);
+        fclose(file);
+    }
+    const std::string command = "@echo off\r\n\"" + executable + "\" --game-machine \"" + folder + "\"\r\n";
+    return text == command;
+#else
     std::string text;
     if (FILE *file = fopen((Launcher(folder) + "/Contents/MacOS/spielmaschine").c_str(), "r"))
     {
@@ -541,6 +572,7 @@ inline bool LauncherCurrent(const std::string &folder, const std::string &execut
     char target[PATH_MAX] = {};
     const ssize_t length = readlink(LauncherProgram(folder).c_str(), target, sizeof target - 1);
     return text == LauncherScript(folder) && length > 0 && executable == std::string(target, size_t(length));
+#endif
 }
 // The command line that starts the game machine of a folder: through the
 // link of its launcher, so the host is a program of that bundle; with the
@@ -555,6 +587,34 @@ inline std::vector<std::string> StartLine(const std::string &folder, const std::
 // not start.
 inline int Run(const std::vector<std::string> &line)
 {
+#ifdef _WIN32
+    if (line.size() == 3 && (line[0] == "/bin/rm" || line[0] == "rm") && line[1] == "-rf")
+    {
+        std::error_code error;
+        std::filesystem::remove_all(line[2], error);
+        return error ? -1 : 0;
+    }
+    if (line.empty())
+        return -1;
+    std::string command;
+    for (size_t i = 0; i < line.size(); ++i)
+    {
+        if (i) command += ' ';
+        command += '"' + line[i] + '"';
+    }
+    STARTUPINFOA startup{};
+    startup.cb = sizeof startup;
+    PROCESS_INFORMATION process{};
+    std::string mutable_command = command;
+    if (!CreateProcessA(line[0].c_str(), mutable_command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process))
+        return -1;
+    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(process.hProcess, &code);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return int(code);
+#else
     std::vector<char *> arguments;
     for (const auto &word : line)
         arguments.push_back(const_cast<char *>(word.c_str()));
@@ -567,6 +627,7 @@ inline int Run(const std::vector<std::string> &line)
     {
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
 }
 
 struct Request
@@ -606,7 +667,7 @@ inline std::string SuggestedName(const std::string &program, const std::string &
 }
 // A copy of one file (HostVolume::CopyFile: a block clone where the medium
 // can, the bytes else).
-inline bool Copy(const std::string &from, const std::string &to) { return HostVolume::CopyFile(from, to); }
+inline bool Copy(const std::string &from, const std::string &to) { return (HostVolume::CopyFile)(from, to); }
 // The line of a directory's sidecar.neo98-index for one name (tools/host_volume.h),
 // with its newline; empty when the sidecar has none.
 inline std::string SidecarRecord(const std::string &directory, const std::string &name)
@@ -784,6 +845,30 @@ inline bool Spawn(std::vector<std::string> line, const std::vector<std::string> 
     for (auto &word : line)
         arguments.push_back(word.data());
     arguments.push_back(nullptr);
+#ifdef _WIN32
+    std::string command, block;
+    for (size_t i = 0; i < line.size(); ++i)
+    {
+        if (i) command += ' ';
+        command += '"' + line[i] + '"';
+    }
+    for (const auto &variable : kept)
+    {
+        block.append(variable);
+        block.push_back('\0');
+    }
+    block.push_back('\0');
+    STARTUPINFOA startup{};
+    startup.cb = sizeof startup;
+    PROCESS_INFORMATION process{};
+    std::string mutable_command = command;
+    if (!CreateProcessA(line.empty() ? nullptr : line[0].c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+                        DETACHED_PROCESS, block.data(), nullptr, &startup, &process))
+        return false;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+#else
     // Twice removed, so this host never has to wait for it.
     const pid_t child = fork();
     if (child < 0)
@@ -809,6 +894,7 @@ inline bool Spawn(std::vector<std::string> line, const std::vector<std::string> 
     {
     }
     return WIFEXITED(status) && !WEXITSTATUS(status);
+#endif
 }
 // This process becomes that host: a start that was asked for a game machine
 // while no machine runs is the game machine from here on, and no normal
@@ -826,7 +912,33 @@ inline void Become(std::vector<std::string> line, const std::vector<std::string>
     arguments.push_back(nullptr);
     fflush(stdout);
     fflush(stderr);
+#ifdef _WIN32
+    std::string command, block;
+    for (size_t i = 0; i < line.size(); ++i)
+    {
+        if (i) command += ' ';
+        command += '"' + line[i] + '"';
+    }
+    for (const auto &variable : kept)
+    {
+        block.append(variable);
+        block.push_back('\0');
+    }
+    block.push_back('\0');
+    STARTUPINFOA startup{};
+    startup.cb = sizeof startup;
+    PROCESS_INFORMATION process{};
+    std::string mutable_command = command;
+    if (CreateProcessA(line.empty() ? nullptr : line[0].c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+                       0, block.data(), nullptr, &startup, &process))
+    {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        ExitProcess(0);
+    }
+#else
     execve(arguments[0], arguments.data(), environment.data());
+#endif
 }
 // The environment of a host this one starts: without the scripts and the lock
 // of this one, and with a log file of its own.

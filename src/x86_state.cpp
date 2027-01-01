@@ -9,11 +9,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <sys/mman.h>
 #endif
 #ifdef __linux__
 #include "../tools/linux_state_platform.h"
+#endif
+#ifdef _WIN32
+#include "../tools/windows_state_platform.h"
 #endif
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -163,7 +166,7 @@ bool GetPages(Source &source, unsigned char *bytes, unsigned long long count, bo
 }
 void *ReserveWindow(const char *name, unsigned long long bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     void *reserved = mmap(nullptr, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
     if (reserved == MAP_FAILED)
         return nullptr;
@@ -192,6 +195,9 @@ bool BuildIdentity(unsigned char out[16])
 #endif
 #ifdef __linux__
     if (LinuxStatePlatform::Identity(out)) return true;
+#endif
+#ifdef _WIN32
+    if (WindowsStatePlatform::Identity(out)) return true;
 #endif
     memset(out, 0, 16);
     return false;

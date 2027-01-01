@@ -2,7 +2,7 @@
 // The Unicorn engine behind X86::Cpu.
 #include "x86_cpu.h"
 #include "x86_address_space.h"
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <dlfcn.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -12,6 +12,12 @@
 #include <string.h>
 #include "../third_party/unicorn/include/unicorn/unicorn.h"
 #include "jit_memory.h"
+#ifdef _WIN32
+#include "host_cpu_name.h"
+// CPU tests link this engine without the host-name source. A missing
+// definition leaves Unicorn's own brand string in place.
+extern "C" bool neo98_cpu_brand(char *out, unsigned size) __attribute__((weak));
+#endif
 
 namespace X86
 {
@@ -96,6 +102,9 @@ class UnicornCpu final : public Cpu
 #endif
     }
     uc_engine *uc = nullptr;
+#ifdef _WIN32
+    uc_hook brand_hook = 0;
+#endif
     // The hooks this engine forwards. Each Unicorn callback below gets the
     // UnicornCpu as its data and calls the hook of the port with its own.
     struct
@@ -309,8 +318,38 @@ class UnicornCpu final : public Cpu
             gpr = reinterpret_cast<unsigned long long *>(registers(uc, &where));
             eip = gpr ? reinterpret_cast<const unsigned long long *>(where) : nullptr;
         }
+#ifdef _WIN32
+        // 16-bit programs, including System Properties, execute CPUID here.
+        // The brand leaves carry the same host name the 32-bit engine returns.
+        error = uc_hook_add(uc, &brand_hook, UC_HOOK_INSN, (void *)BrandCallback, this, 1, 0, UC_X86_INS_CPUID);
+        if (error)
+            return error;
+#endif
         return CpuError::Ok;
     }
+#ifdef _WIN32
+    static int BrandCallback(uc_engine *uc, void *)
+    {
+        unsigned long long leaf = 0;
+        if (uc_reg_read(uc, UC_X86_REG_EAX, &leaf) != UC_ERR_OK || leaf < 0x80000002ull || leaf > 0x80000004ull)
+            return 0;
+        char brand[49] = {};
+        if (!neo98_cpu_brand || !neo98_cpu_brand(brand, sizeof brand))
+            return 0;
+        char text[48] = {};
+        memcpy(text, brand, strlen(brand) < sizeof text ? strlen(brand) : sizeof text);
+        unsigned char bytes[16] = {};
+        memcpy(bytes, text + unsigned(leaf - 0x80000002ull) * 16, sizeof bytes);
+        unsigned long long words[4] = {};
+        for (unsigned i = 0; i < 4; ++i)
+            memcpy(&words[i], bytes + i * 4, 4);
+        uc_reg_write(uc, UC_X86_REG_EAX, &words[0]);
+        uc_reg_write(uc, UC_X86_REG_EBX, &words[1]);
+        uc_reg_write(uc, UC_X86_REG_ECX, &words[2]);
+        uc_reg_write(uc, UC_X86_REG_EDX, &words[3]);
+        return 1;
+    }
+#endif
 
     // UC_MODE_32 reads the low half of a register and writes it zero-extended.
     // A narrower register (a selector, an x87 word) fills only its own bytes

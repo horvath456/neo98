@@ -1,0 +1,16 @@
+NEO98: Windows ARM64 rejects the user-mode cache clean FEX uses when it
+links a translated block that a short branch cannot reach. The store of the
+host address is already sequentially consistent, so Windows can skip that
+instruction. Leaving it in ended the host with an illegal instruction.
+
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -630,7 +630,7 @@
+     // This case is common between calls and jumps as the thunk callsite can be left untouched.
+     std::atomic_ref<uint64_t>(Record->HostCode).store(HostCode, std::memory_order::seq_cst);
+-#ifdef ARCHITECTURE_arm64
++#if defined(ARCHITECTURE_arm64) && !defined(_WIN32)
+     // Make memory write visible to other threads reading the same location
+     asm volatile("dc cvau, %0; dsb ish" : : "r"(Record->HostCode) :);
+ #endif

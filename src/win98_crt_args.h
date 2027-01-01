@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Win98 MSVCRT.DLL 887eb5ce93edb7192ca3e9220f07f9ca0f94db02af5862ebcbdfcb852db99fd1.
 #pragma once
+#ifdef _WIN32
+#undef environ
+#endif
 namespace Win98CrtArgs
 {
 struct Counts

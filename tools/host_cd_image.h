@@ -400,7 +400,7 @@ class Image final : public Volume::Backend, public CdAudio::Disc
         if (!cue)
             return Fail(error, "cannot open " + path);
         std::string folder = path;
-        const auto slash = folder.rfind('/');
+        const auto slash = folder.find_last_of("/\\");
         folder = slash == std::string::npos ? std::string() : folder.substr(0, slash + 1);
         char line[512];
         bool ok = true;

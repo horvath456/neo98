@@ -30,7 +30,9 @@
 #include "../src/x86_app.h"
 #include "../src/x86_state.h"
 #include "../src/x86_state_fields.h"
+#ifndef _WIN32
 #include <execinfo.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -62,6 +64,10 @@ inline bool Layout()
 #ifdef __APPLE__
     uint32_t size = sizeof path;
     if (_NSGetExecutablePath(path, &size)) return false;
+#elif defined(_WIN32)
+    if (!neo98_module_path(path, sizeof path)) return false;
+    for (char *at = path; *at; ++at)
+        if (*at == '\\') *at = '/';
 #else
     const ssize_t count = readlink("/proc/self/exe", path, sizeof path - 1);
     if (count <= 0) return false;
@@ -70,6 +76,10 @@ inline bool Layout()
     char real[4096];
 #ifdef __APPLE__
     if (!realpath(path, real)) return false;
+#elif defined(_WIN32)
+    if (!realpath(path, real)) snprintf(real, sizeof real, "%s", path);
+    for (char *at = real; *at; ++at)
+        if (*at == '\\') *at = '/';
 #else
     // procfs already gives an absolute resolved path. An unlinked executable
     // remains mapped, with this suffix, and still needs its own field table.
@@ -125,6 +135,9 @@ inline bool Layout()
 // behind when the host ends; the engines use the same signals while they run.
 inline void ExitTrace()
 {
+#ifdef _WIN32
+    return;
+#else
     if (!getenv("NEO98_STATE_EXIT_TRACE")) return;
     struct sigaction action = {};
     action.sa_handler = [](int number) {
@@ -139,6 +152,7 @@ inline void ExitTrace()
     sigaction(SIGABRT, &action, nullptr);
     sigaction(SIGILL, &action, nullptr);
     sigaction(SIGTRAP, &action, nullptr);
+#endif
 }
 
 // One option of the command line. True when it was one of these.

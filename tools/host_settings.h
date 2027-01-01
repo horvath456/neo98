@@ -112,6 +112,10 @@ struct Settings
 
 inline std::string Home()
 {
+#ifdef _WIN32
+    if (const char *profile = getenv("USERPROFILE"); profile && *profile)
+        return profile;
+#endif
     const char *home = getenv("HOME");
     return home && *home ? home : "/";
 }
@@ -124,6 +128,10 @@ inline std::string Directory()
 #ifdef __APPLE__
     return LegacyData::MigrateDirectory(Home() + "/Library/Application Support/" + LegacyData::Brand(),
                                         Home() + "/Library/Application Support/Neo98");
+#elif defined(_WIN32)
+    const char *appdata = getenv("APPDATA");
+    const std::string base = appdata && *appdata ? std::string(appdata) : Home();
+    return base + "/Neo98";
 #else
     const char *xdg = getenv("XDG_CONFIG_HOME");
     const std::string base = xdg && *xdg ? std::string(xdg) : Home() + "/.config";
@@ -137,6 +145,10 @@ inline std::string LogDirectory()
 #ifdef __APPLE__
     return LegacyData::MigrateDirectory(Home() + "/Library/Logs/" + LegacyData::Brand(),
                                         Home() + "/Library/Logs/Neo98");
+#elif defined(_WIN32)
+    const char *local = getenv("LOCALAPPDATA");
+    const std::string base = local && *local ? std::string(local) : Home();
+    return base + "/Neo98/Logs";
 #else
     const char *xdg = getenv("XDG_STATE_HOME");
     const std::string base = xdg && *xdg ? std::string(xdg) : Home() + "/.local/state";
@@ -173,7 +185,7 @@ inline bool IsDirectory(const std::string &path)
 inline bool MakeDirectories(const std::string &path)
 {
     for (size_t at = 1; at <= path.size(); ++at)
-        if (at == path.size() || path[at] == '/')
+        if (at == path.size() || path[at] == '/' || path[at] == '\\')
         {
             const std::string part = path.substr(0, at);
             if (mkdir(part.c_str(), 0755) && errno != EEXIST)
@@ -384,16 +396,20 @@ inline std::string Executable()
     if (_NSGetExecutablePath(raw, &size))
         return std::string();
 #else
+#ifdef _WIN32
+    if (!neo98_module_path(raw, sizeof raw)) return {};
+#else
     const ssize_t size = readlink("/proc/self/exe", raw, sizeof raw - 1);
     if (size < 0) return {};
     raw[size] = 0;
+#endif
 #endif
     char real[PATH_MAX];
     return realpath(raw, real) ? real : raw;
 }
 inline std::string Parent(const std::string &path)
 {
-    const auto slash = path.rfind('/');
+    const auto slash = path.find_last_of("/\\");
     return slash == std::string::npos ? std::string(".") : slash == 0 ? std::string("/") : path.substr(0, slash);
 }
 // Contents of the app bundle this program runs from, or empty outside one.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <stdint.h>
 // Initial boot configuration. Guest pages retain x86's 4 KiB granularity.
 #define NEO98_HOST_PAGE_BYTES 65536
 // One slot backs one Unicorn engine. The last host page of a slot stays
@@ -15,7 +16,7 @@ extern "C" {
 void *neo98_jit_alloc(unsigned long size);
 void neo98_jit_free(void *pointer);
 // 0: platform default; 1: kernel executable cache; 2: unmapped guard.
-unsigned neo98_boot_page_kind(unsigned long address);
+unsigned neo98_boot_page_kind(uintptr_t address);
 int neo98_jit_is_guard(void *address, unsigned long size);
 // Live slots, highest number ever live, largest observed code bytes in one
 // slot and the largest translation-buffer flush count of any engine.

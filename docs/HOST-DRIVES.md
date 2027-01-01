@@ -1,10 +1,13 @@
 # Drives that are folders of the host
 
-Drive C: and every other drive of Neo98 is a folder of the host. Windows
+Drive C: and every other hard disk of Neo98 is a folder of the host. Windows
 programs see it as a FAT32 drive; programs of the host may read and write
 the same folder while Windows runs. This page says how the two stay in
 agreement. The code is `tools/host_volume.h` (the folders) and
-`src/files.cpp` (the drive as Windows programs see it).
+`src/files.cpp` (the drive as Windows programs see it). A CD-ROM is separate:
+an ISO image, a CUE sheet, or a folder mounted read-only
+(`tools/host_cd_image.h`). The host can insert or eject that disc while
+Windows is running.
 
 ## What a folder holds
 

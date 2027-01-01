@@ -49,7 +49,8 @@ host. The host decides once, when the machine starts
    whose letters this Windows has no characters for, is reported and ignored.
 2. The layout of the session the host has its window in, as SDL keeps it: on
    Linux the XKB keymap of the X11 or Wayland session with its active group,
-   on macOS the current input source. The host reads what the keys for letters,
+   on macOS the current input source, and on Windows the layout of the
+   session SDL reports. The host reads what the keys for letters,
    digits and signs give without a modifier and compares them with every layout
    there is (`FromSession`). A layout with another letter somewhere is out; of
    the others the one with the fewest other signs wins. Several can have the

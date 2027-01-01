@@ -64,7 +64,7 @@ struct Application::ExceptionEnvironment {
   // below. The handler of Borland's C++ runtime (C++Builder) takes its four
   // arguments from there, at EBP+8 to EBP+14h, not from its own stack.
   const unsigned sp=app.Register(Reg::Esp),kernel_frame=sp-28,guard=kernel_frame-12,previous=Head();
-  if(guard<StackBottom()||!app.virtual_memory.Access(guard,40,true)){app.Fail("SEH guard exceeds guest stack");return 1;}
+  if(guard<StackBottom()||!app.virtual_memory.Access(guard,40,true)){Terminate(record);return 1;}
   unsigned lease=app.Allocate(4);if(!lease){app.Fail("SEH dispatcher allocation failed");return 1;}Write(lease,0);
   Write(guard,previous);Write(guard+4,ExceptionGuardHandler+(unwinding?16:0));Write(guard+8,frame);Write(app.Teb(),guard);
   unsigned args[]={record,frame,context,lease};bool left=false;

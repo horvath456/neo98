@@ -59,9 +59,10 @@ python3 neo98.py run --drive 'D=/path/to/folder' --cdrom /path/to/game.iso
 ```
 
 `run` builds first when something changed; add `--no-build` to skip that.
-Windows programs run on FEX by default. `NEO98_CPU=unicorn` switches to the
-Unicorn backend, which is slower but handy for comparing behavior. 16-bit
-programs always use Unicorn.
+On the Mac and on Windows ARM64, Windows programs run on FEX by default.
+`NEO98_CPU=unicorn` switches to the Unicorn backend, which is slower but
+handy for comparing behavior. 16-bit programs always use Unicorn. On Linux
+x64 the programs run on the processor itself.
 
 The keys type what the layout of your keyboard says: Neo98 takes it from your
 desktop session or the system's keyboard settings and uses the layout Windows
@@ -232,6 +233,97 @@ the hosts need: `python3 tools/build_shaderc.py` and
 `build/toolchain/usr`, and the build uses that SDL when
 `build/toolchain/usr/bin` is first on `PATH`
 (`.github/workflows/release.yml` has the packages to install).
+
+## Windows 11 ARM64
+
+The Windows version is built from source. It translates the x86 code of
+Windows programs to ARM64 with FEX, the same way as the Mac, and uses
+Unicorn for 16-bit programs. The window is SDL 2 with a Win32 menu. 3D uses
+Vulkan.
+
+Install [MSYS2](https://www.msys2.org/) and open the CLANGARM64 shell. The
+default `python` on a Windows ARM PC is often the x64 build; Neo98 needs
+the native ARM64 one.
+
+```sh
+pacman -S mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-cmake \
+    mingw-w64-clang-aarch64-ninja mingw-w64-clang-aarch64-python \
+    mingw-w64-clang-aarch64-sdl2-compat mingw-w64-clang-aarch64-pkgconf \
+    mingw-w64-clang-aarch64-vulkan-headers mingw-w64-clang-aarch64-vulkan-loader \
+    mingw-w64-clang-aarch64-qemu mingw-w64-clang-aarch64-cabextract \
+    mingw-w64-clang-aarch64-tesseract-ocr mingw-w64-ucrt-x86_64-mtools git
+```
+
+mtools comes from the UCRT64 environment and runs under Windows' own x64
+support. QEMU, cabextract and Tesseract are the CLANGARM64 builds.
+
+Then, from the repository folder:
+
+```sh
+C:/msys64/clangarm64/bin/python.exe neo98.py setup --iso '/path/to/Windows 98 Second Edition.iso'
+C:/msys64/clangarm64/bin/python.exe neo98.py build
+C:/msys64/clangarm64/bin/python.exe neo98.py run
+```
+
+Setup asks for the product key without showing it and puts drive C: in
+`build/win98-c`. `run` starts Explorer in the host window. The host program
+is `build/native-app/neo98-host.exe`. Opening that program starts Explorer.
+The build copies `SDL2.dll`, `SDL3.dll`, `libiconv-2.dll`,
+`libunicorn.dll`, `dosbox-pure.dll`, `libc++.dll`, `libunwind.dll`,
+`libwinpthread-1.dll` and `libz-1.dll` into that folder, so the host can
+start without the MSYS2 `bin` directory on `PATH`.
+
+The **Machine** menu has restart, pause, seamless windows, fullscreen, drive
+D:, CD-ROM mount and eject, save and load of a game-machine state, the
+clipboard, Windows 98 setup and exit. A CD-ROM is an `.iso` file, a `.cue`
+sheet with the files it names, or a folder. Inserting or ejecting one does
+not restart Windows 98 or the host. Hard disks are folders: `--drive D=FOLDER`
+or **Choose drive D…**. `--cdrom IMAGE` mounts a disc when the host starts.
+Copying an installer into `build\win98-c` puts it on drive C:. F11 switches
+fullscreen. Ctrl+Shift+M pauses the machine. A game that captures the mouse
+keeps looking past the edge of the window. Ctrl+Alt, or **Machine → Release
+mouse**, gives the pointer back; a click in the window takes it again.
+
+### Windows 10/11 x64 (`windows-x64`)
+
+On x64 Windows, Neo98 uses the **Unicorn** CPU backend (FEXCore is ARM64-only)
+and **Vulkan** for 3D. Open the MSYS2 **CLANG64** shell and install the x64
+equivalents:
+
+```sh
+pacman -S mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake \
+    mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-python \
+    mingw-w64-clang-x86_64-sdl2-compat mingw-w64-clang-x86_64-pkgconf \
+    mingw-w64-clang-x86_64-vulkan-headers mingw-w64-clang-x86_64-vulkan-loader \
+    mingw-w64-clang-x86_64-shaderc mingw-w64-clang-x86_64-qemu \
+    mingw-w64-clang-x86_64-cabextract mingw-w64-clang-x86_64-tesseract-ocr \
+    mingw-w64-ucrt-x86_64-mtools git
+```
+
+Then build and run from the repository folder:
+
+```sh
+C:/msys64/clang64/bin/python.exe neo98.py build --target windows-x64
+C:/msys64/clang64/bin/python.exe neo98.py run --target windows-x64
+```
+
+```sh
+C:/msys64/clangarm64/bin/python.exe neo98.py run --drive "D=C:/path/to/folder" --cdrom C:/path/to/game.iso
+C:/msys64/clangarm64/bin/python.exe tools/package_windows.py
+```
+
+`tools/package_windows.py` writes `Neo98-windows-arm64.zip` in Downloads.
+The zip has the host, the setup tools, a private Python and the source.
+It leaves out the Windows ISO, the installed drive C: and the product key.
+The person who receives it still needs Windows 11 ARM64, their own Windows
+98 SE ISO and the product key.
+
+Settings live in `%APPDATA%\Neo98`, logs and crash reports in
+`%LOCALAPPDATA%\Neo98\Logs`. There is no Windows release package and no
+self-update yet.
+
+`--gpu none` leaves out 3D graphics. Vulkan is the default when the host
+was built with it.
 
 shaderc is licensed under Apache 2.0, which works with the GPL version 3 but
 not with version 2. The Linux version contains no Unicorn, the only part of

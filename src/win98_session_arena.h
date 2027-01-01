@@ -32,7 +32,7 @@ constexpr U BlockLimit = 0x4000000u;
 // (Application::ChildCapacity), the first process, and a few that have
 // ended and are still being taken apart. CreateProcess refuses a start
 // beyond it with ERROR_NOT_ENOUGH_MEMORY (Application::SessionHasRoom).
-constexpr unsigned HolderCapacity = 72;
+constexpr unsigned HolderCapacity = 128;
 // The name of a block: the whole name of a file mapping (KERNEL32 takes up
 // to 260 characters), "module!section" of a shared section. Outlook
 // Express names a mapping of each store by the store's path and a suffix
@@ -45,7 +45,7 @@ constexpr unsigned NameBytes = 262;
 // run Internet Explorer and a few more programs had none left for the next
 // store Outlook Express opened at its first start: MapViewOfFile failed and
 // DIRECTDB.DLL read through the null view.
-constexpr unsigned BlockCapacity = 512;
+constexpr unsigned BlockCapacity = 1024;
 enum Kind : unsigned char
 {
     KindFree = 0,

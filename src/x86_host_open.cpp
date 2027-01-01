@@ -9,7 +9,7 @@
 #include "user.h"
 #include <stdio.h>
 #include <string.h>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <strings.h>
 #include <string>
 #include <vector>
@@ -19,7 +19,7 @@ namespace X86
 {
 namespace
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 std::vector<std::string> open_requests;
 struct SettingsRequest { std::string path; unsigned owner, process; };
 std::vector<SettingsRequest> settings_requests;
@@ -28,7 +28,7 @@ void *dos_failure_context = nullptr; // of the host (src/state_rules/state.rules
 void (*dos_failure_hook)(void *, const char *, const char *) = nullptr;
 }
 
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 void Application::RequestOpen(const char *guest_path)
 {
     if (!guest_path || !*guest_path)
@@ -68,7 +68,7 @@ void Application::ReportDosFailure(const char *path, const char *error)
 {
     if (dos_failure_hook) dos_failure_hook(dos_failure_context, path, error);
 }
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 void Application::RequestDosSettings(const char *path, unsigned owner)
 {
     if (!path || !*path) return;

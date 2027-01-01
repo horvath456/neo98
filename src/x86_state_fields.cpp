@@ -7,7 +7,7 @@
 #include "gdi_state.h"
 #include <stdio.h>
 #include <string.h>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <cxxabi.h>
 #include <dlfcn.h>
 #ifdef __APPLE__
@@ -16,6 +16,10 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <malloc/malloc.h>
+#elif defined(_WIN32)
+#include "../tools/windows_state_platform.h"
+#define malloc_size WindowsStatePlatform::AllocationSize
+#define malloc_good_size WindowsStatePlatform::GoodSize
 #else
 #include "../tools/linux_state_platform.h"
 #define malloc_size LinuxStatePlatform::AllocationSize
@@ -1344,7 +1348,11 @@ bool SetLayout(const void *bytes, size_t size, char *error, size_t error_bytes)
         command = reinterpret_cast<const load_command *>(reinterpret_cast<const char *>(command) + command->cmdsize);
     }
 #else
+#ifdef _WIN32
+    const auto image = WindowsStatePlatform::MainImage();
+#else
     const auto image = LinuxStatePlatform::MainImage();
+#endif
     made->slide = image.slide; made->image_begin = image.begin;
     made->image_end = image.end; made->writable_begin = image.writable;
 #endif
@@ -1461,8 +1469,12 @@ bool SaveRegions(Sink &sink)
             if (!put(0)) return false;
             continue;
         }
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
+#ifdef _WIN32
+        for (const auto &run : WindowsStatePlatform::WritableRuns(region.base, region.bytes))
+#else
         for (const auto &run : LinuxStatePlatform::WritableRuns(region.base, region.bytes))
+#endif
         {
             const uint64_t from = run.begin, to = run.end;
 #else
@@ -1571,7 +1583,9 @@ bool LoadRegions(Source &source, char *error, size_t error_bytes)
                 if (mprotect(place, size, PROT_READ | PROT_WRITE))
                     return false;
                 // What this process had there is not the state's.
+#ifndef _WIN32
                 madvise(place, size, MADV_FREE);
+#endif
                 memset(place, 0, size);
             }
             else if (!source.Read(place, size))
@@ -2058,7 +2072,11 @@ struct FieldReader
 #ifdef __linux__
                 if (!LinuxSharedMemory::Free(block))
 #endif
+#ifdef _WIN32
+                neo98_aligned_free(block);
+#else
                 free(block);
+#endif
                 block = nullptr;
             }
             if (block)

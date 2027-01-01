@@ -384,7 +384,9 @@ unsigned Application::FlatThunkApi(ApiName, const unsigned *a)
         return 0;
     const auto decision = Win98FlatThunk::Classify(reason, signature);
     if (decision == Win98FlatThunk::ThreadNoop || decision == Win98FlatThunk::Reject)
+    {
         return Win98FlatThunk::Result(decision);
+    }
     if (decision == Win98FlatThunk::Disconnect && signature != Win98FlatThunk::Flat && signature != Win98FlatThunk::Quick) return 1;
     const ProviderBlock *provider = nullptr;
     bool original16 = false;

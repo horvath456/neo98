@@ -14,6 +14,7 @@ import selectors
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -337,6 +338,21 @@ def _extract(cabinet, filename, expected_size):
     if not SAFE_NAME.fullmatch(filename) or not 0 < expected_size <= MAX_FILE:
         _fail(f'Invalid extraction request for {filename}')
     try:
+        if sys.platform == 'win32':
+            # cabextract -p uses text stdout on Windows and expands LF to CRLF.
+            extracted = Path(cabinet).parent / filename
+            result = subprocess.run(['cabextract', '-q', '-d', str(Path(cabinet).parent),
+                                     '-F', filename, str(cabinet)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    cwd=Path(cabinet).parent)
+            if result.returncode or not extracted.is_file():
+                detail = result.stderr.decode('utf-8', 'replace').strip()[:500]
+                _fail(f'Cannot extract {filename}: truncated/missing cabinet data. {detail}')
+            output = extracted.read_bytes()
+            extracted.unlink(missing_ok=True)
+            if len(output) != expected_size:
+                _fail(f'Cannot extract {filename}: truncated/missing cabinet data.')
+            return output
         process = subprocess.Popen(['cabextract', '-q', '-p', '-F', filename, str(cabinet)],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    cwd=cabinet.parent)

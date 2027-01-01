@@ -61,18 +61,32 @@ MARKS = 'System\\CurrentControlSet\\Control\\ASD\\Prob'
 LITERAL = r'"(?:[^"\\]|\\.)*"'
 
 
-def macros(text, darwin=sys.platform == 'darwin'):
+def macros(text, darwin=sys.platform == 'darwin', windows=sys.platform == 'win32'):
     """The strings of #define in the branch of src/neo98_hardware.h that the
-    host of this platform is built with (#if defined(__APPLE__) or #else)."""
-    out, taken = {}, []
+    host of this platform is built with."""
+    def active(condition):
+        if 'defined(__APPLE__)' in condition:
+            return darwin
+        if 'defined(_WIN32)' in condition:
+            return windows
+        return True
+
+    out, taken, seen = {}, [], []
     for line in text.splitlines():
         line = line.strip()
         if line.startswith('#if'):
-            taken.append(darwin if 'defined(__APPLE__)' in line else True)
+            chosen = active(line)
+            taken.append(chosen)
+            seen.append(chosen)
+        elif line.startswith('#elif') and taken:
+            chosen = (not seen[-1]) and active(line)
+            taken[-1] = chosen
+            seen[-1] = seen[-1] or chosen
         elif line.startswith('#else') and taken:
-            taken[-1] = not taken[-1]
+            taken[-1] = not seen[-1]
         elif line.startswith('#endif') and taken:
             taken.pop()
+            seen.pop()
         elif all(taken):
             match = re.fullmatch(r'#define (\w+) (' + LITERAL + ')', line)
             if match:
@@ -84,7 +98,7 @@ def names(darwin=sys.platform == 'darwin'):
     """The constants of src/neo98_hardware.h of one line as {name: text}: string
     literals and the macros of the platform's branch, joined as C joins them."""
     text = (ROOT / 'src/neo98_hardware.h').read_text()
-    strings = macros(text, darwin)
+    strings = macros(text, darwin, windows=sys.platform == 'win32' and not darwin)
     out = {}
     for name, value in re.findall(r'constexpr char (\w+)\[\] = ((?:' + LITERAL + r'|\w+)(?:[ \t]+(?:' + LITERAL + r'|\w+))*);', text):
         parts = re.findall(LITERAL + r'|\w+', value)

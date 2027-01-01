@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "fiber.h"
 #include <stdlib.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#ifdef Yield
+#undef Yield
+#endif
+#endif
 #ifndef __has_feature
 #define __has_feature(x) 0
 #endif
@@ -10,6 +18,32 @@
 #endif
 extern "C" void neo98_switch_context(void *, void *);
 extern "C" void neo98_fiber_entry();
+#ifdef _WIN32
+namespace
+{
+// ARM64 TEB.DeallocationStack. ntdll compares it with StackLimit when a
+// restored stack pointer sits just below the committed stack.
+constexpr unsigned DeallocationStack = 0x1478;
+struct HostStack
+{
+    void *base, *limit, *deallocation;
+};
+HostStack ReadHostStack()
+{
+    auto *teb = static_cast<unsigned char *>(static_cast<void *>(NtCurrentTeb()));
+    auto *tib = reinterpret_cast<NT_TIB *>(teb);
+    return {tib->StackBase, tib->StackLimit, *reinterpret_cast<void **>(teb + DeallocationStack)};
+}
+void WriteHostStack(void *base, void *limit, void *deallocation)
+{
+    auto *teb = static_cast<unsigned char *>(static_cast<void *>(NtCurrentTeb()));
+    auto *tib = reinterpret_cast<NT_TIB *>(teb);
+    tib->StackBase = base;
+    tib->StackLimit = limit;
+    *reinterpret_cast<void **>(teb + DeallocationStack) = deallocation;
+}
+}
+#endif
 extern "C" void neo98_fiber_run(Fiber *fiber)
 {
     fiber->Run();
@@ -49,6 +83,13 @@ void Fiber::Resume()
         return;
     active = true;
     started = true;
+#ifdef _WIN32
+    const HostStack previous = ReadHostStack();
+    caller_stack_base = previous.base;
+    caller_stack_limit = previous.limit;
+    caller_deallocation = previous.deallocation;
+    WriteHostStack(stack + size, stack, stack);
+#endif
 #ifdef FIBER_ASAN
     __sanitizer_start_switch_fiber(&caller_fake, stack, size);
 #endif
@@ -56,18 +97,27 @@ void Fiber::Resume()
 #ifdef FIBER_ASAN
     __sanitizer_finish_switch_fiber(caller_fake, nullptr, nullptr);
 #endif
+#ifdef _WIN32
+    WriteHostStack(caller_stack_base, caller_stack_limit, caller_deallocation);
+#endif
     active = false;
 }
 void Fiber::Yield()
 {
     if (!active)
         return;
+#ifdef _WIN32
+    WriteHostStack(caller_stack_base, caller_stack_limit, caller_deallocation);
+#endif
 #ifdef FIBER_ASAN
     __sanitizer_start_switch_fiber(finished ? nullptr : &callee_fake, caller_bottom, caller_size);
 #endif
     neo98_switch_context(&callee, &caller);
 #ifdef FIBER_ASAN
     __sanitizer_finish_switch_fiber(callee_fake, nullptr, nullptr);
+#endif
+#ifdef _WIN32
+    WriteHostStack(stack + size, stack, stack);
 #endif
 }
 void Fiber::Run()

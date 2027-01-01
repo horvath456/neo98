@@ -56,11 +56,35 @@ MILESTONES = {
 }
 
 
+def use_windows_tools():
+    """QEMU, cabextract and tesseract live in clangarm64; mtools in ucrt64."""
+    if sys.platform != "win32":
+        return
+    kit = toolkit()
+    if kit is not None:
+        bins = [str(kit / "bin")]
+        if (kit / "mtools").is_dir():
+            bins.append(str(kit / "mtools"))
+        os.environ["PATH"] = os.pathsep.join([*bins, os.environ.get("PATH", "")])
+        tessdata = kit / "share" / "tessdata"
+        if tessdata.is_dir():
+            os.environ["TESSDATA_PREFIX"] = str(tessdata)
+        return
+    extra = [r"C:\msys64\clangarm64\bin", r"C:\msys64\ucrt64\bin", r"C:\msys64\usr\bin"]
+    os.environ["PATH"] = os.pathsep.join([*extra, os.environ.get("PATH", "")])
+    tessdata = Path(r"C:\msys64\clangarm64\share\tessdata")
+    if tessdata.is_dir():
+        os.environ.setdefault("TESSDATA_PREFIX", str(tessdata))
+
+
 def require_commands():
     use_toolkit()
+    use_windows_tools()
     missing = [name for name in TOOLS if not shutil.which(name)]
     if missing:
-        install = "sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux") else BREW_LINE
+        install = ("sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux")
+                   else "MSYS2 clangarm64: qemu, cabextract, tesseract; ucrt64: mtools" if sys.platform == "win32"
+                   else BREW_LINE)
         raise RuntimeError("Missing " + ", ".join(missing) + ". Install: " + install)
 
 
@@ -105,7 +129,7 @@ def check_boot_files(boot_image, scratch_root=None):
         required = ("IO.SYS", "MSDOS.SYS", "COMMAND.COM", "HIMEM.SYS",
                     "OAKCDROM.SYS", "MSCDEX.EXE", "FDISK.EXE", "EBD.CAB")
         for name in required:
-            result = subprocess.run(("mdir", "-a", "-i", str(floppy), f"::{name}"),
+            result = subprocess.run(mtools_arguments(("mdir", "-a", "-i", str(floppy), f"::{name}")),
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if result.returncode:
                 raise RuntimeError(f"ISO boot image is missing {name}")
@@ -164,6 +188,32 @@ def private_write(path, data):
         output.write(data)
 
 
+MTOOLS_COMMANDS = {"mformat", "mcopy", "mdel", "mmd", "mdir", "mtype"}
+
+
+def mtools_argument(value):
+    """mtools treats a leading `C:` as one of its drives, not a Windows path."""
+    text = os.fspath(value)
+    if sys.platform != "win32" or not text or text.startswith((":", "-")):
+        return text
+    image, separator, offset = text.partition("@@")
+    if len(image) >= 3 and image[1] == ":" and image[0].isalpha() and image[2] in "\\/":
+        image = os.path.relpath(image).replace("\\", "/")
+    return image + separator + offset
+
+
+def mtools_arguments(args):
+    args = [os.fspath(arg) for arg in args]
+    if not args:
+        return args
+    name = Path(args[0]).name.lower()
+    if name.endswith(".exe"):
+        name = name[:-4]
+    if name not in MTOOLS_COMMANDS:
+        return args
+    return [args[0], *(mtools_argument(arg) for arg in args[1:])]
+
+
 def run(*args, **kwargs):
     # mtools prompts on a terminal even with -o. Keep all child stdio off the
     # terminal, then relay their finished output to the caller.
@@ -172,7 +222,7 @@ def run(*args, **kwargs):
     kwargs.setdefault("stderr", subprocess.STDOUT)
     kwargs.setdefault("text", True)
     kwargs.setdefault("start_new_session", True)
-    result = subprocess.run(args, **kwargs)
+    result = subprocess.run(mtools_arguments(args), **kwargs)
     if result.stdout:
         print(result.stdout, end="" if result.stdout.endswith("\n") else "\n", flush=True)
     result.check_returncode()
@@ -180,7 +230,12 @@ def run(*args, **kwargs):
 
 
 def fat_copy(image, content, destination, scratch):
-    source = scratch / destination.rsplit("/", 1)[-1]
+    # `::SYS.COM` has no slash. On Windows a name containing `:` is not a
+    # relative file, so the scratch directory would be dropped.
+    name = destination.replace("\\", "/").rsplit("/", 1)[-1]
+    if name.startswith("::"):
+        name = name[2:]
+    source = Path(scratch) / name
     private_write(source, content)
     try:
         run("mcopy", "-o", "-i", str(image), str(source), destination)
@@ -320,13 +375,18 @@ def prepare_floppy(floppy, boot_image, product_key, scratch):
     private_write(floppy, boot_image)
     # JO.SYS is the CD's three-second boot selector. It defaults to the hard
     # disk and would silently skip our AUTOEXEC.BAT in a headless run.
-    if subprocess.run(("mdir", "-a", "-i", str(floppy), "::JO.SYS"),
+    if subprocess.run(mtools_arguments(("mdir", "-a", "-i", str(floppy), "::JO.SYS")),
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         run("mdel", "-i", str(floppy), "::JO.SYS")
     boot_cab = scratch / "EBD.CAB"
     run("mcopy", "-i", str(floppy), "::EBD.CAB", str(boot_cab))
-    system = subprocess.run(("cabextract", "-p", "-F", "SYS.COM", str(boot_cab)),
-                            check=True, stdout=subprocess.PIPE).stdout
+    # cabextract -p writes through a Windows text stdout and turns LF into
+    # CRLF, which corrupts SYS.COM. Extract the file and read the bytes.
+    extracted = Path(scratch) / "SYS.COM"
+    subprocess.run(("cabextract", "-q", "-d", str(scratch), "-F", "SYS.COM", str(boot_cab)),
+                   check=True, stdout=subprocess.DEVNULL)
+    system = extracted.read_bytes()
+    extracted.unlink(missing_ok=True)
     if len(system) < 1000:
         raise RuntimeError("Boot image has no usable SYS.COM in EBD.CAB")
     fat_copy(floppy, system, "::SYS.COM", scratch)
@@ -380,16 +440,51 @@ RUNDLL32.EXE USER.EXE,ExitWindows
 '''), "::/Neo98/FINISH.BAT", scratch)
 
 
+def qemu_path(path):
+    """QEMU option strings treat backslashes as escapes."""
+    return str(path).replace("\\", "/")
+
+
+def monitor_endpoint(work):
+    """Unix sockets where Python has them; a localhost TCP port on Windows."""
+    if sys.platform == "win32" or not hasattr(socket, "AF_UNIX"):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            return ("127.0.0.1", probe.getsockname()[1])
+    return Path(work) / "monitor.sock"
+
+
+def monitor_target(monitor):
+    if hasattr(monitor, "monitor") and not isinstance(monitor, (str, Path, tuple)):
+        return monitor.monitor
+    return monitor
+
+
+def connect_monitor(monitor, timeout):
+    endpoint = monitor_target(monitor)
+    if isinstance(endpoint, tuple):
+        return socket.create_connection(endpoint, timeout=timeout)
+    connection = socket.socket(socket.AF_UNIX)
+    connection.settimeout(timeout)
+    connection.connect(str(endpoint))
+    return connection
+
+
 def qemu_args(iso, disk, floppy, serial, monitor):
     firmware = toolkit() / "share/qemu" if toolkit() else None
-    args = ["qemu-system-i386", *(["-L", str(firmware)] if firmware and firmware.is_dir() else []), "-M", "pc", "-accel", "tcg", "-cpu", "pentium2",
+    endpoint = monitor_target(monitor)
+    if isinstance(endpoint, tuple):
+        monitor_arg = f"tcp:{endpoint[0]}:{endpoint[1]},server=on,wait=off"
+    else:
+        monitor_arg = f"unix:{qemu_path(endpoint)},server=on,wait=off"
+    args = ["qemu-system-i386", *(["-L", qemu_path(firmware)] if firmware and firmware.is_dir() else []), "-M", "pc", "-accel", "tcg", "-cpu", "pentium2",
             "-m", "128", "-smp", "1", "-vga", "cirrus", "-nic", "none",
-            "-display", "none", "-no-reboot", "-serial", f"file:{serial}",
-            "-monitor", f"unix:{monitor},server=on,wait=off",
-            "-drive", f"file={disk},format=raw,if=ide,index=0",
-            "-drive", f"file={iso},format=raw,media=cdrom,if=ide,index=2,readonly=on"]
+            "-display", "none", "-no-reboot", "-serial", f"file:{qemu_path(serial)}",
+            "-monitor", monitor_arg,
+            "-drive", f"file={qemu_path(disk)},format=raw,if=ide,index=0",
+            "-drive", f"file={qemu_path(iso)},format=raw,media=cdrom,if=ide,index=2,readonly=on"]
     if floppy is not None:
-        args += ["-drive", f"file={floppy},format=raw,if=floppy,index=0",
+        args += ["-drive", f"file={qemu_path(floppy)},format=raw,if=floppy,index=0",
                  "-boot", "once=a,order=c"]
     else:
         args += ["-boot", "order=c"]
@@ -414,12 +509,10 @@ def capture_screen(monitor, screen):
     screen.unlink(missing_ok=True)
     try:
         screen.touch(mode=0o600)
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.settimeout(3)
-            connection.connect(str(monitor))
+        with connect_monitor(monitor, 3) as connection:
             monitor_reply(connection)
             # Escape HMP quoted strings, including paths containing quotes.
-            quoted = str(screen).replace("\\", "\\\\").replace('"', '\\"')
+            quoted = Path(screen).resolve().as_posix().replace('"', '\\"')
             connection.sendall(f'screendump "{quoted}"\n'.encode())
             monitor_reply(connection)
         return screen.is_file()
@@ -440,12 +533,15 @@ class OCRProcesses:
         with self.lock:
             if self.cancelled:
                 return ""
+            # Tesseract's Windows build writes bytes the ANSI code page cannot
+            # decode. A failed OCR read must not stop the installation.
             process = subprocess.Popen(("tesseract", str(screen), "stdout", *options),
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       text=True, encoding="utf-8", errors="replace")
             self.process = process
         try:
             stdout, _ = process.communicate(timeout=5)
-            return stdout.lower()
+            return (stdout or "").lower()
         finally:
             # communicate's timeout does not kill or reap the child itself.
             if process.poll() is None:
@@ -502,7 +598,8 @@ class SetupPreview:
         return str(self.monitor)
 
     def unlink(self, **kwargs):
-        return self.monitor.unlink(**kwargs)
+        if hasattr(self.monitor, "unlink"):
+            return self.monitor.unlink(**kwargs)
 
     def frame(self):
         if not capture_screen(self.monitor, self.screen) or self.preview is None:
@@ -538,7 +635,10 @@ class SetupPreview:
         if self.future is not None:
             if not self.future.done():
                 return ""
-            result = self.future.result()
+            try:
+                result = self.future.result()
+            except Exception:
+                result = ""
             self.future = None
             if self.discard_ocr:
                 self.discard_ocr = False
@@ -569,7 +669,7 @@ class SetupPreview:
 
 
 def run_setup(iso, disk, floppy, work, timeout, resume=False, preview=None, bootstrap=False):
-    live = SetupPreview(work / "monitor.sock", work, preview)
+    live = SetupPreview(monitor_endpoint(work), work, preview)
     try:
         return _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap)
     finally:
@@ -577,9 +677,7 @@ def run_setup(iso, disk, floppy, work, timeout, resume=False, preview=None, boot
 
 
 def send_keys(monitor, *keys):
-    with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(5)
-        connection.connect(str(monitor))
+    with connect_monitor(monitor, 5) as connection:
         monitor_reply(connection)
         for key in keys:
             connection.sendall(f"sendkey {key}\n".encode())
@@ -669,13 +767,17 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         handle_setup_dialog(monitor, screen, handled_dialogs)
                         next_screen_check = elapsed + 0.5
                     if elapsed >= next_report and "NEO98_SETUP_START" in seen:
-                        allocated = disk.stat().st_blocks * SECTOR // (1024 * 1024)
+                        info = disk.stat()
+                        blocks = getattr(info, "st_blocks", None)
+                        allocated = ((blocks * SECTOR) if blocks is not None else info.st_size) // (1024 * 1024)
                         print(f"setup: {int(elapsed // 60)} min elapsed, {allocated} MiB written to disk",
                               flush=True)
                         next_report += 60
-                    if "NEO98_DOS_BOOT" not in seen and elapsed > 180:
+                    dos_limit = 600 if sys.platform == "win32" else 180
+                    setup_limit = 1800 if sys.platform == "win32" else 600
+                    if "NEO98_DOS_BOOT" not in seen and elapsed > dos_limit:
                         raise RuntimeError(f"DOS did not boot; see {qemu_log}")
-                    if "NEO98_SETUP_START" not in seen and elapsed > 600:
+                    if "NEO98_SETUP_START" not in seen and elapsed > setup_limit:
                         raise RuntimeError(f"Windows Setup did not start; see {serial}")
                     if completed_at and time.monotonic() - completed_at > 30:
                         # Let ExitWindows flush files, then stop if it has not
@@ -725,7 +827,7 @@ def validate_disk(disk):
     volume = f"{disk}@@{PARTITION_OFFSET}"
     for file in ("::/Neo98.DONE", "::/WINDOWS/SYSTEM.DAT", "::/WINDOWS/USER.DAT",
                  "::/WINDOWS/EXPLORER.EXE", "::/WINDOWS/SYSTEM/KERNEL32.DLL"):
-        result = subprocess.run(("mdir", "-a", "-i", volume, file), stdout=subprocess.DEVNULL,
+        result = subprocess.run(mtools_arguments(("mdir", "-a", "-i", volume, file)), stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         if result.returncode:
             raise RuntimeError(f"Installation incomplete: missing {file} in {disk}")
@@ -769,7 +871,11 @@ def check_source_iso(folder, iso):
 
 def generate_assets(environment):
     """Everything the build derives from Win98 files, generated once from the folder."""
-    python = str(ROOT / "build/analysis-venv/bin/python")
+    python = next((str(path) for path in (
+        ROOT / "build/analysis-venv/bin/python.exe",
+        ROOT / "build/analysis-venv/bin/python",
+        ROOT / "build/analysis-venv/Scripts/python.exe",
+    ) if path.exists()), str(ROOT / "build/analysis-venv/bin/python"))
     run(python, str(ROOT / "tools/sync_win98_programs.py"), env=environment)
     if not (ROOT / "tools/import_win98.py").is_file():
         return  # Public hosts read resources from the installed tree at runtime.
@@ -1109,7 +1215,10 @@ TOOL_DIRECTORIES = ("/opt/homebrew/bin", "/usr/local/bin")
 def toolkit():
     """The setup toolkit a release carries (tools/setup_toolkit.py), or None."""
     path = os.environ.get("NEO98_TOOLKIT")
-    return Path(path) if path and (Path(path) / "bin").is_dir() else None
+    if path and (Path(path) / "bin").is_dir():
+        return Path(path)
+    beside = ROOT / "toolkit"
+    return beside if (beside / "bin").is_dir() else None
 
 
 def use_toolkit():
@@ -1204,6 +1313,7 @@ def main(argv=None):
     if args.user:
         os.environ["PATH"] = os.pathsep.join([*TOOL_DIRECTORIES, "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
     use_toolkit()
+    use_windows_tools()
     if args.check_tools:
         missing = [name for name in TOOLS if not shutil.which(name)]
         print("missing: " + " ".join(missing) if missing else "tools: ok")

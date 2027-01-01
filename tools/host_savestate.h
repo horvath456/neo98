@@ -22,6 +22,9 @@
 #include <utility>
 #include <vector>
 #include <zlib.h>
+#ifdef CopyFile
+#undef CopyFile
+#endif
 
 namespace HostSaveState
 {
@@ -78,6 +81,9 @@ inline void ModifiedTime(const struct stat &info, long long &seconds, long &nano
 #ifdef __APPLE__
     seconds = info.st_mtimespec.tv_sec;
     nanoseconds = info.st_mtimespec.tv_nsec;
+#elif defined(_WIN32)
+    seconds = info.st_mtime;
+    nanoseconds = 0;
 #else
     seconds = info.st_mtim.tv_sec;
     nanoseconds = info.st_mtim.tv_nsec;
@@ -92,11 +98,17 @@ inline void CopyTimes(const struct stat &from, const std::string &to)
 #ifdef __APPLE__
     times[0] = from.st_atimespec;
     times[1] = from.st_mtimespec;
+#elif defined(_WIN32)
+    times[0] = timespec{from.st_atime, 0};
+    times[1] = timespec{from.st_mtime, 0};
+    timeval stamps[2] = {{(long)times[0].tv_sec, 0}, {(long)times[1].tv_sec, 0}};
+    utimes(to.c_str(), stamps);
+    return;
 #else
     times[0] = from.st_atim;
     times[1] = from.st_mtim;
-#endif
     utimensat(AT_FDCWD, to.c_str(), times, AT_SYMLINK_NOFOLLOW);
+#endif
 }
 inline bool RemoveTree(const std::string &path)
 {

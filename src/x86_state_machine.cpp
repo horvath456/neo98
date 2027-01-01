@@ -22,7 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <map>
 #include <memory>
 #include <string>
@@ -128,7 +128,7 @@ struct Machine
         }
         return Verdict::Busy;
     }
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     // The host functions each waiting thread of a process stands in, read
     // off the frame pointers of its fiber.
     static void Chain(Application &a, FILE *out, FrameVisitor visitor = nullptr, void *context = nullptr)
@@ -482,7 +482,7 @@ struct Machine
         return verdict;
     }
 
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     // ---- The parts of the stream ---------------------------------------------------
     // A state is a head and parts. Each part has a name of eight characters
     // and its length, so a reader passes over a part it does not know, and a
@@ -1313,7 +1313,7 @@ void WantSavePoint(bool wanted)
 }
 void Chains(X86::Application &first, void *file)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     FILE *out = static_cast<FILE *>(file);
     X86::Application *processes[ProcessCapacity];
     const unsigned count = Machine::Processes(first, processes, ProcessCapacity);
@@ -1326,7 +1326,7 @@ void Chains(X86::Application &first, void *file)
 }
 void BlockedFrames(X86::Application &first, FrameVisitor visitor, void *context)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     X86::Application *processes[ProcessCapacity];
     const unsigned count = Machine::Processes(first, processes, ProcessCapacity);
     for (unsigned p = 0; p < count; ++p)
@@ -1335,7 +1335,7 @@ void BlockedFrames(X86::Application &first, FrameVisitor visitor, void *context)
     (void)first; (void)visitor; (void)context;
 #endif
 }
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 namespace
 {
 // What the test keeps in containers: numbers, structures that point at each
@@ -1554,7 +1554,7 @@ bool Available(const char **why)
 }
 unsigned ScanPointers(X86::Application &first, void *file, bool verbose)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     // NEO98_STATE_TEST_LEAK: a variable of the port that holds an address of
     // the host, which the guards have to find (tools/test_state_host.py).
     // "pointer": as a pointer, which refuses the save. "number": as a
@@ -1613,7 +1613,7 @@ Verdict CanSave(X86::Application &first)
 }
 SaveNumbers LastSave()
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     return Machine::last_save;
 #else
     return {};
@@ -1621,7 +1621,7 @@ SaveNumbers LastSave()
 }
 bool Save(X86::Application &first, Sink &sink, char *error, size_t error_bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     return Machine::Save(first, sink, error, error_bytes);
 #else
     (void)first;
@@ -1632,7 +1632,7 @@ bool Save(X86::Application &first, Sink &sink, char *error, size_t error_bytes)
 }
 X86::Application *Load(Source &source, const Host &host, char *error, size_t error_bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     return Machine::Load(source, host, error, error_bytes);
 #else
     (void)source;
@@ -1647,7 +1647,7 @@ Verdict CanSaveDosUi(X86::Application &first)
 }
 bool SaveDosUi(X86::Application &first, Sink &sink, char *error, size_t bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     return Machine::Save(first, sink, error, bytes, true);
 #else
     (void)first; (void)sink; Text(error, bytes, "this build keeps no combined states"); return false;
@@ -1655,7 +1655,7 @@ bool SaveDosUi(X86::Application &first, Sink &sink, char *error, size_t bytes)
 }
 X86::Application *LoadDosUi(Source &source, const Host &host, char *error, size_t bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     return Machine::Load(source, host, error, bytes, true);
 #else
     (void)source; (void)host; Text(error, bytes, "this build keeps no combined states"); return nullptr;
@@ -1664,7 +1664,7 @@ X86::Application *LoadDosUi(Source &source, const Host &host, char *error, size_
 
 bool ValidateDosUi(Source &source, char *error, size_t bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     return Machine::ValidateDosUi(source, error, bytes);
 #else
     (void)source; Text(error, bytes, "this build keeps no combined states"); return false;
@@ -1673,7 +1673,7 @@ bool ValidateDosUi(Source &source, char *error, size_t bytes)
 
 bool ValidateDosUiLaunch(Source &source, const DosVm::Launch &launch, char *error, size_t bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     return Machine::ValidateDosUi(source, error, bytes, &launch);
 #else
     (void)source; (void)launch; Text(error, bytes, "this build keeps no combined states"); return false;

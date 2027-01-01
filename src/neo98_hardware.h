@@ -13,11 +13,15 @@ namespace Neo98Hardware
 {
 constexpr char Maker[] = "NEO98";
 // The machine Windows runs on, as the System Properties name it: the Mac
-// with Apple silicon or the Linux PC this build of the host is for.
+// with Apple silicon, the Windows PC, or the Linux PC this build of the host is for.
 #if defined(__APPLE__)
 #define NEO98_HARDWARE_MODEL "ARM64 Mac"
 #define NEO98_HARDWARE_HOSTS "ARM64 Macs"
 #define NEO98_HARDWARE_GPU "Metal"
+#elif defined(_WIN32)
+#define NEO98_HARDWARE_MODEL "Windows PC"
+#define NEO98_HARDWARE_HOSTS "Windows PCs"
+#define NEO98_HARDWARE_GPU "Vulkan"
 #else
 #define NEO98_HARDWARE_MODEL "Linux PC"
 #define NEO98_HARDWARE_HOSTS "Linux PCs"
@@ -44,7 +48,7 @@ constexpr char DisplayMode[] = "32,800,600";
 // blanks: written under MODES of the driver key, where a display INF puts the
 // modes of its card and Windows 95's Settings page (DESKCP16) reads the colour
 // palettes and desktop areas it offers.
-constexpr char DisplayModes[] = "8,640,480 16,640,480 24,640,480 32,640,480 8,800,600 16,800,600 24,800,600 32,800,600 8,1024,768 16,1024,768 24,1024,768 32,1024,768 16,320,240 8,640,400";
+constexpr char DisplayModes[] = "8,640,480 16,640,480 24,640,480 32,640,480 8,800,600 16,800,600 24,800,600 32,800,600 8,1024,768 16,1024,768 24,1024,768 32,1024,768 16,320,240 8,640,400 8,1280,720 16,1280,720 24,1280,720 32,1280,720 8,1280,1024 16,1280,1024 24,1280,1024 32,1280,1024 8,1600,900 16,1600,900 24,1600,900 32,1600,900 8,1600,1200 16,1600,1200 24,1600,1200 32,1600,1200 8,1920,1080 16,1920,1080 24,1920,1080 32,1920,1080";
 // The files the page Driver names. The driver itself is part of the port;
 // these are the files of Win98 it stands in for and the folder has: the
 // frame buffer driver over the DIB engine and the virtual display devices.
@@ -52,7 +56,7 @@ constexpr char DisplayDriverFile[] = "framebuf.drv";
 constexpr char DisplayVdd[] = "*vdd,*vflatd";
 // What a mini driver writes under INFO of its driver key and the DirectX
 // diagnosis shows: the pictures are drawn with Metal on the Mac, with Vulkan
-// on Linux.
+// on Windows and Linux.
 constexpr char DisplayChip[] = "NEO98 " NEO98_HARDWARE_GPU;
 constexpr char DisplayDac[] = "Internal";
 constexpr char DisplayRevision[] = "1";

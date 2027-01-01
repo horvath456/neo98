@@ -14,7 +14,11 @@ Only artifacts/manifests are stored; no source/build trees are copied or scanned
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-import fcntl
+import sys
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 import hashlib
 import json
 import os
@@ -25,6 +29,26 @@ import subprocess
 import sys
 import tempfile
 import time
+
+
+def run_tool(command, **kwargs):
+    """Run a compiler or linker. Windows CreateProcess rejects a command line
+    past 32767 characters, and a host link names every runtime object."""
+    command = [str(part) for part in command]
+    if sys.platform == "win32" and sum(len(part) + 3 for part in command) > 24000:
+        handle, name = tempfile.mkstemp(prefix="neo98-", suffix=".rsp")
+        os.close(handle)
+        response = Path(name)
+        lines = []
+        for part in command[1:]:
+            text = part.replace("\\", "/")
+            lines.append('"' + text.replace('"', '\\"') + '"')
+        response.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        try:
+            return subprocess.run([command[0], "@" + str(response)], **kwargs)
+        finally:
+            response.unlink(missing_ok=True)
+    return subprocess.run(command, **kwargs)
 
 
 def _hash(path):
@@ -98,6 +122,8 @@ def _compiler(env, root):
         return subprocess.check_output([executable, option], cwd=root, env=env, text=True).strip()
     version, driver, resources = query("--version"), query("-print-prog-name=clang"), query("-print-resource-dir")
     driver_path = Path(driver) if Path(driver).is_absolute() else Path(shutil.which(driver, path=env.get("PATH", os.defpath)) or executable)
+    if sys.platform == "win32" and not driver_path.exists() and driver_path.with_suffix(".exe").exists():
+        driver_path = driver_path.with_suffix(".exe")
     return executable, {"executable": executable, "sha256": _hash(executable),
                         "driver": str(driver_path), "driver_sha256": _hash(driver_path),
                         "version": version, "resources": resources}
@@ -127,11 +153,23 @@ def build_environment(env):
 def locked(path):
     """Exclusive lock on `path`; other processes wait instead of interleaving."""
     with path.open("a+b") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        if sys.platform == "win32":
+            stream.seek(0)
+            if stream.read(1) == b"":
+                stream.write(b"0")
+                stream.flush()
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(stream, fcntl.LOCK_EX)
         try:
             yield
         finally:
-            fcntl.flock(stream, fcntl.LOCK_UN)
+            if sys.platform == "win32":
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(stream, fcntl.LOCK_UN)
 
 
 # The cache entry behind each object that compile_objects returned in this

@@ -28,6 +28,8 @@ int main(){Files::Store disk;Files::Session caller(disk);ProfileFiles::Service s
   unsigned char model[]="Model";
 #if defined(__APPLE__)
   const char*machine="ARM64 Mac";
+#elif defined(_WIN32)
+  const char*machine="Windows PC";
 #else
   const char*machine="Linux PC";
 #endif

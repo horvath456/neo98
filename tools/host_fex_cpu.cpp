@@ -30,14 +30,57 @@
 #include <mutex>
 #include <unordered_map>
 #include <cstdio>
+#ifdef _WIN32
+#include <filesystem>
+#endif
 #include <cstring>
+#ifdef _WIN32
+#include "../src/win32/neo98_win32.h"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #include <vector>
-#include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+#ifndef _WIN32
 #include "host_fex_platform.h"
+#endif
+
+#ifdef _WIN32
+extern "C" void neo98_fex_install_veh();
+namespace FEXCore::Allocator
+{
+// Darwin toggles MAP_JIT write protection around code-cache edits. Windows
+// keeps the JIT pages writable and executable, so the scope is empty.
+struct NEO98JitWriteScope
+{
+};
+}
+namespace FexPlatform
+{
+inline uint64_t &X(ucontext_t *uc, unsigned n)
+{
+    auto &ss = uc->uc_mcontext->__ss;
+    return n < 29 ? ss.__x[n] : n == 29 ? ss.__fp : ss.__lr;
+}
+inline uint64_t &Sp(ucontext_t *uc) { return uc->uc_mcontext->__ss.__sp; }
+inline uint64_t &Pc(ucontext_t *uc) { return uc->uc_mcontext->__ss.__pc; }
+inline uint8_t *V(ucontext_t *uc, unsigned n) { return reinterpret_cast<uint8_t *>(&uc->uc_mcontext->__ns.__v[n]); }
+inline uint64_t Esr(ucontext_t *uc) { return uc->uc_mcontext->__es.__esr; }
+inline void JitWritable(bool) {}
+using JitWriteScope = FEXCore::Allocator::NEO98JitWriteScope;
+}
+#elif defined(__linux__)
+namespace FEXCore::Allocator
+{
+struct NEO98JitWriteScope
+{
+};
+}
+#endif
 
 namespace X86
 {
@@ -102,10 +145,74 @@ uint64_t CycleOffset()
 constexpr unsigned MaxCpus = 2 * Win98SessionArena::HolderCapacity;
 std::atomic<FexCpu *> live[MaxCpus];
 thread_local FexCpu *running = nullptr;
+#ifndef _WIN32
 struct sigaction previous_segv, previous_bus;
+#endif
 
 FEXCore::HostFeatures host_features;
 
+#ifdef _WIN32
+bool Feature(const char *name)
+{
+    if (!name)
+        return false;
+    static const struct ArmIdRegs
+    {
+        uint64_t isar0 = 0;
+        uint64_t isar1 = 0;
+        bool has_isar0 = false;
+        bool has_isar1 = false;
+        ArmIdRegs()
+        {
+            DWORD size = sizeof(uint64_t);
+            has_isar0 = RegGetValueA(HKEY_LOCAL_MACHINE,
+                                     "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "CP 4030",
+                                     RRF_RT_REG_QWORD, nullptr, &isar0, &size) == ERROR_SUCCESS;
+            size = sizeof(uint64_t);
+            has_isar1 = RegGetValueA(HKEY_LOCAL_MACHINE,
+                                     "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "CP 4031",
+                                     RRF_RT_REG_QWORD, nullptr, &isar1, &size) == ERROR_SUCCESS;
+        }
+    } regs;
+    auto nibble = [](uint64_t value, unsigned shift) -> unsigned { return unsigned((value >> shift) & 0xfu); };
+    if (!strcmp(name, "hw.optional.armv8_crc32"))
+        return IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE) != 0 ||
+               (regs.has_isar0 && nibble(regs.isar0, 16) >= 1);
+    if (!strcmp(name, "hw.optional.arm.FEAT_LSE"))
+        return IsProcessorFeaturePresent(PF_ARM_V81_ATOMIC_INSTRUCTIONS_AVAILABLE) != 0 ||
+               (regs.has_isar0 && nibble(regs.isar0, 20) >= 2);
+    if (!strcmp(name, "hw.optional.arm.FEAT_LRCPC"))
+        return IsProcessorFeaturePresent(PF_ARM_V83_LRCPC_INSTRUCTIONS_AVAILABLE) != 0 ||
+               (regs.has_isar1 && nibble(regs.isar1, 20) >= 1);
+    if (!strcmp(name, "hw.optional.arm.FEAT_LRCPC2"))
+        return regs.has_isar1 && nibble(regs.isar1, 20) >= 2;
+    if (!strcmp(name, "hw.optional.arm.FEAT_AES"))
+        return IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE) != 0 ||
+               (regs.has_isar0 && nibble(regs.isar0, 4) >= 1);
+    if (!strcmp(name, "hw.optional.arm.FEAT_PMULL"))
+        return IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE) != 0 ||
+               (regs.has_isar0 && nibble(regs.isar0, 4) >= 2);
+    if (!strcmp(name, "hw.optional.arm.FEAT_SHA256"))
+        return IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE) != 0 ||
+               (regs.has_isar0 && nibble(regs.isar0, 12) >= 1);
+    if (!strcmp(name, "hw.optional.arm.FEAT_FlagM"))
+        return regs.has_isar0 && nibble(regs.isar0, 52) >= 1;
+    if (!strcmp(name, "hw.optional.arm.FEAT_FlagM2"))
+        return regs.has_isar0 && nibble(regs.isar0, 52) >= 2;
+    if (!strcmp(name, "hw.optional.arm.FEAT_DotProd"))
+        return IsProcessorFeaturePresent(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE) != 0 ||
+               (regs.has_isar0 && nibble(regs.isar0, 44) >= 1);
+    if (!strcmp(name, "hw.optional.arm.FEAT_FCMA"))
+        return regs.has_isar1 && nibble(regs.isar1, 16) >= 1;
+    if (!strcmp(name, "hw.optional.arm.FEAT_FRINTTS"))
+        return regs.has_isar1 && nibble(regs.isar1, 32) >= 1;
+    if (!strcmp(name, "hw.optional.arm.FEAT_I8MM"))
+        return IsProcessorFeaturePresent(PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE) != 0 ||
+               (regs.has_isar1 && nibble(regs.isar1, 52) >= 1);
+    // CSSC, AFP, RPRES are reported in other ID registers and remain false.
+    return false;
+}
+#endif
 void LogMessage(LogMan::DebugLevels level, const char *message)
 {
     if (level <= LogMan::DebugLevels::ERROR)
@@ -126,7 +233,12 @@ void GlobalInit()
     if (done)
         return;
     done = true;
+#ifdef _WIN32
+    // MapViewOfFile3 needs the 64 KiB allocation granularity, not the 4 KiB page.
+    host_page_bits = 16;
+#else
     host_page_bits = __builtin_ctz((unsigned)getpagesize());
+#endif
     LogMan::Throw::InstallHandler(LogAssert);
     LogMan::Msg::InstallHandler(LogMessage);
     FEXCore::Config::Initialize();
@@ -167,17 +279,65 @@ void GlobalInit()
     Set(CONFIG_DISABLEL2CACHE, "0");
 
     auto &f = host_features;
+#ifdef _WIN32
+    f.DCacheLineLog2 = 6;
+    f.SupportsCRC = Feature("hw.optional.armv8_crc32");
+    f.SupportsAtomics = Feature("hw.optional.arm.FEAT_LSE");
+    f.SupportsRCPC = Feature("hw.optional.arm.FEAT_LRCPC");
+    f.SupportsTSOImm9 = Feature("hw.optional.arm.FEAT_LRCPC2");
+    f.SupportsAES = Feature("hw.optional.arm.FEAT_AES");
+    f.SupportsSHA = Feature("hw.optional.arm.FEAT_SHA256");
+    f.SupportsPMULL_128Bit = Feature("hw.optional.arm.FEAT_PMULL");
+    f.SupportsFlagM = Feature("hw.optional.arm.FEAT_FlagM");
+    f.SupportsFlagM2 = Feature("hw.optional.arm.FEAT_FlagM2");
+    f.SupportsFRINTTS = Feature("hw.optional.arm.FEAT_FRINTTS");
+    f.SupportsDotProd = Feature("hw.optional.arm.FEAT_DotProd");
+    f.SupportsFCMA = Feature("hw.optional.arm.FEAT_FCMA");
+    f.SupportsCSSC = Feature("hw.optional.arm.FEAT_CSSC");
+    f.SupportsRPRES = Feature("hw.optional.arm.FEAT_RPRES");
+    f.SupportsAFP = Feature("hw.optional.arm.FEAT_AFP");
+    f.SupportsI8MM = Feature("hw.optional.arm.FEAT_I8MM");
+    f.SupportsPreserveAllABI = 0;
+    f.HostType = FEXCore::HostFeatures::HostTypeEnum::Wow64;
+    // MIDR_EL1 is not readable from user mode. Windows stores it as CP 4000.
+    DWORD64 midr = 0;
+    DWORD midr_size = sizeof midr;
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "CP 4000",
+                     RRF_RT_REG_QWORD, nullptr, &midr, &midr_size) == ERROR_SUCCESS && midr)
+        f.CPUMIDRs.push_back(uint32_t(midr));
+    else
+        f.CPUMIDRs.push_back(0);
+    char brand[128] = {};
+    DWORD brand_size = sizeof brand;
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString",
+                     RRF_RT_REG_SZ, nullptr, brand, &brand_size) == ERROR_SUCCESS && brand[0])
+    {
+        brand[48] = 0;
+        // The CRT getenv cache does not see SetEnvironmentVariable.
+        _putenv_s("NEO98_CPU_BRAND", brand);
+    }
+#else
     FexPlatform::DetectFeatures(f);
     f.HostType = FEXCore::HostFeatures::HostTypeEnum::Wow64;
+#endif
 
+#ifdef _WIN32
+    neo98_fex_install_veh();
+#else
     struct sigaction action = {};
     action.sa_sigaction = SignalHandler;
     action.sa_flags = SA_SIGINFO;
     sigemptyset(&action.sa_mask);
     sigaction(SIGSEGV, &action, &previous_segv);
     sigaction(SIGBUS, &action, &previous_bus);
+#endif
 }
 
+#if defined(_WIN32) || defined(__linux__)
+static inline void pthread_jit_write_protect_np(int) {}
+#endif
+
+#ifndef _WIN32
 void Chain(int signal, siginfo_t *info, void *context)
 {
     const struct sigaction &old = signal == SIGBUS ? previous_bus : previous_segv;
@@ -199,6 +359,7 @@ void Chain(int signal, siginfo_t *info, void *context)
     reset.sa_handler = SIG_DFL;
     sigaction(signal, &reset, nullptr);
 }
+#endif
 
 class FexCpu final : public Cpu
 {
@@ -239,6 +400,12 @@ class FexCpu final : public Cpu
         {
             cpu->MarkCode(start, length);
         }
+#ifdef _WIN32
+        // Lookup caches are reserved and left uncommitted. The first touch has
+        // to commit the page, the way the Windows FEX frontend does.
+        void MarkOvercommitRange(uint64_t start, uint64_t length) override;
+        void UnmarkOvercommitRange(uint64_t start, uint64_t length) override;
+#endif
         // A block that found its bytes changed drops itself.
         void InvalidateGuestCodeRange(FEXCore::Core::InternalThreadState *, uint64_t start, uint64_t length) override
         {
@@ -261,7 +428,9 @@ class FexCpu final : public Cpu
     Syscalls syscalls;
     Signals signals;
     uint8_t *window = nullptr, *reservation = nullptr;
+#ifndef _WIN32
     FexPlatform::PrivateMemory private_memory;
+#endif
     uint8_t *direct = nullptr, *read_ok = nullptr, *write_ok = nullptr;
     // Diagnostics per code page, and fault counts per guest instruction.
     // The 4-GiB count table is demand-zero; only faulting code touches it.
@@ -385,7 +554,11 @@ class FexCpu final : public Cpu
         if (access_emulations && access_emulations != MAP_FAILED)
             munmap(access_emulations, WindowBytes);
         for (auto &entry : side)
+#ifdef _WIN32
+            neo98_aligned_free(entry.second);
+#else
             free(entry.second);
+#endif
         if (pages)
             munmap(pages, GuestPages);
         if (has_side && has_side != MAP_FAILED)
@@ -479,8 +652,10 @@ class FexCpu final : public Cpu
             return CpuError::NoMemory;
         }
         window = reservation + GuardBytes;
+#ifndef _WIN32
         if (!private_memory.Open(WindowBytes))
             return CpuError::NoMemory;
+#endif
         direct = window + DirectOffset;
         read_ok = static_cast<uint8_t *>(mmap(window + ReadTableOffset, GuestPages, PROT_READ | PROT_WRITE,
                                               MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0));
@@ -605,8 +780,24 @@ class FexCpu final : public Cpu
         return direct + ((uint64_t)page << GuestPageBits);
     }
     // Fresh zero bytes for a run of host pages, in both views.
+    // One host page at a time: a Windows placeholder split leaves each
+    // released page as its own reservation, and a fixed map cannot span two.
     bool BackPrivate(uint64_t first, uint64_t count)
     {
+#ifdef _WIN32
+        const uint64_t bytes = HostPageBytes();
+        for (uint64_t h = first; h < first + count; ++h)
+        {
+            if (mmap(WindowHost(h), bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
+                return false;
+            if (neo98_map_alias(DirectHost(h), WindowHost(h), size_t(bytes)) != 0)
+                return false;
+            mprotect(DirectHost(h), bytes, PROT_READ | PROT_WRITE);
+            host_backed[h] = 1;
+            host_prot[h] = PROT_READ | PROT_WRITE;
+            shared_source.erase(h);
+        }
+#else
         const uint64_t bytes = count << host_page_bits;
         if (!private_memory.Map(WindowHost(first), DirectHost(first), first << host_page_bits, bytes))
             return false;
@@ -616,14 +807,22 @@ class FexCpu final : public Cpu
             host_prot[h] = PROT_READ | PROT_WRITE;
             shared_source.erase(h);
         }
+#endif
         return true;
     }
     // rest: how many bytes behind this page the caller shares next.
     bool BackShared(uint64_t h, uint64_t source, uint64_t rest)
     {
+#ifdef _WIN32
+        (void)rest;
+        if (neo98_map_alias(WindowHost(h), reinterpret_cast<uint8_t *>(source), size_t(HostPageBytes())) != 0 ||
+            neo98_map_alias(DirectHost(h), reinterpret_cast<uint8_t *>(source), size_t(HostPageBytes())) != 0)
+            return false;
+#else
         if (!FexPlatform::Alias(WindowHost(h), reinterpret_cast<uint8_t *>(source), HostPageBytes(), rest) ||
             !FexPlatform::Alias(DirectHost(h), reinterpret_cast<uint8_t *>(source), HostPageBytes()))
             return false;
+#endif
         mprotect(DirectHost(h), HostPageBytes(), PROT_READ | PROT_WRITE);
         host_backed[h] = 1;
         // The window has the rights of the source until ApplyHost sets its own.
@@ -637,7 +836,9 @@ class FexCpu final : public Cpu
         const uint64_t bytes = count << host_page_bits;
         mmap(WindowHost(first), bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
         mmap(DirectHost(first), bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+#ifndef _WIN32
         private_memory.Release(first << host_page_bits, bytes);
+#endif
         for (uint64_t h = first; h < first + count; ++h)
         {
             host_backed[h] = 0;
@@ -650,7 +851,11 @@ class FexCpu final : public Cpu
         auto found = side.find(page);
         if (found == side.end())
             return;
+#ifdef _WIN32
+        neo98_aligned_free(found->second);
+#else
         free(found->second);
+#endif
         side.erase(found);
     }
     void UpdateSide(uint64_t h)
@@ -1829,6 +2034,28 @@ class FexCpu final : public Cpu
                     emulations - stat_emulations, write_faults - stat_write_faults, (now - stat_last_ns) / 1e6,
                     static_cast<void *>(this), memory_faults - stat_faults,
                     jit_exits - stat_jit_exits, budget_exits - stat_budget_exits);
+#ifdef _WIN32
+        static FILE *stats_log = []() -> FILE * {
+            const char *local = getenv("LOCALAPPDATA");
+            const auto dir = local && *local
+                ? std::filesystem::path(local) / "Neo98" / "Logs"
+                : std::filesystem::path("build") / "Logs";
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            return fopen((dir / "fex_stats.log").string().c_str(), "a");
+        }();
+        if (stats_log)
+        {
+            fprintf(stats_log, "FEXSTATS t=%.1f compiles=%llu jit_ms=%.1f clears=%llu invalidations=%llu kib=%llu smc_drops=%llu emulations=%llu write_faults=%llu span_ms=%.1f cpu=%p faults=%llu exits=%llu budget_exits=%llu\n",
+                        now / 1e9, (unsigned long long)(f.Compiles - stat_compiles), (f.CompileNs - stat_compile_ns) / 1e6,
+                        (unsigned long long)(f.Clears - stat_clears), stat_invalidations - stat_seen_invalidations,
+                        (stat_invalidated - stat_seen_invalidated) >> 10, (unsigned long long)(smc_drops - stat_drops),
+                        emulations - stat_emulations, write_faults - stat_write_faults, (now - stat_last_ns) / 1e6,
+                        static_cast<void *>(this), memory_faults - stat_faults,
+                        jit_exits - stat_jit_exits, budget_exits - stat_budget_exits);
+            fflush(stats_log);
+        }
+#endif
         stat_last_ns = now;
         stat_compiles = f.Compiles;
         stat_compile_ns = f.CompileNs;
@@ -2767,7 +2994,7 @@ class FexCpu final : public Cpu
             return Emulated::Refused;
         if (rt != 31)
             m.SetX(rt, old, false);
-        FexPlatform::Pc(m.uc) += 4;
+FexPlatform::Pc(m.uc) += 4;
         return Emulated::Done;
     }
 
@@ -2926,7 +3153,7 @@ class FexCpu final : public Cpu
         frame->State.rip = ctx->RestoreRIPFromHostPC(thread, pc);
         // The guard of the dispatcher spills the guest registers from where
         // they are and returns from ExecuteThread (EnableExitOnHLT).
-        FexPlatform::Pc(uc) = frame->Pointers.GuestSignal_SIGSEGV;
+FexPlatform::Pc(uc) = frame->Pointers.GuestSignal_SIGSEGV;
         return true;
     }
 };
@@ -2944,7 +3171,7 @@ void SignalHandler(int signal, siginfo_t *info, void *context)
         // switches stacks does all the time: start it over in the middle.
         if (cpu->callret && address - reinterpret_cast<uint64_t>(cpu->callret) < cpu->callret_bytes)
         {
-            FexPlatform::X(uc, 25) = cpu->callret_default;
+FexPlatform::X(uc, 25) = cpu->callret_default;
             return;
         }
         const uint64_t low = reinterpret_cast<uint64_t>(cpu->reservation);
@@ -2955,10 +3182,64 @@ void SignalHandler(int signal, siginfo_t *info, void *context)
         break;
     }
     if (Debug())
+    {
         fprintf(stderr, "FEXCPU unhandled signal %d address=%llx pc=%llx\n", signal, (unsigned long long)address,
                 (unsigned long long)FexPlatform::Pc(uc));
+    }
+#ifndef _WIN32
     Chain(signal, info, context);
+#endif
 }
+
+#ifdef _WIN32
+std::mutex overcommit_lock;
+std::vector<std::pair<uint64_t, uint64_t>> overcommit_ranges;
+
+void FexCpu::Syscalls::MarkOvercommitRange(uint64_t start, uint64_t length)
+{
+    if (!length)
+        return;
+    std::lock_guard<std::mutex> guard(overcommit_lock);
+    overcommit_ranges.push_back({start, start + length});
+}
+
+void FexCpu::Syscalls::UnmarkOvercommitRange(uint64_t start, uint64_t length)
+{
+    std::lock_guard<std::mutex> guard(overcommit_lock);
+    const uint64_t end = start + length;
+    overcommit_ranges.erase(std::remove(overcommit_ranges.begin(), overcommit_ranges.end(), std::pair<uint64_t, uint64_t>{start, end}),
+                            overcommit_ranges.end());
+}
+
+// Commit the faulting lookup-cache page so the access can be retried.
+extern "C" int neo98_fex_commit_overcommit(uint64_t address)
+{
+    uint64_t end = 0;
+    {
+        std::lock_guard<std::mutex> guard(overcommit_lock);
+        for (const auto &range : overcommit_ranges)
+        {
+            if (address >= range.first && address < range.second)
+            {
+                end = range.second;
+                break;
+            }
+        }
+    }
+    if (!end)
+        return 0;
+    constexpr uint64_t page_mask = 4095, max_commit = 64 * 1024;
+    const uint64_t page = address & ~page_mask;
+    const uint64_t bytes = end - page < max_commit ? end - page : max_commit;
+    return VirtualAlloc(reinterpret_cast<void *>(page), size_t(bytes), MEM_COMMIT, PAGE_READWRITE) != nullptr;
+}
+
+// The vectored handler fills the Darwin-shaped context the fault path reads.
+extern "C" void neo98_fex_signal(int signal, siginfo_t *info, void *context)
+{
+    SignalHandler(signal, info, context);
+}
+#endif
 
 unsigned CreateFexCpu(Cpu *&cpu)
 {

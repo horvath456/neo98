@@ -3,7 +3,9 @@
 bool Application::InitializeCpuDescription()
 {
     // Before loading the application or installing hooks, ask the same x86 CPU
-    // that will execute CPUID in the guest. No host ARM CPU identity leaks out.
+    // that will execute CPUID in the guest. CPUID keeps that x86 CPU's vendor,
+    // family, model and stepping. The vendor and name Windows 98 displays are
+    // the ones the host reports for its own processor.
     constexpr unsigned address = 0x10000;
     const unsigned char query[] = {0xb8, 1, 0, 0, 0, 0x0f, 0xa2};
     const unsigned char vendor[] = {0x31, 0xc0, 0x0f, 0xa2};
@@ -39,10 +41,20 @@ void Application::DescribeProcessor(const unsigned *words)
     if (store.Open(store.roots[2], "Hardware\\Description\\System\\CentralProcessor\\0", true, key, created))
         return;
     const Registry::Value *value = nullptr;
-    if (!store.Query(key, "VendorIdentifier", value) && value && value->type == 1 && value->size == sizeof text &&
-        !memcmp(value->data, text, sizeof text))
-        return;
-    store.Set(key, "VendorIdentifier", 1, text, sizeof text);
+    if (store.Query(key, "VendorIdentifier", value) || !value || value->type != 1 || value->size != sizeof text ||
+        memcmp(value->data, text, sizeof text))
+        store.Set(key, "VendorIdentifier", 1, text, sizeof text);
+    // System Properties reads VendorIdentifier and Identifier. The vendor
+    // and the name it displays are the ones this PC reports for itself.
+    char vendor[64] = {};
+    if (neo98_cpu_vendor(vendor, sizeof vendor))
+        store.Set(key, "VendorIdentifier", 1, vendor, unsigned(strlen(vendor) + 1));
+    // System Properties writes Identifier from the x86 family, model and
+    // stepping, because this SYSDM build does not read the Intel brand
+    // leaves. The name Windows 98 then displays is the host processor name.
+    char brand[64] = {};
+    if (neo98_cpu_brand(brand, sizeof brand))
+        store.Set(key, "Identifier", 1, brand, unsigned(strlen(brand) + 1));
 }
 unsigned Application::ProcessMemoryApi(ApiName name, const unsigned *a)
 {

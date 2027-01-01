@@ -23,7 +23,12 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#ifdef _WIN32
+extern "C" int neo98_getpagesize(void);
+extern "C" void neo98_aligned_free(void *block);
+#else
 #include <unistd.h>
+#endif
 #if defined(__linux__) && defined(__x86_64__) && !defined(NEO98_SHARED_MEMORY_POSIX)
 #include "linux_shared_memory.h"
 #define NEO98_SHARED_MEMORY_FILE 1
@@ -34,7 +39,11 @@ namespace HostSharedMemory
 // The host's page, the least alignment of a block.
 inline unsigned PageBytes()
 {
+#ifdef _WIN32
+    const long page = neo98_getpagesize();
+#else
     const long page = sysconf(_SC_PAGESIZE);
+#endif
     return page > 4096 ? unsigned(page) : 4096u;
 }
 // A block of `bytes` zeroed bytes, a whole number of 4 KiB pages; null when
@@ -63,6 +72,10 @@ inline void Free(void *block)
     if (LinuxSharedMemory::Free(block))
         return;
 #endif
+#ifdef _WIN32
+    neo98_aligned_free(block);
+#else
     free(block);
+#endif
 }
 } // namespace HostSharedMemory

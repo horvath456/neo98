@@ -46,5 +46,13 @@
   "sha256": "34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162",
   "license": "BSD-2-Clause",
   "path": "External/xxhash"
+ },
+ "cpp-optparse": {
+  "version": "cpp-optparse 9f94388a339fcbb0bc95c17768eb786c85988f6e (FEX submodule Source/Common/cpp-optparse)",
+  "revision": "9f94388a339fcbb0bc95c17768eb786c85988f6e",
+  "url": "https://codeload.github.com/Sonicadvance1/cpp-optparse/tar.gz/9f94388a339fcbb0bc95c17768eb786c85988f6e",
+  "sha256": "68e6b500890270517d226abbc3610135de1600ddde29f44c9b68cca5e2a17f60",
+  "license": "MIT",
+  "path": "Source/Common/cpp-optparse"
  }
 }

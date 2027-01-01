@@ -3,7 +3,7 @@
 bool DrawFocusRect(HDC handle,const RECT*rect)
 {
     auto*c=DC(handle);if(!c||!rect||c->signature!=0x4f4d)return false;
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
     if (getenv("NEO98_TRACE_PAINT")) {
         const auto origin = DevicePoint(c->current, 0, 0);
         fprintf(stderr, "FOCUS dc=%x rect=%d,%d,%d,%d origin=%d,%d colors=%06x,%06x\n",

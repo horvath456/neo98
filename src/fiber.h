@@ -23,6 +23,10 @@ class Fiber
 #endif
 #ifdef NEO98_FIBER_ASAN
     static constexpr unsigned DefaultStack = 16 * 1024 * 1024;
+#elif defined(_WIN32)
+    // Exception dispatch on Windows ARM64 spends far more stack than a Unix
+    // signal frame, and a guest fault is delivered on the fiber that faulted.
+    static constexpr unsigned DefaultStack = 16 * 1024 * 1024;
 #else
     static constexpr unsigned DefaultStack = 4 * 1024 * 1024;
 #endif
@@ -80,4 +84,9 @@ class Fiber
     void *caller_fake = nullptr, *callee_fake = nullptr;
     const void *caller_bottom = nullptr;
     __SIZE_TYPE__ caller_size = 0;
+#ifdef _WIN32
+    // Windows rejects a restored context whose stack pointer is outside the
+    // TEB stack. A fiber runs on its own stack, so the limits move with it.
+    void *caller_stack_base = nullptr, *caller_stack_limit = nullptr, *caller_deallocation = nullptr;
+#endif
 };

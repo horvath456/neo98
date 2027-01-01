@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
-#if defined(__APPLE__)
+#if defined(_WIN32)
+extern "C" unsigned long long neo98_host_microseconds(void);
+namespace HostClock
+{
+inline unsigned long long Microseconds()
+{
+    return neo98_host_microseconds();
+}
+}
+#elif defined(__APPLE__)
 #include <mach/mach_time.h>
 #include <time.h>
 namespace HostClock

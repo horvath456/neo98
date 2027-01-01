@@ -14,7 +14,7 @@
 #include <errno.h>
 #include <strings.h>
 #include <new>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 #include <time.h>
 #else
 extern "C" unsigned long long neo98_clock_us();
@@ -36,7 +36,7 @@ void Application::FreeThreadFiber(Fiber *fiber)
 // wall clock (src/x86_time.cpp) reads it; everything else reads Now.
 unsigned long long Application::HostNow()
 {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
     return HostClock::Microseconds();
 #elif defined(__linux__)
     timespec time = {};

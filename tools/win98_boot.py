@@ -29,7 +29,8 @@ def boot_sector():
 def _run(*args):
     # Never print arguments or file contents: staged answers contain a private key.
     try:
-        result = subprocess.run(tuple(map(str, args)), stdout=subprocess.PIPE,
+        from setup_win98 import mtools_arguments
+        result = subprocess.run(tuple(mtools_arguments(args)), stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f'FreeDOS bootstrap command timed out: {args[0]}') from None

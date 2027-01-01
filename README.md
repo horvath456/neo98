@@ -2,7 +2,7 @@
 
 <h1 align="center">Neo98</h1>
 
-<p align="center">Windows 98 programs and games on your Mac and on Linux.</p>
+<p align="center">Windows 98 programs and games on your Mac, on Linux and on Windows 11 ARM64.</p>
 
 <p align="center"><a href="https://github.com/horvath456/neo98/releases/latest"><b>Download</b></a> · <a href="#getting-started">Getting started</a> · <a href="#building-from-source">Building from source</a></p>
 
@@ -12,9 +12,9 @@ Neo98 brings the software of the late 90s back to your computer. You install you
 
 ## Features
 
-- **No virtual PC.** Neo98 brings its own implementation of the core of Windows. On the Mac it translates each program's x86 code while it runs; on a Linux PC the code runs directly on the processor.
+- **No virtual PC.** Neo98 brings its own implementation of the core of Windows. On the Mac and on Windows 11 ARM64 it translates each program's x86 code while it runs; on a Linux PC the code runs directly on the processor.
 - **The real Windows 98.** Explorer, the Start menu, the dialogs and the system programs come from your own CD and run unchanged, so everything looks and behaves the way you remember it.
-- **Seamless mode.** The Windows desktop steps aside and every program gets its own window on your Mac or Linux desktop. Or keep the whole Windows desktop in one window, or in fullscreen.
+- **Seamless mode.** The Windows desktop steps aside and every program gets its own window on your Mac, Linux or Windows desktop. Or keep the whole Windows desktop in one window, or in fullscreen.
 - **3D games** that use Direct3D 5 to 9, DirectDraw, OpenGL or 3dfx Glide.
 - **DOS games and programs**, through DOSBox Pure, with a modem or a network card to [reach the internet](docs/DOS-NETWORK.md).
 - **Save states.** Game machines give a game its own window and its own copy of its files, and let you save the game's state at any moment and continue later.
@@ -38,7 +38,7 @@ The project is young. Plenty of programs already work, some don't yet. If you ru
 
 You need:
 
-- A Mac with macOS 15 or later, best with Apple Silicon (M1 or newer; [Intel Macs](#on-an-intel-mac) work too, but slower), or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
+- A Mac with macOS 15 or later, best with Apple Silicon (M1 or newer; [Intel Macs](#on-an-intel-mac) work too, but slower), a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver), or a Windows 11 ARM64 PC
 - A Windows 98 Second Edition CD image in English, German, Spanish, French or Russian. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
 - The product key that came with your copy of Windows
 - About 2 GB of free disk space
@@ -89,13 +89,24 @@ Setup is the same as on the Mac: choose your CD image, type in your product key,
 
 <p align="center"><img src="docs/images/linux-desktop.png" width="560" alt="Windows 98 Notepad and Paint inside the Neo98 window on Linux, with its GTK menu bar"></p>
 
+### On Windows 11 ARM64
+
+There is no Windows download yet. Build Neo98 from source as [docs/BUILDING.md](docs/BUILDING.md) describes, then install Windows 98 from your CD image:
+
+```bat
+C:\msys64\clangarm64\bin\python.exe neo98.py setup --iso "C:\path\to\Windows 98 Second Edition.iso"
+C:\msys64\clangarm64\bin\python.exe neo98.py run
+```
+
+Setup asks for the product key and installs Windows into `build\win98-c`. After that, `neo98.py run` starts Explorer, and so does opening `build\native-app\neo98-host.exe`. The commands are in the **Machine** menu of the Neo98 window. Drive C: is the folder `build\win98-c`: copy an installer into it, or use **Machine → Mount ISO or CUE as CD-ROM…** while Windows 98 is running. F11 switches fullscreen, and Ctrl+Shift+M pauses the machine. Windows 98 still runs x86 programs, and System Properties shows the processor vendor and name this PC reports for itself.
+
 ## Using Neo98
 
 **Starting programs.** Double-click a Windows program in Finder, or choose **File → Open program…** in Neo98. The Start menu works too, just like on a real PC.
 
-**Your files.** Drive C: is an ordinary folder on your Mac, `Neo98/C` in your home folder. Copy programs and files into it with Finder. **Machine → Choose drive D:…** turns any folder into drive D:, and shared folders of other computers are in the Network Neighborhood. [docs/NETWORK-AND-FILES.md](docs/NETWORK-AND-FILES.md) says more about files and about what works over the network.
+**Your files.** Drive C: is an ordinary folder: `Neo98/C` in your home folder on the Mac, and `build\win98-c` in a Windows build from source. Copy programs and files into it with Finder or File Explorer. **Machine → Choose drive D:…** turns any folder into drive D:, and shared folders of other computers are in the Network Neighborhood. [docs/NETWORK-AND-FILES.md](docs/NETWORK-AND-FILES.md) says more about files and about what works over the network.
 
-**CDs.** Many games want their CD in the drive. Choose **Machine → Mount ISO, CUE, NRG or folder as CD-ROM…**, or double-click the CD image in Finder. A game with SafeDisc copy protection needs a BIN/CUE image of its original disc ([docs/COPY-PROTECTION.md](docs/COPY-PROTECTION.md)). On a Mac, the music tracks of a CD in a real drive play as well.
+**CDs.** Many games want their CD in the drive. Choose **Machine → Mount ISO, CUE, NRG or folder as CD-ROM…**, or double-click the CD image in Finder. On Windows the same menu mounts an `.iso` file, a `.cue` sheet, an `.nrg` image, or a folder, and **Eject CD-ROM** takes the disc out. The guest keeps running. A game with SafeDisc copy protection needs a BIN/CUE image of its original disc ([docs/COPY-PROTECTION.md](docs/COPY-PROTECTION.md)). On a Mac, the music tracks of a CD in a real drive play as well.
 
 **Music.** Games and MIDI files play their music with simple built-in tones. For real instruments, choose **Machine → MIDI instruments → Included SoundFont**. It works at once, also for music that is playing. **Choose SoundFont…** takes a file of your own (an `.sf2` file, such as the ones for the Sound Blaster AWE32 and AWE64). [docs/MIDI-SOUNDFONTS.md](docs/MIDI-SOUNDFONTS.md) has the details. A DOS game can also have a SoundFont of its own, or a Roland MT-32 or SC-55 if you have their ROM files: [docs/DOS-MIDI.md](docs/DOS-MIDI.md) shows how.
 
@@ -117,6 +128,8 @@ Setup is the same as on the Mac: choose your CD image, type in your product key,
 
 **On Linux** the commands are in the menu bar of the Neo98 window. Drive D: and CDs are in the **Drives** menu, and **Machine → Release mouse** gets the mouse back. Ctrl+Shift+M opens the machine menu, Ctrl+Shift+S switches seamless mode and F11 fullscreen.
 
+**On Windows** the commands are in the **Machine** menu. **Choose drive D…** turns a folder into drive D:. **Mount ISO or CUE as CD-ROM…** and **Mount folder as CD-ROM…** insert a disc while Windows 98 is running, and **Eject CD-ROM** takes it out. F11 switches fullscreen, and Ctrl+Shift+M pauses the machine. A game that captures the mouse keeps looking past the edge of the window. Ctrl+Alt, or **Machine → Release mouse**, gives the pointer back; a click in the window takes it again.
+
 **If Windows no longer starts properly,** for example because of a program that starts with it, choose **Machine → Restart in safe mode**. As in Windows 98 it leaves out the programs that start by themselves and the network, so you can remove the cause; the next restart is a normal one. [docs/SAFE-MODE.md](docs/SAFE-MODE.md) has the details.
 
 **Updates.** Neo98 asks GitHub once a day whether there is a new version, downloads it and installs it the next time you start Neo98. **Check for updates…** in the Neo98 menu (on Linux in the **Help** menu) does it right away, and **Install updates automatically** below it turns it off. Nothing about you or your computer is sent. A new version sometimes cannot load saved states of game machines from the old one; Neo98 asks you first when that would happen to yours. [docs/UPDATES.md](docs/UPDATES.md) has the details.
@@ -129,7 +142,7 @@ Neo98 is tested with a collection of game demos and shareware releases from the 
 
 ## Questions
 
-**How is this different from a virtual machine like 86Box, PCem or UTM?** Those emulate a whole PC and boot Windows on it. Neo98 runs Windows programs directly, as apps on your Mac or Linux desktop, without a virtual PC in between. That makes it fast and lets Windows programs share your desktop, clipboard and files.
+**How is this different from a virtual machine like 86Box, PCem or UTM?** Those emulate a whole PC and boot Windows on it. Neo98 runs Windows programs directly, as apps on your Mac, Linux or Windows desktop, without a virtual PC in between. That makes it fast and lets Windows programs share your desktop, clipboard and files.
 
 **And from Wine?** Wine reimplements all of Windows from scratch and focuses on newer programs. Neo98 uses your own Windows 98, so everything from Explorer to the dialogs is the real thing from 1999, and it is made for the programs and games of that time.
 
@@ -139,13 +152,14 @@ Neo98 is tested with a collection of game demos and shareware releases from the 
 
 ## When something doesn't work
 
-Not every program runs yet, and some run with glitches. If you find one, please [open an issue](https://github.com/horvath456/neo98/issues). Say which program it is, where it came from and what happened. If Neo98 wrote a crash report, attach it; you'll find them in `~/Library/Logs/Neo98/crash-reports` on the Mac and in `~/.local/state/neo98/crash-reports` on Linux. Please don't attach Windows files or your product key.
+Not every program runs yet, and some run with glitches. If you find one, please [open an issue](https://github.com/horvath456/neo98/issues). Say which program it is, where it came from and what happened. If Neo98 wrote a crash report, attach it; you'll find them in `~/Library/Logs/Neo98/crash-reports` on the Mac and in `~/.local/state/neo98/crash-reports` on Linux. A Windows build from source writes them to `build\crash-reports`. Please don't attach Windows files or your product key.
 
 Some limits you should know about:
 
 - Only the English, the German, the Spanish, the French and the Russian Windows 98 Second Edition CD can be installed for now. The German, the Spanish, the French and the Russian one are new and have seen little testing.
 - Saving a game's state doesn't work in every situation yet.
 - The Linux version is newer than the Mac version and has seen fewer programs so far.
+- The Windows 11 ARM64 version is newer still. It is built from source, and programs compiled for Windows on ARM stay a Mac feature.
 - [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md) lists what Windows 98 SE does and Neo98 does not do yet, one line each.
 
 ## Building from source
@@ -187,9 +201,24 @@ build/Neo98.AppDir/AppRun
 
 This builds the same package as the release, in `build/Neo98.AppDir`.
 
+### Windows 11 ARM64
+
+Install [MSYS2](https://www.msys2.org/) and, in the CLANGARM64 environment, the native ARM64 tools:
+
+```bat
+pacman -S mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja mingw-w64-clang-aarch64-python mingw-w64-clang-aarch64-sdl2-compat mingw-w64-clang-aarch64-pkgconf mingw-w64-clang-aarch64-vulkan-headers mingw-w64-clang-aarch64-vulkan-loader mingw-w64-clang-aarch64-qemu mingw-w64-clang-aarch64-cabextract mingw-w64-clang-aarch64-tesseract-ocr mingw-w64-ucrt-x86_64-mtools git
+```
+
+Then, from the repository folder, with the CLANGARM64 `python` rather than an emulated x64 one:
+
+```bat
+C:\msys64\clangarm64\bin\python.exe neo98.py setup --iso "C:\path\to\Windows 98 Second Edition.iso"
+C:\msys64\clangarm64\bin\python.exe neo98.py run
+```
+
 ### Raspberry Pi
 
-Neo98 also builds on a Raspberry Pi 4 or 5 with the 64-bit Raspberry Pi OS. This is new and experimental, and there is no ready-made package: [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md) has the steps.
+Neo98 also builds on a Raspberry Pi 4 or 5 with the 64-bit Raspberry Pi OS. There is no ready-made package yet: [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md) has the steps.
 
 [docs/BUILDING.md](docs/BUILDING.md) has the details, including running Neo98 from the command line. [ARCHITECTURE.md](ARCHITECTURE.md) explains how Neo98 works inside, and [docs/ARM64-APPS.md](docs/ARM64-APPS.md) shows how to write native ARM64 programs for it.
 

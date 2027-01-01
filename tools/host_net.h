@@ -37,6 +37,9 @@
 #include <sys/sysctl.h>
 #endif
 #include <unistd.h>
+#ifdef _WIN32
+#include "../src/win32/neo98_win32.h"
+#endif
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -144,6 +147,31 @@ class PosixSockets : public NetHost::Sockets
     bool Online() override { return online; }
     int OpenIcmp() override
     {
+#ifdef _WIN32
+        // Windows has no unprivileged ICMP datagram socket. The echo uses the
+        // IP Helper API, and a UDP socket only keeps the descriptor table.
+        const int icmp = neo98_icmp_open();
+        if (icmp < 0) return -Map(errno);
+        const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0)
+        {
+            neo98_icmp_close(icmp);
+            return -Map(errno);
+        }
+        const int flags = fcntl(fd, F_GETFL, 0);
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        const int id = Keep(fd);
+        if (id < 0)
+        {
+            neo98_icmp_close(icmp);
+            ::close(fd);
+            return id;
+        }
+        held[id].icmp = true;
+        held[id].icmp_handle = icmp;
+        return id;
+#else
         const int fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
         if (getenv("NEO98_TRACE_NET")) fprintf(stderr, "NET ICMP fd=%d errno=%d\n", fd, fd < 0 ? errno : 0);
         if (fd < 0) return -Map(errno);
@@ -163,11 +191,16 @@ class PosixSockets : public NetHost::Sockets
         const int id = Keep(fd);
         if (id >= 0) held[id].icmp = true;
         return id;
+#endif
     }
     void Close(int id) override
     {
         const int fd = Fd(id);
         if (fd < 0) return;
+#ifdef _WIN32
+        if (id >= 0 && (size_t)id < held.size() && held[id].icmp_handle >= 0)
+            neo98_icmp_close(held[id].icmp_handle);
+#endif
         ::close(fd);
         fds[id] = -1;
         held[id] = Held{};
@@ -242,6 +275,21 @@ class PosixSockets : public NetHost::Sockets
         if (id >= 0 && (size_t)id < held.size() && held[id].icmp && bytes >= 8)
             held[id].icmp_id = (unsigned short)(((const unsigned char *)data)[4] << 8 | ((const unsigned char *)data)[5]);
 #endif
+#ifdef _WIN32
+        if (id >= 0 && (size_t)id < held.size() && held[id].icmp)
+        {
+            if (!online && !Local(address)) return (int)bytes;
+            unsigned from = 0;
+            unsigned char reply[2048];
+            const int got = neo98_icmp_echo(held[id].icmp_handle, address, data, bytes, held[id].icmp_ttl,
+                                            reply, sizeof reply, &from, 2000);
+            if (got < 0)
+                return errno == ETIMEDOUT ? (int)bytes : -Map(errno);
+            held[id].icmp_reply.assign(reply, reply + got);
+            held[id].icmp_from = from;
+            return (int)bytes;
+        }
+#endif
         const sockaddr_in in = Address(address, port);
         const ssize_t sent = ::sendto(Fd(id), data, bytes, SendFlags(flags), (const sockaddr *)&in, sizeof in);
         return sent < 0 ? -Map(errno) : (int)sent;
@@ -259,6 +307,23 @@ class PosixSockets : public NetHost::Sockets
 #if defined(__linux__)
         if (id >= 0 && (size_t)id < held.size() && held[id].icmp)
             return ReceiveIcmp(id, static_cast<unsigned char *>(data), bytes, host_flags, address, port);
+#endif
+#ifdef _WIN32
+        if (id >= 0 && (size_t)id < held.size() && held[id].icmp)
+        {
+            if (held[id].icmp_reply.empty())
+                return -NetHost::WouldBlock;
+            const unsigned got = unsigned(held[id].icmp_reply.size());
+            const unsigned copied = got < bytes ? got : bytes;
+            memcpy(data, held[id].icmp_reply.data(), copied);
+            held[id].icmp_reply.clear();
+            if (address && port)
+            {
+                *address = held[id].icmp_from;
+                *port = 0;
+            }
+            return int(copied);
+        }
 #endif
         const ssize_t got = ::recvfrom(Fd(id), data, bytes, host_flags, (sockaddr *)&in, &length);
         if (got < 0) return -Map(errno);
@@ -315,6 +380,13 @@ class PosixSockets : public NetHost::Sockets
         }
         int level = 0, name = 0;
         if (!Lookup(option, level, name)) return -NetHost::NotSupported;
+#ifdef _WIN32
+        if (option == NetHost::Ttl && id >= 0 && (size_t)id < held.size() && held[id].icmp)
+        {
+            held[id].icmp_ttl = value > 0 ? unsigned(value) : 128;
+            return 0;
+        }
+#endif
         return Result(setsockopt(fd, level, name, &value, sizeof value));
     }
     int Membership(int id, bool join, U group, U local) override
@@ -546,6 +618,25 @@ class PosixSockets : public NetHost::Sockets
                 e.in_discards = data->rx_dropped; e.out_discards = data->tx_dropped;
             }
         }
+#elif defined(_WIN32)
+        for (U i = 0; i < count; ++i)
+        {
+            unsigned counters[10] = {};
+            unsigned gateway = 0;
+            if (!neo98_interface_details(out[i].name, out[i].hardware, &gateway, counters))
+                continue;
+            out[i].gateway = gateway;
+            out[i].in_octets = counters[0];
+            out[i].out_octets = counters[1];
+            out[i].in_unicast = counters[2];
+            out[i].out_unicast = counters[3];
+            out[i].in_other = counters[4];
+            out[i].out_other = counters[5];
+            out[i].in_errors = counters[6];
+            out[i].out_errors = counters[7];
+            out[i].in_discards = counters[8];
+            out[i].out_discards = counters[9];
+        }
 #endif
         freeifaddrs(list);
 #if defined(__APPLE__)
@@ -663,6 +754,12 @@ class PosixSockets : public NetHost::Sockets
         // gave its last request.
         bool icmp = false;
         unsigned short icmp_id = 0;
+#ifdef _WIN32
+        int icmp_handle = -1;
+        unsigned icmp_ttl = 128;
+        unsigned icmp_from = 0;
+        std::vector<unsigned char> icmp_reply;
+#endif
     };
     std::vector<Held> held;
     const Held &Held_(int id) const { return held[id]; }
