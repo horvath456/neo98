@@ -5049,6 +5049,13 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         result = Api("IsDBCSLeadByte", a) ? 1u : 0u;
         return state != Failed;
     }
+    case 208: // K208 (Win16 sub-heap create, `retf 14`): DBCS IMM.DLL calls
+              // this from LibMain and cleanly returns FALSE when it yields 0.
+    {
+        words = 7;
+        result = 0;
+        return true;
+    }
     case 431: // IsPeFormat(name, file), KRNL386, `retf 6`.
     {
         // With a name it opens the file itself (OpenFile, style 20h) and
