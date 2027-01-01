@@ -1486,9 +1486,14 @@ class Vulkan final : public Gpu::Backend, private Batch
         auto extension = [&](const char *name) { return std::any_of(available.begin(), available.end(),
             [&](auto &e) { return !strcmp(e.extensionName, name); }); };
         std::vector<const char *> extensions;
-        if (extension(VK_KHR_SURFACE_EXTENSION_NAME) && extension(VK_KHR_XLIB_SURFACE_EXTENSION_NAME))
+#ifdef _WIN32
+        const char *platform_surface = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+#else
+        const char *platform_surface = VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
+#endif
+        if (extension(VK_KHR_SURFACE_EXTENSION_NAME) && extension(platform_surface))
         {
-            extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
+            extensions = {VK_KHR_SURFACE_EXTENSION_NAME, platform_surface};
             presentation_support = true;
         }
         buffer_support = std::all_of(std::begin(Presentation::Buffers::InstanceExtensions), std::end(Presentation::Buffers::InstanceExtensions), extension);

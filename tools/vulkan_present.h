@@ -268,6 +268,17 @@ class Desktop final : public Painter
     }
     bool Acquire(int w, int h)
     {
+#ifdef _WIN32
+        if (hwnd)
+        {
+            RECT rc{};
+            if (!GetClientRect(hwnd, &rc) || rc.right <= rc.left || rc.bottom <= rc.top)
+                return false;
+            w = int(rc.right - rc.left);
+            h = int(rc.bottom - rc.top);
+        }
+#endif
+        if (w <= 0 || h <= 0) return false;
         if ((!swapchain || extent.width != unsigned(w) || extent.height != unsigned(h)) && !MakeSwapchain(w, h)) return false;
         const unsigned next = (turn + 1) % Turns;
         auto result = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired[next], VK_NULL_HANDLE, &index);
