@@ -130,6 +130,7 @@ extern "C" void neo98_win_install_menu(void *sdl_window)
     HMENU view = CreatePopupMenu();
     AppendMenuW(view, MF_STRING, NEO98_WIN_SEAMLESS, L"Seamless windows");
     AppendMenuW(view, MF_STRING, NEO98_WIN_FULLSCREEN, L"Fullscreen");
+    AppendMenuW(view, MF_STRING, NEO98_WIN_MATCH_WINDOW, L"Match window size");
     AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(view, MF_STRING, NEO98_WIN_MOUSE_RELEASE, L"Release mouse");
     AppendMenuW(bar, MF_POPUP, UINT_PTR(view), L"View");
@@ -179,6 +180,7 @@ extern "C" void neo98_win_set_menu_checks(void *sdl_window, int paused, int seam
     CheckMenuItem(bar, NEO98_WIN_PAUSE, MF_BYCOMMAND | (paused ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(bar, NEO98_WIN_SEAMLESS, MF_BYCOMMAND | (seamless ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(bar, NEO98_WIN_FULLSCREEN, MF_BYCOMMAND | (fullscreen ? MF_CHECKED : MF_UNCHECKED));
+    EnableMenuItem(bar, NEO98_WIN_MATCH_WINDOW, MF_BYCOMMAND | (seamless ? MF_GRAYED : MF_ENABLED));
 }
 
 extern "C" void neo98_win_set_audio_devices(const char *output_name, const char *input_name)

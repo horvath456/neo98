@@ -934,10 +934,14 @@ void MapPointer(SDL_Window *window, int &x, int &y)
     SDL_GetWindowSize(window, &window_w, &window_h);
     User::PixelsSize(canvas_w, canvas_h);
     User::ScreenMode(guest_w, guest_h, depth);
-    if (window_w > 0 && window_h > 0)
+    if (window_w > 0 && window_h > 0 && canvas_w > 0 && canvas_h > 0)
     {
-        x = int((long long)x * canvas_w / window_w);
-        y = int((long long)y * canvas_h / window_h);
+        SDL_Rect dst{};
+        GuestScreenScale::PictureInWindow(window_w, window_h, canvas_w, canvas_h, dst.x, dst.y, dst.w, dst.h);
+        x = dst.w > 0 ? int((long long)(x - dst.x) * canvas_w / dst.w) : 0;
+        y = dst.h > 0 ? int((long long)(y - dst.y) * canvas_h / dst.h) : 0;
+        x = std::clamp(x, 0, canvas_w - 1);
+        y = std::clamp(y, 0, canvas_h - 1);
     }
     GuestScreenScale::CanvasToGuest(x, y, guest_w, guest_h, canvas_w, canvas_h);
 }
@@ -1013,8 +1017,10 @@ void WindowFromGuest(SDL_Window *window, int x, int y, int &wx, int &wy)
     User::PixelsSize(canvas_w, canvas_h);
     SDL_GetWindowSize(window, &window_w, &window_h);
     GuestScreenScale::GuestToCanvas(x, y, guest_w, guest_h, canvas_w, canvas_h);
-    wx = canvas_w > 0 ? int((long long)x * window_w / canvas_w) : x;
-    wy = canvas_h > 0 ? int((long long)y * window_h / canvas_h) : y;
+    SDL_Rect dst{};
+    GuestScreenScale::PictureInWindow(window_w, window_h, canvas_w, canvas_h, dst.x, dst.y, dst.w, dst.h);
+    wx = canvas_w > 0 ? dst.x + int(((long long)x * dst.w + dst.w / 2) / canvas_w) : x;
+    wy = canvas_h > 0 ? dst.y + int(((long long)y * dst.h + dst.h / 2) / canvas_h) : y;
 }
 
 void FollowGuestCursor(void *, int x, int y)
@@ -1643,6 +1649,16 @@ int main(int argc, char **argv)
     neo98_win_set_menu_checks(window, 0, options.seamless ? 1 : 0, options.fullscreen ? 1 : 0);
     mouse_window = window;
     X86::Application::SetHostCursorProvider(nullptr, FollowGuestCursor);
+    auto offer_host_screen = [&]() {
+        if (options.desktop_width)
+            return;
+        SDL_Rect full{};
+        const int display = std::max(0, SDL_GetWindowDisplayIndex(window));
+        if (SDL_GetDisplayBounds(display, &full) == 0 && full.w >= 640 && full.h >= 480)
+            X86::Application::OfferHostScreen(full.w, full.h);
+    };
+    if (!options.seamless)
+        offer_host_screen();
     if (!options.fullscreen)
         FitClient(window, win_w, win_h);
     if (!options.seamless)
@@ -1688,6 +1704,7 @@ int main(int argc, char **argv)
     SeamlessState seamless_state;
     int saved_host_w = 0, saved_host_h = 0;
     bool seamless_display_saved = false;
+    bool keep_window_on_resize = false;
     auto nudge_guest = [&]() {
         unsigned handles[User::WindowCapacity], count = 0;
         if (!User::WindowSnapshot(0, handles, User::WindowCapacity, count))
@@ -1738,6 +1755,7 @@ int main(int argc, char **argv)
             {
                 X86::Application::SetHostDisplay(saved_host_w, saved_host_h, true);
                 seamless_display_saved = false;
+                offer_host_screen();
                 nudge_guest();
             }
             SyncSeamless(seamless_state, window, false);
@@ -1965,6 +1983,24 @@ int main(int argc, char **argv)
                 fullscreen = !fullscreen;
                 SDL_SetWindowFullscreen(window, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
                 break;
+            case NEO98_WIN_MATCH_WINDOW:
+                if (!seamless)
+                {
+                    int out_w = 0, out_h = 0;
+                    if (renderer && SDL_GetRendererOutputSize(renderer, &out_w, &out_h) == 0)
+                        ;
+                    else
+                        SDL_GetWindowSize(window, &out_w, &out_h);
+                    if (out_w >= 640 && out_h >= 480)
+                    {
+                        keep_window_on_resize = true;
+                        X86::Application::SetHostDisplay(out_w, out_h, true);
+                        nudge_guest();
+                        fprintf(stderr, "NEO98 HOST match window %dx%d asked\n", out_w, out_h);
+                        fflush(stderr);
+                    }
+                }
+                break;
             case NEO98_WIN_CLIP_TO_GUEST: OfferHostClipboard(clip); break;
             case NEO98_WIN_CLIP_FROM_GUEST: TakeGuestClipboard(); break;
             case NEO98_WIN_SETUP:
@@ -2186,7 +2222,11 @@ int main(int argc, char **argv)
             }
             if (!vulkan_desktop)
                 ensure_fallback();
-            if (!seamless && !fullscreen && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED))
+            if (keep_window_on_resize)
+            {
+                keep_window_on_resize = false;
+            }
+            else if (!seamless && !fullscreen && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED))
             {
                 int win_w = width * scale, win_h = height * scale;
                 GuestScreenScale::WindowForCanvas(width, height, scale, usable.w, usable.h, win_w, win_h);
@@ -2215,19 +2255,13 @@ int main(int argc, char **argv)
                 if (texture)
                 {
                     SDL_UpdateTexture(texture, nullptr, pixels, width * 4);
+                    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
                     SDL_RenderClear(renderer);
-                    if (fullscreen)
-                    {
-                        int out_w = width, out_h = height;
-                        SDL_GetRendererOutputSize(renderer, &out_w, &out_h);
-                        SDL_Rect dst{};
-                        GuestScreenScale::PictureInWindow(out_w, out_h, width, height, dst.x, dst.y, dst.w, dst.h);
-                        SDL_RenderCopy(renderer, texture, nullptr, &dst);
-                    }
-                    else
-                    {
-                        SDL_RenderCopy(renderer, texture, nullptr, nullptr);
-                    }
+                    int out_w = width, out_h = height;
+                    SDL_GetRendererOutputSize(renderer, &out_w, &out_h);
+                    SDL_Rect dst{};
+                    GuestScreenScale::PictureInWindow(out_w, out_h, width, height, dst.x, dst.y, dst.w, dst.h);
+                    SDL_RenderCopy(renderer, texture, nullptr, &dst);
                     SDL_RenderPresent(renderer);
                 }
             }
