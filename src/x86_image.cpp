@@ -561,14 +561,14 @@ unsigned Application::ImageApi(ApiName name, const unsigned *a) {
     if(a[0]&&ModuleIndex(a[0])>=ModuleCapacity&&!((a[0]&1)&&ResolveResourceModule(a[0],mapped))){last_error=6;return 0;}
     if(!InitializeImageResources())return 0;
     const unsigned loaded=IR::Load(*image_resources,a[0],{a[1],a[1]>65535},IW(a[2]),IW(a[3]),IW(a[4]),IW(a[5]));
-    if(loaded&&IW(a[2])==1&&!(IW(a[5])&0x10)&&a[0]&&a[1]&&a[1]<=65535){
+    if(loaded&&IW(a[2])==1&&!(IW(a[5])&0x10)&&a[0]&&a[1]){
       const unsigned slot=(loaded&1023)-1;
       if(slot<1023)if(auto*rec=FindIcon(loaded)){
         ClearIconSource(slot);
         WinImage::Image *small_img=nullptr;
         if(rec->data&&(rec->data->width!=16||rec->data->height!=16)){
           const unsigned saved_err=last_error;
-          const unsigned h16=IR::Load(*image_resources,a[0],{a[1],false},1,16,16,IW(a[5])&0x0091u);
+          const unsigned h16=IR::Load(*image_resources,a[0],{a[1],a[1]>65535},1,16,16,IW(a[5])&0x0091u);
           if(h16&&h16!=loaded){
             if(auto*r16=FindIcon(h16);r16&&r16->data&&r16->data->width==16&&r16->data->height==16){
               small_img=r16->data;
@@ -578,7 +578,7 @@ unsigned Application::ImageApi(ApiName name, const unsigned *a) {
           }
           last_error=saved_err;
         }
-        icon_sources[slot]={a[0],a[1],rec->generation,small_img};
+        icon_sources[slot]={a[0],a[1]<=65535?a[1]:0u,rec->generation,small_img};
       }
     }
     return loaded;
@@ -914,6 +914,21 @@ unsigned Application::CopyImageApi(const unsigned *a)
           return reloaded;
         }
       }
+    }
+  }
+  // Use the cached native 16x16 frame for string-named RT_GROUP_ICON resources too.
+  if(type==Win98ImageCopy::Icon){
+    const WinImage::Image *small_src=IconImageForSize(handle,width,height);
+    if(small_src&&small_src!=icon->data){
+      auto *copy=new WinImage::Image();
+      if(!copy->Copy(*small_src,width,height)){delete copy;last_error=8;return 0;}
+      const unsigned made=NewIcon(copy,0,false);
+      if(!made){last_error=8;return 0;}
+      if(Win98ImageCopy::DeleteSource(flags,handle,made)){
+        const unsigned destroy[]={handle};
+        ImageApi("DestroyIcon",destroy);
+      }
+      return made;
     }
   }
   const unsigned route_flags=flags&~unsigned(Win98ImageCopy::CopyFromResource);
