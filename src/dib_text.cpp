@@ -239,7 +239,7 @@ static unsigned CjkText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip,
             const int cell = int(glyph.cell);
             const int advance = (dx ? dx[i] + dx[i + 1] : int(glyph.advance)) + dm.char_extra;
             const int left = x + width + (glyph.byte_aligned ? glyph.bearing_x : 0);
-            const int top = y + (height - cell) / 2 + (glyph.byte_aligned ? glyph.bearing_y : 0);
+            const int top = y + (height - cell + 1) / 2 + (glyph.byte_aligned ? glyph.bearing_y : 0);
             if (draw) {
                 Rect visible;
                 if (dm.background_mode == 2 && Intersect(visible, bounded, {x + width, y, x + width + advance, y + height}))

@@ -3,6 +3,7 @@
 #include "win98_font_width.h"
 #include "win98_font_query.h"
 #include "gdi_truetype.h"
+#include "win98_cjk_font.h"
 #include "win98_code_pages.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
@@ -51,6 +52,25 @@ unsigned Application::FontWidthApi(ApiName name,const unsigned*a){
         Win98FontWidth::ExpandAbc(memory,a[3],count);return result;
     }
     int probe=0;Gdi::TEXTMETRICA metrics{};
+    if(a[3]&&count&&first<=last&&last!=65535&&Gdi::GetTextMetricsA(a[0],&metrics)&&
+       Win98CjkFont::page.Multibyte()&&Gdi::GetCharWidth32A(a[0],0,0,&probe)){
+        result=1;
+        for(U ch=first;ch<=last&&result;++ch){
+            int width=0;
+            char mb[4]={};U mb_len=0;
+            if(Win98CjkFont::AppendAnsi(mb,mb_len,sizeof mb,ch)){
+                if(mb_len==2&&Win98CjkFont::lookup){
+                    const auto g=Win98CjkFont::lookup((U((unsigned char)mb[0])<<8)|(unsigned char)mb[1],U(metrics.tmHeight));
+                    width=g.bits?int(g.advance):metrics.tmMaxCharWidth;
+                }else if(mb_len==1){
+                    Gdi::GetCharWidth32A(a[0],(unsigned char)mb[0],(unsigned char)mb[0],&width);
+                }
+            }
+            if(width<0)width=0;
+            memory.Write16(a[3]+(ch-first)*2,U(width));
+        }
+        Win98FontQuery::ExpandWidths(memory,a[3],count);return result;
+    }
     if(a[3]&&count&&first<=last&&last!=65535&&Gdi::GetTextMetricsA(a[0],&metrics)&&
        Win98CodePages::OfCharacterSet(metrics.tmCharSet)&&Gdi::GetCharWidth32A(a[0],0,0,&probe)){
         struct E:Memory{

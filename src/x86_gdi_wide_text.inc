@@ -76,12 +76,19 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
     }e{*this,a[0],extent?0:Win98GdiWideText::SignedWord(a[1]),extent?0:Win98GdiWideText::SignedWord(a[2]),rectangle,dx,outline,metrics.tmCharSet};
     if(count&&Win98CjkFont::page.Multibyte()){
         unsigned bytes=0;
+        int mapped_dx[4096];
         for(U i=0;i<count;++i){
             unsigned short ch=0;
             if(!Read(source+i*2,&ch,2)){e.failed=true;return 0;}
+            const unsigned before=bytes;
             if(!Win98CjkFont::AppendAnsi(e.bytes,bytes,sizeof e.bytes,ch))break;
+            if(dx){
+                for(unsigned k=before;k<bytes;++k)
+                    mapped_dx[k]=k==before?dx[i]:0;
+            }
         }
         e.bytes[bytes]=0;
+        if(dx)e.dx=mapped_dx;
         if(extent){
             Gdi::SIZE size{};
             return a[3]&&Gdi::GetTextExtentPoint32A(a[0],e.bytes,bytes,&size)&&Store(a[3],&size,8);
