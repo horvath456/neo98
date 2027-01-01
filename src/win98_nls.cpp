@@ -11,23 +11,38 @@ U Table::Half(U offset) const
 U Table::Offset(U index) const { return (Half(index * 4) | Half(index * 4 + 2) << 16) * 2; }
 U Table::Wide(U byte, bool glyphs) const
 {
+    if (Multibyte() && byte > 255)
+    {
+        const U lead_table = Offset(4), slot = lead_table ? Half(lead_table + ((byte >> 8) & 255) * 2) : 0;
+        if (!slot)
+            return Half(Offset(1) + 4);
+        return Half(lead_table + (slot + (byte & 255)) * 2);
+    }
     U table = glyphs && Offset(3) ? Offset(3) : Offset(2);
-    return Half(table + byte * 2);
+    return Half(table + (byte & 255) * 2);
 }
 U Table::Narrow(U character) const
 {
     U table = Offset(5), first = Half(table + (character >> 8) * 2);
     U second = Half(table + (first + ((character >> 4) & 15)) * 2);
-    return Half(table + (second + (character & 15)) * 2) & 255;
+    const U value = Half(table + (second + (character & 15)) * 2);
+    return Multibyte() ? value : (value & 255);
 }
 bool Table::Valid() const
 {
-    if (!data || size < 512 || Half(0) || Half(2))
+    if (!data || size < 512 || Half(2))
+        return false;
+    const U header = Half(0);
+    if (header != 0 && header != 1)
         return false;
     for (U i = 1; i <= 5; ++i)
-        if ((i == 1 || i == 2 || i == 5) && (!Offset(i) || Offset(i) >= size))
+        if ((i == 1 || i == 2 || i == 5 || (header == 1 && i == 4)) && (!Offset(i) || Offset(i) >= size))
             return false;
-    return Offset(1) <= size - 22 && Offset(2) <= size - 512 && Half(Offset(1)) == 1;
+    if (Offset(1) > size - 22 || Offset(2) > size - 512)
+        return false;
+    if (header == 1)
+        return Offset(4) <= size - 512 && Half(Offset(1)) == 2;
+    return Half(Offset(1)) == 1;
 }
 namespace
 {
@@ -333,6 +348,59 @@ U Convert(Environment &e, const U *a, bool wide)
     if (unicode)
         return wide ? Utf8Encode(e, input, count, output, capacity)
                     : Utf8Decode(e, input, count, output, capacity);
+    if (table->Multibyte())
+    {
+        const U info = table->Offset(1);
+        U produced = 0;
+        if (!wide)
+        {
+            const U fallback = table->Half(info + 4), original = table->Half(info + 8);
+            for (U i = 0; i < count; ++i)
+            {
+                if (capacity && produced == capacity)
+                    return Error(e, 122);
+                U code = Byte(e, input + i);
+                const bool lead = table->Lead(code);
+                if (lead && i + 1 < count && Byte(e, input + i + 1))
+                    code = (code << 8) | Byte(e, input + ++i);
+                const U ch = lead && code < 256 ? fallback : table->Wide(code, flags & 4);
+                if ((flags & 8) && ((ch == fallback && code != original) || (ch >= 0xe000 && ch < 0xf900)))
+                    return Error(e, 1113);
+                if (capacity)
+                    PutHalf(e, output + produced * 2, ch);
+                ++produced;
+            }
+            return produced;
+        }
+        const U fallback = table->Half(info + 2), original = table->Half(info + 6);
+        U replacement = a[6] ? Byte(e, a[6]) : fallback;
+        if (a[6] && table->Lead(replacement))
+            replacement = (replacement << 8) | Byte(e, a[6] + 1);
+        if (a[7])
+            e.Word(a[7], 0);
+        for (U i = 0; i < count; ++i)
+        {
+            const U ch = Half(e, input + i * 2);
+            U code = table->Narrow(ch);
+            if ((code == fallback && ch != original) || ((flags & 0x400) && table->Wide(code) != ch))
+            {
+                if (a[7])
+                    e.Word(a[7], 1);
+                code = replacement;
+            }
+            const U bytes = code > 255 ? 2 : 1;
+            if (capacity && bytes > capacity - produced)
+                return Error(e, 122);
+            if (capacity)
+            {
+                if (bytes == 2)
+                    PutByte(e, output + produced, code >> 8);
+                PutByte(e, output + produced + bytes - 1, code);
+            }
+            produced += bytes;
+        }
+        return produced;
+    }
     if (wide && (flags & 0x200))
     {
         const auto *composition = e.Unicode();
@@ -407,8 +475,7 @@ U Call(Environment &e, U ordinal, const U *a)
         // / : classify the low byte through the optional lead-byte table.
         const auto *table = Lookup(e, ordinal == 537 ? 0 : a[0]);
         if (!table) return Error(e, ordinal == 537 ? 2 : 87);
-        const U offset = table->Offset(4), byte = a[ordinal == 537 ? 0 : 1] & 255;
-        return offset && table->Half(offset + byte * 2) != 0;
+        return table->Lead(a[ordinal == 537 ? 0 : 1]);
     }
     if (ordinal == 594 || ordinal == 811)
         return Convert(e, a, ordinal == 811);

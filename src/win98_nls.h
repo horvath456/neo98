@@ -12,6 +12,8 @@ struct Table
     U size = 0;
     U Half(U offset) const;
     U Offset(U index) const;
+    bool Multibyte() const { return Half(0) == 1; }
+    bool Lead(U byte) const { return Multibyte() && Offset(4) && Half(Offset(4) + (byte & 255) * 2) != 0; }
     U Wide(U byte, bool glyphs = false) const;
     U Narrow(U character) const;
     bool Valid() const;

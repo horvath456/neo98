@@ -694,11 +694,14 @@ struct Application::CharacterTypeEnvironment {
     }
     // The shared locale loader currently installs the original US/SBCS locale.
     // The implemented generic DBCS core can use a future locale-table provider.
-    bool Multibyte(unsigned) { return false; }
-    bool LocaleLead(unsigned, unsigned) { return false; }
+    bool Multibyte(unsigned) {
+        const auto *table = tables.CodePage(app.system_locale.ansi);
+        return table && table->Multibyte();
+    }
+    bool LocaleLead(unsigned, unsigned byte) { return SystemLead(byte); }
     bool SystemLead(unsigned byte) {
         const auto *table = tables.CodePage(app.system_locale.ansi);
-        return table && table->Offset(4) && table->Half(table->Offset(4) + byte * 2);
+        return table && table->Lead(byte);
     }
     void Error(unsigned value) { app.last_error = value; }
 };
@@ -739,8 +742,9 @@ unsigned Application::CharacterApi(unsigned operation, const unsigned *a)
         void Error(unsigned error) { app.last_error = error; }
     } e{*this};
     if (operation < 4) return Win98UserCharacters::Predicate(e, operation, a[0]);
-    if (operation == 4) return Win98UserCharacters::Next(e, a[0], false, 0);
-    if (operation == 5) return Win98UserCharacters::Previous(e, a[0], a[1], false, 0);
+    const bool dbcs = system_locale.ansi == 950 || system_locale.ansi == 936 || system_locale.ansi == 932 || system_locale.ansi == 949;
+    if (operation == 4) return Win98UserCharacters::Next(e, a[0], dbcs, 0);
+    if (operation == 5) return Win98UserCharacters::Previous(e, a[0], a[1], dbcs, 0);
     if (operation == 6) return Win98UserCharacters::Next(e, a[1], true, a[0]);
     return Win98UserCharacters::Previous(e, a[1], a[2], true, a[0]);
 }
