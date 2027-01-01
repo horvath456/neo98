@@ -1710,6 +1710,12 @@ int main(int argc, char **argv)
     int saved_host_w = 0, saved_host_h = 0;
     bool seamless_display_saved = false;
     bool keep_window_on_resize = false;
+    bool force_present = true;
+    unsigned last_present_serial = ~0u;
+    const unsigned char *last_present_pixels = nullptr;
+    int last_present_w = -1, last_present_h = -1, last_present_ow = -1, last_present_oh = -1;
+    auto last_console_present = std::chrono::steady_clock::time_point{};
+    int last_menu_paused = -1, last_menu_seamless = -1, last_menu_fullscreen = -1;
     auto nudge_guest = [&]() {
         unsigned handles[User::WindowCapacity], count = 0;
         if (!User::WindowSnapshot(0, handles, User::WindowCapacity, count))
@@ -1768,6 +1774,7 @@ int main(int argc, char **argv)
             SDL_ShowCursor(SDL_ENABLE);
             SDL_ShowWindow(window);
             SDL_RaiseWindow(window);
+            force_present = true;
         }
     };
     if (seamless)
@@ -1866,6 +1873,16 @@ int main(int argc, char **argv)
                 if (h && h < 0xffff0000u)
                     User::PostMessage(h, event.window.event == SDL_WINDOWEVENT_CLOSE ? 0x10 : 0x112,
                                       event.window.event == SDL_WINDOWEVENT_MINIMIZED ? 0xf020 : 0xf120, 0);
+            }
+            else if (event.type == SDL_WINDOWEVENT &&
+                     event.window.windowID == SDL_GetWindowID(window) &&
+                     (event.window.event == SDL_WINDOWEVENT_EXPOSED ||
+                      event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                      event.window.event == SDL_WINDOWEVENT_RESIZED ||
+                      event.window.event == SDL_WINDOWEVENT_RESTORED ||
+                      event.window.event == SDL_WINDOWEVENT_SHOWN))
+            {
+                force_present = true;
             }
             else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE &&
                      event.window.windowID == SDL_GetWindowID(window))
@@ -2224,6 +2241,7 @@ int main(int argc, char **argv)
                 SDL_DestroyTexture(texture);
                 texture = nullptr;
             }
+            force_present = true;
             if (!vulkan_desktop)
                 ensure_fallback();
             if (keep_window_on_resize)
@@ -2247,7 +2265,8 @@ int main(int argc, char **argv)
             static const unsigned char *last_scanout = nullptr;
             const unsigned char *scanout_bits = User::ScanoutBits();
             int present_mode = 0;
-            const unsigned char *pixels = reinterpret_cast<const unsigned char *>(session.app->ConsolePixels());
+            const unsigned char *console_pixels = reinterpret_cast<const unsigned char *>(session.app->ConsolePixels());
+            const unsigned char *pixels = console_pixels;
             if (!pixels && !gpu_shown) pixels = User::Pixels();
             if (!gpu_shown && pixels && !vulkan_desktop)
             {
@@ -2258,20 +2277,48 @@ int main(int argc, char **argv)
                 ensure_fallback();
                 if (texture)
                 {
-                    SDL_UpdateTexture(texture, nullptr, pixels, width * 4);
-                    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-                    SDL_RenderClear(renderer);
                     int out_w = width, out_h = height;
                     SDL_GetRendererOutputSize(renderer, &out_w, &out_h);
-                    SDL_Rect dst{};
-                    GuestScreenScale::PictureInWindow(out_w, out_h, width, height, dst.x, dst.y, dst.w, dst.h);
-                    SDL_RenderCopy(renderer, texture, nullptr, &dst);
-                    SDL_RenderPresent(renderer);
+                    const unsigned serial = User::FrameSerial();
+                    const auto present_now = std::chrono::steady_clock::now();
+                    const bool console_due = console_pixels &&
+                                             (present_now - last_console_present >= std::chrono::milliseconds(16));
+                    const bool dirty = force_present || console_due ||
+                                       pixels != last_present_pixels ||
+                                       (!console_pixels && serial != last_present_serial) ||
+                                       width != last_present_w || height != last_present_h ||
+                                       out_w != last_present_ow || out_h != last_present_oh;
+                    if (dirty)
+                    {
+                        SDL_UpdateTexture(texture, nullptr, pixels, width * 4);
+                        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+                        SDL_RenderClear(renderer);
+                        SDL_Rect dst{};
+                        GuestScreenScale::PictureInWindow(out_w, out_h, width, height, dst.x, dst.y, dst.w, dst.h);
+                        SDL_RenderCopy(renderer, texture, nullptr, &dst);
+                        SDL_RenderPresent(renderer);
+                        force_present = false;
+                        last_present_serial = serial;
+                        last_present_pixels = pixels;
+                        last_present_w = width;
+                        last_present_h = height;
+                        last_present_ow = out_w;
+                        last_present_oh = out_h;
+                        if (console_pixels)
+                            last_console_present = present_now;
+                    }
                 }
             }
         }
         SyncSeamless(seamless_state, window, seamless);
-        neo98_win_set_menu_checks(window, paused ? 1 : 0, seamless ? 1 : 0, fullscreen ? 1 : 0);
+        const int menu_p = paused ? 1 : 0, menu_s = seamless ? 1 : 0, menu_f = fullscreen ? 1 : 0;
+        if (menu_p != last_menu_paused || menu_s != last_menu_seamless || menu_f != last_menu_fullscreen)
+        {
+            neo98_win_set_menu_checks(window, menu_p, menu_s, menu_f);
+            last_menu_paused = menu_p;
+            last_menu_seamless = menu_s;
+            last_menu_fullscreen = menu_f;
+        }
         if (X86::HostClipboard::Guest().generation != guest_clip)
         {
             guest_clip = X86::HostClipboard::Guest().generation;
