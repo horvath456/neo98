@@ -24,6 +24,18 @@
 #endif
 #include <new>
 namespace X86 {
+namespace {
+struct IconSource {
+  unsigned module = 0, id = 0, generation = 0;
+  WinImage::Image *small = nullptr;
+};
+IconSource icon_sources[1023];
+void ClearIconSource(unsigned slot) {
+  if (slot >= 1023) return;
+  delete icon_sources[slot].small;
+  icon_sources[slot] = {};
+}
+}
 Application::Icon *Application::SharedIcons() {
   struct Store {
     Icon icons[1023];
@@ -38,6 +50,7 @@ void Application::FreeIcons() {
     auto &icon=icons[i];delete icon.data;delete icon.animation;
     unsigned generation=icon.generation%0x3ffff+1;
     icon=Icon{};icon.generation=generation;
+    ClearIconSource(i);
   }
 }
 // Under Windows 9x an icon or cursor handle is a 16-bit handle of USER, and
@@ -78,6 +91,7 @@ unsigned Application::NewIcon(WinImage::Image *data, unsigned resource,
       icon.data = data;
       icon.resource = resource;
       icon.shared = shared;
+      ClearIconSource(i);
       return 0x30000000 | (icon.generation << 10) | (i + 1);
     }
   delete data;
@@ -447,7 +461,7 @@ struct Application::ImageResources final:IR::Environment {
   return bitmap;
  }
  void BeforeDestroy(unsigned h)override{if(app.cursor==h)app.cursor=0;for(auto&t:app.threads)if(t.cursor_handle==h)t.cursor_handle=0;}
- unsigned FreeImage(unsigned h)override{auto*p=app.FindIcon(h);if(!p){app.last_error=6;return h;}delete p->data;p->data=nullptr;delete p->animation;p->animation=nullptr;p->shared=false;p->generation=(p->generation%0x3ffff)+1;return 0;}
+ unsigned FreeImage(unsigned h)override{auto*p=app.FindIcon(h);if(!p){app.last_error=6;return h;}const unsigned slot=(h&1023)-1;ClearIconSource(slot);delete p->data;p->data=nullptr;delete p->animation;p->animation=nullptr;p->shared=false;p->generation=(p->generation%0x3ffff)+1;return 0;}
  void FixSystemImage(unsigned h)override{if(auto*p=app.FindIcon(h)){p->shared=true;if(startup_count<22)startup_images[startup_count++]=h;}else failed=true;}
  // USER keeps the loaded OEM cursors in its own table; the index is the one
  // InitializeSystemImages walks, so entry i is resource 100+i.
@@ -533,7 +547,28 @@ unsigned Application::ImageApi(ApiName name, const unsigned *a) {
     ResourceModule mapped;
     if(a[0]&&ModuleIndex(a[0])>=ModuleCapacity&&!((a[0]&1)&&ResolveResourceModule(a[0],mapped))){last_error=6;return 0;}
     if(!InitializeImageResources())return 0;
-    return IR::Load(*image_resources,a[0],{a[1],a[1]>65535},IW(a[2]),IW(a[3]),IW(a[4]),IW(a[5]));
+    const unsigned loaded=IR::Load(*image_resources,a[0],{a[1],a[1]>65535},IW(a[2]),IW(a[3]),IW(a[4]),IW(a[5]));
+    if(loaded&&IW(a[2])==1&&!(IW(a[5])&0x10)&&a[0]&&a[1]&&a[1]<=65535){
+      const unsigned slot=(loaded&1023)-1;
+      if(slot<1023)if(auto*rec=FindIcon(loaded)){
+        ClearIconSource(slot);
+        WinImage::Image *small_img=nullptr;
+        if(rec->data&&(rec->data->width!=16||rec->data->height!=16)){
+          const unsigned saved_err=last_error;
+          const unsigned h16=IR::Load(*image_resources,a[0],{a[1],false},1,16,16,IW(a[5])&0x0091u);
+          if(h16&&h16!=loaded){
+            if(auto*r16=FindIcon(h16);r16&&r16->data&&r16->data->width==16&&r16->data->height==16){
+              small_img=r16->data;
+              r16->data=nullptr;
+            }
+            image_resources->FreeImage(h16);
+          }
+          last_error=saved_err;
+        }
+        icon_sources[slot]={a[0],a[1],rec->generation,small_img};
+      }
+    }
+    return loaded;
   }
   API_CASE("LookupIconIdFromDirectory") API_CASE("LookupIconIdFromDirectoryEx"){
     const bool extended=API_IS(name,"LookupIconIdFromDirectoryEx");unsigned char header[6];
@@ -681,6 +716,13 @@ unsigned Application::ImageApi(ApiName name, const unsigned *a) {
       }
       cx = a[4] ? a[4] : picture->width;
       cy = a[5] ? a[5] : picture->height;
+    }
+    if (!icon->animation && (cx != picture->width || cy != picture->height)) {
+      const unsigned slot = (a[3] & 1023) - 1;
+      if (slot < 1023 && icon_sources[slot].generation == icon->generation &&
+          icon_sources[slot].small && cx == icon_sources[slot].small->width &&
+          cy == icon_sources[slot].small->height)
+        picture = icon_sources[slot].small;
     }
     WinImage::Image scaled;
     if (!scaled.Copy(*picture, cx, cy))
@@ -837,6 +879,33 @@ unsigned Application::CopyImageApi(const unsigned *a)
                  // Without a resource re-read the original helper returns
   // zero and the worker continues on the ordinary path, which is what happens
   // here: NEO98 has no second resource lookup for an existing image handle.
+  // Re-load from the original RT_GROUP_ICON when LR_COPYFROMRESOURCE is set
+  // so WM_SETICON(ICON_BIG) gets the crisp native 16x16 frame instead of a
+  // downscaled 32x32 bitmap.
+  if((flags&Win98ImageCopy::CopyFromResource)&&type==Win98ImageCopy::Icon&&image_resources){
+    const unsigned slot=(handle&1023)-1;
+    if(slot<1023){
+      const IconSource src=icon_sources[slot];
+      ResourceModule mapped;
+      const bool valid_module=src.module&&(ModuleIndex(src.module)<ModuleCapacity||((src.module&1)&&ResolveResourceModule(src.module,mapped)));
+      if(src.id&&src.generation==icon->generation&&icon->owner==this&&valid_module&&LockLoader()){
+        const unsigned reloaded=IR::Load(*image_resources,src.module,{src.id,false},1,IW(width),IW(height),flags&0x80d1u);
+        UnlockLoader();
+        if(reloaded){
+          if(auto*made=FindIcon(reloaded)){
+            const unsigned rslot=(reloaded&1023)-1;
+            ClearIconSource(rslot);
+            icon_sources[rslot]={src.module,src.id,made->generation,nullptr};
+          }
+          if(Win98ImageCopy::DeleteSource(flags,handle,reloaded)){
+            const unsigned destroy[]={handle};
+            ImageApi("DestroyIcon",destroy);
+          }
+          return reloaded;
+        }
+      }
+    }
+  }
   const unsigned route_flags=flags&~unsigned(Win98ImageCopy::CopyFromResource);
   // Native icon images are always one plane of 32-bit colour.
   const auto route=Win98ImageCopy::Select(route_flags,width,height,source_width,source_height,1,32);
