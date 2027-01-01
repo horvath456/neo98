@@ -209,6 +209,15 @@ class Context
     bool dirty = true;
     std::vector<Gpu::GlideVertex> pending;
     unsigned pending_primitive = 0;
+    struct SavedState
+    {
+        Gpu::GlideState state;
+        int clip[4];
+        unsigned cull, hints, alpha_bits, render_buffer;
+        TmuSource source[2];
+        unsigned ncc_select[2];
+    };
+    std::vector<SavedState> saved_states;
     unsigned error_callback = 0;
     unsigned long long triangles_in = 0, triangles_out = 0;
     // NEO98_TRACE_GLIDE: what one frame did, written at its swap.

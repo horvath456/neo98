@@ -366,6 +366,7 @@ void Context::Swap(unsigned interval, Host &host)
         if (dump && (only ? frame == strtoull(only, nullptr, 10) : frame % 100 == 0))
             if (FILE *f = fopen(dump, "wb"))
             {
+                gpu.Sync(FrontBuffer().surface, false);
                 fprintf(f, "P6\n%d %d\n255\n", target_width, target_height);
                 for (unsigned c : FrontBuffer().pixels)
                 {
@@ -1148,8 +1149,65 @@ unsigned Context::Call(unsigned ordinal, const unsigned *a, Host &host)
         }
         return 0;
     case grGlideGetState:
+    {
+        if (!a[0]) return 0;
+        SavedState snap;
+        snap.state = state;
+        memcpy(snap.clip, clip, sizeof clip);
+        snap.cull = cull;
+        snap.hints = hints;
+        snap.alpha_bits = alpha_bits;
+        snap.render_buffer = render_buffer;
+        snap.source[0] = source[0];
+        snap.source[1] = source[1];
+        snap.ncc_select[0] = ncc_select[0];
+        snap.ncc_select[1] = ncc_select[1];
+        unsigned existing[2] = {};
+        unsigned id;
+        if (host.Read(a[0], existing, sizeof existing) && existing[0] == 0x4e454f53u && existing[1] < saved_states.size())
+        {
+            id = existing[1];
+            saved_states[id] = snap;
+        }
+        else if (saved_states.size() < 256)
+        {
+            id = unsigned(saved_states.size());
+            saved_states.push_back(snap);
+        }
+        else
+        {
+            id = 0;
+            saved_states[0] = snap;
+        }
+        const unsigned token[2] = {0x4e454f53u, id};
+        host.Write(a[0], token, sizeof token);
+        return 0;
+    }
     case grGlideSetState:
-        return Unsupported(ordinal == grGlideGetState ? "grGlideGetState" : "grGlideSetState", host);
+    {
+        if (!a[0]) return 0;
+        unsigned token[2] = {};
+        if (!host.Read(a[0], token, sizeof token) || token[0] != 0x4e454f53u || token[1] >= saved_states.size())
+            return 0;
+        const SavedState &snap = saved_states[token[1]];
+        Flush();
+        if (render_buffer != snap.render_buffer)
+        {
+            EndBatch();
+            render_buffer = snap.render_buffer;
+        }
+        state = snap.state;
+        memcpy(clip, snap.clip, sizeof clip);
+        cull = snap.cull;
+        hints = snap.hints;
+        alpha_bits = snap.alpha_bits;
+        source[0] = snap.source[0];
+        source[1] = snap.source[1];
+        ncc_select[0] = snap.ncc_select[0];
+        ncc_select[1] = snap.ncc_select[1];
+        dirty = true;
+        return 0;
+    }
 
     // Buffers.
     case grBufferClear:
