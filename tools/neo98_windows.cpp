@@ -194,10 +194,15 @@ bool SeamlessIsPopup(unsigned guest)
         return false;
     char klass[64] = {};
     User::GetClassName(guest, klass, sizeof klass);
-    for (const char *name : {"#32768", "BaseBar", "ComboLBox", "tooltips_class32"})
+    if (_stricmp(klass, "Shell_TrayWnd") == 0)
+        return false;
+    for (const char *name : {"#32768", "BaseBar", "ComboLBox", "tooltips_class32", "Auto-Suggest Dropdown"})
         if (_stricmp(klass, name) == 0)
             return true;
-    return false;
+    const unsigned style = User::Style(guest);
+    const unsigned ex = User::ExtendedStyle(guest);
+    return (style & WS_POPUP) && !(style & WS_CAPTION) &&
+           ((ex & WS_EX_NOACTIVATE) || ((ex & WS_EX_TOPMOST) && (ex & WS_EX_TOOLWINDOW)));
 }
 
 bool SeamlessIsDesktopShell(unsigned guest)
@@ -2123,18 +2128,17 @@ int main(int argc, char **argv)
         }
         if (seamless)
         {
-            bool any_focused = false;
             if (HWND fg = ::GetForegroundWindow())
             {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(fg, &pid);
-                any_focused = (pid == GetCurrentProcessId());
-            }
-            if (any_focused != guest_active)
-            {
-                guest_active = any_focused;
-                X86::Application::HostActivation(guest_active);
-                nudge_guest();
+                const bool any_focused = (pid == GetCurrentProcessId());
+                if (any_focused != guest_active)
+                {
+                    guest_active = any_focused;
+                    X86::Application::HostActivation(guest_active);
+                    nudge_guest();
+                }
             }
         }
         else if (!guest_active)
