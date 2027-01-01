@@ -45,6 +45,8 @@ ddeml.request=1
 ddeml.disconnect
 raw.execute=[CreateGroup("Neo98 Test")]
 raw.request=1
+raw.request=3
+raw.poke=8,1000,2000,1
 raw.terminate
 raw.execute=[CreateGroup("Neo98 Test")]
 raw.request=1
@@ -82,6 +84,12 @@ done
 # A server answered; the status of WM_DDE_ACK; the block came back; it could be
 # freed; the item came back; the flags of DDEDATA; its format; the end.
 RECORD = (1, 0x8000, 1, 0, 1, 0x3000, 1, 1)
+# What an OLE 1 client needs besides (OLECLI.DLL, Write with a picture of
+# Paint): AX of a MakeProcInstance thunk is the data segment of the procedure,
+# IsTask knows the tasks of other processes, and the handles in a
+# CF_METAFILEPICT name a picture of the receiver: map mode, extents, the type
+# and the header size of the metafile.
+EXTRA = (0x1234, 3, 8, 1000, 2000, 1, 9)
 
 
 def main():
@@ -98,7 +106,7 @@ def main():
     subprocess.run(['i686-w64-mingw32-gcc', '-Os', str(ROOT / 'tools/dde_partner_fixture.c'), '-ffreestanding',
                     '-fno-builtin', '-nostartfiles', '-nostdlib', '-march=pentium', '-mno-sse', '-mno-mmx',
                     '-Wl,--major-subsystem-version,4', '-mwindows', '-Wl,-e,_mainCRTStartup', '-lkernel32',
-                    '-luser32', '-o', str(drive / 'DDE32.EXE')], check=True)
+                    '-luser32', '-lgdi32', '-o', str(drive / 'DDE32.EXE')], check=True)
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_DEADLINE='90',
                NEO98_SETTINGS_DIR=str(out / 'settings'), NEO98_LOG_DIR=str(out / 'logs'))
     for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_HOST_INPUT'):
@@ -133,6 +141,10 @@ def main():
         check(f'16-bit client to {service}',
               (struct.unpack_from('<8H', record), record[16:].split(b'\0')[0]) if len(record) == 48 else None,
               (RECORD, text))
+    found = struct.unpack_from('<7H', data, 144) if len(data) >= 158 else (None,) * 7
+    check('the data segment behind MakeProcInstance', found[0], EXTRA[0])
+    check('IsTask of the three servers', found[1], EXTRA[1])
+    check('the metafile picture of NEORAW', found[2:], EXTRA[2:])
     if good != total:
         print('    log:', out / 'log.txt')
     print(f'win16 dde host: {good} of {total} checks passed')

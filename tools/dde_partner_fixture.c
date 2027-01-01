@@ -37,6 +37,11 @@ USES void *__stdcall GlobalLock(U);
 USES U __stdcall GlobalUnlock(U);
 USES U __stdcall GlobalFree(U);
 USES U __stdcall GlobalSize(U);
+USES U __stdcall CreateMetaFileA(const char *);
+USES U __stdcall CloseMetaFile(U);
+USES U __stdcall DeleteMetaFile(U);
+USES U __stdcall GetMetaFileBitsEx(U, U, void *);
+USES U __stdcall Rectangle(U, U, U, U, U);
 USES U __stdcall WinExec(const char *, U);
 USES const char *__stdcall GetCommandLineA(void);
 USES U __stdcall CreateFileA(const char *, U, U, U, U, U, U);
@@ -84,6 +89,21 @@ static U Block(U format, const char *what)
     GlobalUnlock(handle);
     return handle;
 }
+// DDEDATA of CF_METAFILEPICT: the handle of a METAFILEPICT with a rectangle.
+static U picture_bytes;
+static U Picture(void)
+{
+    const U handle = GlobalAlloc(0x2042, 8), named = GlobalAlloc(0x2042, 16), dc = CreateMetaFileA(0);
+    U *at = GlobalLock(named);
+    Rectangle(dc, 1, 2, 30, 40);
+    at[0] = 8, at[1] = 1000, at[2] = 2000, at[3] = CloseMetaFile(dc);
+    picture_bytes = GetMetaFileBitsEx(at[3], 0, 0);
+    GlobalUnlock(named);
+    at = GlobalLock(handle);
+    at[0] = 0x3000 | 3 << 16, at[1] = named;
+    GlobalUnlock(handle);
+    return handle;
+}
 static U __stdcall Procedure(U hwnd, U message, U wp, U lp)
 {
     const char *who = client ? "client" : "raw";
@@ -106,8 +126,20 @@ static U __stdcall Procedure(U hwnd, U message, U wp, U lp)
     }
     case Request:
         LINE("raw.request=%d\r\n", lp & 0xffff);
-        PostMessageA(wp, Data, hwnd, PackDDElParam(Data, Block(lp & 0xffff, "Main from raw"), lp >> 16));
+        PostMessageA(wp, Data, hwnd, PackDDElParam(Data, (lp & 0xffff) == 3 ? Picture() : Block(lp & 0xffff, "Main from raw"), lp >> 16));
         return 0;
+    case Poke:
+    {
+        UnpackDDElParam(Poke, lp, &low, &high);
+        FreeDDElParam(Poke, lp);
+        const U *at = GlobalLock(low);
+        const U named = at ? at[1] : 0;
+        const U *shown = named ? GlobalLock(named) : 0;
+        if (shown)
+            LINE("raw.poke=%d,%d,%d,%d\r\n", shown[0], shown[1], shown[2],
+                 picture_bytes && GetMetaFileBitsEx(shown[3], 0, 0) == picture_bytes);
+        return 0;
+    }
     case Terminate:
         LINE("%s.terminate\r\n", who);
         if (!client) PostMessageA(wp, Terminate, hwnd, 0);

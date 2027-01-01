@@ -1072,7 +1072,8 @@ unsigned DrawDib(BitmapIO &io, unsigned dc, int x, int y, int dw, int dh,
   sy = short(sy);
   x = short(x);
   y = short(y);
-  if (dw < 0 || dh < 0 || sw < 0 || sh < 0) {
+  const bool identity = (context->current.mapping.transform_flags & 1) != 0;
+  if (sw < 0 || sh < 0 || ((dw < 0 || dh < 0) && (identity || scans != ~0u))) {
     io.Error(50);
     return 0;
   }
@@ -1082,8 +1083,9 @@ unsigned DrawDib(BitmapIO &io, unsigned dc, int x, int y, int dw, int dh,
   // rectangle of its logical one, and SetDIBitsToDevice draws unscaled at the
   // device point of its origin (measured in Windows 98 SE: the presentation
   // of an OLE object, a metafile of DIBs played into a DC of MM_ANISOTROPIC,
-  // tools/metafile_bitmap_fixture.c). A mirrored mapping stays refused.
-  const bool identity = (context->current.mapping.transform_flags & 1) != 0;
+  // tools/metafile_bitmap_fixture.c). The signs count on the device: a height
+  // below zero on a page whose y points up is an upright picture (the metafile
+  // Paint hands an OLE 1 client). A mirrored rectangle stays refused.
   unsigned rows = format.height;
   if (scans != ~0u) {
     start &= 65535;

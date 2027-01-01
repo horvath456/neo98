@@ -175,6 +175,26 @@ static void play(HWND window, HMETAFILE mf, int stretched)
     ReleaseDC(window, dc);
 }
 
+/* The same DIB with a height below zero on a page whose y points up (the
+   metafile Paint hands an OLE 1 client): upright, twice its size. */
+static void upward(HWND window)
+{
+    HDC dc = GetDC(window);
+    RECT all = {0, 0, 600, 100};
+    Info info;
+    int drawn;
+    FillRect(dc, &all, (HBRUSH)GetStockObject(WHITE_BRUSH));
+    make_dib(24, 0, &info);
+    SetMapMode(dc, MM_ANISOTROPIC);
+    SetWindowExtEx(dc, 220, -30, 0);
+    SetViewportExtEx(dc, 440, 60, 0);
+    drawn = StretchDIBits(dc, 10, -10, 8, -8, 0, 0, 8, 8, pixels, (BITMAPINFO *)&info, DIB_RGB_COLORS, SRCCOPY);
+    SetMapMode(dc, MM_TEXT);
+    GdiFlush();
+    say("upward %d top=%06x bottom=%06x", drawn != 0, (unsigned)GetPixel(dc, 28, 22), (unsigned)GetPixel(dc, 28, 32));
+    ReleaseDC(window, dc);
+}
+
 static void run(HWND window, int depth)
 {
     DEVMODEA mode;
@@ -215,6 +235,7 @@ static void run(HWND window, int depth)
     ReleaseDC(0, screen);
     play(window, meta, 0);
     play(window, meta, 1);
+    upward(window);
     DeleteMetaFile(meta);
 }
 

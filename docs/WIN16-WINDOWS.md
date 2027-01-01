@@ -154,6 +154,10 @@ belongs to the receiver, so the sender's is freed when it is posted.
 This also carries the commands of a document type's "ddeexec" from Explorer to
 a 32-bit program that has no DDEML, such as one of MFC.
 
+`WM_DDE_DATA` and `WM_DDE_POKE` of `CF_METAFILEPICT` hold a handle instead of
+the data. The metafile travels behind the block, and the receiver gets handles
+of its own (`DdePictureBytes`): the picture Paint hands to 16-bit Write.
+
 A client of the 32-bit DDEML reaches the same servers. `DdeConnect` asks the
 DDEML servers of its own process first and then sends `WM_DDE_INITIATE` to the
 other windows (`DdeConnectRemote`, `src/x86_dde.cpp`). Execute, poke and request

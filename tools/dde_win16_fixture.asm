@@ -84,6 +84,20 @@ code_start:
         dec si
         jnz .wait
 
+        ; A procedure that takes its data segment from AX, called through
+        ; MakeProcInstance with the DS of somebody else, as a library calls it.
+        push cs
+        push word exported
+        push word [instance]
+        API 1, 51                       ; MakeProcInstance
+        mov [thunk], ax
+        mov [thunk + 2], dx
+        mov ds, [prefix]
+        call far [ss:thunk]
+        push ss
+        pop ds
+        mov [found_marker], ax
+
         mov word [service], service0
         call converse
         mov word [service], service1
@@ -127,6 +141,14 @@ converse:
         cmp word [server], 0
         je near .none
         mov word [bx], 1                ; a server answered during the broadcast
+        push word [server]
+        API 2, 224                      ; GetWindowTask
+        push ax
+        API 1, 320                      ; IsTask
+        or ax, ax
+        jz .notask
+        inc word [tasks]
+.notask:
         ; WM_DDE_EXECUTE
         push word 0x2042                ; GMEM_DDESHARE GMEM_MOVEABLE GMEM_ZEROINIT
         push word 0
@@ -171,6 +193,10 @@ converse:
         mov [bx + 10], ax               ; the flags of DDEDATA
         mov ax, [data_format]
         mov [bx + 12], ax
+        cmp word [service], service1
+        jne .nopicture
+        call picture
+.nopicture:
         POST 0x3e1, 0, 0                ; WM_DDE_TERMINATE
         mov word [awaited], ended
         call until
@@ -179,6 +205,65 @@ converse:
         mov [bx + 14], ax               ; 1: the server terminated too
 .none:  add word [record], 48
         ret
+
+; Asks NEORAW for a CF_METAFILEPICT, notes what its handles name here, and
+; pokes the picture back; the block of WM_DDE_DATA serves for that.
+picture:
+        mov word [acked], 0
+        mov word [keep], 1
+        POST 0x3e6, 3, [item_atom]      ; WM_DDE_REQUEST, CF_METAFILEPICT
+        mov word [awaited], acked
+        call until
+        mov word [keep], 0
+        cmp word [kept], 0
+        je .out
+        push word [kept]
+        API 1, 18                       ; GlobalLock
+        mov es, dx
+        mov bx, ax
+        mov word [es:bx], 0x2000        ; fRelease
+        push word [es:bx + 4]           ; the METAFILEPICT
+        push word [kept]
+        API 1, 19                       ; GlobalUnlock
+        API 1, 18
+        or dx, dx
+        jz .out
+        mov es, dx
+        mov bx, ax
+        mov ax, [es:bx]
+        mov [found_picture], ax         ; mm
+        mov ax, [es:bx + 2]
+        mov [found_picture + 2], ax     ; xExt
+        mov ax, [es:bx + 4]
+        mov [found_picture + 4], ax     ; yExt
+        push word [es:bx + 6]
+        API 1, 18
+        or dx, dx
+        jz .out
+        mov es, dx
+        mov bx, ax
+        mov ax, [es:bx]
+        mov [found_picture + 6], ax     ; mtType
+        mov ax, [es:bx + 2]
+        mov [found_picture + 8], ax     ; mtHeaderSize
+        POST 0x3e7, [kept], [item_atom] ; WM_DDE_POKE
+.out:   ret
+
+; The prologue the linker writes for an exported procedure.
+exported:
+        push ds
+        pop ax
+        nop
+        inc bp
+        push bp
+        mov bp, sp
+        push ds
+        mov ds, ax
+        mov ax, [marker]
+        pop ds
+        pop bp
+        dec bp
+        retf
 
 ; Waits up to six seconds for the word [awaited] points to.
 until:  mov si, 120
@@ -283,6 +368,12 @@ procedure:
         jmp .zero
 .data:  mov ax, [bp + 8]
         mov [answer], ax
+        cmp word [keep], 0
+        je .text
+        mov ax, [bp + 6]
+        mov [kept], ax
+        jmp .nodata
+.text:
         push word [bp + 6]
         API 1, 18                       ; GlobalLock
         or dx, dx
@@ -407,6 +498,10 @@ answer   dw 0
 data_status dw 0
 data_format dw 0
 awaited  dw 0
+keep     dw 0
+kept     dw 0
+thunk    dd 0
+marker   dw 0x1234
 record   dw results
 tail     db 0
 serving  db 0
@@ -431,6 +526,11 @@ reply_end:
 myself   db 'C:\DDE16.EXE serve', 0
 fout     db 'C:\DDE16.BIN', 0
 results  times 144 db 0
+; Behind the records: what the procedure behind MakeProcInstance found in its
+; data, the servers whose task IsTask knows, and the picture of NEORAW.
+found_marker dw 0
+tasks    dw 0
+found_picture times 5 dw 0
 results_end:
          times 64 db 0
 data_end:

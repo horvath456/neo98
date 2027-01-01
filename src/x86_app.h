@@ -2513,6 +2513,9 @@ private:
     unsigned CarriedDdeParameter(unsigned message, unsigned lparam, bool to16);
     bool CarriedDdeHandle(unsigned handle) const;
     bool DdeBlockBytes(unsigned handle, unsigned char *&bytes, unsigned &size);
+    bool DdePictureBytes(unsigned handle, unsigned char *&bytes, unsigned &size);
+    unsigned DdePictureHandle(const unsigned char *bytes, unsigned size, bool to16);
+    void DdePictureFree(unsigned handle);
     void DdeBlockFree(unsigned handle);
     unsigned Win32CarriedDrop(unsigned token);
     bool Win16WindowsEntry(const char *module, unsigned ordinal, const Win16Frame &, unsigned &result,

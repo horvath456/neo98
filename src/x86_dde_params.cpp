@@ -56,6 +56,7 @@ struct CarriedDde
 {
     unsigned token = 0, process = 0, message = 0, item = 0, size = 0;
     unsigned char *bytes = nullptr;
+    unsigned picture = 0; // the bytes of a metafile picture (DdePictureBytes) behind the block's
     unsigned handle = 0, lparam = 0;                // the receiver's block and the lParam that names it
     unsigned source_process = 0, source_handle = 0; // the sender's, for the acknowledgement
 } carried_dde[64];
@@ -69,6 +70,13 @@ CarriedDde *CarriedDdeOf(unsigned process, unsigned message, unsigned token)
     return nullptr;
 }
 constexpr unsigned DdeRelease = 0x2000; // fRelease of DDEDATA and DDEPOKE
+// DDEDATA and DDEPOKE of CF_METAFILEPICT hold the handle of a METAFILEPICT,
+// which names the metafile, at 4 instead of the data itself.
+constexpr unsigned MetafilePicture = 3, PictureAt = 4;
+bool NamesPicture(unsigned message, const unsigned char *bytes, unsigned size)
+{
+    return (message == DdeData || message == DdePoke) && size >= 8 && (bytes[2] | bytes[3] << 8) == MetafilePicture;
+}
 } // namespace
 
 bool Application::DdeBlockBytes(unsigned handle, unsigned char *&bytes, unsigned &size)
@@ -109,6 +117,118 @@ void Application::DdeBlockFree(unsigned handle)
         Win16GlobalFree(handle);
     else
         Api("GlobalFree", &handle);
+}
+// A METAFILEPICT as bytes: the map mode and the two extents as DWORDs, then
+// the metafile itself.
+bool Application::DdePictureBytes(unsigned handle, unsigned char *&bytes, unsigned &size)
+{
+    const bool narrow = win16.state && handle < 0x10000;
+    unsigned char *block = nullptr, *bits = nullptr;
+    unsigned length = 0, count = 0;
+    int picture[4] = {}; // mm, xExt, yExt, hMF
+    bytes = nullptr;
+    size = 0;
+    if (!DdeBlockBytes(handle, block, length))
+        return false;
+    if (narrow && length >= 8)
+        for (unsigned i = 0; i < 4; ++i)
+            picture[i] = (short)(block[i * 2] | block[i * 2 + 1] << 8);
+    else if (!narrow && length >= sizeof picture)
+        memcpy(picture, block, sizeof picture);
+    free(block);
+    if (narrow)
+    {
+        // The block is rounded up; mtSize counts the words of the metafile.
+        unsigned words = 0;
+        if (DdeBlockBytes(picture[3] & 0xffff, bits, count) && count >= 18)
+            memcpy(&words, bits + 6, sizeof words);
+        if (words >= 9 && words < count / 2)
+            count = words * 2;
+    }
+    else
+    {
+        const unsigned measure[] = {(unsigned)picture[3], 0, 0};
+        count = picture[3] ? Api("GetMetaFileBitsEx", measure) : 0;
+        const unsigned at = count ? Allocate(count) : 0;
+        const unsigned copy[] = {(unsigned)picture[3], count, at};
+        bits = static_cast<unsigned char *>(at && Api("GetMetaFileBitsEx", copy) ? malloc(count) : nullptr);
+        if (bits && !Read(at, bits, count))
+        {
+            free(bits);
+            bits = nullptr;
+        }
+        if (at)
+            Free(at);
+    }
+    bytes = bits ? static_cast<unsigned char *>(malloc(12 + count)) : nullptr;
+    if (bytes)
+    {
+        size = 12 + count;
+        memcpy(bytes, picture, 12);
+        memcpy(bytes + 12, bits, count);
+    }
+    free(bits);
+    return bytes != nullptr;
+}
+// The handle of a METAFILEPICT of this process made of those bytes, or 0.
+unsigned Application::DdePictureHandle(const unsigned char *bytes, unsigned size, bool to16)
+{
+    const unsigned count = size - 12;
+    int picture[4] = {};
+    memcpy(picture, bytes, 12);
+    if (to16)
+    {
+        const unsigned metafile = Win16GlobalAlloc(2, count), handle = metafile ? Win16GlobalAlloc(2, 8) : 0;
+        if (!handle)
+        {
+            if (metafile)
+                Win16GlobalFree(metafile);
+            return 0;
+        }
+        picture[3] = metafile;
+        Store(Win16GlobalBlock(metafile)->memory, bytes + 12, count);
+        for (unsigned i = 0; i < 4; ++i)
+            Win16Word(Win16GlobalBlock(handle)->memory + i * 2, picture[i]);
+        return handle;
+    }
+    const unsigned scratch = Allocate(count);
+    if (!scratch)
+        return 0;
+    Store(scratch, bytes + 12, count);
+    const unsigned bits[] = {count, scratch}, block[] = {0x2042, sizeof picture};
+    const unsigned metafile = Api("SetMetaFileBitsEx", bits), handle = metafile ? Api("GlobalAlloc", block) : 0;
+    Free(scratch);
+    if (!handle)
+    {
+        if (metafile)
+            Api("DeleteMetaFile", &metafile);
+        return 0;
+    }
+    picture[3] = metafile;
+    Store(Api("GlobalLock", &handle), picture, sizeof picture);
+    Api("GlobalUnlock", &handle);
+    return handle;
+}
+// Frees a METAFILEPICT of this process with its metafile.
+void Application::DdePictureFree(unsigned handle)
+{
+    unsigned char *block = nullptr;
+    unsigned size = 0;
+    if (!DdeBlockBytes(handle, block, size))
+        return;
+    if (win16.state && handle < 0x10000)
+    {
+        if (size >= 8)
+            Win16GlobalFree(block[6] | block[7] << 8);
+    }
+    else if (size >= 16)
+    {
+        unsigned metafile = 0;
+        memcpy(&metafile, block + 12, sizeof metafile);
+        Api("DeleteMetaFile", &metafile);
+    }
+    free(block);
+    DdeBlockFree(handle);
 }
 
 // The lParam of a DDE message this process posts to `hwnd`, for the queue.
@@ -156,9 +276,30 @@ unsigned Application::CarryDde(unsigned hwnd, unsigned message, unsigned lparam,
     unsigned char *bytes = nullptr;
     unsigned size = 0;
     const bool block = DdeBlockBytes(handle, bytes, size);
+    const bool release = block && size >= 2 && (message == DdeData || message == DdePoke) &&
+                         ((bytes[0] | bytes[1] << 8) & DdeRelease);
+    unsigned picture = 0;
+    if (block && NamesPicture(message, bytes, size))
+    {
+        unsigned named = 0;
+        memcpy(&named, bytes + PictureAt, from16 ? 2 : 4);
+        unsigned char *data = nullptr;
+        if (DdePictureBytes(named, data, picture))
+        {
+            if (auto *grown = static_cast<unsigned char *>(realloc(bytes, size + picture)))
+            {
+                bytes = grown;
+                memcpy(bytes + size, data, picture);
+            }
+            else
+                picture = 0;
+            free(data);
+        }
+        if (release && picture)
+            DdePictureFree(named);
+    }
     // The receiver frees what is released to it; that is its own block now.
-    if (block && size >= 2 && (message == DdeData || message == DdePoke) &&
-        ((bytes[0] | bytes[1] << 8) & DdeRelease))
+    if (release)
         DdeBlockFree(handle);
     auto &slot = carried_dde[carried_dde_next++ % (sizeof carried_dde / sizeof *carried_dde)];
     free(slot.bytes);
@@ -169,6 +310,7 @@ unsigned Application::CarryDde(unsigned hwnd, unsigned message, unsigned lparam,
     slot.item = item;
     slot.size = size;
     slot.bytes = bytes;
+    slot.picture = picture;
     slot.source_process = process_id;
     slot.source_handle = handle;
     if (log)
@@ -191,6 +333,12 @@ unsigned Application::CarriedDdeParameter(unsigned message, unsigned lparam, boo
         return slot->lparam;
     if (slot->bytes)
     {
+        // A handle of the sender names nothing here.
+        if (NamesPicture(message, slot->bytes, slot->size))
+        {
+            const unsigned named = slot->picture ? DdePictureHandle(slot->bytes + slot->size, slot->picture, to16) : 0;
+            memcpy(slot->bytes + PictureAt, &named, sizeof named);
+        }
         unsigned at = 0;
         if (to16)
         {

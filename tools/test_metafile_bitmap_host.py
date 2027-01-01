@@ -74,6 +74,8 @@ WINDOWS98 = [
     'play stretched setdib8 top=ffffff bottom=ffffff',
     'play stretched setdib24 top=ffffff bottom=ffffff',
 ]
+# Not measured in Windows: a height below zero on a page whose y points up.
+UPWARD = 'upward 1 top=0000ff bottom=ff0000'
 
 
 def main():
@@ -89,6 +91,9 @@ def main():
     checks = {}
     for depth in ('16', '32'):
         have = runs.get(depth, [])
+        upward = [line for line in have if line.startswith('upward ')]
+        have = [line for line in have if line not in upward]
+        checks[f'{depth} bits per pixel: an upright picture on a page whose y points up {upward}'] = upward == [UPWARD]
         wrong = [f'{want} (Neo98: {got})' for want, got in zip(WINDOWS98, have + ['nothing'] * len(WINDOWS98))
                  if want != got]
         for line in wrong[:4]:

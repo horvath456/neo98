@@ -4262,9 +4262,19 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
             }
             ++machine.thunk_count;
         }
+        // The prologue of an exported procedure begins with "mov ax, ds" or
+        // "push ds, pop ax", which KRNL386 takes out of a program so that AX
+        // of the thunk counts. Win16PatchEntries leaves programs alone, so the
+        // thunk jumps behind it: a library that calls back (OLECLI.DLL) comes
+        // with its own DS.
+        unsigned entry = procedure;
+        unsigned char start[3] = {};
+        if (Read(Win16Linear(procedure >> 16, procedure & 0xffff), start, sizeof start) && start[2] == 0x90 &&
+            ((start[0] == 0x1e && start[1] == 0x58) || (start[0] == 0x8c && start[1] == 0xd8)))
+            entry += sizeof start;
         const unsigned char code[8] = {0xb8, (unsigned char)instance, (unsigned char)(instance >> 8),
-                                       0xea, (unsigned char)procedure, (unsigned char)(procedure >> 8),
-                                       (unsigned char)(procedure >> 16), (unsigned char)(procedure >> 24)};
+                                       0xea, (unsigned char)entry, (unsigned char)(entry >> 8),
+                                       (unsigned char)(entry >> 16), (unsigned char)(entry >> 24)};
         Store(machine.thunk_block + index * 8, code, sizeof code);
         // A slot FreeProcInstance gave back held the jump to another
         // procedure, and the engine keeps its translation of those eight
@@ -5208,12 +5218,14 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         return state != Failed;
     }
     case 320: // IsTask(hTask), : the handle of a task that lives. A
-              // task is the program of this process, or a thread a driver
-              // started as one (mmTaskCreate, mmThreadCreate).
+              // task is the program of this process, a thread a driver
+              // started as one (mmTaskCreate, mmThreadCreate), or another
+              // program, by the word GetWindowTask answers for its windows
+              // (OLECLI.DLL asks for the server it has just started).
     {
         words = 1;
         const unsigned task = frame.Word(0);
-        result = task && task == machine.task;
+        result = task && Win16TaskProcess(task);
         for (const auto &record : machine.hosted_threads)
             if (task && record.task == task) result = 1;
         return true;
