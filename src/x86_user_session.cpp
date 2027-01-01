@@ -3,6 +3,7 @@
 // entries next to it. Every entry names the original it follows, a USER.EXE
 // segment:offset, because USER32 only thunks them down to the 16-bit side.
 #include "x86_app.h"
+#include "win98_cjk_font.h"
 #include "win98_broadcast.h"
 #include "win98_display_modes.h"
 #include "win98_display_reposition.h"
@@ -122,6 +123,18 @@ bool Application::ConvertDialogTemplate(const unsigned char *source, unsigned si
         {
             unsigned ch = 0;
             if (!byte(ch)) return false;
+            if (Win98CjkFont::page.Multibyte() && ch >= 0x80)
+            {
+                if (at < size && source[at] && Win98CjkFont::Pair(static_cast<unsigned char>(ch), source[at]))
+                {
+                    unsigned trail = 0;
+                    if (!byte(trail)) return false;
+                    if (!emit16(Win98CjkFont::page.Wide((ch << 8) | trail))) return false;
+                    continue;
+                }
+                if (!emit16(Win98CjkFont::page.Wide(ch))) return false;
+                continue;
+            }
             if (!emit16(ch)) return false;
             if (!ch) return true;
         }

@@ -27,6 +27,7 @@
 #include "win98_win16_user.h"
 #include "win98_win16_controls.h"
 #include "x86_app.h"
+#include "win98_cjk_font.h"
 #include "x86_comm_state.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -5009,10 +5010,18 @@ bool Application::Win16WidenMenuTemplate(const unsigned char *data, unsigned len
             if (position >= length)
                 return false;
             const unsigned char ch = data[position++];
+            unsigned wide = ch;
+            if (Win98CjkFont::page.Multibyte() && ch >= 0x80)
+            {
+                if (position < length && data[position] && Win98CjkFont::Pair(ch, data[position]))
+                    wide = Win98CjkFont::page.Wide((unsigned(ch) << 8) | data[position++]);
+                else
+                    wide = Win98CjkFont::page.Wide(ch);
+            }
             if (written + 2 > limit)
                 return false;
-            out[written++] = ch;
-            out[written++] = 0;
+            out[written++] = (unsigned char)(wide & 0xff);
+            out[written++] = (unsigned char)(wide >> 8);
             if (!ch)
                 break;
         }
