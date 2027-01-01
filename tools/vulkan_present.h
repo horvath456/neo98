@@ -4,11 +4,22 @@
 // (Buffers, neo98-kms). Both share the renderer's queue and command fence. A
 // semaphore per swapchain image stays alive until reacquire.
 #pragma once
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <vulkan/vulkan_win32.h>
+#else
 #include <X11/Xlib.h>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <vulkan/vulkan_xlib.h>
+#endif
 #undef None
 #undef Status
 namespace HostVulkan::Presentation
@@ -245,6 +256,13 @@ class Desktop final : public Painter
         return true;
     }
   public:
+#ifdef _WIN32
+    HWND hwnd = nullptr;
+    bool Open(VkInstance, VkPhysicalDevice, VkDevice, VkQueue, unsigned, void *, unsigned long)
+    {
+        return false;
+    }
+#else
     bool Open(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, VkQueue q, unsigned fam, void *display, unsigned long window)
     {
         instance = inst; physical = phys; device = dev; queue = q; family = fam;
@@ -259,6 +277,7 @@ class Desktop final : public Painter
             if (!Good(vkCreateSemaphore(device, &si, nullptr, &semaphore), "acquire semaphore")) return false;
         return true;
     }
+#endif
     ~Desktop()
     {
         DropSwapchain();
@@ -313,6 +332,20 @@ class Desktop final : public Painter
 // one it shows and the one that is drawn. They leave as dmabufs (XRGB8888);
 // the fence of the drawing goes into the buffer, so the flip waits for the
 // GPU and nobody else does.
+#ifdef _WIN32
+class Buffers final : public Painter
+{
+  public:
+    static constexpr const char *InstanceExtensions[] = {"__neo98_no_dmabuf__"};
+    static constexpr const char *DeviceExtensions[] = {"__neo98_no_dmabuf__"};
+    bool Open(VkInstance, VkPhysicalDevice, VkDevice, VkQueue, unsigned, unsigned, unsigned,
+              const std::vector<uint64_t> &, bool) { return false; }
+    void Next() {}
+    void Record(VkCommandBuffer, VkImageView, const VkViewport &, const unsigned *) {}
+    VkSemaphore Finished() const { return VK_NULL_HANDLE; }
+    bool Take(ScreenBuffer &, bool &) { return false; }
+};
+#else
 class Buffers final : public Painter
 {
     struct Picture
@@ -490,4 +523,5 @@ class Buffers final : public Painter
         return true;
     }
 };
+#endif
 }
