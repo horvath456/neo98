@@ -268,10 +268,97 @@ struct SeamlessState
     std::vector<unsigned> cursor_pixels;
     unsigned cursor_handle = 0;
     unsigned foreground = 0;
+    HWND drag_shield = nullptr;
+    bool drag_shield_shown = false;
 };
+
+LRESULT CALLBACK DragShieldProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_NCHITTEST:
+        return HTCLIENT;
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_MOUSEMOVE:
+    case WM_SETCURSOR:
+        return msg == WM_SETCURSOR ? TRUE : 0;
+    default:
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+HWND CreateDragShield(const SDL_Rect &area)
+{
+    static ATOM atom = []() -> ATOM {
+        WNDCLASSW cls{};
+        cls.lpfnWndProc = DragShieldProc;
+        cls.hInstance = GetModuleHandleW(nullptr);
+        cls.lpszClassName = L"Neo98DragShield";
+        cls.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        cls.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32646)); // IDC_SIZEALL
+        return RegisterClassW(&cls);
+    }();
+    if (!atom)
+        return nullptr;
+    HWND hwnd = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
+        L"Neo98DragShield", L"", WS_POPUP,
+        area.x, area.y, area.w, area.h,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (hwnd)
+    {
+        DisableWin11Rounding(hwnd);
+        SetLayeredWindowAttributes(hwnd, 0, 1, LWA_ALPHA);
+    }
+    return hwnd;
+}
+
+bool seamless_active = false;
+SDL_Rect seamless_area{};
+
+LRESULT CALLBACK SeamlessWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    const auto orig = reinterpret_cast<WNDPROC>(GetPropW(hwnd, L"Neo98OrigProc"));
+    if (msg == WM_SYSCOMMAND)
+    {
+        const unsigned cmd = unsigned(wp & 0xfff0u);
+        const unsigned guest = unsigned(reinterpret_cast<uintptr_t>(GetPropW(hwnd, L"Neo98Guest")));
+        if (guest && guest < 0xffff0000u)
+        {
+            if (cmd == SC_CLOSE)
+            {
+                User::PostMessage(guest, 0x10 /* WM_CLOSE */, 0, 0);
+                return 0;
+            }
+            if (cmd == SC_MINIMIZE || cmd == SC_MAXIMIZE || cmd == SC_RESTORE ||
+                cmd == SC_MOVE || cmd == SC_SIZE)
+            {
+                User::PostMessage(guest, 0x112 /* WM_SYSCOMMAND */, cmd, 0);
+                return 0;
+            }
+        }
+    }
+    return orig ? CallWindowProcW(orig, hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
+}
 
 void DestroySeamless(SeamlessWindow &slot)
 {
+    if (slot.window)
+    {
+        if (HWND hwnd = NativeHwnd(slot.window))
+        {
+            if (auto orig = reinterpret_cast<WNDPROC>(RemovePropW(hwnd, L"Neo98OrigProc")))
+                SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig));
+            RemovePropW(hwnd, L"Neo98Guest");
+        }
+    }
     if (slot.texture) SDL_DestroyTexture(slot.texture);
     if (slot.renderer) SDL_DestroyRenderer(slot.renderer);
     if (slot.window) SDL_DestroyWindow(slot.window);
@@ -296,6 +383,13 @@ void ClearSeamless(SeamlessState &state)
     }
     state.cursor_pixels.clear();
     state.cursor_handle = 0;
+    if (state.drag_shield)
+    {
+        DestroyWindow(state.drag_shield);
+        state.drag_shield = nullptr;
+        state.drag_shield_shown = false;
+    }
+    seamless_active = false;
     User::SetHostPointerWindow(0);
 }
 
@@ -489,6 +583,8 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
     int display = anchor ? SDL_GetWindowDisplayIndex(anchor) : 0;
     if (SDL_GetDisplayUsableBounds(std::max(0, display), &state.area))
         SDL_GetDisplayBounds(0, &state.area);
+    seamless_active = true;
+    seamless_area = state.area;
 
     HostSeamless::View view;
     view.taskbar = true;
@@ -564,10 +660,14 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
                 LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
                 style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
                 style |= WS_POPUP;
+                if (item.listed)
+                    style |= WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
                 SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
                 LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                if (item.through && !item.minimized)
+                if (item.id == HostSeamless::OutlineItem)
+                    ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT) & ~WS_EX_APPWINDOW & ~WS_EX_LAYERED;
+                else if (item.through && !item.minimized)
                     ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED) & ~WS_EX_APPWINDOW;
                 else if (popup)
                     ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) & ~WS_EX_APPWINDOW;
@@ -578,9 +678,22 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
                 else
                     ex = (ex | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW;
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-                if (item.through && !item.minimized)
+                if (item.through && !item.minimized && item.id != HostSeamless::OutlineItem)
                     SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
                 DisableWin11Rounding(hwnd);
+                if (item.listed)
+                {
+                    SetPropW(hwnd, L"Neo98Guest", reinterpret_cast<HANDLE>(uintptr_t(item.id)));
+                    const auto prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(SeamlessWindowProc));
+                    SetPropW(hwnd, L"Neo98OrigProc", reinterpret_cast<HANDLE>(prev));
+                }
+                if (!popup && !taskbar && item.id < 0xffff0000u)
+                {
+                    if (const unsigned owner_id = User::Owner(item.id))
+                        if (auto it = state.windows.find(owner_id); it != state.windows.end() && it->second.window)
+                            if (HWND owner_hwnd = NativeHwnd(it->second.window))
+                                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner_hwnd));
+                }
                 SetWindowPos(hwnd, (popup || item.through || taskbar) ? HWND_TOPMOST : HWND_NOTOPMOST,
                              x, y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
@@ -664,24 +777,35 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
         const bool need_paint = fresh || shape_changed || resized || slot.last_serial != serial;
         if (slot.texture && need_paint)
         {
-            int pw = 0, ph = 0, stride = 0;
-            const unsigned char *bits = (item.id < 0xffff0000u && User::HostWindowSurfaces())
-                                            ? User::HostWindowPixels(item.id, pw, ph, stride)
-                                            : nullptr;
-            if (bits && pw == w && ph == h && stride > 0)
+            if (item.id == HostSeamless::OutlineItem)
             {
-                slot.pixels.resize(size_t(w) * size_t(h));
+                slot.pixels.assign(size_t(w) * size_t(h), 0u);
                 for (int y = 0; y < h; ++y)
-                {
-                    const auto *src = reinterpret_cast<const unsigned *>(bits + size_t(y) * stride);
-                    unsigned *dst = slot.pixels.data() + size_t(y) * size_t(w);
                     for (int x = 0; x < w; ++x)
-                        dst[x] = src[x] | 0xff000000u;
-                }
+                        slot.pixels[size_t(y) * size_t(w) + size_t(x)] =
+                            (((x + item.frame.left) ^ (y + item.frame.top)) & 1) ? 0xffffffffu : 0xff000000u;
             }
             else
             {
-                HostSeamless::ComposeItem(item, pixels, state.mask.width, state.mask.height, slot.pixels);
+                int pw = 0, ph = 0, stride = 0;
+                const unsigned char *bits = (item.id < 0xffff0000u && User::HostWindowSurfaces())
+                                                ? User::HostWindowPixels(item.id, pw, ph, stride)
+                                                : nullptr;
+                if (bits && pw == w && ph == h && stride > 0)
+                {
+                    slot.pixels.resize(size_t(w) * size_t(h));
+                    for (int y = 0; y < h; ++y)
+                    {
+                        const auto *src = reinterpret_cast<const unsigned *>(bits + size_t(y) * stride);
+                        unsigned *dst = slot.pixels.data() + size_t(y) * size_t(w);
+                        for (int x = 0; x < w; ++x)
+                            dst[x] = src[x] | 0xff000000u;
+                    }
+                }
+                else
+                {
+                    HostSeamless::ComposeItem(item, pixels, state.mask.width, state.mask.height, slot.pixels);
+                }
             }
             SDL_UpdateTexture(slot.texture, nullptr, slot.pixels.data(), w * 4);
             SDL_RenderClear(slot.renderer);
@@ -707,8 +831,48 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
             ++it;
             continue;
         }
+        // Keep a listed window's native HWND alive while HostSeamless temporarily
+        // omits it during first-paint wait after restore, preventing taskbar churn.
+        if (it->first < 0xffff0000u && it->second.window && it->second.item.listed &&
+            User::IsWindow(it->first) && User::IsVisible(it->first))
+        {
+            ++it;
+            continue;
+        }
         DestroySeamless(it->second);
         it = state.windows.erase(it);
+    }
+
+    const bool dragging = User::DragOutline(nullptr, nullptr, nullptr);
+    if (dragging)
+    {
+        if (!state.drag_shield)
+            state.drag_shield = CreateDragShield(state.area);
+        if (state.drag_shield && !state.drag_shield_shown)
+        {
+            SetWindowPos(state.drag_shield, HWND_TOPMOST,
+                         state.area.x, state.area.y, state.area.w, state.area.h,
+                         SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            state.drag_shield_shown = true;
+        }
+        if (state.drag_shield)
+        {
+            auto it = state.windows.find(HostSeamless::OutlineItem);
+            HWND outline_hwnd = (it != state.windows.end()) ? NativeHwnd(it->second.window) : nullptr;
+            if (outline_hwnd)
+            {
+                topmost_order.erase(std::remove(topmost_order.begin(), topmost_order.end(), outline_hwnd), topmost_order.end());
+                topmost_order.insert(topmost_order.begin(), state.drag_shield);
+                topmost_order.insert(topmost_order.begin(), outline_hwnd);
+            }
+            else
+                topmost_order.insert(topmost_order.begin(), state.drag_shield);
+        }
+    }
+    else if (state.drag_shield && state.drag_shield_shown)
+    {
+        ShowWindow(state.drag_shield, SW_HIDE);
+        state.drag_shield_shown = false;
     }
 
     if (any_created || topmost_order != state.last_topmost)
@@ -721,23 +885,16 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
         }
         state.last_topmost = std::move(topmost_order);
     }
-    if (any_created || normal_order != state.last_normal)
-    {
-        HWND after = HWND_TOP;
-        for (HWND h : normal_order)
-        {
-            SetWindowPos(h, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            after = h;
-        }
-        state.last_normal = std::move(normal_order);
-    }
-
+    // Only bring the newly selected guest window to the front. Re-stacking
+    // all normal guest windows below HWND_TOP would yank unrelated
+    // background Win98 windows above interleaved Win11 windows.
+    state.last_normal = std::move(normal_order);
     const unsigned selected = User::GetForegroundWindow();
     if (selected != state.foreground)
     {
         state.foreground = selected;
         auto found = state.windows.find(selected);
-        if (found != state.windows.end() && found->second.window && !found->second.popup && !found->second.minimized)
+        if (found != state.windows.end() && found->second.window && !found->second.popup && !found->second.taskbar && !found->second.minimized)
             SDL_RaiseWindow(found->second.window);
     }
 
@@ -862,6 +1019,11 @@ void WindowFromGuest(SDL_Window *window, int x, int y, int &wx, int &wy)
 
 void FollowGuestCursor(void *, int x, int y)
 {
+    if (seamless_active)
+    {
+        SDL_WarpMouseGlobal(seamless_area.x + x, seamless_area.y + y);
+        return;
+    }
     if (!mouse_window)
         return;
     mouse_hold.warps[mouse_hold.next++ & 3] = std::chrono::steady_clock::now();
@@ -1522,6 +1684,7 @@ int main(int argc, char **argv)
     bool reboot = false, exitwindows_reboot = false, dos_mode_next = false, dos_mode_end = false;
     unsigned buttons = 0;
     unsigned guest_clip = X86::HostClipboard::Guest().generation;
+    bool guest_active = true;
     SeamlessState seamless_state;
     int saved_host_w = 0, saved_host_h = 0;
     bool seamless_display_saved = false;
@@ -1922,8 +2085,45 @@ int main(int argc, char **argv)
                 X86::Application::PauseMachine(true);
             }
         }
+        if (seamless)
+        {
+            bool any_focused = false;
+            if (HWND fg = ::GetForegroundWindow())
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(fg, &pid);
+                any_focused = (pid == GetCurrentProcessId());
+            }
+            if (any_focused != guest_active)
+            {
+                guest_active = any_focused;
+                X86::Application::HostActivation(guest_active);
+                nudge_guest();
+            }
+        }
+        else if (!guest_active)
+        {
+            guest_active = true;
+            X86::Application::HostActivation(true);
+        }
 
         ServeMouseHold(window, paused, seamless);
+        if (seamless && !paused && User::DragOutline(nullptr, nullptr, nullptr))
+        {
+            int gx = 0, gy = 0;
+            const Uint32 gmask = SDL_GetGlobalMouseState(&gx, &gy);
+            const unsigned gbuttons = ((gmask & SDL_BUTTON(SDL_BUTTON_LEFT)) ? 1u : 0u) |
+                                      ((gmask & SDL_BUTTON(SDL_BUTTON_RIGHT)) ? 2u : 0u) |
+                                      ((gmask & SDL_BUTTON(SDL_BUTTON_MIDDLE)) ? 4u : 0u);
+            const int x = gx - seamless_area.x, y = gy - seamless_area.y;
+            if (x != last_mouse_x || y != last_mouse_y || gbuttons != last_mouse_buttons)
+            {
+                last_mouse_x = x;
+                last_mouse_y = y;
+                last_mouse_buttons = buttons = gbuttons;
+                session.app->MouseButtons(x, y, gbuttons);
+            }
+        }
         if (!paused)
         {
             session.app->Pump(8);
