@@ -13,7 +13,7 @@ run with the same image begins at the key.
 Needs cabextract and nasm (the setup toolkit of a release has both, tools/setup_toolkit.py).
 neo98-cli is built on Linux x64 and on macOS (neo98.py, cli_command); tools/mac_app.py puts it into Contents/MacOS,
 where cli() looks.
-Tried with the English, German, Spanish and Russian OEM CDs and the French one from a shop. What it does not get through
+Tried with the English, German, Spanish, Dutch and Russian OEM CDs and the French one from a shop. What it does not get through
 is installed in a QEMU machine after it (tools/setup_win98.py), as is every CD unsuited() names; the Russian one is not.
 """
 import contextlib, math, os, shutil, struct, subprocess, sys, threading, time
@@ -166,7 +166,7 @@ def of_the_cd(iso, record):
     """What the steps have to know about the CD. The record of a CD known by its checksum (tools/win98_isos.json) is
     shorter than the one of a CD known by its files."""
     import setup_win98
-    return {'NEO98_DIRECT_LOCALE': setup_win98.LANGUAGES[setup_win98.iso_language(record)]['locale'],   # L0409, L0407, L080A, L040C
+    return {'NEO98_DIRECT_LOCALE': setup_win98.LANGUAGES[setup_win98.iso_language(record)]['locale'],   # L0409, L0407, L080A, L040C, L0413
             'NEO98_DIRECT_PRODUCT': record.get('product_type') or win98_iso.product_type(iso),
             'NEO98_DIRECT_PAGES': '%d %d' % setup_win98.code_pages(record)}
 

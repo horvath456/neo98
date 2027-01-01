@@ -153,7 +153,7 @@ static void Installation(const std::string &folder)
         {0x10c1a, "kbdycl", 1250}, {0x1009, "kbdfc", 1252}, {0x11009, "kbdcan", 1252}, {0x100c, "kbdsf", 1252}, {0x1809, "kbdir", 1252},
         {0x20409, "kbddv", 1252}, {0x30409, "kbddvl", 1252}, {0x40409, "kbddvr", 1252}, {0x10407, "kbdgr1", 1252},
         {0x409, "kbdus", 1252}, {0x407, "kbdgr", 1252}, {0x40a, "kbdsp", 1252}, {0x80a, "kbdla", 1252}, {0x414, "kbdno", 1252},
-        {0x40c, "kbdfr", 1252}, {0x419, "kbdru", 1251}};
+        {0x40c, "kbdfr", 1252}, {0x419, "kbdru", 1251}, {0x10409, "kbdusx", 1252}};
     std::vector<HostKeymap::Candidate> candidates;
     static const HostKeymap::WindowsLayouts layouts = {FindInstalled, HandleInstalled};
     HostKeymap::Installation() = &layouts;
@@ -261,6 +261,15 @@ static void Installation(const std::string &folder)
         polish.insert(polish.begin(), {HostKeymap::MapOf(0x10415), &Page(1250)});
         const char *got = HostKeymap::FromSession(session, polish);
         Check(got && !strcmp(got, "00000415=00010415"), "a Polish Windows with a US keyboard stays Polish");
+        // The Dutch Setup puts US International in the place of the Dutch layout.
+        const char *international = HostKeymap::FromWindows("00000413=00010409");
+        Check(Same(international, "00000413=00010409") && HostKeymap::WindowsId(international) == "00000413" &&
+              HostKeymap::HandleOf(international) == 0xf0010413, "the layout of a Dutch Windows");
+        auto dutch = candidates;
+        dutch.insert(dutch.begin(), {international, &Page(1252)});
+        Check(Same(HostKeymap::FromSession(session, dutch), "00000413=00010409"), "a Dutch Windows with a US keyboard keeps US International");
+        Check(Types(of(0x10409), 0x34, 0, false, 0x08) == 0xe9 && Types(of(0x10409), 0x34, 2, false, 0x08) == 0xeb &&
+              Types(of(0x10409), 0x22, 5) == 0x80, "accents and the euro of US International");
         auto swedish = candidates;
         swedish.insert(swedish.begin(), {HostKeymap::MapOf(0x41d), &Page(1252)});
         got = HostKeymap::FromSession(session, swedish);

@@ -137,13 +137,23 @@ inline bool SetWindowsText(const std::string &path, const char *name, const std:
     return !store.Set(key, name, 1, text.c_str(), unsigned(text.size()) + 1);
 }
 
+// Substitutes names another layout for the same language. As in Preload, each
+// one is a key with the layout as its default value, where USER looks for it
+// and where the Dutch Setup writes one (MULTILNG.INF, KeyReg_NE). Earlier
+// versions of the host wrote a value of Substitutes itself.
+inline std::string WindowsSubstitute(const std::string &id)
+{
+    const std::string own = WindowsText("\\Substitutes\\" + id, "");
+    return own.empty() ? WindowsText("\\Substitutes", id.c_str()) : own;
+}
+
 // Preload\1, the layout Windows starts its session with, and the others
 // behind it (Setup and the Keyboard applet write them: MULTILNG.INF, KeyReg_GR
-// and KeyReg_US). Substitutes names another layout for the same language.
+// and KeyReg_US).
 inline std::string WindowsLayout(unsigned number = 1)
 {
     const std::string id = WindowsText("\\Preload\\" + std::to_string(number), "");
-    const std::string other = id.empty() ? "" : WindowsText("\\Substitutes", id.c_str());
+    const std::string other = id.empty() ? "" : WindowsSubstitute(id);
     return other.empty() || Lower(other) == Lower(id) ? id : id + "=" + other;
 }
 inline std::vector<std::string> WindowsLayoutList()
@@ -168,8 +178,8 @@ inline bool Publish(const char *map, unsigned number = 1)
     if (!SetWindowsText("\\Preload\\" + std::to_string(number), "", id)) return false;
     char own[12];
     snprintf(own, sizeof own, "%08X", numbers.number);
-    return (numbers.number == numbers.language && WindowsText("\\Substitutes", id.c_str()).empty()) ||
-           SetWindowsText("\\Substitutes", id.c_str(), own);
+    return (numbers.number == numbers.language && WindowsSubstitute(id).empty()) ||
+           SetWindowsText("\\Substitutes\\" + id, "", own);
 }
 
 inline Choice &Chosen()

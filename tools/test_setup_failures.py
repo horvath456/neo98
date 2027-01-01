@@ -152,6 +152,33 @@ class SetupFailuresTest(unittest.TestCase):
                      self.assertRaises(setup.KeyRejected):
                     setup.handle_setup_dialog(None, None, {})
 
+    def test_dutch_pages_are_recognised(self):
+        # The texts of SETUPX.DLL and TIMEDATE.CPL of the Dutch Windows 98 SE.
+        pages = {'Gebruikersgegevens': 'user information confirmed',
+                 'Gebruiksrechtovereenkomst': 'license accepted',
+                 'Windows Productidentificatie': 'product key confirmed',
+                 'Voer de Productidentificatie in zonder de streepjes\nWindows Productidentificatie': 'product key confirmed',
+                 'Windows 98 heeft alle gegevens opgeslagen.': 'start wizard finished',
+                 'Klok automatisch aanpassen aan zomertijd': 'date and time confirmed'}
+        with patch.object(setup, 'language', 'NL'):
+            for text, label in pages.items():
+                with self.subTest(text=text):
+                    output = io.StringIO()
+                    with patch.object(setup, 'screen_text', return_value=text.lower()), \
+                         patch.object(setup, 'send_keys') as keys, contextlib.redirect_stdout(output):
+                        setup.handle_setup_dialog(None, None, {})
+                    keys.assert_called_once()
+                    self.assertEqual(output.getvalue().strip(), 'setup: ' + label)
+            # The second one as the OCR model read it from the real box.
+            for text in ('De ingevoerde Productidentificatie is ongeldig.',
+                         'De ingevoerde Productidentficatie fs ongelg,\nU kunt Setup net voltooien zonder het Catiicaat van Echtheid',
+                         'U kunt Setup niet voltooien zonder\nhet Certificaat van Echtheid.',
+                         'De Microsoft-software of het Certificaat van Echtheid\nwaarover u beschikt, is wellicht illegaal.',
+                         'De volgende ingevoerde Productidentificatie kan niet gebruikt\nworden voor geautomatiseerde installaties.'):
+                with self.subTest(text=text), patch.object(setup, 'screen_text', return_value=text.lower()), \
+                     self.assertRaises(setup.KeyRejected):
+                    setup.handle_setup_dialog(None, None, {})
+
     def test_german_pages_are_recognised(self):
         # The texts as the German Windows 98 SE shows them on these pages.
         pages = {'Benutzerangaben': 'user information confirmed',

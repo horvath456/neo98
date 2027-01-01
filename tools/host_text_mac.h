@@ -385,8 +385,8 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"Instalar Windows 98",
         @"Import Windows 98" :
             @"Importar Windows 98",
-        @"Install from a full Windows 98 SE ISO, ZIP or 7z in English, German, Spanish, French or Russian. For an old PC, choose the copy of its drive C: with “Use existing installation…”." :
-            @"Windows 98 SE completo (ISO, ZIP o 7z) en español, inglés, alemán, francés o ruso. De un PC antiguo, elige la copia de su unidad C: en «Usar instalación existente…».",
+        @"Full Windows 98 SE ISO, ZIP or 7z in English, German, Spanish, French, Dutch or Russian. For an old PC, choose the copy of its drive C: with “Use existing installation…”." :
+            @"Windows 98 SE completo (ISO, ZIP o 7z) en español, inglés, alemán, francés, neerlandés o ruso. De un PC antiguo, elige la copia de su unidad C: en «Usar instalación existente…».",
         @"Neo98 copies the installation. The original stays as it is." :
             @"Neo98 copia la instalación. El original no cambia.",
         @"This usually takes 2 to 4 minutes." :
@@ -914,8 +914,8 @@ inline NSDictionary<NSString *, NSString *> *FrenchTexts()
             @"Installer Windows 98",
         @"Import Windows 98" :
             @"Importer Windows 98",
-        @"Install from a full Windows 98 SE ISO, ZIP or 7z in English, German, Spanish, French or Russian. For an old PC, choose the copy of its drive C: with “Use existing installation…”." :
-            @"ISO, ZIP ou 7z de Windows 98 SE complet en français, anglais, allemand, espagnol ou russe. Pour un ancien PC, la copie de son lecteur C: avec « Installation existante… ».",
+        @"Full Windows 98 SE ISO, ZIP or 7z in English, German, Spanish, French, Dutch or Russian. For an old PC, choose the copy of its drive C: with “Use existing installation…”." :
+            @"Windows 98 SE complet en français, anglais, allemand, espagnol, néerlandais ou russe. Pour un ancien PC, la copie de son lecteur C: avec « Installation existante… ».",
         @"Neo98 copies the installation. The original stays as it is." :
             @"Neo98 copie l’installation. L’original ne change pas.",
         @"This usually takes 2 to 4 minutes." :

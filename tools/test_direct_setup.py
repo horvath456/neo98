@@ -154,14 +154,14 @@ class DirectSetupTest(unittest.TestCase):
         class Empty:
             name = 'empty.inf'
             def items(self, section): return []
-        for locale in ('L0409', 'L0407', 'L080A', 'L040C'):
+        for locale in ('L0409', 'L0407', 'L080A', 'L040C', 'L0413'):
             plan = direct.Plan.__new__(direct.Plan)
             plan.setup, plan.infs = Empty(), collections.defaultdict(Empty)
             plan.sections, plan.missing, plan.files, plan.ldid = [], [], {}, {11: 'WINDOWS/SYSTEM', 25: 'WINDOWS'}
             with patch.dict(os.environ, NEO98_DIRECT_LOCALE=locale):
                 plan.select()
             self.assertIn('KEYBOARD_0000' + locale[1:], [section for _, section in plan.sections])
-            self.assertEqual(setup_win98.LANGUAGES[{'L0409': 'EN', 'L0407': 'DE', 'L080A': 'ES', 'L040C': 'FR'}[locale]]['keyboard'], 'KEYBOARD_0000' + locale[1:])
+            self.assertEqual(setup_win98.LANGUAGES[{'L0409': 'EN', 'L0407': 'DE', 'L080A': 'ES', 'L040C': 'FR', 'L0413': 'NL'}[locale]]['keyboard'], 'KEYBOARD_0000' + locale[1:])
 
     def test_cd_known_by_its_checksum_and_by_its_files(self):
         with patch.object(win98_iso, 'product_type', return_value='9'):

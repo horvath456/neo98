@@ -114,7 +114,9 @@ another one: a US English installation on a German host says `00000407` from the
 first start on, and `GetKeyboardLayoutName`, `GetKeyboardLayout` and the
 Language page of the Keyboard applet agree with what the keys do. A second
 layout of a language is in `Substitutes`, as in Windows: `Preload\1` =
-`00000409` and `Substitutes\00000409` = `00020409` is Dvorak.
+`00000409` and `Substitutes\00000409` = `00020409` is Dvorak. Both are keys
+with the number as their default value. The Setup of the Dutch CD writes
+`Substitutes\00000413` = `00010409`, US International (`KeyReg_NE`).
 
 What a person sets on the Language page holds. `Neo98` in `HKCU\Keyboard Layout`
 has the map of the host and the list of Windows from the last start; a list

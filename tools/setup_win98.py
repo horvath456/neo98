@@ -242,6 +242,14 @@ LANGUAGES = {
                        ("de produit windows", ("ret",), "product key confirmed"),
                        ("toutes les informations", ("ret",), "start wizard finished"),
                        ("observation automatique", ("ret",), "date and time confirmed"))},
+    # MULTILNG.INF writes the US International layout (00010409) as the one that stands in for 00000413.
+    "NL": {"setup": win98_iso.SETUP_PROGRAMS["NL"], "locale": "L0413", "keyboard": "KEYBOARD_00000413",
+           "key_rejected": r"ingevoerde product|voltooien zonder het|wellicht illegaal",
+           "dialogs": (("gebruikersgegevens", ("ret",), "user information confirmed"),
+                       ("gebruiksrechtovereenkomst", ("tab", "space", "ret"), "license accepted"),
+                       ("windows productidentificatie", ("ret",), "product key confirmed"),
+                       ("alle gegevens opgeslagen", ("ret",), "start wizard finished"),
+                       ("aanpassen aan zomertijd", ("ret",), "date and time confirmed"))},
     # No words of the pages: the OCR model reads no Cyrillic, so this CD is installed without QEMU or not at all.
     "RU": {"setup": win98_iso.SETUP_PROGRAMS["RU"], "locale": "L0419", "keyboard": "KEYBOARD_00000419",
            "pages": (1251, 866)},

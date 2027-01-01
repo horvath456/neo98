@@ -447,7 +447,7 @@ void AssistantMenu()
     descriptionLabel.frame = NSMakeRect(24, height - 100, 552, 34);
     titleLabel.stringValue = Tr(!form && importing ? @"Import Windows 98" : @"Install Windows 98");
     descriptionLabel.stringValue = Tr(form
-        ? @"Install from a full Windows 98 SE ISO, ZIP or 7z in English, German, Spanish, French or Russian. "
+        ? @"Full Windows 98 SE ISO, ZIP or 7z in English, German, Spanish, French, Dutch or Russian. "
           @"For an old PC, choose the copy of its drive C: with “Use existing installation…”."
         : importing ? @"Neo98 copies the installation. The original stays as it is."
         : screen ? @"Windows Setup will restart several times."

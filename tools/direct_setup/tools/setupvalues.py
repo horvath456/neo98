@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent)); import machine
 HERE = Path(__file__).resolve().parent.parent
 # This installation's choices: Neo98's setup always installs into C:\WINDOWS from the CD as drive D:, as the user NEO98.
 BOOT, WINDOWS, CD, OWNER, ORGANIZATION = 'C:', 'C:\\WINDOWS', 'D:', 'NEO98', ''
-# Windows 98 Second Edition, and the language of the CD (tools/direct_setup.py: L0409, L0407, L080A, L040C, L0419)
+# Windows 98 Second Edition, and the language of the CD (tools/direct_setup.py: L0409, L0407, L080A, L040C, L0413, L0419)
 VERSION, LANGUAGE = (4, 10, 2222), int(os.environ.get('NEO98_DIRECT_LOCALE', 'L0409')[1:], 16)
 TEMPORARY, UNINSTALL = BOOT + '\\WININST0.400', BOOT + '\\UNINSTAL.000'   # Setup's first free names on an empty drive
 CV = 'HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion'

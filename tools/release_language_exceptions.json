@@ -271,6 +271,7 @@
     "2ae6087f73dae9b3e8992005348374557b2929414148ad4b4156ca9527c4eb01": "Legacy print folder compatibility."
   },
   "tools/setup_win98.py": {
+    "d833608c3d8c2e1b1a87ae3bcda3a3fd55778a9665b79dcdd96d9bdea73531a3": "Text of the Dutch Windows Setup pages, matched against the screen to drive the installation.",
     "5cf3a097f33adb9dc26a3e16a914273104c3f35aa46aa9eb1de84bedb27540ab": "Text of the German Windows Setup pages, matched against the screen to drive the installation."
   },
   "tools/game_repertoire.py": {
@@ -278,6 +279,7 @@
     "877910300647e8c338f7bf9a041222a0fd8281f3f581f9280c7a46ddc8817f20": "German button names of setup programs on a German Windows, for scripted presses in game recipes."
   },
   "tools/test_setup_failures.py": {
+    "f98079ee014650d2f45baead3e8f71ec6317e73ddff258046adb7e35bd387bf7": "Text of the Dutch Windows Setup pages, matched against the screen to drive the installation.",
     "b5a6313e583ee4cdea29445ec56d7523b22c2170ae0d8d3cc1598dbaf3da13a1": "Text of the German Windows Setup pages, matched against the screen to drive the installation."
   }
 }
