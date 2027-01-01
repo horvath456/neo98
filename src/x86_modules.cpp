@@ -277,9 +277,12 @@ unsigned Application::FindModule(const char *input)
     char name[260], path[260];
     if (!Name(input, name))
         return Missing;
-    // Every glide2x.dll is the one native driver, wherever the program names
-    // it, so a path finds it by its leaf.
-    const bool glide = Same(Leaf(name), GlideModule()) && NativeModule(Leaf(name));
+    // Every glide2x.dll, glide3x.dll, and 3dfxvgl.dll/3dfxgl.dll is the one
+    // native driver, wherever the program names it, so a path finds it by its leaf.
+    const char *leaf_name = Leaf(name);
+    const bool is_3dfx = Same(leaf_name, GlideModule()) || Same(leaf_name, Glide3Module()) ||
+                         Same(leaf_name, GlideMiniGlModule()) || Same(leaf_name, GlideMiniGlAliasModule());
+    const bool glide = is_3dfx && NativeModule(leaf_name);
     const bool absolute = (Leaf(name) != name || strchr(name, ':')) && !glide;
     if (absolute && files.FullPath(name, path))
         return Missing;
@@ -385,10 +388,13 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
         char system[260];
         snprintf(system, sizeof system, "C:\\WINDOWS\\SYSTEM\\%s", Leaf(name));
         provider = Same(path, system) && NativeModule(Leaf(name));
-        // A glide2x.dll a program brings along drives a real card through
-        // its VxD and cannot run here; the name alone picks the native
-        // driver.
-        if (Same(Leaf(name), GlideModule())) provider = NativeModule(Leaf(name));
+        // A glide2x.dll, glide3x.dll, or 3dfxvgl.dll a program brings along
+        // drives a real card through its VxD and cannot run here; the name alone
+        // picks the native driver.
+        const char *leaf_in = Leaf(name);
+        if (Same(leaf_in, GlideModule()) || Same(leaf_in, Glide3Module()) ||
+            Same(leaf_in, GlideMiniGlModule()) || Same(leaf_in, GlideMiniGlAliasModule()))
+            provider = NativeModule(leaf_in);
     }
     if (provider)
     {

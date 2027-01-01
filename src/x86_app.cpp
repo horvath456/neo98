@@ -3007,9 +3007,12 @@ bool Application::NativeModule(const char *dll) const
     // the list of names our gates answer to. The OpenGL driver of the display
     // driver has its own list (src/x86_opengl.cpp).
     if (Equal(leaf, OpenGLIcdModule())) return true;
-    // GLIDE2X.DLL exists only when the rasterizer draws Glide; otherwise the
-    // machine has no 3dfx driver, and the name finds no file.
-    if (Equal(leaf, GlideModule())) return GlideAvailable();
+    if (Equal(leaf, GlideMiniGlModule()) || Equal(leaf, GlideMiniGlAliasModule()))
+        return const_cast<Application *>(this)->GlideMiniGlEnabled();
+    // GLIDE2X.DLL / GLIDE3X.DLL exist only when the rasterizer draws Glide and
+    // Glide is enabled in Neo98 3D Tools.
+    if (Equal(leaf, GlideModule()) || Equal(leaf, Glide3Module()))
+        return const_cast<Application *>(this)->GlideEnabled();
     if (Equal(leaf, GlidePageModule())) return GlideAvailable();
     // The driver of the ARM64 DDRAW.DLL and DSOUND.DLL exists for ARM64
     // processes only: it reaches the bytes of the program in place.
@@ -3038,6 +3041,7 @@ bool Application::NativeProcedure(const char *dll, const char *name, unsigned or
     if(!name&&Equal(dll,"COMDLG32.DLL")&&(ordinal==105||ordinal==117))name=ordinal==105?"CommDlgExtendedError":"PrintDlgA";
     auto &a = *this;
     if (!name && Equal(dll, GlideModule())) name = GlideExportName(ordinal);
+    if (!name && Equal(dll, Glide3Module())) name = Glide3ExportName(ordinal);
     if (!name)
         for (const auto &alias : NativeExportAliases)
             if (alias.ordinal == ordinal && Equal(alias.dll, dll)) { name = alias.name; break; }
@@ -3110,6 +3114,32 @@ bool Application::NativeProcedure(const char *dll, const char *name, unsigned or
         *address = data;
         return true;
     }
+    // Return NULL from GetProcAddress for unknown 3dfx MiniGL / OpenGL ICD exports
+    // so games safely skip optional extensions instead of calling an unimplemented stub.
+    if (name &&
+        (Equal(dll, OpenGLIcdModule()) || Equal(dll, GlideMiniGlModule()) || Equal(dll, GlideMiniGlAliasModule())))
+    {
+        const unsigned op_entry = OpenGLEntry(name);
+#ifdef _WIN32
+        if (!Equal(dll, OpenGLIcdModule()) && op_entry == ~0u)
+        {
+            const char *local = getenv("LOCALAPPDATA");
+            char lpath[260];
+            if (local && *local)
+                snprintf(lpath, sizeof lpath, "%s\\Neo98\\Logs\\3dfxvgl.log", local);
+            else
+                snprintf(lpath, sizeof lpath, "build\\Logs\\3dfxvgl.log");
+            if (FILE *lf = fopen(lpath, "a"))
+            {
+                fprintf(lf, "GPA %s!%s -> MISSING\n", dll, name);
+                fflush(lf);
+                fclose(lf);
+            }
+        }
+#endif
+        if (op_entry == ~0u)
+            return false;
+    }
     // `requested` and not `name`: an import by ordinal carries the label
     // "ordinal_N", and the session directory has to see the same label that
     // the lookup above searches for.
@@ -3130,10 +3160,13 @@ bool Application::NativeProcedure(const char *dll, const char *name, unsigned or
             item.argc = spec.argc;
             break;
         }
-    if (item.argc == 0xffffffff && Equal(dll, OpenGLIcdModule()))
+    if (item.argc == 0xffffffff &&
+        (Equal(dll, OpenGLIcdModule()) || Equal(dll, GlideMiniGlModule()) || Equal(dll, GlideMiniGlAliasModule())))
         item.argc = OpenGLArgumentCount(item.name);
     if (item.argc == 0xffffffff && Equal(dll, GlideModule()))
         item.argc = GlideArgumentCount(item.name);
+    if (item.argc == 0xffffffff && Equal(dll, Glide3Module()))
+        item.argc = Glide3ArgumentCount(item.name);
     if (item.argc == 0xffffffff && Equal(dll, GlidePageModule()))
         item.argc = GlidePageArgumentCount(item.name);
     if (item.argc == 0xffffffff && Equal(dll, "ADVAPI32.DLL"))
@@ -4335,8 +4368,11 @@ void Application::BindRoute(Import &item)
              (!strcmp(item.name,"InitCommonControls") || !strcmp(item.name,"InitCommonControlsEx") ||
               !strcmp(item.name,"DllGetVersion"))) Set(RouteCommonInit);
     else if (Equal(item.dll, "NEO98DD32.DLL")) Set(RouteDisplayDriver);   // src/x86_ddhal.cpp
-    else if (Equal(item.dll, OpenGLIcdModule())) Set(RouteOpenGL, OpenGLEntry(item.name));   // src/x86_opengl.cpp
+    else if (Equal(item.dll, OpenGLIcdModule()) || Equal(item.dll, GlideMiniGlModule()) ||
+             Equal(item.dll, GlideMiniGlAliasModule()))
+        Set(RouteOpenGL, OpenGLEntry(item.name));   // src/x86_opengl.cpp
     else if (Equal(item.dll, GlideModule())) Set(RouteGlide, GlideEntry(item.name));   // src/x86_glide.cpp
+    else if (Equal(item.dll, Glide3Module())) Set(RouteGlide, Glide3Entry(item.name));   // src/x86_glide.cpp
     else if (Equal(item.dll, GlidePageModule())) Set(RouteGlide, GlidePageEntry(item.name));   // src/x86_glide_page.inc
     else if (Equal(item.dll, DxDriverModule())) Set(RouteDxDriver);   // src/x86_dx_driver.cpp
     else if (Equal(item.dll, "GDI32.DLL")) Set(RouteGdi);

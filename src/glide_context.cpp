@@ -492,6 +492,22 @@ void Context::Flush()
     pending.clear();
 }
 
+void Context::EmitGlide3(unsigned primitive, const Gpu::GlideVertex *vertices, unsigned count)
+{
+    if (!vertices || !count) return;
+    if (primitive == Gpu::TriangleList)
+    {
+        for (unsigned i = 0; i + 2 < count; i += 3)
+            Triangle(vertices[i], vertices[i + 1], vertices[i + 2]);
+        return;
+    }
+    if (primitive == Gpu::LineList)
+        counted.lines += count / 2;
+    else if (primitive == Gpu::PointList)
+        counted.points += count;
+    Emit(primitive, vertices, count);
+}
+
 // The textures of both TMUs and the clip window in target pixels, for the
 // draws that follow.
 void Context::Prepare()

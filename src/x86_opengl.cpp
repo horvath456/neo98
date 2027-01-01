@@ -52,7 +52,14 @@ enum Entry : unsigned
     DrvCreateContext = 1000, DrvCreateLayerContext, DrvDeleteContext, DrvSetContext, DrvReleaseContext,
     DrvCopyContext, DrvShareLists, DrvGetProcAddress, DrvDescribeLayerPlane, DrvSetLayerPaletteEntries,
     DrvGetLayerPaletteEntries, DrvRealizeLayerPalette, DrvSwapLayerBuffers, DrvDescribePixelFormat,
-    DrvSetPixelFormat, DrvSwapBuffers, DrvValidateVersion, DrvSetCallbackProcs
+    DrvSetPixelFormat, DrvSwapBuffers, DrvValidateVersion, DrvSetCallbackProcs,
+    // 3DFXVGL.DLL / 3DFXGL.DLL MiniGL exports piggybacking on the ICD.
+    WglCreateContext, WglCreateLayerContext, WglDeleteContext, WglMakeCurrent,
+    WglGetProcAddress, WglSwapBuffers, WglDescribePixelFormat, WglSetPixelFormat,
+    WglChoosePixelFormat, WglGetPixelFormat, WglGetCurrentContext, WglGetCurrentDC,
+    WglShareLists, WglCopyContext, WglSwapLayerBuffers,
+    WglDescribeLayerPlane, WglGetLayerPaletteEntries, WglRealizeLayerPalette,
+    WglSetLayerPaletteEntries, WglUseFontBitmapsA, WglUseFontOutlinesA
 };
 // The exports with their stack words, as the Windows NT DDK declares them.
 constexpr struct { const char *name; Entry entry; unsigned words; } Entries[] = {
@@ -65,6 +72,20 @@ constexpr struct { const char *name; Entry entry; unsigned words; } Entries[] = 
     {"DrvSwapLayerBuffers", DrvSwapLayerBuffers, 2}, {"DrvDescribePixelFormat", DrvDescribePixelFormat, 4},
     {"DrvSetPixelFormat", DrvSetPixelFormat, 2}, {"DrvSwapBuffers", DrvSwapBuffers, 1},
     {"DrvValidateVersion", DrvValidateVersion, 1}, {"DrvSetCallbackProcs", DrvSetCallbackProcs, 2},
+    {"wglCreateContext", WglCreateContext, 1}, {"wglCreateLayerContext", WglCreateLayerContext, 2},
+    {"wglDeleteContext", WglDeleteContext, 1}, {"wglMakeCurrent", WglMakeCurrent, 2},
+    {"wglGetProcAddress", WglGetProcAddress, 1}, {"wglSwapBuffers", WglSwapBuffers, 1},
+    {"wglDescribePixelFormat", WglDescribePixelFormat, 4}, {"wglSetPixelFormat", WglSetPixelFormat, 3},
+    {"wglChoosePixelFormat", WglChoosePixelFormat, 2}, {"wglGetPixelFormat", WglGetPixelFormat, 1},
+    {"wglGetCurrentContext", WglGetCurrentContext, 0}, {"wglGetCurrentDC", WglGetCurrentDC, 0},
+    {"wglShareLists", WglShareLists, 2}, {"wglCopyContext", WglCopyContext, 3},
+    {"wglSwapLayerBuffers", WglSwapLayerBuffers, 2},
+    {"wglDescribeLayerPlane", WglDescribeLayerPlane, 5},
+    {"wglGetLayerPaletteEntries", WglGetLayerPaletteEntries, 5},
+    {"wglRealizeLayerPalette", WglRealizeLayerPalette, 3},
+    {"wglSetLayerPaletteEntries", WglSetLayerPaletteEntries, 5},
+    {"wglUseFontBitmapsA", WglUseFontBitmapsA, 4},
+    {"wglUseFontOutlinesA", WglUseFontOutlinesA, 8},
 };
 constexpr auto &Extensions = OpenGL::Extensions;
 // The pixel formats of the driver. OPENGL32 numbers them first, before its
@@ -463,7 +484,7 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
     const unsigned thread = threads[current_thread].id;
     OpenGLGuest queued(*this, st.strings);
     queued.Drain(thread);
-    if (entry == OpenGLBatch::FlushEntry || state == Failed) return 0;
+    if (entry == OpenGLBatch::FlushEntry || entry == ~0u || state == Failed) return 0;
     // A gl* function: the context current on this thread.
     if (entry < Win98OpenGL::DispatchCount || OpenGL::ExtensionFor(entry))
     {
@@ -488,6 +509,7 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
         st.callbacks = a[1];
         return 0;
     case DrvDescribePixelFormat:
+    case WglDescribePixelFormat:
     {
         // (hdc, iPixelFormat, cjpfd, ppfd): the number of formats, and the
         // descriptor of one of them when there is room for it.
@@ -522,6 +544,7 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
         return FormatCount;
     }
     case DrvSetPixelFormat:
+    case WglSetPixelFormat:
     {
         const unsigned hwnd = User::WindowFromDC(a[0]);
         if (!hwnd || a[1] < 1 || a[1] > FormatCount) return 0;
@@ -530,8 +553,10 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
     }
     case DrvCreateContext:
     case DrvCreateLayerContext:
+    case WglCreateContext:
+    case WglCreateLayerContext:
     {
-        if (entry == DrvCreateLayerContext && a[1]) return 0;   // no overlay planes
+        if ((entry == DrvCreateLayerContext || entry == WglCreateLayerContext) && a[1]) return 0;   // no overlay planes
         const unsigned hwnd = User::WindowFromDC(a[0]);
         auto found = st.window_formats.find(hwnd);
         if (!hwnd || found == st.window_formats.end()) return 0;
@@ -547,6 +572,7 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
         return unsigned(st.contexts.size());
     }
     case DrvDeleteContext:
+    case WglDeleteContext:
     {
         const unsigned dhglrc = a[0];
         if (!OpenGLContext(dhglrc)) return 0;
@@ -613,6 +639,7 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
         return 1;
     }
     case DrvSwapBuffers:
+    case WglSwapBuffers:
     {
         // The context current on this thread if it draws into this window,
         // otherwise any context of the window.
@@ -639,22 +666,97 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
         return first && second && second->ShareWith(*first) ? 1 : 0;
     }
     case DrvGetProcAddress:
+    case WglGetProcAddress:
     {
         const char *name = ReadString(a[0]);
         for (const auto &e : Extensions)
             if (!strcmp(e.name, name))
             {
                 const auto batch = st.batches.find(thread);
+                unsigned res = 0;
                 if (batch != st.batches.end() && OpenGLBatch::Eligible(e.entry))
                 {
                     const unsigned slots = Read32(batch->second.queue + OpenGLBatch::HeaderSlots * 4);
                     if (OpenGLBatch::Index(e.entry) < (slots ? slots : OpenGLBatch::FirstSlots))
                         return batch->second.code + OpenGLBatch::Index(e.entry) * 32;
                 }
-                return NewImport(OpenGLIcdModule(), e.name, e.words);
+                NativeProcedure(OpenGLIcdModule(), e.name, 0, &res, false);
+                return res;
             }
+#ifdef _WIN32
+        if (entry == WglGetProcAddress)
+            if (const char *local = getenv("LOCALAPPDATA"); local && *local) {
+                char lpath[260]; snprintf(lpath, sizeof lpath, "%s\\Neo98\\Logs\\3dfxvgl.log", local);
+                if (FILE *lf = fopen(lpath, "a")) {
+                    fprintf(lf, "WGL GetProcAddress(%s) -> NULL\n", name);
+                    fclose(lf);
+                }
+            }
+#endif
         return 0;
     }
+    case WglChoosePixelFormat:
+#ifdef _WIN32
+        if (const char *local = getenv("LOCALAPPDATA"); local && *local) {
+            char lpath[260]; snprintf(lpath, sizeof lpath, "%s\\Neo98\\Logs\\3dfxvgl.log", local);
+            if (FILE *lf = fopen(lpath, "a")) { fprintf(lf, "WGL ChoosePixelFormat(hdc=0x%x) -> 1\n", a[0]); fclose(lf); }
+        }
+#endif
+        return 1;
+    case WglGetPixelFormat:
+    {
+        const unsigned hwnd = User::WindowFromDC(a[0]);
+        auto found = st.window_formats.find(hwnd);
+        return found != st.window_formats.end() ? found->second : 1;
+    }
+    case WglGetCurrentContext:
+    {
+        auto found = st.current.find(thread);
+        return found != st.current.end() ? found->second : 0;
+    }
+    case WglGetCurrentDC:
+        return 0;
+    case WglMakeCurrent:
+    {
+        unsigned res = 0;
+        if (!a[1])
+        {
+            auto found = st.current.find(thread);
+            if (found != st.current.end())
+            {
+                const unsigned rel_args[] = {found->second};
+                res = OpenGLApi(DrvReleaseContext, rel_args);
+            }
+            else
+                res = 1;
+        }
+        else
+        {
+            const unsigned set_args[] = {a[0], a[1], 0};
+            res = OpenGLApi(DrvSetContext, set_args) ? 1 : 0;
+        }
+#ifdef _WIN32
+        if (const char *local = getenv("LOCALAPPDATA"); local && *local) {
+            char lpath[260]; snprintf(lpath, sizeof lpath, "%s\\Neo98\\Logs\\3dfxvgl.log", local);
+            if (FILE *lf = fopen(lpath, "a")) {
+                fprintf(lf, "WGL MakeCurrent(hdc=0x%x, ctx=%u) -> %u\n", a[0], a[1], res);
+                fclose(lf);
+            }
+        }
+#endif
+        return res;
+    }
+    case WglShareLists:
+    case WglCopyContext:
+    case WglSwapLayerBuffers:
+        return 1;
+    case WglDescribeLayerPlane:
+    case WglGetLayerPaletteEntries:
+    case WglRealizeLayerPalette:
+    case WglSetLayerPaletteEntries:
+    case WglUseFontBitmapsA:
+    case WglUseFontOutlinesA:
+        return 0;
     case DrvCopyContext:
     case DrvDescribeLayerPlane:
     case DrvSetLayerPaletteEntries:

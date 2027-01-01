@@ -1872,16 +1872,27 @@ private:
     friend class GlideHost;
     GlideState *glide = nullptr;
     static const char *GlideModule();
+    static const char *Glide3Module();
+    static const char *GlideMiniGlModule();
+    static const char *GlideMiniGlAliasModule();
     static unsigned GlideEntry(const char *name);
+    static unsigned Glide3Entry(const char *name);
     static unsigned GlideArgumentCount(const char *name);   // stack words, or ~0u
+    static unsigned Glide3ArgumentCount(const char *name);
     static const char *GlideExportName(unsigned ordinal);
+    static const char *Glide3ExportName(unsigned ordinal);
     static bool GlideAvailable();
+    bool GlideEnabled();
+    bool GlideMiniGlEnabled();
+    bool VsyncEnabled();
     static bool GlideFastEntry(unsigned ordinal);
     unsigned GlideApi(unsigned ordinal, const unsigned *args);
+    unsigned Glide3Api(unsigned ordinal, const unsigned *args);
     void GlideRelease();
     void GlideStateSync();   // before a saved state: src/x86_glide.cpp
     void GlideReadScreen();  // writes the bytes of a picture shown without a copy
     bool GlideRegistryString(const char *value, char *out, unsigned capacity);
+    void ApplyGlideRegistrySettings();
     // src/x86_glide_page.inc: GLIDEPAG.DLL, the page "3D Tools" of the display
     // properties, a shell extension of DESK.CPL. Its entries take the route
     // of the driver with numbers from 0x1000.
