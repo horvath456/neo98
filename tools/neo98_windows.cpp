@@ -986,11 +986,17 @@ bool MouseHeld()
         return true;
     if (User::PointerClipActive())
     {
-        Gdi::RECT clip{};
+        Gdi::RECT clip{}, work{};
         int sw = 0, sh = 0, depth = 0;
         User::ScreenMode(sw, sh, depth);
         if (User::PointerClip(&clip) && (clip.right - clip.left < sw || clip.bottom - clip.top < sh))
-            return true;
+        {
+            const bool is_work_area = User::WorkArea(&work) &&
+                                      clip.left == work.left && clip.top == work.top &&
+                                      clip.right == work.right && clip.bottom == work.bottom;
+            if (!is_work_area && !User::DragOutline(nullptr, nullptr, nullptr))
+                return true;
+        }
     }
     return MouseRecentres();
 }
@@ -1062,8 +1068,22 @@ void ServeMouseHold(SDL_Window *window, bool paused, bool seamless)
     const bool hold = !seamless && !paused && !mouse_hold.released && focused && MouseHeld();
     // A held game keeps looking after the host pointer would have reached the
     // window edge. Clip, DirectInput and a recentring pointer all hold it.
-    if (SDL_GetRelativeMouseMode() != hold)
+    const bool was_relative = SDL_GetRelativeMouseMode() != SDL_FALSE;
+    if (was_relative != hold)
+    {
         SDL_SetRelativeMouseMode(hold ? SDL_TRUE : SDL_FALSE);
+        if (was_relative && !hold)
+        {
+            Gdi::POINT at{};
+            User::CursorPosition(&at);
+            int wx = 0, wy = 0;
+            WindowFromGuest(window, at.x, at.y, wx, wy);
+            warp_echo = true;
+            warp_x = wx;
+            warp_y = wy;
+            SDL_WarpMouseInWindow(window, wx, wy);
+        }
+    }
     SDL_SetWindowGrab(window, hold ? SDL_TRUE : SDL_FALSE);
     const bool over_guest = !seamless && (SDL_GetMouseFocus() == window || hold);
     SDL_ShowCursor(over_guest ? SDL_DISABLE : SDL_ENABLE);
