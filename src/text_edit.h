@@ -61,6 +61,7 @@ public:
     // Where line `line` starts inside the format rectangle.
     int LineOffset(unsigned line) const;
     int CharacterAdvance(unsigned char ch, int x) const { return Advance(ch, x); }
+    int StepAdvance(const char *buf, unsigned len, unsigned &at, int x) const;
     void SetPasswordCharacter(unsigned char ch) { password = ch; ++generation; preferred_x = -1; Layout(); Reveal(); }
     unsigned char PasswordCharacter() const { return password; }
     void SetWordBreak(void *context, WordBreak callback) { word_context = context; word_break = callback; ++generation; preferred_x = -1; Layout(); Reveal(); }
@@ -81,6 +82,12 @@ private:
     void Remember();
     unsigned AtX(unsigned line, int x, bool midpoint_back = false) const;
     int Advance(unsigned char ch, int x) const;
+    int DbcsAdvance(const char *buf, unsigned len, unsigned at) const;
+    bool IsDbcsPair(const char *buf, unsigned len, unsigned at) const;
+    unsigned LineStartOf(unsigned pos) const;
+    unsigned NextPos(unsigned at) const;
+    unsigned PrevPos(unsigned at) const;
+    unsigned SnapDbcs(unsigned pos) const;
     unsigned WordBoundary(unsigned current, unsigned code) const;
     // Makes room for `needed` characters and the terminator in both buffers.
     // False when the room is not there; the text then stays what it was.

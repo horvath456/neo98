@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "text_edit.h"
+#include "win98_cjk_font.h"
 #include <stdlib.h>
 
 // The buffer starts small and doubles, so a control that holds a line costs a
@@ -152,9 +153,9 @@ unsigned TextEdit::FitInsertion(const char *input, unsigned count, bool multilin
     if(!multiline){
         auto fits=[&](unsigned n){
             int pixels=0;
-            for(unsigned i=0;i<first;++i)pixels+=Advance((unsigned char)text[i],pixels);
-            for(unsigned i=0;i<n;++i)pixels+=Advance((unsigned char)input[i],pixels);
-            for(unsigned i=last;i<length;++i)pixels+=Advance((unsigned char)text[i],pixels);
+            for(unsigned i=0;i<first;)pixels+=StepAdvance(text,first,i,pixels);
+            for(unsigned i=0;i<n;)pixels+=StepAdvance(input,n,i,pixels);
+            for(unsigned i=last;i<length;)pixels+=StepAdvance(text,length,i,pixels);
             return pixels<=viewport_width;
         };
         unsigned lo=0,hi=count;
@@ -178,8 +179,8 @@ unsigned TextEdit::FitInsertion(const char *input, unsigned count, bool multilin
 bool TextEdit::Erase(bool forward)
 {
     if (cursor == anchor) {
-        if (forward) { if (cursor == length) return false; ++anchor; }
-        else { if (!cursor) return false; --anchor; }
+        if (forward) { if (cursor == length) return false; anchor = NextPos(cursor); }
+        else { if (!cursor) return false; anchor = PrevPos(cursor); }
         // Keep the caret's original collapsed selection in the undo state.
         const unsigned before = cursor;
         const bool changed = Insert(nullptr, 0);
@@ -209,13 +210,16 @@ void TextEdit::Layout()
         while (end < length && text[end] != '\n') {
             // The CR of a CR CR LF of EM_FMTLINES ends the line unseen.
             if (text[end] == '\r' && end + 1 < length && text[end + 1] == '\n') break;
-            const int next = width + Advance((unsigned char)text[end], width);
+            unsigned step_at = end;
+            const int step_w = StepAdvance(text, length, step_at, width);
+            const unsigned step = step_at - end;
+            const int next = width + step_w;
             // A space stays at the end of its line even where it passes the
             // edge (Windows 95 and 98 put "alpha beta gamma delta " on one
             // line 156 pixels wide, tools/fmtlines_fixture.c); the word after
             // it goes to the next line.
             if (next > wrap_width && end > start && text[end] == ' ' && !word_break) {
-                width = next; ++end;
+                width = next; end += step;
                 last_space = end; break_width = width;
                 continue;
             }
@@ -223,8 +227,8 @@ void TextEdit::Layout()
                 if (!word_break && last_space > start) { end = last_space; width = break_width; }
                 break;
             }
-            width = next; ++end;
-            if (text[end - 1] == ' ') { last_space = end; break_width = width; }
+            width = next; end += step;
+            if (step == 1 && text[end - 1] == ' ') { last_space = end; break_width = width; }
         }
         if (end < length && text[end] != '\n' && word_break) {
             const unsigned before = generation;
@@ -233,8 +237,8 @@ void TextEdit::Layout()
             if (custom > start && custom <= end) {
                 end = custom;
                 width = 0;
-                for (unsigned i = start; i < end; ++i)
-                    width += Advance((unsigned char)text[i], width);
+                for (unsigned i = start; i < end;)
+                    width += StepAdvance(text, end, i, width);
             }
         }
         lines[line_count++] = {start, end - start, width};
@@ -254,7 +258,8 @@ int TextEdit::PrefixWidth(unsigned line, unsigned count) const
 {
     const auto &l = lines[line]; if (count > l.length) count = l.length;
     int result = 0;
-    for (unsigned i = 0; i < count; ++i) result += Advance((unsigned char)text[l.start + i], result);
+    const unsigned end = l.start + count;
+    for (unsigned i = l.start; i < end;) result += StepAdvance(text, l.start + l.length, i, result);
     return result;
 }
 int TextEdit::LineOffset(unsigned line) const
@@ -271,12 +276,71 @@ unsigned TextEdit::AtX(unsigned line, int x, bool midpoint_back) const
 {
     const auto &l = lines[line]; int position = 0;
     x -= LineOffset(line);
-    for (unsigned i = 0; i < l.length; ++i) {
-        const int width = Advance((unsigned char)text[l.start + i], position);
-        if (x < position + (midpoint_back ? width / 2 + 1 : (width + 1) / 2)) return l.start + i;
+    const unsigned end = l.start + l.length;
+    for (unsigned i = l.start; i < end;) {
+        const unsigned at = i;
+        const int width = StepAdvance(text, end, i, position);
+        if (x < position + (midpoint_back ? width / 2 + 1 : (width + 1) / 2)) return at;
         position += width;
     }
-    return l.start + l.length;
+    return end;
+}
+bool TextEdit::IsDbcsPair(const char *buf, unsigned len, unsigned at) const
+{
+    if (password || !buf || at + 1 >= len || !Win98CjkFont::page.Multibyte()) return false;
+    return Win98CjkFont::Pair((unsigned char)buf[at], (unsigned char)buf[at + 1]);
+}
+int TextEdit::DbcsAdvance(const char *buf, unsigned len, unsigned at) const
+{
+    if (!IsDbcsPair(buf, len, at) || !Win98CjkFont::lookup) return 0;
+    const unsigned code = (unsigned((unsigned char)buf[at]) << 8) | (unsigned char)buf[at + 1];
+    const auto g = Win98CjkFont::lookup(code, unsigned(line_height));
+    return g.bits ? int(g.advance) : 0;
+}
+int TextEdit::StepAdvance(const char *buf, unsigned len, unsigned &at, int x) const
+{
+    if (const int w = DbcsAdvance(buf, len, at)) {
+        at += 2;
+        return w;
+    }
+    return Advance((unsigned char)buf[at++], x);
+}
+unsigned TextEdit::LineStartOf(unsigned pos) const
+{
+    if (!lines || !line_count) return 0;
+    unsigned i = 0;
+    while (i + 1 < line_count && lines[i + 1].start <= pos) ++i;
+    return lines[i].start;
+}
+unsigned TextEdit::NextPos(unsigned at) const
+{
+    if (at >= length) return length;
+    return at + (IsDbcsPair(text, length, at) ? 2u : 1u);
+}
+unsigned TextEdit::PrevPos(unsigned at) const
+{
+    if (!at) return 0;
+    if (at > length) at = length;
+    unsigned start = LineStartOf(at);
+    if (start == at) return at - 1;
+    unsigned prev = start;
+    for (unsigned i = start; i < at;) {
+        prev = i;
+        i += IsDbcsPair(text, length, i) ? 2u : 1u;
+    }
+    return prev;
+}
+unsigned TextEdit::SnapDbcs(unsigned pos) const
+{
+    if (pos > length) pos = length;
+    if (password || !Win98CjkFont::page.Multibyte()) return pos;
+    const unsigned start = LineStartOf(pos);
+    for (unsigned i = start; i < pos;) {
+        const unsigned step = IsDbcsPair(text, length, i) ? 2u : 1u;
+        if (i + step > pos) return i;
+        i += step;
+    }
+    return pos;
 }
 int TextEdit::Advance(unsigned char ch, int x) const
 {
@@ -403,8 +467,8 @@ void TextEdit::Move(Key key, bool extend)
         preferred_x = -1;
         trailing_affinity = key == End;
         switch (key) {
-        case Left: cursor = !extend && cursor != anchor ? SelectionStart() : cursor ? cursor - 1 : 0; break;
-        case Right: cursor = !extend && cursor != anchor ? SelectionEnd() : cursor < length ? cursor + 1 : length; break;
+        case Left: cursor = !extend && cursor != anchor ? SelectionStart() : PrevPos(cursor); break;
+        case Right: cursor = !extend && cursor != anchor ? SelectionEnd() : NextPos(cursor); break;
         case WordLeft: cursor = !extend && cursor != anchor ? SelectionStart() : WordBoundary(cursor, 0); break;
         case WordRight: cursor = !extend && cursor != anchor ? SelectionEnd() : WordBoundary(cursor, 1); break;
         case Home: cursor = lines[row].start; break;
@@ -420,7 +484,7 @@ void TextEdit::Move(Key key, bool extend)
 void TextEdit::SelectAll() { anchor = 0; cursor = length; preferred_x = -1; trailing_affinity = false; Reveal(); }
 void TextEdit::SetSelection(unsigned start, unsigned end)
 {
-    anchor = start > length ? length : start; cursor = end > length ? length : end;
+    anchor = SnapDbcs(start); cursor = SnapDbcs(end);
     preferred_x = -1; trailing_affinity = false; Reveal();
 }
 void TextEdit::SelectAt(int x, int y, bool extend, bool midpoint_back)

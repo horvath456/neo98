@@ -1928,7 +1928,7 @@ void PaintNativeClient(HWND h, Window &w, Gdi::POINT p, Gdi::RECT client, Gdi::R
                 unsigned run=first;
                 for(unsigned i=first;i<=last;++i)if(i==last||w.edit->Data()[i]=='\t'){
                     if(i>run)Gdi::TextOutA(screen,cp.x+format.left+w.edit->LineOffset(row)+x-w.edit->HorizontalPosition(),y,w.edit->Data()+run,i-run);
-                    for(unsigned j=run;j<=i&&j<last;++j)x+=w.edit->CharacterAdvance((unsigned char)w.edit->Data()[j],x);
+                    for(unsigned j=run;j<=i&&j<last;)x+=w.edit->StepAdvance(w.edit->Data(),last,j,x);
                     run=i+1;
                 }
             };
@@ -6433,12 +6433,13 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         const auto &row=e.GetLine(line);
         int x=(short)lp-r.left+e.HorizontalPosition()-e.LineOffset(line), position=0;
         unsigned index=0;
-        for(;index<row.length;++index){
-            const int width=e.CharacterAdvance((unsigned char)e.Data()[row.start+index],position);
+        for(;index<row.length;){
+            const unsigned at=index;
+            const int width=e.StepAdvance(e.Data()+row.start,row.length,index,position);
             // Single-line EDIT rounds midpoint ties forward; multiline
             // EDIT keeps the character on the left of an exact midpoint.
             const int midpoint=(w->style&4u)?width/2+1:width/2;
-            if(x<position+midpoint)break;
+            if(x<position+midpoint){index=at;break;}
             position+=width;
         }
         return ((row.start+index)&65535)|(unsigned(line)<<16);
