@@ -18,6 +18,10 @@ instead of the Mac's camera, so no run asks macOS for camera access or opens the
    panel lists it under "Video Capture Devices"; without a camera there is no such device.
 4. move: the window of Camera follows a drag of its title bar while the picture runs.
 5. start: the shortcut Programs > Accessories > Multimedia > Camera the host seeds opens Camera.
+6. localized: on a Windows whose registry names another programs folder and accessories group,
+   the host puts the shortcut there, not into the English folders, it opens Camera, one the
+   user deleted stays deleted, and one an earlier version left in the English folders moves.
+   The rules one by one, without Windows: tools/test_start_menu_shortcut.py.
 
     build/analysis-venv/bin/python tools/test_camera_host.py [--no-build] [--only PART]
 """
@@ -28,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 from pathlib import Path
 
@@ -357,10 +362,76 @@ def start(binary, out, check, report):
     shutil.rmtree(out / 'session', ignore_errors=True)
 
 
+# The names of the Dutch Windows 98, in the English one.
+LOCALIZED = "WINDOWS/Menu Start/Programma's/Bureau-accessoires/Multimedia/Camera.lnk"
+
+
+def localize(drive, registry):
+    """The Start menu of a Windows in another language: its folders, and the registry that names them."""
+    (drive / LOCALIZED).parent.parent.mkdir(parents=True, exist_ok=True)
+    explorer = 'HKEY_USERS\\.Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\'
+    values = [(explorer + key, name, path) for key in ('Shell Folders', 'User Shell Folders')
+              for name, path in (('Start Menu', 'C:\\WINDOWS\\Menu Start'), ('Programs', "C:\\WINDOWS\\Menu Start\\Programma's"))]
+    values.append(('HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion', 'SM_AccessoriesName', 'Bureau-accessoires'))
+
+    def text(value):
+        return struct.pack('<H', len(value)) + value.encode('cp1252')
+    # Records of kind 3, set value (src/registry_persist.cpp).
+    with open(registry, 'ab') as journal:
+        for key, name, value in values:
+            data = value.encode('cp1252') + b'\0'
+            journal.write(b'\3' + text(key) + text(name) + struct.pack('<II', 1, len(data)) + data)
+
+
+def localized(binary, out, check, report):
+    """The same on a Windows that names its Start menu folders in another language."""
+    drive, registry = first_logon.clone(out / 'session')
+    (drive / 'WINDOWS/CAMERA.EXE').unlink(missing_ok=True)
+    shutil.rmtree((drive / SHORTCUT).parent, ignore_errors=True)
+    localize(drive, registry)
+    run = out / 'localized'
+    shutil.rmtree(run, ignore_errors=True)
+    run.mkdir(parents=True)
+    env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', NEO98_HOST_DEADLINE='60',
+               NEO98_SETTINGS_DIR=str(run / 'settings'), NEO98_LOG_DIR=str(run / 'logs'), NEO98_TEST_CAMERA='on')
+    for key in ('NEO98_HOST_ATTACHED', 'NEO98_HOST_MENU', 'NEO98_TRACE_CALLS', 'NEO98_TRACE_CALLS_FROM', 'NEO98_CPU'):
+        env.pop(key, None)
+    command = [str(binary), '-', str(ROOT / 'build/generated/notepad-fixedsys.fnt'), '--system-tree',
+               '--exe', 'C:\\WINDOWS\\EXPLORER.EXE', '--drive-c', str(drive), '--registry', str(registry),
+               '--crash-report-dir', str(run / 'reports')]
+
+    def session(name, steps):
+        env['NEO98_HOST_INPUT'] = ';'.join(steps)
+        result = arm64_run.run(command, cwd=run, env=env, timeout=240)
+        text = result.stdout + result.stderr
+        (run / f'{name}.log').write_text(text)
+        check(f'localized: {name} ends normally', result.returncode == 0 and not result.timed_out)
+        return text
+
+    target = 'C:\\' + LOCALIZED.replace('/', '\\')
+    text = session('start', ['0:wait=Shell_TrayWnd', f'4:guestopen={target}', f'5:wait={CLASS}|Camera', '9:tops=2', '10:menu=quit'])
+    check('localized: the host put Camera.lnk into the folders the registry names', (drive / LOCALIZED).exists())
+    check('localized: no Camera.lnk in the English folders', not (drive / SHORTCUT).exists())
+    found = tops(text)
+    frame, capture, _words = camera_windows(found[-1]) if found else (None, False, '')
+    check('localized: the shortcut opens Camera with its picture', frame is not None and capture)
+    link = (drive / LOCALIZED).read_bytes() if (drive / LOCALIZED).exists() else b''
+    (drive / LOCALIZED).unlink(missing_ok=True)
+    quit_steps = ['0:wait=Shell_TrayWnd', '4:menu=quit']
+    session('deleted', quit_steps)
+    check('localized: a deleted shortcut stays deleted', not (drive / LOCALIZED).exists() and not (drive / SHORTCUT).exists())
+    (drive / SHORTCUT).parent.mkdir(parents=True, exist_ok=True)
+    (drive / SHORTCUT).write_bytes(link)
+    session('moved', quit_steps)
+    check('localized: the shortcut of an earlier version moves',
+          link and (drive / LOCALIZED).exists() and not (drive / SHORTCUT).exists())
+    shutil.rmtree(out / 'session', ignore_errors=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     parser.add_argument('--no-build', action='store_true')
-    parser.add_argument('--only', action='append', default=[], choices=['app', 'wide', 'states', 'devices', 'move', 'start'])
+    parser.add_argument('--only', action='append', default=[], choices=['app', 'wide', 'states', 'devices', 'move', 'start', 'localized'])
     arguments = parser.parse_args()
     build_hardware_manager()
     binary = ROOT / 'build/native-app/neo98-host' if arguments.no_build else build_host()
@@ -372,7 +443,8 @@ def main():
         checks[name] = bool(condition)
         print(('ok  ' if condition else 'FAIL'), name, flush=True)
 
-    for name, part in (('app', app), ('wide', wide), ('states', states), ('devices', devices), ('move', move), ('start', start)):
+    for name, part in (('app', app), ('wide', wide), ('states', states), ('devices', devices), ('move', move), ('start', start),
+                       ('localized', localized)):
         if not arguments.only or name in arguments.only:
             part(binary, out, check, report)
     (out / 'results.json').write_text(json.dumps({'checks': checks, 'report': report}, indent=1, default=str) + '\n')

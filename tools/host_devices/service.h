@@ -6,6 +6,7 @@
 #include "../../src/host_devices.h"
 #include "../host_volume.h"
 #include "../host_settings.h"
+#include "../start_menu_shortcut.h"
 #include "../../src/x86_app.h"
 #include "../../src/registry.h"
 #include <condition_variable>
@@ -330,9 +331,9 @@ public:
     // file of the camera driver NEO98CAP.DRV (src/win16_capture.cpp) and the
     // force feedback driver NEO98FF.DLL to C:\WINDOWS\SYSTEM, from the folder
     // of the host program or its package. The shortcut of Camera goes to
-    // Programs > Accessories > Multimedia once, as Setup leaves a shortcut:
-    // one the user deleted stays deleted only while the program is there.
-    static constexpr char CameraShortcut[]="C:\\WINDOWS\\Start Menu\\Programs\\Accessories\\Multimedia\\Camera.lnk";
+    // Programs > Accessories > Multimedia, under the names this Windows has
+    // for them, once, as Setup leaves a shortcut: one the user deleted stays
+    // deleted only while the program is there (tools/start_menu_shortcut.h).
     static bool SeedFiles()
     {
         const auto exe=std::filesystem::path(HostSettings::Executable()).parent_path();
@@ -341,26 +342,18 @@ public:
             bool seeded=false;
             unsigned node=0;const bool camera_known=!Files::System().Lookup("C:\\WINDOWS\\CAMERA.EXE",node);
             for(const auto &[file,target]:{std::pair<const char*,const char*>{"NEO98HW.EXE","C:\\WINDOWS\\NEO98HW.EXE"},{"NEO98CAP.DRV","C:\\WINDOWS\\SYSTEM\\NEO98CAP.DRV"},
-                                              {"NEO98FF.DLL","C:\\WINDOWS\\SYSTEM\\NEO98FF.DLL"},{"CAMERA.EXE","C:\\WINDOWS\\CAMERA.EXE"},{"CAMERA.LNK",CameraShortcut}})
+                                              {"NEO98FF.DLL","C:\\WINDOWS\\SYSTEM\\NEO98FF.DLL"},{"CAMERA.EXE","C:\\WINDOWS\\CAMERA.EXE"},{"CAMERA.LNK",nullptr}})
             {
-                if(target==CameraShortcut&&(camera_known||!Files::System().Lookup(CameraShortcut,node)))continue;
                 std::ifstream input(folder/file,std::ios::binary);if(!input)continue;
                 std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
                 if(bytes.empty())return false;
-                if(target==CameraShortcut)
+                if(!target)
                 {
-                    // Setup may call its media group Entertainment, or the user
-                    // may have removed it. Install our documented shortcut group
-                    // before the link, just as an installer creates its folders.
-                    const std::string path=CameraShortcut;
-                    for(size_t end=path.find('\\',3);end!=std::string::npos;end=path.find('\\',end+1))
-                    {
-                        const auto error=Files::System().MakeDirectory(path.substr(0,end).c_str());
-                        if(error&&error!=183)return false;
-                    }
+                    if(!StartMenuShortcut::Update("Multimedia\\Camera.lnk",bytes,!camera_known))return false;
+                    continue;
                 }
                 const auto error=Files::System().Seed(target,bytes.data(),unsigned(bytes.size()));
-                if(error&&error!=32&&target!=CameraShortcut)return false;
+                if(error&&error!=32)return false;
                 seeded|=!strcmp(file,"NEO98HW.EXE");
             }
             if(seeded)return true;

@@ -20,6 +20,9 @@ no sound.
   shortcut on a writable C: the host puts MEDIACTR.EXE and its shortcut
              in Programs > Accessories > Entertainment and takes NETFLIX.EXE
              of an earlier build away; the shortcut opens Media Center 98
+  localized the same on a Windows whose registry names another programs
+             folder and accessories group: the shortcut stands there and not
+             in the English folders (tools/test_start_menu_shortcut.py)
   nonetflix on a Kodi without the Netflix add-on, Netflix still stands in
              the catalogue and says what is missing when it opens
   nokodi a computer without Kodi: the program says so
@@ -62,11 +65,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 import native_app  # noqa: E402
+import test_camera_host  # noqa: E402
 import test_kodi_server  # noqa: E402
 import win98_c  # noqa: E402
 
 OWN_C = None
-PARTS = ('catalog', 'browse', 'endless', 'dialogs', 'shortcut', 'nonetflix', 'nokodi', 'window', 'compositor', 'screen', 'state')
+PARTS = ('catalog', 'browse', 'endless', 'dialogs', 'shortcut', 'localized', 'nonetflix', 'nokodi', 'window', 'compositor', 'screen', 'state')
 CLASS = 'NEO98MediaCenter'
 LINK = r'C:\WINDOWS\Start Menu\Programs\Accessories\Entertainment\Media Center 98.lnk'
 # The window asks for the default place, and USER's counter of default
@@ -450,6 +454,24 @@ def main():
             check('shortcut: a deleted shortcut stays deleted', not (entertainment / 'Media Center 98.lnk').exists())
             shutil.rmtree(drive, ignore_errors=True)
             Path(str(drive) + '.registry').unlink(missing_ok=True)
+        elif part == 'localized':
+            drive = out / 'localized-c'
+            shutil.rmtree(drive, ignore_errors=True)
+            subprocess.run(['cp', '-c', '-R', str(pristine), str(drive)] if mac else
+                           [*__import__('test_support').CLONE, str(pristine), str(drive)], check=True)
+            registry = Path(str(drive) + '.registry')
+            shutil.copy(win98_c.journal(pristine), registry)
+            test_camera_host.localize(drive, registry)
+            place = str(Path(test_camera_host.LOCALIZED).parent.parent / 'Entertainment/Media Center 98.lnk')
+            target = 'C:\\' + place.replace('/', '\\')
+            code, text, calls, run = host(out, part, [wait, '5:menu=quit'], r'C:\WINDOWS\COMMAND\START.EXE', 'netflix',
+                                          drive=drive, command=f'START "{target}"')
+            check('localized: the shortcut stands in the folders the registry names', (drive / place).exists())
+            check('localized: and not in the English ones',
+                  not (drive / 'WINDOWS/Start Menu/Programs/Accessories/Entertainment/Media Center 98.lnk').exists())
+            check('localized: the shortcut opens Media Center 98', program_open(text) and folders(text)[:1] == [''])
+            shutil.rmtree(drive, ignore_errors=True)
+            registry.unlink(missing_ok=True)
         elif part == 'nonetflix':
             code, text, calls, run = host(out, part, [wait, f'3:dblclick={spot(COLUMNS[0], ROW)}', '6:shot={out}/missing.png', '7:menu=quit'],
                                           r'C:\WINDOWS\MEDIACTR.EXE', 'plain')
