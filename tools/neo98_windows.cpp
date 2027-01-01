@@ -16,6 +16,16 @@
 #include "linux_session.h"
 #include "guest_screen_scale.h"
 #include "host_mouse_buttons.h"
+#ifdef FindWindow
+#undef FindWindow
+#endif
+#ifdef GetWindowText
+#undef GetWindowText
+#endif
+#ifdef GetClassName
+#undef GetClassName
+#endif
+#include "host_seamless.h"
 #include "windows_host_ui.h"
 #include "windows_states.h"
 #ifdef PostMessage
@@ -57,14 +67,23 @@
 #ifdef SendMessage
 #undef SendMessage
 #endif
+#ifdef GetClassName
+#undef GetClassName
 #endif
+#ifdef GetWindowText
+#undef GetWindowText
+#endif
+#endif
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -115,15 +134,138 @@ void TakeGuestClipboard()
     neo98_win_clipboard_put_guest(guest.text, guest.text_units, guest.files, guest.image, guest.image_bytes);
 }
 
+std::string GuestTextToUtf8(const char *text)
+{
+    if (!text || !*text)
+        return {};
+    std::string out;
+    const bool mb = Win98CjkFont::page.Multibyte();
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(text); *p; ++p)
+    {
+        unsigned c = 0;
+        if (mb && p[1] && Win98CjkFont::Pair(p[0], p[1]))
+        {
+            c = Win98CjkFont::page.Wide((unsigned(p[0]) << 8) | p[1]);
+            ++p;
+        }
+        else if (mb && p[0] >= 0x80)
+            c = Win98CjkFont::page.Wide(p[0]);
+        else
+            c = Win98CodePages::Wide(*Win98CodePages::session.ansi, p[0]);
+        if (c < 0x80)
+            out += char(c);
+        else if (c < 0x800)
+        {
+            out += char(0xc0 | (c >> 6));
+            out += char(0x80 | (c & 0x3f));
+        }
+        else
+        {
+            out += char(0xe0 | (c >> 12));
+            out += char(0x80 | ((c >> 6) & 0x3f));
+            out += char(0x80 | (c & 0x3f));
+        }
+    }
+    return out;
+}
+
+std::string GuestWindowTitle(unsigned guest)
+{
+    char raw[256] = {};
+    User::GetWindowText(guest, raw, sizeof raw);
+    if (!raw[0])
+        User::CaptionText(guest, raw, sizeof raw);
+    return GuestTextToUtf8(raw);
+}
+
+bool SeamlessClassIs(unsigned guest, const char *name)
+{
+    if (!guest || guest >= 0xffff0000u)
+        return false;
+    char klass[64] = {};
+    User::GetClassName(guest, klass, sizeof klass);
+    return _stricmp(klass, name) == 0;
+}
+
+bool SeamlessIsPopup(unsigned guest)
+{
+    if (!guest || guest >= 0xffff0000u)
+        return false;
+    char klass[64] = {};
+    User::GetClassName(guest, klass, sizeof klass);
+    for (const char *name : {"#32768", "BaseBar", "ComboLBox", "tooltips_class32"})
+        if (_stricmp(klass, name) == 0)
+            return true;
+    return false;
+}
+
+bool SeamlessIsDesktopShell(unsigned guest)
+{
+    if (!guest || guest >= 0xffff0000u)
+        return false;
+    if (guest == User::RegisteredShellWindow())
+        return true;
+    char klass[64] = {};
+    User::GetClassName(guest, klass, sizeof klass);
+    for (const char *name : {"Progman", "WorkerW", "SHELLDLL_DefView"})
+        if (_stricmp(klass, name) == 0)
+            return true;
+    return false;
+}
+
+HWND NativeHwnd(SDL_Window *window)
+{
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!window || !SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS)
+        return nullptr;
+    return info.info.win.window;
+}
+
+void DisableWin11Rounding(HWND hwnd)
+{
+    using Fn = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
+    static Fn set_attr = []() -> Fn {
+        HMODULE mod = LoadLibraryA("dwmapi.dll");
+        return mod ? reinterpret_cast<Fn>(GetProcAddress(mod, "DwmSetWindowAttribute")) : nullptr;
+    }();
+    if (!set_attr)
+        return;
+    const DWORD corner = 1; // DWMWCP_DONOTROUND
+    set_attr(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof corner);
+    const DWORD ncrp = 1; // DWMNCRP_DISABLED
+    set_attr(hwnd, 2 /* DWMWA_NCRENDERING_POLICY */, &ncrp, sizeof ncrp);
+}
+
 struct SeamlessWindow
 {
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
     SDL_Texture *texture = nullptr;
+    HostSeamless::Item item;
+    std::vector<unsigned> pixels;
+    std::vector<HostSeamless::Rect> shape;
+    std::vector<unsigned> icon_pixels;
     int width = 0, height = 0;
-    int win_x = 0, win_y = 0, win_w = 0, win_h = 0;
+    int icon_w = 0, icon_h = 0;
+    unsigned icon_checked = 0;
     unsigned last_serial = ~0u;
+    bool popup = false, taskbar = false, minimized = false, full_rgn = false;
     std::string title;
+};
+
+struct SeamlessState
+{
+    std::map<unsigned, SeamlessWindow> windows;
+    HostSeamless::Mask mask;
+    std::vector<HostSeamless::Item> items;
+    std::vector<HWND> last_topmost;
+    std::vector<HWND> last_normal;
+    SDL_Rect area{};
+    SDL_Cursor *cursor = nullptr;
+    std::vector<unsigned> cursor_pixels;
+    unsigned cursor_handle = 0;
+    unsigned foreground = 0;
 };
 
 void DestroySeamless(SeamlessWindow &slot)
@@ -134,84 +276,337 @@ void DestroySeamless(SeamlessWindow &slot)
     slot = {};
 }
 
-void SyncSeamless(std::map<unsigned, SeamlessWindow> &windows, bool enabled)
+void ClearSeamless(SeamlessState &state)
+{
+    for (auto &entry : state.windows)
+        DestroySeamless(entry.second);
+    state.windows.clear();
+    state.items.clear();
+    state.mask = {};
+    state.last_topmost.clear();
+    state.last_normal.clear();
+    state.foreground = 0;
+    if (state.cursor)
+    {
+        SDL_SetCursor(SDL_GetDefaultCursor());
+        SDL_FreeCursor(state.cursor);
+        state.cursor = nullptr;
+    }
+    state.cursor_pixels.clear();
+    state.cursor_handle = 0;
+    User::SetHostPointerWindow(0);
+}
+
+void UpdateSeamlessShape(HWND hwnd, SeamlessWindow &slot, int mask_w, int mask_h)
+{
+    if (!hwnd)
+        return;
+    const int w = slot.item.frame.right - slot.item.frame.left;
+    const int h = slot.item.frame.bottom - slot.item.frame.top;
+    if (slot.item.rects.size() == 1)
+    {
+        const auto c = HostSeamless::Clipped(slot.item.rects[0], mask_w, mask_h);
+        if (c.left == slot.item.frame.left && c.top == slot.item.frame.top &&
+            c.right == slot.item.frame.right && c.bottom == slot.item.frame.bottom)
+        {
+            if (!slot.full_rgn)
+            {
+                SetWindowRgn(hwnd, nullptr, TRUE);
+                slot.full_rgn = true;
+            }
+            return;
+        }
+    }
+    HRGN combined = CreateRectRgn(0, 0, 0, 0);
+    if (!combined)
+        return;
+    for (const auto &rect : slot.item.rects)
+    {
+        auto c = HostSeamless::Clipped(rect, mask_w, mask_h);
+        const int left = std::max(0, c.left - slot.item.frame.left);
+        const int top = std::max(0, c.top - slot.item.frame.top);
+        const int right = std::min(w, c.right - slot.item.frame.left);
+        const int bottom = std::min(h, c.bottom - slot.item.frame.top);
+        if (right > left && bottom > top)
+        {
+            HRGN part = CreateRectRgn(left, top, right, bottom);
+            if (part)
+            {
+                CombineRgn(combined, combined, part, RGN_OR);
+                DeleteObject(part);
+            }
+        }
+    }
+    SetWindowRgn(hwnd, combined, TRUE);
+    slot.full_rgn = false;
+}
+
+void UpdateSeamlessIcon(SeamlessWindow &slot)
+{
+    unsigned process = 0;
+    char program[256] = {};
+    int iw = 0, ih = 0;
+    unsigned picture[128 * 128];
+    if (!X86::Application::HostWindowProgram(slot.item.id, process, program, sizeof program, iw, ih, picture, 128 * 128))
+        return;
+    if (iw <= 0 || ih <= 0 || iw > 128 || ih > 128)
+        return;
+    const size_t count = size_t(iw) * size_t(ih);
+    if (iw == slot.icon_w && ih == slot.icon_h && slot.icon_pixels.size() == count &&
+        std::equal(slot.icon_pixels.begin(), slot.icon_pixels.end(), picture))
+        return;
+    SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(picture, iw, ih, 32, iw * 4, SDL_PIXELFORMAT_ARGB8888);
+    if (surface)
+    {
+        SDL_SetWindowIcon(slot.window, surface);
+        SDL_FreeSurface(surface);
+        slot.icon_w = iw;
+        slot.icon_h = ih;
+        slot.icon_pixels.assign(picture, picture + count);
+    }
+}
+
+void UpdateSeamlessCursor(SeamlessState &state)
+{
+    unsigned identifier = 0, handle = 0, argb[128 * 128];
+    int w = 0, h = 0, hot_x = 0, hot_y = 0;
+    const bool shown = X86::Application::HostPointer(identifier, handle, w, h, hot_x, hot_y, argb, 128 * 128);
+    SDL_ShowCursor(shown ? SDL_ENABLE : SDL_DISABLE);
+    if (!shown || w <= 0 || h <= 0 || w > 128 || h > 128)
+        return;
+    std::vector<unsigned> picture(argb, argb + size_t(w) * size_t(h));
+    if (handle == state.cursor_handle && picture == state.cursor_pixels)
+        return;
+    SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(picture.data(), w, h, 32, w * 4, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Cursor *made = surface ? SDL_CreateColorCursor(surface, std::clamp(hot_x, 0, w - 1), std::clamp(hot_y, 0, h - 1)) : nullptr;
+    if (surface)
+        SDL_FreeSurface(surface);
+    if (made)
+    {
+        SDL_SetCursor(made);
+        if (state.cursor)
+            SDL_FreeCursor(state.cursor);
+        state.cursor = made;
+        state.cursor_handle = handle;
+        state.cursor_pixels = std::move(picture);
+    }
+}
+
+bool SeamlessContains(const SeamlessState &state, Uint32 window_id)
+{
+    for (const auto &entry : state.windows)
+        if (entry.second.window && SDL_GetWindowID(entry.second.window) == window_id)
+            return true;
+    return false;
+}
+
+unsigned SeamlessGuest(const SeamlessState &state, Uint32 window_id)
+{
+    for (const auto &entry : state.windows)
+        if (entry.second.window && SDL_GetWindowID(entry.second.window) == window_id)
+            return entry.first;
+    return 0;
+}
+
+bool SeamlessHasFocus(const SeamlessState &state)
+{
+    SDL_Window *focused = SDL_GetKeyboardFocus();
+    return focused && SeamlessContains(state, SDL_GetWindowID(focused));
+}
+
+void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
 {
     if (!enabled)
     {
-        for (auto &entry : windows)
-            DestroySeamless(entry.second);
-        windows.clear();
+        if (!state.windows.empty() || state.cursor)
+            ClearSeamless(state);
         return;
     }
-    std::map<unsigned, bool> live;
+    const unsigned char *pixels = User::Pixels();
+    if (!pixels)
+        return;
     const unsigned serial = User::FrameSerial();
-    for (unsigned hwnd = User::GetTopWindow(User::GetDesktopWindow()); hwnd; hwnd = User::GetWindow(hwnd, 2))
+    const unsigned now = SDL_GetTicks();
+    int display = anchor ? SDL_GetWindowDisplayIndex(anchor) : 0;
+    if (SDL_GetDisplayUsableBounds(std::max(0, display), &state.area))
+        SDL_GetDisplayBounds(0, &state.area);
+
+    HostSeamless::View view;
+    view.taskbar = true;
+    view.icons = false;
+    view.pixels = pixels;
+    view.now = now;
+    HostSeamless::Collect(state.mask, view);
+    HostSeamless::Plan(state.mask, state.items);
+
+    std::set<unsigned> live;
+    std::vector<HWND> topmost_order;
+    std::vector<HWND> normal_order;
+    bool any_created = false;
+
+    for (auto item : state.items)
     {
-        if (!User::IsVisible(hwnd))
+        if (item.id == HostSeamless::PointerItem || SeamlessIsDesktopShell(item.id))
             continue;
-        Gdi::RECT rect{};
-        if (!User::GetWindowRect(hwnd, &rect))
+        if (!item.minimized)
+            item.frame = HostSeamless::Clipped(item.frame, state.mask.width, state.mask.height);
+        if (!item.minimized && (item.frame.Empty() || item.rects.empty()))
             continue;
-        const int width = rect.right - rect.left, height = rect.bottom - rect.top;
-        if (width <= 0 || height <= 0)
-            continue;
-        live[hwnd] = true;
-        auto &slot = windows[hwnd];
-        char title[128] = "Neo98";
-        User::CaptionText(hwnd, title, sizeof title);
-        if (!slot.window)
+        if (item.id < 0xffff0000u)
+            item.title = GuestWindowTitle(item.id);
+        const bool popup = SeamlessIsPopup(item.id);
+        const bool taskbar = SeamlessClassIs(item.id, "Shell_TrayWnd");
+        if (taskbar || popup || item.through)
+            item.listed = false;
+
+        live.insert(item.id);
+        auto &slot = state.windows[item.id];
+        const bool fresh = !slot.window;
+        if (fresh)
         {
-            slot.window = SDL_CreateWindow(title, rect.left, rect.top, width, height, SDL_WINDOW_SHOWN);
-            slot.renderer = slot.window ? SDL_CreateRenderer(slot.window, -1, SDL_RENDERER_ACCELERATED) : nullptr;
-            slot.win_x = rect.left;
-            slot.win_y = rect.top;
-            slot.win_w = width;
-            slot.win_h = height;
-            slot.title = title;
-        }
-        else
-        {
-            if (slot.win_x != rect.left || slot.win_y != rect.top)
+            if (item.minimized)
             {
-                SDL_SetWindowPosition(slot.window, rect.left, rect.top);
-                slot.win_x = rect.left;
-                slot.win_y = rect.top;
+                state.windows.erase(item.id);
+                live.erase(item.id);
+                continue;
             }
-            if (slot.win_w != width || slot.win_h != height)
+            const int w = item.frame.right - item.frame.left;
+            const int h = item.frame.bottom - item.frame.top;
+            unsigned flags = SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIDDEN | SDL_WINDOW_ALLOW_HIGHDPI;
+            if (!item.listed)
+                flags |= SDL_WINDOW_SKIP_TASKBAR;
+            if (item.through)
+                flags |= SDL_WINDOW_TOOLTIP;
+            else if (popup)
+                flags |= SDL_WINDOW_POPUP_MENU;
+            slot.window = SDL_CreateWindow(item.title.empty() ? "Neo98" : item.title.c_str(),
+                                           state.area.x + item.frame.left, state.area.y + item.frame.top,
+                                           w, h, flags);
+            if (!slot.window)
             {
-                SDL_SetWindowSize(slot.window, width, height);
-                slot.win_w = width;
-                slot.win_h = height;
+                state.windows.erase(item.id);
+                live.erase(item.id);
+                continue;
             }
-            if (slot.title != title)
+            slot.renderer = SDL_CreateRenderer(slot.window, -1, SDL_RENDERER_SOFTWARE);
+            if (!slot.renderer)
             {
-                SDL_SetWindowTitle(slot.window, title);
-                slot.title = title;
+                DestroySeamless(slot);
+                state.windows.erase(item.id);
+                live.erase(item.id);
+                continue;
             }
+            slot.popup = popup;
+            slot.taskbar = taskbar;
+            slot.full_rgn = true;
+            if (HWND hwnd = NativeHwnd(slot.window))
+            {
+                LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                style &= ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+                style |= WS_POPUP;
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+
+                LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                if (item.through)
+                    ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED) & ~WS_EX_APPWINDOW;
+                else if (popup)
+                    ex = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) & ~WS_EX_APPWINDOW;
+                else if (taskbar)
+                    ex = (ex | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) & ~WS_EX_APPWINDOW;
+                else if (!item.listed)
+                    ex = (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+                else
+                    ex = (ex | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW;
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+                if (item.through)
+                    SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                DisableWin11Rounding(hwnd);
+                SetWindowPos(hwnd, (popup || item.through || taskbar) ? HWND_TOPMOST : HWND_NOTOPMOST,
+                             state.area.x + item.frame.left, state.area.y + item.frame.top, w, h,
+                             SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+            slot.title = item.title;
+            any_created = true;
         }
-        int pw = 0, ph = 0, stride = 0;
-        const unsigned char *pixels = User::HostWindowPixels(hwnd, pw, ph, stride);
-        if (!pixels || !slot.renderer || pw <= 0 || ph <= 0)
+
+        if (item.minimized)
+        {
+            if (!slot.minimized)
+            {
+                SDL_MinimizeWindow(slot.window);
+                slot.minimized = true;
+            }
             continue;
-        bool need_upload = slot.last_serial != serial;
-        if (!slot.texture || slot.width != pw || slot.height != ph)
-        {
-            if (slot.texture) SDL_DestroyTexture(slot.texture);
-            slot.texture = SDL_CreateTexture(slot.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, pw, ph);
-            slot.width = pw;
-            slot.height = ph;
-            need_upload = true;
         }
-        if (slot.texture && need_upload)
+
+        const int w = item.frame.right - item.frame.left;
+        const int h = item.frame.bottom - item.frame.top;
+        const bool moved = fresh || slot.item.frame.left != item.frame.left || slot.item.frame.top != item.frame.top;
+        const bool resized = fresh || w != slot.width || h != slot.height;
+        const bool shape_changed = fresh || slot.shape.size() != item.rects.size() ||
+                                   (!item.rects.empty() && memcmp(slot.shape.data(), item.rects.data(),
+                                                                  item.rects.size() * sizeof(HostSeamless::Rect)) != 0);
+        const bool title_changed = fresh || slot.title != item.title;
+        slot.item = item;
+
+        if (slot.minimized)
         {
-            SDL_UpdateTexture(slot.texture, nullptr, pixels, stride ? stride : pw * 4);
+            if (HWND hwnd = NativeHwnd(slot.window))
+                ShowWindow(hwnd, (slot.popup || item.through || slot.taskbar) ? SW_SHOWNA : SW_RESTORE);
+            else
+                SDL_RestoreWindow(slot.window);
+            slot.minimized = false;
+        }
+        if (moved && !fresh)
+            SDL_SetWindowPosition(slot.window, state.area.x + item.frame.left, state.area.y + item.frame.top);
+        if (resized)
+        {
+            if (!fresh)
+                SDL_SetWindowSize(slot.window, w, h);
+            slot.width = w;
+            slot.height = h;
+            if (slot.texture)
+                SDL_DestroyTexture(slot.texture);
+            slot.texture = SDL_CreateTexture(slot.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        }
+        if (title_changed)
+        {
+            SDL_SetWindowTitle(slot.window, item.title.empty() ? "Neo98" : item.title.c_str());
+            slot.title = item.title;
+        }
+        if (item.listed && (fresh || title_changed || now - slot.icon_checked >= 1000))
+        {
+            UpdateSeamlessIcon(slot);
+            slot.icon_checked = now;
+        }
+        HWND hwnd = NativeHwnd(slot.window);
+        if (shape_changed || moved || resized)
+        {
+            UpdateSeamlessShape(hwnd, slot, state.mask.width, state.mask.height);
+            slot.shape = item.rects;
+        }
+        const bool need_paint = fresh || shape_changed || resized || slot.last_serial != serial;
+        if (slot.texture && need_paint)
+        {
+            HostSeamless::ComposeItem(item, pixels, state.mask.width, state.mask.height, slot.pixels);
+            SDL_UpdateTexture(slot.texture, nullptr, slot.pixels.data(), w * 4);
             SDL_RenderClear(slot.renderer);
             SDL_RenderCopy(slot.renderer, slot.texture, nullptr, nullptr);
             SDL_RenderPresent(slot.renderer);
             slot.last_serial = serial;
         }
+        if (fresh && hwnd)
+            ShowWindow(hwnd, (slot.popup || item.through || slot.taskbar) ? SW_SHOWNA : SW_SHOWNOACTIVATE);
+        if (hwnd)
+        {
+            if (slot.popup || item.through || slot.taskbar)
+                topmost_order.push_back(hwnd);
+            else
+                normal_order.push_back(hwnd);
+        }
     }
-    for (auto it = windows.begin(); it != windows.end();)
+
+    for (auto it = state.windows.begin(); it != state.windows.end();)
     {
         if (live.count(it->first))
         {
@@ -219,7 +614,47 @@ void SyncSeamless(std::map<unsigned, SeamlessWindow> &windows, bool enabled)
             continue;
         }
         DestroySeamless(it->second);
-        it = windows.erase(it);
+        it = state.windows.erase(it);
+    }
+
+    if (any_created || topmost_order != state.last_topmost)
+    {
+        HWND after = HWND_TOPMOST;
+        for (HWND h : topmost_order)
+        {
+            SetWindowPos(h, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            after = h;
+        }
+        state.last_topmost = std::move(topmost_order);
+    }
+    if (any_created || normal_order != state.last_normal)
+    {
+        HWND after = HWND_TOP;
+        for (HWND h : normal_order)
+        {
+            SetWindowPos(h, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            after = h;
+        }
+        state.last_normal = std::move(normal_order);
+    }
+
+    const unsigned selected = User::GetForegroundWindow();
+    if (selected != state.foreground)
+    {
+        state.foreground = selected;
+        auto found = state.windows.find(selected);
+        if (found != state.windows.end() && found->second.window && !found->second.popup && !found->second.minimized)
+            SDL_RaiseWindow(found->second.window);
+    }
+
+    SDL_Window *hover = SDL_GetMouseFocus();
+    if (hover && SeamlessContains(state, SDL_GetWindowID(hover)))
+        UpdateSeamlessCursor(state);
+    else
+    {
+        if (state.cursor)
+            SDL_SetCursor(SDL_GetDefaultCursor());
+        SDL_ShowCursor(SDL_ENABLE);
     }
 }
 
@@ -399,17 +834,27 @@ void DeliverMotion(X86::Application &app, SDL_Window *window, int window_x, int 
     app.MouseButtons(mx, my, guest_buttons, &motion);
 }
 
-bool MapSeamless(const std::map<unsigned, SeamlessWindow> &windows, Uint32 window_id, int &x, int &y)
+bool MapSeamless(const SeamlessState &state, Uint32 window_id, int &x, int &y)
 {
-    for (const auto &entry : windows)
+    for (const auto &entry : state.windows)
     {
-        if (!entry.second.window || SDL_GetWindowID(entry.second.window) != window_id)
+        const auto &slot = entry.second;
+        if (!slot.window || SDL_GetWindowID(slot.window) != window_id)
             continue;
-        Gdi::RECT rect{};
-        if (!User::GetWindowRect(entry.first, &rect))
+        if (slot.item.through || slot.item.frame.Empty())
             return false;
-        x += rect.left;
-        y += rect.top;
+        int win_w = 0, win_h = 0;
+        SDL_GetWindowSize(slot.window, &win_w, &win_h);
+        const int frame_w = slot.item.frame.right - slot.item.frame.left;
+        const int frame_h = slot.item.frame.bottom - slot.item.frame.top;
+        if (win_w > 0 && win_h > 0 && frame_w > 0 && frame_h > 0)
+        {
+            x = int((long long)x * frame_w / win_w);
+            y = int((long long)y * frame_h / win_h);
+        }
+        x += slot.item.frame.left;
+        y += slot.item.frame.top;
+        User::SetHostPointerWindow(entry.first);
         return true;
     }
     return false;
@@ -983,11 +1428,75 @@ int main(int argc, char **argv)
     bool reboot = false, exitwindows_reboot = false, dos_mode_next = false, dos_mode_end = false;
     unsigned buttons = 0;
     unsigned guest_clip = X86::HostClipboard::Guest().generation;
-    std::map<unsigned, SeamlessWindow> seamless_windows;
-    User::SetHostWindowSurfaces(seamless);
-    User::ShowPointer(!seamless);
+    SeamlessState seamless_state;
+    int saved_host_w = 0, saved_host_h = 0;
+    bool seamless_display_saved = false;
+    auto nudge_guest = [&]() {
+        unsigned handles[User::WindowCapacity], count = 0;
+        if (!User::WindowSnapshot(0, handles, User::WindowCapacity, count))
+            return;
+        for (unsigned i = 0; i < count; ++i)
+            if (User::IsWindow(handles[i]))
+                User::PostMessage(handles[i], 0, 0, 0);
+    };
+    auto set_seamless = [&](bool next) {
+        if (next == seamless && (next ? !seamless_state.windows.empty() : true) && seamless_display_saved == next)
+            return;
+        seamless = next;
+        SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, seamless ? "1" : "0");
+        User::SetHostWindowSurfaces(false);
+        User::ShowPointer(!seamless);
+        User::SetHostPointerWindow(0);
+        if (seamless)
+        {
+            if (!seamless_display_saved)
+            {
+                X86::Application::HostDisplay(saved_host_w, saved_host_h);
+                seamless_display_saved = true;
+            }
+            SDL_Rect area{};
+            const int display = std::max(0, SDL_GetWindowDisplayIndex(window));
+            if (SDL_GetDisplayUsableBounds(display, &area))
+                SDL_GetDisplayBounds(0, &area);
+            if (area.w >= 640 && area.h >= 480)
+            {
+                int hw = 0, hh = 0;
+                X86::Application::HostDisplay(hw, hh);
+                if (hw != area.w || hh != area.h)
+                {
+                    X86::Application::SetHostDisplay(area.w, area.h, true);
+                    nudge_guest();
+                    fprintf(stderr, "NEO98 HOST seamless desktop %dx%d asked\n", area.w, area.h);
+                    fflush(stderr);
+                }
+            }
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+            SDL_SetWindowGrab(window, SDL_FALSE);
+            SDL_HideWindow(window);
+            SyncSeamless(seamless_state, window, true);
+        }
+        else
+        {
+            if (seamless_display_saved)
+            {
+                X86::Application::SetHostDisplay(saved_host_w, saved_host_h, true);
+                seamless_display_saved = false;
+                nudge_guest();
+            }
+            SyncSeamless(seamless_state, window, false);
+            SDL_SetCursor(SDL_GetDefaultCursor());
+            SDL_ShowCursor(SDL_ENABLE);
+            SDL_ShowWindow(window);
+            SDL_RaiseWindow(window);
+        }
+    };
     if (seamless)
-        SDL_HideWindow(window);
+        set_seamless(true);
+    else
+    {
+        User::SetHostWindowSurfaces(false);
+        User::ShowPointer(true);
+    }
     const auto started = std::chrono::steady_clock::now();
     auto last_call_time = started, last_input_time = started, waiting_since = started;
     unsigned last_calls = session.app->ApiCalls();
@@ -1033,6 +1542,12 @@ int main(int argc, char **argv)
                         MouseCapture("the pause is over");
                     continue;
                 }
+                if (event.type == SDL_KEYDOWN && (event.key.keysym.mod & KMOD_CTRL) && (event.key.keysym.mod & KMOD_SHIFT) &&
+                    event.key.keysym.sym == SDLK_s)
+                {
+                    set_seamless(!seamless);
+                    continue;
+                }
                 // Ctrl+Alt lets a held mouse go, as Control-Option does on the Mac.
                 // The keys still reach the guest as the modifiers they are.
                 if (event.type == SDL_KEYDOWN && !event.key.repeat)
@@ -1054,6 +1569,28 @@ int main(int argc, char **argv)
             else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
             {
                 OfferHostClipboard(clip);
+                if (seamless)
+                {
+                    const unsigned h = SeamlessGuest(seamless_state, event.window.windowID);
+                    if (h && h < 0xffff0000u && !SeamlessIsPopup(h))
+                        X86::Application::RequestForeground(h);
+                }
+            }
+            else if (event.type == SDL_WINDOWEVENT && seamless &&
+                     SeamlessContains(seamless_state, event.window.windowID) &&
+                     (event.window.event == SDL_WINDOWEVENT_CLOSE ||
+                      event.window.event == SDL_WINDOWEVENT_MINIMIZED ||
+                      event.window.event == SDL_WINDOWEVENT_RESTORED))
+            {
+                const unsigned h = SeamlessGuest(seamless_state, event.window.windowID);
+                if (h && h < 0xffff0000u)
+                    User::PostMessage(h, event.window.event == SDL_WINDOWEVENT_CLOSE ? 0x10 : 0x112,
+                                      event.window.event == SDL_WINDOWEVENT_MINIMIZED ? 0xf020 : 0xf120, 0);
+            }
+            else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE &&
+                     event.window.windowID == SDL_GetWindowID(window))
+            {
+                running = false;
             }
             else if (event.type == SDL_MOUSEMOTION)
             {
@@ -1070,7 +1607,7 @@ int main(int argc, char **argv)
                 if (seamless)
                 {
                     int x = event.motion.x, y = event.motion.y;
-                    if (!MapSeamless(seamless_windows, event.motion.windowID, x, y))
+                    if (!MapSeamless(seamless_state, event.motion.windowID, x, y))
                         continue;
                     const Gdi::POINT motion{event.motion.xrel, event.motion.yrel};
                     session.app->MouseButtons(x, y, buttons, &motion);
@@ -1096,7 +1633,7 @@ int main(int argc, char **argv)
                 int x = event.button.x, y = event.button.y;
                 if (seamless)
                 {
-                    if (!MapSeamless(seamless_windows, event.button.windowID, x, y))
+                    if (!MapSeamless(seamless_state, event.button.windowID, x, y))
                         continue;
                 }
                 else if (MouseHeld() && !mouse_hold.released)
@@ -1120,7 +1657,7 @@ int main(int argc, char **argv)
                 SDL_GetMouseState(&x, &y);
                 if (seamless)
                 {
-                    if (!MapSeamless(seamless_windows, event.wheel.windowID, x, y))
+                    if (!MapSeamless(seamless_state, event.wheel.windowID, x, y))
                         continue;
                 }
                 else if (MouseHeld() && !mouse_hold.released)
@@ -1137,10 +1674,14 @@ int main(int argc, char **argv)
             }
             else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
             {
-                session.app->KeyboardModifiers(0);
-                SDL_SetRelativeMouseMode(SDL_FALSE);
-                SDL_SetWindowGrab(window, SDL_FALSE);
-                SDL_ShowCursor(SDL_ENABLE);
+                if (!seamless || !SeamlessHasFocus(seamless_state))
+                    session.app->KeyboardModifiers(0);
+                if (!seamless)
+                {
+                    SDL_SetRelativeMouseMode(SDL_FALSE);
+                    SDL_SetWindowGrab(window, SDL_FALSE);
+                    SDL_ShowCursor(SDL_ENABLE);
+                }
             }
         }
 
@@ -1161,11 +1702,7 @@ int main(int argc, char **argv)
                 MouseRelease("menu");
                 break;
             case NEO98_WIN_SEAMLESS:
-                seamless = !seamless;
-                User::SetHostWindowSurfaces(seamless);
-                User::ShowPointer(!seamless);
-                if (seamless) SDL_HideWindow(window);
-                else SDL_ShowWindow(window);
+                set_seamless(!seamless);
                 break;
             case NEO98_WIN_FULLSCREEN:
                 fullscreen = !fullscreen;
@@ -1401,7 +1938,7 @@ int main(int argc, char **argv)
                 }
             }
         }
-        SyncSeamless(seamless_windows, seamless);
+        SyncSeamless(seamless_state, window, seamless);
         neo98_win_set_menu_checks(window, paused ? 1 : 0, seamless ? 1 : 0, fullscreen ? 1 : 0);
         if (X86::HostClipboard::Guest().generation != guest_clip)
         {
@@ -1427,7 +1964,8 @@ int main(int argc, char **argv)
         {
             hang_now = stalled;
             fprintf(stderr, "NEO98 HOST hang %s\n", stalled ? "begin" : "end");
-            SDL_SetWindowTitle(window, stalled ? "Neo98 Windows ARM64 (not responding)" : "Neo98 Windows ARM64");
+            const std::string title = stalled ? std::string(window_title) + " (not responding)" : std::string(window_title);
+            SDL_SetWindowTitle(window, title.c_str());
         }
         SDL_Delay(paused ? 10 : 1);
     }
@@ -1445,7 +1983,7 @@ int main(int argc, char **argv)
     if (session.app && session.app->Status() == X86::Application::Failed)
         fprintf(stderr, "%s\n", session.app->Error());
 
-    SyncSeamless(seamless_windows, false);
+    SyncSeamless(seamless_state, window, false);
     X86::Application::SetHostCursorProvider(nullptr, nullptr);
     mouse_window = nullptr;
     SDL_SetRelativeMouseMode(SDL_FALSE);
