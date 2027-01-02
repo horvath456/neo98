@@ -86,11 +86,20 @@
 #include <string>
 #include <vector>
 
+struct LiveMedia;
+bool ResolveHostFileToGuest(LinuxHost::Session *session, LiveMedia *media, const std::string &drive_c,
+                            const std::wstring &host_w, std::string &guest_ansi);
+bool GuestFileToHostWide(const LiveMedia *media, const std::string &drive_c,
+                         const char *guest_ansi, std::wstring &host_w);
+
 namespace
 {
 struct ClipState
 {
     std::u16string text;
+    std::string drive_c;
+    LinuxHost::Session *session = nullptr;
+    LiveMedia *media = nullptr;
 };
 
 bool ClipText(void *context, uint16_t **units, unsigned *count)
@@ -106,9 +115,35 @@ bool ClipText(void *context, uint16_t **units, unsigned *count)
     return true;
 }
 
-bool ClipFiles(void *, char **list, unsigned *bytes)
+bool ClipFiles(void *context, char **list, unsigned *bytes)
 {
-    return neo98_win_clipboard_files(list, bytes) != 0;
+    auto *state = static_cast<ClipState *>(context);
+    if (!list || !bytes)
+        return false;
+    wchar_t *wide_list = nullptr;
+    unsigned wide_chars = 0;
+    if (!neo98_win_clipboard_get_files_wide(&wide_list, &wide_chars) || !wide_list)
+        return false;
+    std::string out;
+    for (const wchar_t *at = wide_list; *at; at += wcslen(at) + 1)
+    {
+        std::string guest;
+        if (!ResolveHostFileToGuest(state ? state->session : nullptr, state ? state->media : nullptr,
+                                    state ? state->drive_c : std::string(), at, guest))
+            continue;
+        out.append(guest);
+        out.push_back('\0');
+    }
+    free(wide_list);
+    if (out.empty())
+        return false;
+    out.push_back('\0');
+    *bytes = unsigned(out.size());
+    *list = static_cast<char *>(malloc(out.size()));
+    if (!*list)
+        return false;
+    memcpy(*list, out.data(), out.size());
+    return true;
 }
 
 bool ClipImage(void *, unsigned char **dib, unsigned *bytes)
@@ -116,7 +151,7 @@ bool ClipImage(void *, unsigned char **dib, unsigned *bytes)
     return neo98_win_clipboard_image(dib, bytes) != 0;
 }
 
-void OfferHostClipboard(ClipState &clip)
+unsigned OfferHostClipboard(ClipState &clip)
 {
     uint16_t *units = nullptr;
     unsigned count = 0;
@@ -126,13 +161,184 @@ void OfferHostClipboard(ClipState &clip)
         clip.text.assign(reinterpret_cast<char16_t *>(units), count);
         free(units);
     }
-    X86::HostClipboard::Offer(neo98_win_clipboard_kinds() | (clip.text.empty() ? 0 : X86::HostClipboard::Text));
+    const unsigned kinds = neo98_win_clipboard_kinds() | (clip.text.empty() ? 0 : X86::HostClipboard::Text);
+    X86::HostClipboard::Offer(kinds);
+    return kinds;
 }
 
-void TakeGuestClipboard()
+void TakeGuestClipboard(const ClipState &clip)
 {
     const auto &guest = X86::HostClipboard::Guest();
-    neo98_win_clipboard_put_guest(guest.text, guest.text_units, guest.files, guest.image, guest.image_bytes);
+    const bool has_text = guest.text && guest.text_units;
+    const bool has_dib = guest.image && guest.image_bytes;
+    const bool has_files = guest.files && *guest.files;
+    if (!has_text && !has_dib && !has_files)
+        return;
+    std::wstring wide_files;
+    if (has_files)
+    {
+        for (const char *at = guest.files; *at; at += strlen(at) + 1)
+        {
+            std::wstring host_w;
+            if (!GuestFileToHostWide(clip.media, clip.drive_c, at, host_w) || host_w.empty())
+                continue;
+            wide_files.append(host_w);
+            wide_files.push_back(L'\0');
+        }
+        if (!wide_files.empty())
+            wide_files.push_back(L'\0');
+    }
+    if (!has_text && !has_dib && wide_files.empty())
+        return;
+    neo98_win_clipboard_put_guest_wide(guest.text, guest.text_units,
+                                       wide_files.empty() ? nullptr : wide_files.data(),
+                                       guest.image, guest.image_bytes);
+}
+
+std::wstring Utf8ToWide(const char *text)
+{
+    if (!text || !*text)
+        return {};
+    const int need = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+    if (need <= 0)
+        return {};
+    std::wstring out(size_t(need), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, &out[0], need);
+    out.resize(wcslen(out.c_str()));
+    return out;
+}
+
+std::wstring AnsiToWide(const char *text)
+{
+    if (!text || !*text)
+        return {};
+    const int need = MultiByteToWideChar(CP_ACP, 0, text, -1, nullptr, 0);
+    if (need <= 0)
+        return {};
+    std::wstring out(size_t(need), L'\0');
+    MultiByteToWideChar(CP_ACP, 0, text, -1, &out[0], need);
+    out.resize(wcslen(out.c_str()));
+    return out;
+}
+
+std::string WideToUtf8(const std::wstring &text)
+{
+    if (text.empty())
+        return {};
+    const int need = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (need <= 0)
+        return {};
+    std::string out(size_t(need), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, &out[0], need, nullptr, nullptr);
+    out.resize(strlen(out.c_str()));
+    return out;
+}
+
+std::string WideToAnsi(const std::wstring &text, bool *lossy = nullptr)
+{
+    if (lossy)
+        *lossy = false;
+    if (text.empty())
+        return {};
+    BOOL used_default = FALSE;
+    const int need = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, text.c_str(), -1,
+                                         nullptr, 0, nullptr, &used_default);
+    if (need <= 0)
+        return {};
+    std::string out(size_t(need), '\0');
+    WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, text.c_str(), -1,
+                        &out[0], need, nullptr, &used_default);
+    out.resize(strlen(out.c_str()));
+    if (lossy && used_default)
+        *lossy = true;
+    return out;
+}
+
+std::string Utf8ToAnsi(const char *text)
+{
+    return WideToAnsi(Utf8ToWide(text));
+}
+
+std::string WideToGuestAnsi(const std::wstring &text, bool *lossy = nullptr)
+{
+    if (lossy)
+        *lossy = false;
+    std::string out;
+    out.reserve(text.size() * 2);
+    for (wchar_t ch : text)
+    {
+        char buf[4];
+        unsigned written = 0;
+        if (Win98CjkFont::AppendAnsi(buf, written, sizeof buf, unsigned(ch)))
+        {
+            if (lossy && written == 1 && buf[0] == '?' && ch != L'?')
+                *lossy = true;
+            out.append(buf, written);
+        }
+        else
+        {
+            if (lossy)
+                *lossy = true;
+            out.push_back('?');
+        }
+    }
+    return out;
+}
+
+std::wstring GuestAnsiToWide(const char *text)
+{
+    if (!text || !*text)
+        return {};
+    std::wstring out;
+    const bool mb = Win98CjkFont::page.Multibyte();
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(text); *p; ++p)
+    {
+        unsigned c = 0;
+        if (mb && p[1] && Win98CjkFont::Pair(p[0], p[1]))
+        {
+            c = Win98CjkFont::page.Wide((unsigned(p[0]) << 8) | p[1]);
+            ++p;
+        }
+        else if (mb && p[0] >= 0x80)
+            c = Win98CjkFont::page.Wide(p[0]);
+        else
+            c = Win98CodePages::Wide(*Win98CodePages::session.ansi, p[0]);
+        out.push_back(wchar_t(c ? c : L'?'));
+    }
+    return out;
+}
+
+bool FullPathWide(const std::wstring &path, std::wstring &out)
+{
+    if (path.empty())
+        return false;
+    std::vector<wchar_t> buf(32768, L'\0');
+    if (!_wfullpath(buf.data(), path.c_str(), buf.size()))
+        return false;
+    out.assign(buf.data());
+    for (wchar_t &c : out)
+        if (c == L'/')
+            c = L'\\';
+    return true;
+}
+
+bool RelativeUnderWide(const std::wstring &file_w, const std::wstring &root_w, std::wstring &rel_w)
+{
+    std::wstring file_full, root_full;
+    if (!FullPathWide(file_w, file_full) || !FullPathWide(root_w, root_full))
+        return false;
+    while (root_full.size() > 3 && root_full.back() == L'\\')
+        root_full.pop_back();
+    const bool root_slash = !root_full.empty() && root_full.back() == L'\\';
+    if (_wcsnicmp(file_full.c_str(), root_full.c_str(), root_full.size()) != 0)
+        return false;
+    if (!root_slash && file_full.size() > root_full.size() && file_full[root_full.size()] != L'\\')
+        return false;
+    size_t pos = root_full.size();
+    while (pos < file_full.size() && file_full[pos] == L'\\')
+        ++pos;
+    rel_w = file_full.substr(pos);
+    return true;
 }
 
 std::string GuestTextToUtf8(const char *text)
@@ -1180,33 +1386,74 @@ std::string DriveRoot(int argc, char **argv)
     return root ? root : "build/win98-c";
 }
 
-bool PlaceDropped(const std::string &root, const char *host, std::string &guest)
+bool PlaceDropped(const std::string &root, const char *host_utf8, std::string &guest,
+                  bool force_desktop = false, std::string *error_out = nullptr)
 {
-    std::error_code error;
-    const auto absolute = std::filesystem::absolute(host, error);
-    const auto base = std::filesystem::absolute(root, error);
-    auto relative = absolute.lexically_relative(base);
-    if (!relative.empty() && *relative.begin() != "..")
+    const std::wstring host_w = Utf8ToWide(host_utf8);
+    const std::wstring root_w = AnsiToWide(root.c_str());
+    if (host_w.empty() || root_w.empty())
     {
-        guest = "C:\\" + relative.generic_string();
-        for (char &c : guest)
-            if (c == '/')
-                c = '\\';
+        if (error_out)
+            *error_out = "Invalid path.";
+        return false;
+    }
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(std::filesystem::path(host_w), error);
+    if (error)
+    {
+        if (error_out)
+            *error_out = error.message();
+        return false;
+    }
+    const auto base = std::filesystem::absolute(std::filesystem::path(root_w), error);
+    if (error)
+    {
+        if (error_out)
+            *error_out = error.message();
+        return false;
+    }
+    std::wstring rel_w;
+    if (!force_desktop && RelativeUnderWide(absolute.wstring(), base.wstring(), rel_w) && !rel_w.empty())
+    {
+        guest = WideToGuestAnsi(L"C:\\" + rel_w);
         return true;
     }
-    const auto desktop = std::filesystem::path(root) / "WINDOWS" / "DESKTOP";
-    if (!std::filesystem::is_directory(desktop))
+    const auto desktop = base / L"WINDOWS" / L"DESKTOP";
+    if (!std::filesystem::is_directory(desktop, error))
+    {
+        if (error_out)
+            *error_out = "Windows 98 Desktop folder not found.";
         return false;
-    const auto target = desktop / absolute.filename();
-    if (std::filesystem::is_directory(absolute, error))
-        std::filesystem::copy(absolute, target,
-                              std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
-                              error);
-    else
-        std::filesystem::copy_file(absolute, target, std::filesystem::copy_options::overwrite_existing, error);
-    if (error)
+    }
+    const auto name = absolute.filename();
+    if (name.empty())
+    {
+        if (error_out)
+            *error_out = "Cannot copy a drive root directly.";
         return false;
-    guest = "C:\\WINDOWS\\DESKTOP\\" + absolute.filename().string();
+    }
+    const auto target = desktop / name;
+    std::wstring abs_full, target_full;
+    FullPathWide(absolute.wstring(), abs_full);
+    FullPathWide(target.wstring(), target_full);
+    if (abs_full.empty() || target_full.empty() || _wcsicmp(abs_full.c_str(), target_full.c_str()) != 0)
+    {
+        if (std::filesystem::is_directory(absolute, error))
+            std::filesystem::copy(absolute, target,
+                                  std::filesystem::copy_options::recursive |
+                                      std::filesystem::copy_options::overwrite_existing,
+                                  error);
+        else
+            std::filesystem::copy_file(absolute, target,
+                                       std::filesystem::copy_options::overwrite_existing, error);
+        if (error)
+        {
+            if (error_out)
+                *error_out = error.message();
+            return false;
+        }
+    }
+    guest = WideToGuestAnsi(L"C:\\WINDOWS\\DESKTOP\\" + name.wstring());
     return true;
 }
 
@@ -1280,6 +1527,7 @@ struct LiveMedia
     std::unique_ptr<HostVolume::Drive> drive_d;
     std::unique_ptr<HostVolume::Drive> cd_folder;
     std::unique_ptr<HostCdImage::Image> cd_image;
+    std::vector<std::unique_ptr<HostVolume::Drive>> clip_drives;
     char cd_letter = 0;
     std::string cd_path;
     std::map<char, std::string> roots;
@@ -1309,6 +1557,130 @@ void RefreshDosDrives(LinuxHost::Session &session, const LiveMedia &media)
     (void)session;
     (void)media;
 #endif
+}
+
+bool ResolveHostFileToGuest(LinuxHost::Session *session, LiveMedia *media, const std::string &drive_c,
+                            const std::wstring &host_w, std::string &guest_ansi)
+{
+    std::wstring full_w;
+    if (!FullPathWide(host_w, full_w))
+        return false;
+    auto try_root = [&](char letter, const std::wstring &root_w) {
+        std::wstring rel_w;
+        if (!RelativeUnderWide(full_w, root_w, rel_w))
+            return false;
+        bool lossy = false;
+        const std::wstring mapped_w = std::wstring(1, letter) + L":\\" + rel_w;
+        guest_ansi = WideToGuestAnsi(mapped_w, &lossy);
+        if (lossy)
+        {
+            fprintf(stderr, "NEO98 HOST clipboard file skipped (unmappable characters): %s\n",
+                    WideToUtf8(full_w).c_str());
+            fflush(stderr);
+            guest_ansi.clear();
+            return false;
+        }
+        return true;
+    };
+    if (!drive_c.empty() && try_root('C', AnsiToWide(drive_c.c_str())))
+    {
+        fprintf(stderr, "NEO98 HOST clipboard file %s -> %s\n", WideToUtf8(full_w).c_str(), guest_ansi.c_str());
+        fflush(stderr);
+        return true;
+    }
+    if (media)
+    {
+        for (const auto &entry : media->roots)
+        {
+            if (try_root(entry.first, AnsiToWide(entry.second.c_str())))
+            {
+                fprintf(stderr, "NEO98 HOST clipboard file %s -> %s\n",
+                        WideToUtf8(full_w).c_str(), guest_ansi.c_str());
+                fflush(stderr);
+                return true;
+            }
+        }
+    }
+    if (!session || !session->app || !media)
+        return false;
+    std::wstring parent_w = std::filesystem::path(full_w).parent_path().wstring();
+    if (parent_w.empty())
+        return false;
+    while (parent_w.size() > 3 && parent_w.back() == L'\\')
+        parent_w.pop_back();
+    bool parent_lossy = false;
+    const std::string parent_ansi = WideToAnsi(parent_w, &parent_lossy);
+    if (parent_ansi.empty() || parent_lossy)
+    {
+        fprintf(stderr, "NEO98 HOST clipboard folder skipped (unmappable path): %s\n",
+                WideToUtf8(parent_w).c_str());
+        fflush(stderr);
+        return false;
+    }
+    const char letter = FreeLetter();
+    if (!letter)
+    {
+        fprintf(stderr, "NEO98 HOST clipboard file skipped (no free drive letter): %s\n",
+                WideToUtf8(full_w).c_str());
+        fflush(stderr);
+        return false;
+    }
+    auto drive = std::make_unique<HostVolume::Drive>();
+    if (!drive->Open(parent_ansi.c_str(), false, "HOST"))
+    {
+        fprintf(stderr, "NEO98 HOST clipboard folder mount failed: %s\n", WideToUtf8(parent_w).c_str());
+        fflush(stderr);
+        return false;
+    }
+    Volume::Mount(letter, drive.get(), Volume::Fixed, false);
+    media->clip_drives.push_back(std::move(drive));
+    media->roots[letter] = parent_ansi;
+    session->app->ChangeMedium(letter);
+    RefreshDosDrives(*session, *media);
+    fprintf(stderr, "NEO98 HOST medium %c: clipboard read-only %s\n", letter, WideToUtf8(parent_w).c_str());
+    const bool ok = try_root(letter, parent_w);
+    fprintf(stderr, "NEO98 HOST clipboard file %s -> %s\n",
+            WideToUtf8(full_w).c_str(), ok ? guest_ansi.c_str() : "(failed)");
+    fflush(stderr);
+    return ok;
+}
+
+bool GuestFileToHostWide(const LiveMedia *media, const std::string &drive_c,
+                         const char *guest_ansi, std::wstring &host_w)
+{
+    if (!guest_ansi || !*guest_ansi)
+        return false;
+    const char *rest = guest_ansi;
+    char letter = 'C';
+    if (((rest[0] >= 'A' && rest[0] <= 'Z') || (rest[0] >= 'a' && rest[0] <= 'z')) && rest[1] == ':')
+    {
+        letter = char(rest[0] >= 'a' ? rest[0] - 32 : rest[0]);
+        rest += 2;
+    }
+    std::wstring root_w;
+    if (letter == 'C')
+        root_w = AnsiToWide(drive_c.c_str());
+    else if (media)
+    {
+        const auto it = media->roots.find(letter);
+        if (it != media->roots.end())
+            root_w = AnsiToWide(it->second.c_str());
+    }
+    if (root_w.empty())
+        return false;
+    while (*rest == '\\' || *rest == '/')
+        ++rest;
+    while (root_w.size() > 3 && (root_w.back() == L'\\' || root_w.back() == L'/'))
+        root_w.pop_back();
+    std::wstring rel_w = GuestAnsiToWide(rest);
+    for (wchar_t &c : rel_w)
+        if (c == L'/')
+            c = L'\\';
+    host_w = (!root_w.empty() && root_w.back() == L'\\') ? (root_w + rel_w) : (root_w + L"\\" + rel_w);
+    for (wchar_t &c : host_w)
+        if (c == L'/')
+            c = L'\\';
+    return true;
 }
 
 void Notice(SDL_Window *window, const char *title, const char *text)
@@ -1715,6 +2087,9 @@ int main(int argc, char **argv)
         ensure_fallback();
 
     ClipState clip;
+    clip.drive_c = drive_c;
+    clip.session = &session;
+    clip.media = &media;
     static X86::HostClipboard::Provider provider;
     provider = {&clip, ClipText, ClipFiles, ClipImage};
     X86::HostClipboard::SetProvider(&provider);
@@ -1825,10 +2200,16 @@ int main(int argc, char **argv)
                 running = false;
             else if (event.type == SDL_DROPFILE)
             {
-                std::string guest;
-                if (PlaceDropped(drive_c, event.drop.file, guest) && ShouldAutoOpenDrop(guest))
+                std::string guest, err;
+                const bool ok = PlaceDropped(drive_c, event.drop.file, guest, false, &err);
+                if (ok && ShouldAutoOpenDrop(guest))
                     X86::Application::RequestOpen(guest.c_str());
-                fprintf(stderr, "NEO98 HOST drop %s\n", event.drop.file);
+                fprintf(stderr, "NEO98 HOST drop %s -> %s%s%s\n", event.drop.file,
+                        ok ? guest.c_str() : "(failed)", err.empty() ? "" : ": ", err.c_str());
+                fflush(stderr);
+                if (!ok)
+                    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Copy to Windows 98",
+                                             err.empty() ? "Could not copy the dropped file." : err.c_str(), window);
                 SDL_free(event.drop.file);
             }
             else if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_F11)
@@ -2043,8 +2424,21 @@ int main(int argc, char **argv)
                     }
                 }
                 break;
-            case NEO98_WIN_CLIP_TO_GUEST: OfferHostClipboard(clip); break;
-            case NEO98_WIN_CLIP_FROM_GUEST: TakeGuestClipboard(); break;
+            case NEO98_WIN_CLIP_TO_GUEST:
+            {
+                const unsigned kinds = OfferHostClipboard(clip);
+                nudge_guest();
+                fprintf(stderr, "NEO98 HOST clipboard offered kinds=%u text=%u\n",
+                        kinds, unsigned(clip.text.size()));
+                fflush(stderr);
+                if (!kinds)
+                    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Paste host clipboard",
+                                             "The Windows clipboard is empty or holds an unsupported format.", window);
+                break;
+            }
+            case NEO98_WIN_CLIP_FROM_GUEST:
+                TakeGuestClipboard(clip);
+                break;
             case NEO98_WIN_SETUP:
             {
                 char iso[512] = {}, key[64] = {};
@@ -2069,21 +2463,21 @@ int main(int argc, char **argv)
             {
                 char path[1024] = {};
                 if (neo98_win_pick_folder(window, path, sizeof path))
-                    ChooseDriveD(session, window, media, path);
+                    ChooseDriveD(session, window, media, Utf8ToAnsi(path));
                 break;
             }
             case NEO98_WIN_CD_IMAGE:
             {
                 char path[1024] = {};
                 if (neo98_win_pick_cd(window, path, sizeof path))
-                    InsertCd(session, window, media, path);
+                    InsertCd(session, window, media, Utf8ToAnsi(path));
                 break;
             }
             case NEO98_WIN_CD_FOLDER:
             {
                 char path[1024] = {};
                 if (neo98_win_pick_folder(window, path, sizeof path))
-                    InsertCd(session, window, media, path);
+                    InsertCd(session, window, media, Utf8ToAnsi(path));
                 break;
             }
             case NEO98_WIN_CD_EJECT:
@@ -2094,27 +2488,86 @@ int main(int argc, char **argv)
                 std::vector<char> paths(32768, '\0');
                 if (neo98_win_pick_files(window, paths.data(), unsigned(paths.size())))
                 {
-                    std::string guest;
+                    unsigned copied = 0, failed = 0;
+                    std::string first_error;
                     for (const char *p = paths.data(); *p; p += strlen(p) + 1)
-                        PlaceDropped(drive_c, p, guest);
+                    {
+                        std::string guest, err;
+                        if (PlaceDropped(drive_c, p, guest, true, &err))
+                        {
+                            ++copied;
+                            fprintf(stderr, "NEO98 HOST copy file %s -> %s\n", p, guest.c_str());
+                        }
+                        else
+                        {
+                            ++failed;
+                            if (first_error.empty())
+                                first_error = std::string(p) + (err.empty() ? "" : (": " + err));
+                            fprintf(stderr, "NEO98 HOST copy file FAILED %s: %s\n", p, err.c_str());
+                        }
+                    }
+                    fflush(stderr);
+                    char msg[512];
+                    if (failed)
+                    {
+                        snprintf(msg, sizeof msg, "Copied %u file(s), %u failed.\n%s",
+                                 copied, failed, first_error.c_str());
+                        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Copy file(s) to Desktop", msg, window);
+                    }
+                    else if (copied)
+                    {
+                        snprintf(msg, sizeof msg,
+                                 "Copied %u file(s) to the Windows 98 Desktop.\nPress F5 on the Desktop if not shown yet.",
+                                 copied);
+                        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Copy file(s) to Desktop", msg, window);
+                    }
                 }
                 break;
             }
             case NEO98_WIN_COPY_FOLDER:
             {
                 char path[1024] = {};
-                std::string guest;
+                std::string guest, err;
                 if (neo98_win_pick_folder(window, path, sizeof path))
-                    PlaceDropped(drive_c, path, guest);
+                {
+                    if (PlaceDropped(drive_c, path, guest, true, &err))
+                    {
+                        fprintf(stderr, "NEO98 HOST copy folder %s -> %s\n", path, guest.c_str());
+                        fflush(stderr);
+                        SDL_ShowSimpleMessageBox(
+                            SDL_MESSAGEBOX_INFORMATION, "Copy folder to Desktop",
+                            "Copied folder to the Windows 98 Desktop.\nPress F5 on the Desktop if not shown yet.",
+                            window);
+                    }
+                    else
+                    {
+                        fprintf(stderr, "NEO98 HOST copy folder FAILED %s: %s\n", path, err.c_str());
+                        fflush(stderr);
+                        SDL_ShowSimpleMessageBox(
+                            SDL_MESSAGEBOX_ERROR, "Copy folder to Desktop",
+                            err.empty() ? "Could not copy the folder." : err.c_str(), window);
+                    }
+                }
                 break;
             }
             case NEO98_WIN_OPEN_DRIVE_C:
-                neo98_win_open_folder(drive_c.c_str());
+            {
+                std::error_code ec;
+                const auto folder = std::filesystem::absolute(std::filesystem::path(AnsiToWide(drive_c.c_str())), ec);
+                const std::wstring wfolder = ec ? AnsiToWide(drive_c.c_str()) : folder.wstring();
+                if (!neo98_win_open_folder(WideToUtf8(wfolder).c_str()))
+                    Notice(window, "Open Drive C:", "Could not open the Drive C: folder.");
                 break;
+            }
             case NEO98_WIN_OPEN_CRASH_REPORTS:
             {
-                const auto reports = std::filesystem::path(drive_c).parent_path() / "crash-reports";
-                neo98_win_open_folder(reports.string().c_str());
+                std::error_code ec;
+                const auto reports = std::filesystem::absolute(std::filesystem::path(AnsiToWide(options.reports.c_str())), ec);
+                if (!ec)
+                    std::filesystem::create_directories(reports, ec);
+                const std::wstring wreports = reports.wstring();
+                if (!neo98_win_open_folder(WideToUtf8(wreports).c_str()))
+                    Notice(window, "Crash reports", "Could not open the crash reports folder.");
                 break;
             }
             case NEO98_WIN_MIDI_SOUNDFONT:
@@ -2123,7 +2576,7 @@ int main(int argc, char **argv)
                 if (neo98_win_pick_soundfont(window, path, sizeof path))
                 {
                     std::string sf_err;
-                    HostSoundFont::Choose(path, sf_err);
+                    HostSoundFont::Choose(Utf8ToAnsi(path), sf_err);
                 }
                 break;
             }
@@ -2342,7 +2795,7 @@ int main(int argc, char **argv)
         if (X86::HostClipboard::Guest().generation != guest_clip)
         {
             guest_clip = X86::HostClipboard::Guest().generation;
-            TakeGuestClipboard();
+            TakeGuestClipboard(clip);
         }
         const auto now = std::chrono::steady_clock::now();
         if (const unsigned calls = session.app->ApiCalls(); calls != last_calls)
@@ -2389,6 +2842,8 @@ int main(int argc, char **argv)
     SDL_SetWindowGrab(window, SDL_FALSE);
     SDL_ShowCursor(SDL_ENABLE);
     X86::HostClipboard::SetProvider(nullptr);
+    clip.session = nullptr;
+    clip.media = nullptr;
     if (texture) SDL_DestroyTexture(texture);
     if (renderer) SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

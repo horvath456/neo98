@@ -481,16 +481,19 @@ extern "C" int neo98_win_pick_files(void *sdl_window, char *paths, unsigned capa
     return pos > 0;
 }
 
-extern "C" void neo98_win_open_folder(const char *path)
+extern "C" int neo98_win_open_folder(const char *path)
 {
     if (!path || !*path)
-        return;
+        return 0;
     const int wide_len = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
     if (wide_len <= 0)
-        return;
+        return 0;
     std::wstring wide(size_t(wide_len), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, path, -1, &wide[0], wide_len);
-    ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    for (wchar_t &c : wide)
+        if (c == L'/')
+            c = L'\\';
+    return INT_PTR(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32 ? 1 : 0;
 }
 
 extern "C" int neo98_win_pick_soundfont(void *sdl_window, char *path, unsigned capacity)
@@ -579,23 +582,71 @@ extern "C" void neo98_win_set_drive_c(const char *drive_c)
 
 static bool GuestPathOf(const wchar_t *host, char *guest, unsigned capacity)
 {
-    char utf8[MAX_PATH * 3];
-    if (!WideCharToMultiByte(CP_UTF8, 0, host, -1, utf8, sizeof utf8, nullptr, nullptr))
+    if (!host || !*host || !guest || capacity < 4)
         return false;
-    char root[MAX_PATH], file[MAX_PATH * 3];
-    if (!_fullpath(root, drive_c_root, MAX_PATH) || !_fullpath(file, utf8, sizeof file))
+    wchar_t root_w[MAX_PATH] = {};
+    if (!MultiByteToWideChar(CP_ACP, 0, drive_c_root, -1, root_w, MAX_PATH))
         return false;
-    const size_t length = strlen(root);
-    if (_strnicmp(file, root, length) || (file[length] && file[length] != '\\' && file[length] != '/'))
+    wchar_t root_full[MAX_PATH] = {}, file_full[32768] = {};
+    if (!_wfullpath(root_full, root_w, MAX_PATH) || !_wfullpath(file_full, host, 32768))
         return false;
-    const char *rest = file + length;
-    while (*rest == '\\' || *rest == '/')
+    size_t length = wcslen(root_full);
+    while (length > 3 && (root_full[length - 1] == L'\\' || root_full[length - 1] == L'/'))
+        root_full[--length] = L'\0';
+    const bool root_slash = length > 0 && (root_full[length - 1] == L'\\' || root_full[length - 1] == L'/');
+    if (_wcsnicmp(file_full, root_full, length) != 0)
+        return false;
+    if (!root_slash && file_full[length] && file_full[length] != L'\\' && file_full[length] != L'/')
+        return false;
+    const wchar_t *rest = file_full + length;
+    while (*rest == L'\\' || *rest == L'/')
         ++rest;
-    snprintf(guest, capacity, "C:\\%s", rest);
-    for (char *at = guest; *at; ++at)
-        if (*at == '/')
-            *at = '\\';
-    return true;
+    std::wstring guest_w = std::wstring(L"C:\\") + rest;
+    for (wchar_t &c : guest_w)
+        if (c == L'/')
+            c = L'\\';
+    return WideCharToMultiByte(CP_ACP, 0, guest_w.c_str(), -1, guest, int(capacity), nullptr, nullptr) > 0;
+}
+
+extern "C" int neo98_win_clipboard_get_files_wide(wchar_t **list, unsigned *chars)
+{
+    if (!list || !chars || !OpenClipboard(nullptr))
+        return 0;
+    *list = nullptr;
+    *chars = 0;
+    int ok = 0;
+    if (HDROP drop = static_cast<HDROP>(GetClipboardData(CF_HDROP)))
+    {
+        const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        std::wstring out;
+        for (UINT i = 0; i < count; ++i)
+        {
+            const UINT need = DragQueryFileW(drop, i, nullptr, 0);
+            if (!need)
+                continue;
+            std::wstring path(size_t(need) + 1, L'\0');
+            if (!DragQueryFileW(drop, i, &path[0], need + 1))
+                continue;
+            path.resize(wcslen(path.c_str()));
+            if (path.empty())
+                continue;
+            out.append(path);
+            out.push_back(L'\0');
+        }
+        if (!out.empty())
+        {
+            out.push_back(L'\0');
+            *chars = unsigned(out.size());
+            *list = static_cast<wchar_t *>(malloc(out.size() * sizeof(wchar_t)));
+            if (*list)
+            {
+                memcpy(*list, out.data(), out.size() * sizeof(wchar_t));
+                ok = 1;
+            }
+        }
+    }
+    CloseClipboard();
+    return ok;
 }
 
 extern "C" unsigned neo98_win_clipboard_kinds(void)
@@ -671,13 +722,18 @@ extern "C" int neo98_win_clipboard_image(unsigned char **dib, unsigned *bytes)
     return ok;
 }
 
-extern "C" void neo98_win_clipboard_put_guest(const uint16_t *units, unsigned count, const char *files,
-                                              const unsigned char *dib, unsigned dib_bytes)
+extern "C" void neo98_win_clipboard_put_guest_wide(const uint16_t *units, unsigned count, const wchar_t *files_w,
+                                                   const unsigned char *dib, unsigned dib_bytes)
 {
+    const bool has_text = units && count;
+    const bool has_dib = dib && dib_bytes;
+    const bool has_files = files_w && *files_w;
+    if (!has_text && !has_dib && !has_files)
+        return;
     if (!OpenClipboard(nullptr))
         return;
     EmptyClipboard();
-    if (units && count)
+    if (has_text)
     {
         HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, (count + 1) * sizeof(wchar_t));
         if (block)
@@ -689,7 +745,7 @@ extern "C" void neo98_win_clipboard_put_guest(const uint16_t *units, unsigned co
             SetClipboardData(CF_UNICODETEXT, block);
         }
     }
-    if (dib && dib_bytes)
+    if (has_dib)
     {
         HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, dib_bytes);
         if (block)
@@ -699,9 +755,32 @@ extern "C" void neo98_win_clipboard_put_guest(const uint16_t *units, unsigned co
             SetClipboardData(CF_DIB, block);
         }
     }
+    if (has_files)
+    {
+        size_t chars = 0;
+        while (files_w[chars])
+            chars += wcslen(files_w + chars) + 1;
+        ++chars;
+        const SIZE_T bytes = sizeof(DROPFILES) + chars * sizeof(wchar_t);
+        if (HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, bytes))
+        {
+            auto *drop = static_cast<DROPFILES *>(GlobalLock(block));
+            drop->pFiles = sizeof(DROPFILES);
+            drop->fWide = TRUE;
+            memcpy(reinterpret_cast<char *>(drop) + sizeof(DROPFILES), files_w, chars * sizeof(wchar_t));
+            GlobalUnlock(block);
+            SetClipboardData(CF_HDROP, block);
+        }
+    }
+    CloseClipboard();
+}
+
+extern "C" void neo98_win_clipboard_put_guest(const uint16_t *units, unsigned count, const char *files,
+                                              const unsigned char *dib, unsigned dib_bytes)
+{
+    std::wstring wide;
     if (files && *files)
     {
-        std::wstring wide;
         for (const char *at = files; *at; at += strlen(at) + 1)
         {
             std::string host = drive_c_root;
@@ -715,24 +794,19 @@ extern "C" void neo98_win_clipboard_put_guest(const uint16_t *units, unsigned co
             for (char &c : host)
                 if (c == '/')
                     c = '\\';
-            wchar_t path[MAX_PATH];
-            MultiByteToWideChar(CP_UTF8, 0, host.c_str(), -1, path, MAX_PATH);
-            wide.append(path);
-            wide.push_back(0);
+            const int need = MultiByteToWideChar(CP_ACP, 0, host.c_str(), -1, nullptr, 0);
+            if (need > 0)
+            {
+                std::wstring path(size_t(need), L'\0');
+                MultiByteToWideChar(CP_ACP, 0, host.c_str(), -1, &path[0], need);
+                path.resize(wcslen(path.c_str()));
+                wide.append(path);
+                wide.push_back(0);
+            }
         }
         wide.push_back(0);
-        const SIZE_T bytes = sizeof(DROPFILES) + wide.size() * sizeof(wchar_t);
-        if (HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, bytes))
-        {
-            auto *drop = static_cast<DROPFILES *>(GlobalLock(block));
-            drop->pFiles = sizeof(DROPFILES);
-            drop->fWide = TRUE;
-            memcpy(reinterpret_cast<char *>(drop) + sizeof(DROPFILES), wide.data(), wide.size() * sizeof(wchar_t));
-            GlobalUnlock(block);
-            SetClipboardData(CF_HDROP, block);
-        }
     }
-    CloseClipboard();
+    neo98_win_clipboard_put_guest_wide(units, count, wide.empty() ? nullptr : wide.data(), dib, dib_bytes);
 }
 
 extern "C" int neo98_win_relaunch_self(const char *extra)

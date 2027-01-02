@@ -51,14 +51,17 @@ int neo98_win_pick_file(void *sdl_window, char *path, unsigned capacity);
 int neo98_win_pick_files(void *sdl_window, char *paths, unsigned capacity);
 int neo98_win_pick_cd(void *sdl_window, char *path, unsigned capacity);
 int neo98_win_pick_soundfont(void *sdl_window, char *path, unsigned capacity);
-void neo98_win_open_folder(const char *path);
+int neo98_win_open_folder(const char *path);
 int neo98_win_clipboard_get(uint16_t **units, unsigned *count);
 void neo98_win_clipboard_set(const uint16_t *units, unsigned count);
 void neo98_win_set_drive_c(const char *drive_c);
 int neo98_win_clipboard_files(char **list, unsigned *bytes);
+int neo98_win_clipboard_get_files_wide(wchar_t **list, unsigned *chars);
 int neo98_win_clipboard_image(unsigned char **dib, unsigned *bytes);
 void neo98_win_clipboard_put_guest(const uint16_t *units, unsigned count, const char *files,
                                    const unsigned char *dib, unsigned dib_bytes);
+void neo98_win_clipboard_put_guest_wide(const uint16_t *units, unsigned count, const wchar_t *files_w,
+                                        const unsigned char *dib, unsigned dib_bytes);
 unsigned neo98_win_clipboard_kinds(void);
 // Starts this host again as the game machine, optionally loading a state.
 int neo98_win_relaunch_game(const char *folder, const char *drive_c, const char *state);
