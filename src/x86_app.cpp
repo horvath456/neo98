@@ -3747,11 +3747,11 @@ void Application::BindUserProviders()
     // to the caption slot when only the large icon exists.
     User::SetFrameIcon(this, [](void *p, Gdi::HDC dc, int x, int y, unsigned icon, int width, int height) {
         auto *app = static_cast<Application *>(p);
-        auto *record = app->FindIcon(icon);
-        if (!record || !record->data) return false;
-        if ((int)record->data->width == width && (int)record->data->height == height) return record->data->Draw(dc, x, y, 3);
+        const WinImage::Image *image = app->IconImageForSize(icon, (unsigned)width, (unsigned)height);
+        if (!image) return false;
+        if ((int)image->width == width && (int)image->height == height) return image->Draw(dc, x, y, 3);
         WinImage::Image scaled;
-        if (!scaled.Copy(*record->data, (unsigned)width, (unsigned)height)) return false;
+        if (!scaled.Copy(*image, (unsigned)width, (unsigned)height)) return false;
         return scaled.Draw(dc, x, y, 3);
     });
     User::SetIconSizeQuery(this, [](void *p, unsigned icon, int &width, int &height) {

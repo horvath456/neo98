@@ -36,6 +36,19 @@ void ClearIconSource(unsigned slot) {
   icon_sources[slot] = {};
 }
 }
+const WinImage::Image *Application::IconImageForSize(unsigned handle, unsigned width, unsigned height) {
+  auto *icon = FindIcon(handle);
+  if (!icon || !icon->data) return nullptr;
+  const WinImage::Image *picture = icon->data;
+  if (!icon->animation && (width != picture->width || height != picture->height)) {
+    const unsigned slot = (handle & 1023) - 1;
+    if (slot < 1023 && icon_sources[slot].generation == icon->generation &&
+        icon_sources[slot].small && width == icon_sources[slot].small->width &&
+        height == icon_sources[slot].small->height)
+      picture = icon_sources[slot].small;
+  }
+  return picture;
+}
 Application::Icon *Application::SharedIcons() {
   struct Store {
     Icon icons[1023];
@@ -718,11 +731,8 @@ unsigned Application::ImageApi(ApiName name, const unsigned *a) {
       cy = a[5] ? a[5] : picture->height;
     }
     if (!icon->animation && (cx != picture->width || cy != picture->height)) {
-      const unsigned slot = (a[3] & 1023) - 1;
-      if (slot < 1023 && icon_sources[slot].generation == icon->generation &&
-          icon_sources[slot].small && cx == icon_sources[slot].small->width &&
-          cy == icon_sources[slot].small->height)
-        picture = icon_sources[slot].small;
+      if (const WinImage::Image *sized = IconImageForSize(a[3], cx, cy))
+        picture = sized;
     }
     WinImage::Image scaled;
     if (!scaled.Copy(*picture, cx, cy))
