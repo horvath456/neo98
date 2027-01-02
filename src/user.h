@@ -297,6 +297,7 @@ bool AdjustWindowRect(Gdi::RECT *, unsigned style, unsigned menu, unsigned exten
 bool GetWindowRect(HWND, Gdi::RECT *);
 bool ScreenToClient(HWND, Gdi::POINT *);
 void CursorPosition(Gdi::POINT *);
+void SetHostCursorPosition(int x, int y);
 bool SetWindowText(HWND, const char *);
 unsigned GetWindowText(HWND, char *, unsigned capacity);
 unsigned TextLength(HWND);

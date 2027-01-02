@@ -843,10 +843,11 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
             unsigned flags = SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIDDEN | SDL_WINDOW_ALLOW_HIGHDPI;
             if (!item.listed)
                 flags |= SDL_WINDOW_SKIP_TASKBAR;
-            if (item.through)
-                flags |= SDL_WINDOW_TOOLTIP;
-            else if (popup)
-                flags |= SDL_WINDOW_POPUP_MENU;
+            // Do not pass SDL_WINDOW_POPUP_MENU or SDL_WINDOW_TOOLTIP: SDL2 on Windows
+            // assigns an unrelated active/recent SDL window as GWLP_HWNDPARENT (owner),
+            // causing unowned topmost tool windows (e.g. Neko98 AlwaysOnTop) to move
+            // or hide whenever that unrelated window moves or minimizes. We apply the
+            // exact WS_EX_* styles and guest owner explicitly below.
             slot.window = SDL_CreateWindow(item.title.empty() ? "Neo98" : item.title.c_str(),
                                            x, y, w, h, flags);
             if (!slot.window)
@@ -898,13 +899,14 @@ void SyncSeamless(SeamlessState &state, SDL_Window *anchor, bool enabled)
                     const auto prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(SeamlessWindowProc));
                     SetPropW(hwnd, L"Neo98OrigProc", reinterpret_cast<HANDLE>(prev));
                 }
+                HWND owner_hwnd = nullptr;
                 if (!popup && !taskbar && item.id < 0xffff0000u)
                 {
                     if (const unsigned owner_id = User::Owner(item.id))
                         if (auto it = state.windows.find(owner_id); it != state.windows.end() && it->second.window)
-                            if (HWND owner_hwnd = NativeHwnd(it->second.window))
-                                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner_hwnd));
+                            owner_hwnd = NativeHwnd(it->second.window);
                 }
+                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner_hwnd));
                 SetWindowPos(hwnd, (popup || item.through || taskbar) ? HWND_TOPMOST : HWND_NOTOPMOST,
                              x, y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
@@ -2652,6 +2654,23 @@ int main(int argc, char **argv)
                 last_mouse_y = y;
                 last_mouse_buttons = buttons = gbuttons;
                 session.app->MouseButtons(x, y, gbuttons);
+            }
+        }
+        else if (seamless && !paused && !mouse_hold.released && !buttons)
+        {
+            // Keep GetCursorPos() fresh while the pointer moves over Win11 windows
+            // or desktop, without injecting WM_MOUSEMOVE / WM_NCHITTEST / hover.
+            SDL_Window *hover = SDL_GetMouseFocus();
+            if (!hover || !SeamlessContains(seamless_state, SDL_GetWindowID(hover)))
+            {
+                int gx = 0, gy = 0;
+                SDL_GetGlobalMouseState(&gx, &gy);
+                const int x = std::clamp(gx - seamless_area.x, 0, std::max(0, seamless_area.w - 1));
+                const int y = std::clamp(gy - seamless_area.y, 0, std::max(0, seamless_area.h - 1));
+                Gdi::POINT at{};
+                User::CursorPosition(&at);
+                if (x != at.x || y != at.y)
+                    User::SetHostCursorPosition(x, y);
             }
         }
         if (!paused)

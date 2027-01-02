@@ -4174,6 +4174,17 @@ bool AdjustWindowRect(Gdi::RECT *r, unsigned style, unsigned menu, unsigned exte
 bool GetWindowRect(HWND h, Gdi::RECT *r) { auto *w = Find(h); if (!w || !r) return false; auto p = Origin(*w); *r = {p.x,p.y,p.x+w->width,p.y+w->height}; return true; }
 bool ScreenToClient(HWND h, Gdi::POINT *p) { auto *w = Find(h); if (!w || !p) return false; auto o = Origin(*w); p->x -= o.x + ClientLeft(*w); p->y -= o.y + ClientTop(*w); return true; }
 void CursorPosition(Gdi::POINT *p) { if (p) *p = {mouse_x, mouse_y}; }
+void SetHostCursorPosition(int x, int y)
+{
+    if (open_menu || mouse_buttons || QueueCapture(ForegroundQueue()))
+        return;
+    int width = 0, height = 0;
+    ScreenSize(width, height);
+    if (width > 0) x = x < 0 ? 0 : (x >= width ? width - 1 : x);
+    if (height > 0) y = y < 0 ? 0 : (y >= height ? height - 1 : y);
+    mouse_x = x;
+    mouse_y = y;
+}
 bool SetWindowText(HWND h, const char *text)
 {
     auto *w = Find(h); if (!w || !text) return false;
