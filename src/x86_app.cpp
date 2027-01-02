@@ -79,6 +79,88 @@ const ApiSpec specs[] = {{"NEO98TOUCH.DLL", "Neo98TouchGetCaps", 3},
                          {"NEO98TOUCH.DLL", "Neo98TouchRegister", 3},
                          {"NEO98TOUCH.DLL", "Neo98TouchUnregister", 1},
                          {"NEO98TOUCH.DLL", "Neo98TouchRead", 3},
+                         {"IMM32.DLL", "ImmAssociateContext", 2},
+                         {"IMM32.DLL", "ImmAssociateContextEx", 3},
+                         {"IMM32.DLL", "ImmConfigureIME", 3},
+                         {"IMM32.DLL", "ImmConfigureIMEA", 4},
+                         {"IMM32.DLL", "ImmConfigureIMEW", 4},
+                         {"IMM32.DLL", "ImmCreateContext", 0},
+                         {"IMM32.DLL", "ImmCreateIMCC", 1},
+                         {"IMM32.DLL", "ImmCreateSoftKeyboard", 4},
+                         {"IMM32.DLL", "ImmDestroyContext", 1},
+                         {"IMM32.DLL", "ImmDestroyIMCC", 1},
+                         {"IMM32.DLL", "ImmDestroySoftKeyboard", 1},
+                         {"IMM32.DLL", "ImmDisableIME", 1},
+                         {"IMM32.DLL", "ImmEnumInputContext", 3},
+                         {"IMM32.DLL", "ImmEnumRegisterWordA", 6},
+                         {"IMM32.DLL", "ImmEnumRegisterWordW", 6},
+                         {"IMM32.DLL", "ImmEscapeA", 4},
+                         {"IMM32.DLL", "ImmEscapeW", 4},
+                         {"IMM32.DLL", "ImmGenerateMessage", 1},
+                         {"IMM32.DLL", "ImmGetCandidateListA", 4},
+                         {"IMM32.DLL", "ImmGetCandidateListCountA", 2},
+                         {"IMM32.DLL", "ImmGetCandidateListCountW", 2},
+                         {"IMM32.DLL", "ImmGetCandidateListW", 4},
+                         {"IMM32.DLL", "ImmGetCandidateWindow", 3},
+                         {"IMM32.DLL", "ImmGetCompositionFontA", 2},
+                         {"IMM32.DLL", "ImmGetCompositionFontW", 2},
+                         {"IMM32.DLL", "ImmGetCompositionStringA", 4},
+                         {"IMM32.DLL", "ImmGetCompositionStringW", 4},
+                         {"IMM32.DLL", "ImmGetCompositionWindow", 2},
+                         {"IMM32.DLL", "ImmGetContext", 1},
+                         {"IMM32.DLL", "ImmGetConversionListA", 6},
+                         {"IMM32.DLL", "ImmGetConversionListW", 6},
+                         {"IMM32.DLL", "ImmGetConversionStatus", 3},
+                         {"IMM32.DLL", "ImmGetDefaultIMEWnd", 1},
+                         {"IMM32.DLL", "ImmGetDescriptionA", 3},
+                         {"IMM32.DLL", "ImmGetDescriptionW", 3},
+                         {"IMM32.DLL", "ImmGetGuideLineA", 4},
+                         {"IMM32.DLL", "ImmGetGuideLineW", 4},
+                         {"IMM32.DLL", "ImmGetHotKey", 4},
+                         {"IMM32.DLL", "ImmGetIMCCLockCount", 1},
+                         {"IMM32.DLL", "ImmGetIMCCSize", 1},
+                         {"IMM32.DLL", "ImmGetIMCLockCount", 1},
+                         {"IMM32.DLL", "ImmGetIMEFileNameA", 3},
+                         {"IMM32.DLL", "ImmGetIMEFileNameW", 3},
+                         {"IMM32.DLL", "ImmGetImeMenuItemsA", 6},
+                         {"IMM32.DLL", "ImmGetImeMenuItemsW", 6},
+                         {"IMM32.DLL", "ImmGetOpenStatus", 1},
+                         {"IMM32.DLL", "ImmGetProperty", 2},
+                         {"IMM32.DLL", "ImmGetRegisterWordStyleA", 3},
+                         {"IMM32.DLL", "ImmGetRegisterWordStyleW", 3},
+                         {"IMM32.DLL", "ImmGetStatusWindowPos", 2},
+                         {"IMM32.DLL", "ImmGetVirtualKey", 1},
+                         {"IMM32.DLL", "ImmInstallIMEA", 2},
+                         {"IMM32.DLL", "ImmInstallIMEW", 2},
+                         {"IMM32.DLL", "ImmIsIME", 1},
+                         {"IMM32.DLL", "ImmIsUIMessageA", 4},
+                         {"IMM32.DLL", "ImmIsUIMessageW", 4},
+                         {"IMM32.DLL", "ImmLockIMC", 1},
+                         {"IMM32.DLL", "ImmLockIMCC", 1},
+                         {"IMM32.DLL", "ImmNotifyIME", 4},
+                         {"IMM32.DLL", "ImmReSizeIMCC", 2},
+                         {"IMM32.DLL", "ImmRegisterWordA", 4},
+                         {"IMM32.DLL", "ImmRegisterWordW", 4},
+                         {"IMM32.DLL", "ImmReleaseContext", 2},
+                         {"IMM32.DLL", "ImmRequestMessageA", 3},
+                         {"IMM32.DLL", "ImmRequestMessageW", 3},
+                         {"IMM32.DLL", "ImmSetCandidateWindow", 2},
+                         {"IMM32.DLL", "ImmSetCompositionFontA", 2},
+                         {"IMM32.DLL", "ImmSetCompositionFontW", 2},
+                         {"IMM32.DLL", "ImmSetCompositionStringA", 6},
+                         {"IMM32.DLL", "ImmSetCompositionStringW", 6},
+                         {"IMM32.DLL", "ImmSetCompositionWindow", 2},
+                         {"IMM32.DLL", "ImmSetConversionStatus", 3},
+                         {"IMM32.DLL", "ImmSetHotKey", 4},
+                         {"IMM32.DLL", "ImmSetOpenStatus", 2},
+                         {"IMM32.DLL", "ImmSetStatusWindowPos", 2},
+                         {"IMM32.DLL", "ImmShowSoftKeyboard", 2},
+                         {"IMM32.DLL", "ImmSimulateHotKey", 2},
+                         {"IMM32.DLL", "ImmUnlockIMC", 1},
+                         {"IMM32.DLL", "ImmUnlockIMCC", 1},
+                         {"IMM32.DLL", "ImmUnregisterWordA", 4},
+                         {"IMM32.DLL", "ImmUnregisterWordW", 4},
+                         {"IMM32.DLL", "SKWndProcT1", 4},
                          {"GDI32.DLL", "GetBkColor", 1},
                          {"GDI32.DLL", "GetBkMode", 1},
                          {"GDI32.DLL", "GdiGetBatchLimit", 0},
@@ -7675,6 +7757,29 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         User::TouchConsume(a[0], unsigned(count));
         return unsigned(count);
     }
+    API(ImmAssociateContext) API(ImmAssociateContextEx) API(ImmConfigureIME) API(ImmConfigureIMEA)
+    API(ImmConfigureIMEW) API(ImmCreateContext) API(ImmCreateIMCC) API(ImmCreateSoftKeyboard)
+    API(ImmDestroyContext) API(ImmDestroyIMCC) API(ImmDestroySoftKeyboard) API(ImmDisableIME)
+    API(ImmEnumInputContext) API(ImmEnumRegisterWordA) API(ImmEnumRegisterWordW) API(ImmEscapeA)
+    API(ImmEscapeW) API(ImmGenerateMessage) API(ImmGetCandidateListA) API(ImmGetCandidateListCountA)
+    API(ImmGetCandidateListCountW) API(ImmGetCandidateListW) API(ImmGetCandidateWindow)
+    API(ImmGetCompositionFontA) API(ImmGetCompositionFontW) API(ImmGetCompositionStringA)
+    API(ImmGetCompositionStringW) API(ImmGetCompositionWindow) API(ImmGetContext)
+    API(ImmGetConversionListA) API(ImmGetConversionListW) API(ImmGetConversionStatus)
+    API(ImmGetDefaultIMEWnd) API(ImmGetDescriptionA) API(ImmGetDescriptionW) API(ImmGetGuideLineA)
+    API(ImmGetGuideLineW) API(ImmGetHotKey) API(ImmGetIMCCLockCount) API(ImmGetIMCCSize)
+    API(ImmGetIMCLockCount) API(ImmGetIMEFileNameA) API(ImmGetIMEFileNameW) API(ImmGetImeMenuItemsA)
+    API(ImmGetImeMenuItemsW) API(ImmGetOpenStatus) API(ImmGetProperty) API(ImmGetRegisterWordStyleA)
+    API(ImmGetRegisterWordStyleW) API(ImmGetStatusWindowPos) API(ImmGetVirtualKey) API(ImmInstallIMEA)
+    API(ImmInstallIMEW) API(ImmIsIME) API(ImmIsUIMessageA) API(ImmIsUIMessageW) API(ImmLockIMC)
+    API(ImmLockIMCC) API(ImmNotifyIME) API(ImmReSizeIMCC) API(ImmRegisterWordA) API(ImmRegisterWordW)
+    API(ImmReleaseContext) API(ImmRequestMessageA) API(ImmRequestMessageW) API(ImmSetCandidateWindow)
+    API(ImmSetCompositionFontA) API(ImmSetCompositionFontW) API(ImmSetCompositionStringA)
+    API(ImmSetCompositionStringW) API(ImmSetCompositionWindow) API(ImmSetConversionStatus)
+    API(ImmSetHotKey) API(ImmSetOpenStatus) API(ImmSetStatusWindowPos) API(ImmShowSoftKeyboard)
+    API(ImmSimulateHotKey) API(ImmUnlockIMC) API(ImmUnlockIMCC) API(ImmUnregisterWordA)
+    API(ImmUnregisterWordW) API(SKWndProcT1)
+        return 0;
     API(__NEO98_SerialUiPageCallback)  return SerialUiPageCallback(a[1],a[2]);
     // The exports of the export contract that were still missing on 23
     // September 2026 (branch dlls), one family function per DLL.

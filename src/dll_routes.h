@@ -31,6 +31,7 @@ struct Entry
 };
 inline constexpr Entry Table[] = {
     {"NEO98TOUCH.DLL", Route::Native, "optional NEO98 multitouch extension; not a Windows 98 system DLL"},
+    {"IMM32.DLL", Route::Native, "16-bit IMM.DLL backend is not hosted; native no-IME stubs keep DBCS Win98 apps running"},
     {"KERNEL32.DLL", Route::Native, "process, memory, files and registry sit on VMM and the VxDs; no portable original lower edge"},
     {"USER32.DLL", Route::Native, "window, message and input state is shared with the 16-bit USER.EXE we implement natively"},
     {"GDI32.DLL", Route::Native, "drawing goes through our DIBENG-compatible renderer and the 16-bit GDI.EXE state"},
