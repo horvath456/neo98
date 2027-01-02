@@ -3,6 +3,7 @@
 // gdi_truetype.h for font state and rasterization providers.
 #include "gdi_truetype.h"
 #include "win98_code_pages.h"
+#include "win98_cjk_font.h"
 #include "truetype_machine.h"
 #include "gdi.h"
 #include "win98_engine_font.h"
@@ -200,7 +201,8 @@ void NameAt(const unsigned char *all, U total, U slot, char *out, U capacity)
         const U c = all[offset + i] | U(all[offset + i + 1]) << 8;
         if (!c)
             break;
-        out[n++] = Win98CodePages::AnsiByte(c);
+        if (!Win98CjkFont::AppendAnsi(out, n, capacity, c))
+            break;
     }
     out[n] = 0;
 }
@@ -243,12 +245,99 @@ unsigned OutlineText(DibEng::Bitmap *bitmap, int x, int y, const Win98::Rect &cl
 }
 } // namespace
 
-namespace { Reader font_reader = nullptr; bool smooth_device = false; unsigned smooth_quality = 0; }
+namespace
+{
+Reader raw_font_reader = nullptr, font_reader = nullptr;
+bool smooth_device = false;
+unsigned smooth_quality = 0;
+
+bool ExtractTtcFont(const unsigned char *data, U size, U face_index, unsigned char *&out, U &out_size)
+{
+    out = nullptr;
+    out_size = 0;
+    if (!data || size < 16 || memcmp(data, "ttcf", 4) != 0)
+        return false;
+    const auto be16 = [&](U at) { return at + 2 <= size ? U(data[at] << 8 | data[at + 1]) : 0u; };
+    const auto be32 = [&](U at) { return at + 4 <= size ? U(be16(at) << 16 | be16(at + 2)) : 0u; };
+    const U num_fonts = be32(8);
+    if (!num_fonts || face_index >= num_fonts || 12 + (face_index + 1) * 4 > size)
+        return false;
+    const U face_off = be32(12 + face_index * 4);
+    if (face_off + 12 > size)
+        return false;
+    const U num_tables = be16(face_off + 4);
+    const U header_bytes = 12 + num_tables * 16;
+    if (!num_tables || num_tables > 256 || face_off + header_bytes > size)
+        return false;
+    U total = header_bytes;
+    for (U t = 0; t < num_tables; ++t)
+    {
+        const U rec = face_off + 12 + t * 16;
+        const U toff = be32(rec + 8);
+        const U tlen = be32(rec + 12);
+        if (toff > size || tlen > size - toff)
+            return false;
+        const U padded = (tlen + 3u) & ~3u;
+        if (padded < tlen || total > ~0u - padded)
+            return false;
+        total += padded;
+    }
+    unsigned char *buf = static_cast<unsigned char *>(calloc(total, 1));
+    if (!buf)
+        return false;
+    memcpy(buf, data + face_off, header_bytes);
+    U cursor = header_bytes;
+    for (U t = 0; t < num_tables; ++t)
+    {
+        const U rec = face_off + 12 + t * 16;
+        const U toff = be32(rec + 8);
+        const U tlen = be32(rec + 12);
+        if (tlen)
+            memcpy(buf + cursor, data + toff, tlen);
+        const U out_rec = 12 + t * 16;
+        buf[out_rec + 8] = (unsigned char)(cursor >> 24);
+        buf[out_rec + 9] = (unsigned char)(cursor >> 16);
+        buf[out_rec + 10] = (unsigned char)(cursor >> 8);
+        buf[out_rec + 11] = (unsigned char)(cursor);
+        cursor += (tlen + 3u) & ~3u;
+    }
+    out = buf;
+    out_size = total;
+    return true;
+}
+
+bool ReadFontFile(const char *path, unsigned char *&data, U &size)
+{
+    data = nullptr;
+    size = 0;
+    if (!raw_font_reader || !path || !*path)
+        return false;
+    const char *hash = strrchr(path, '#');
+    if (!hash || !hash[1] || size_t(hash - path) >= 260)
+        return raw_font_reader(path, data, size);
+    char *end = nullptr;
+    const unsigned long index = strtoul(hash + 1, &end, 10);
+    if (!end || *end)
+        return raw_font_reader(path, data, size);
+    char base[260];
+    const size_t base_len = size_t(hash - path);
+    memcpy(base, path, base_len);
+    base[base_len] = 0;
+    unsigned char *raw = nullptr;
+    U raw_size = 0;
+    if (!raw_font_reader(base, raw, raw_size))
+        return false;
+    const bool ok = ExtractTtcFont(raw, raw_size, U(index), data, size);
+    free(raw);
+    return ok;
+}
+} // namespace
 void SetSmoothTarget(bool device, unsigned quality) { smooth_device = device; smooth_quality = quality; }
 bool Start(Reader reader, Query query)
 {
-    font_reader = reader;
-    M::SetReader(reader);
+    raw_font_reader = reader;
+    font_reader = ReadFontFile;
+    M::SetReader(ReadFontFile);
     M::SetQuery(query);
     DibText::SetOutlineText(OutlineText);
     return M::Start();

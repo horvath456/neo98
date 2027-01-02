@@ -3,6 +3,8 @@
 #include "x86_app.h"
 #include "gdi_font_catalog.h"
 #include "gdi_truetype.h"
+#include "win98_cjk_font.h"
+#include "win98_code_pages.h"
 #include "win98_gdi_parameters.h"
 #include "win98_frame_control.h"
 #include "registry.h"
@@ -116,19 +118,76 @@ const char *Leaf(const char *path)
             leaf = p + 1;
     return leaf;
 }
-// A name without a directory is looked up where Win98 keeps fonts: the FONTS
-// directory, then the system and the Windows directory.
-bool Install(const char *name)
+bool IsTtcName(const char *name)
 {
-    if (!*name || GdiFonts::Installed(Leaf(name)))
-        return false;
     const U length = U(strlen(name));
-    const bool truetype = length > 4 && Same(name + length - 4, ".TTF", 4);
-    // A TrueType file goes to Win98's font driver, which the first one starts
-    // (src/gdi_truetype.cpp).
-    if (truetype)
-        return (GdiTrueType::Available() || GdiTrueType::Start(ReadGuestFile, QueryRegistry)) &&
-               GdiFonts::InstallTrueType(name) != 0;
+    return length > 4 && Same(name + length - 4, ".TTC", 4);
+}
+void RegisterLocalizedAliases(const unsigned char *data, U size, U face_off, const char *installed_name)
+{
+    if (!Win98CjkFont::page.Multibyte() || !installed_name || !*installed_name || !data || face_off + 12 > size)
+        return;
+    const auto be16 = [&](U at) { return at + 2 <= size ? U(data[at] << 8 | data[at + 1]) : 0u; };
+    const auto be32 = [&](U at) { return at + 4 <= size ? U(be16(at) << 16 | be16(at + 2)) : 0u; };
+    const U tables = be16(face_off + 4);
+    U name_off = 0, name_len = 0;
+    for (U t = 0; t < tables; ++t)
+    {
+        const U rec = face_off + 12 + t * 16;
+        if (rec + 16 > size)
+            return;
+        if (!memcmp(data + rec, "name", 4))
+        {
+            name_off = be32(rec + 8);
+            name_len = be32(rec + 12);
+            break;
+        }
+    }
+    if (!name_off || name_len < 6 || name_len > size - name_off)
+        return;
+    const U count = be16(name_off + 2);
+    const U storage = name_off + be16(name_off + 4);
+    if (storage > name_off + name_len)
+        return;
+    const U cp = Win98CodePages::session.ansi ? Win98CodePages::session.ansi->number : 0u;
+    const U want_lid = cp == 950 ? 0x0404u : cp == 936 ? 0x0804u : cp == 932 ? 0x0411u : cp == 949 ? 0x0412u : 0u;
+    for (U i = 0; i < count; ++i)
+    {
+        const U rec = name_off + 6 + i * 12;
+        if (rec + 12 > name_off + name_len)
+            break;
+        const U pid = be16(rec), eid = be16(rec + 2), lid = be16(rec + 4), nid = be16(rec + 6);
+        const U slen = be16(rec + 8), soff = be16(rec + 10);
+        if (nid != 1 || pid != 3 || eid != 1)
+            continue;
+        if (want_lid ? lid != want_lid : (lid != 0x0404u && lid != 0x0804u && lid != 0x0411u && lid != 0x0412u))
+            continue;
+        if (soff > name_len || slen > name_len - soff || storage - name_off + soff + slen > name_len || slen < 2)
+            continue;
+        char local[32] = {};
+        U written = 0;
+        bool ok = true;
+        for (U j = 0; j + 1 < slen; j += 2)
+        {
+            const U ch = be16(storage + soff + j);
+            if (!ch)
+                break;
+            if (!Win98CjkFont::AppendAnsi(local, written, sizeof local, ch) ||
+                (written > 0 && local[written - 1] == '?' && ch != '?'))
+            {
+                ok = false;
+                break;
+            }
+        }
+        if (ok && written && strcmp(local, installed_name) != 0)
+        {
+            GdiFonts::AddSubstitute(local, installed_name);
+            break;
+        }
+    }
+}
+bool OpenFontPath(const char *name, unsigned char *&data, U &size)
+{
     const bool qualified = Leaf(name) != name;
     static const char *const directories[] = {"C:\\WINDOWS\\FONTS\\", "C:\\WINDOWS\\SYSTEM\\", "C:\\WINDOWS\\"};
     for (U i = 0; i < (qualified ? 1u : 3u); ++i)
@@ -138,15 +197,90 @@ bool Install(const char *name)
             snprintf(path, sizeof path, "%s", name);
         else
             snprintf(path, sizeof path, "%s%s", directories[i], name);
-        unsigned char *data = nullptr;
-        U size = 0;
-        if (!ReadGuestFile(path, data, size))
-            continue;
-        const U added = GdiFonts::InstallFontFile(Leaf(name), data, size);
-        free(data);
-        return added != 0;
+        if (ReadGuestFile(path, data, size))
+            return true;
     }
     return false;
+}
+// A name without a directory is looked up where Win98 keeps fonts: the FONTS
+// directory, then the system and the Windows directory.
+bool Install(const char *name)
+{
+    if (!*name)
+        return false;
+    const char *leaf = Leaf(name);
+    if (GdiFonts::Installed(leaf))
+        return false;
+    const U length = U(strlen(name));
+    const bool ttf = length > 4 && Same(name + length - 4, ".TTF", 4);
+    const bool ttc = IsTtcName(name);
+    // A TrueType file goes to Win98's font driver, which the first one starts
+    // (src/gdi_truetype.cpp).
+    if (ttc)
+    {
+        char first[260];
+        snprintf(first, sizeof first, "%s#0", leaf);
+        if (GdiFonts::Installed(first))
+            return false;
+        if (!GdiTrueType::Available() && !GdiTrueType::Start(ReadGuestFile, QueryRegistry))
+            return false;
+        unsigned char *data = nullptr;
+        U size = 0;
+        if (!OpenFontPath(name, data, size))
+            return false;
+        const auto be16 = [&](U at) { return at + 2 <= size ? U(data[at] << 8 | data[at + 1]) : 0u; };
+        const auto be32 = [&](U at) { return at + 4 <= size ? U(be16(at) << 16 | be16(at + 2)) : 0u; };
+        bool any = false;
+        if (size >= 16 && !memcmp(data, "ttcf", 4))
+        {
+            const U num_fonts = be32(8);
+            const U limit = num_fonts < 64u ? num_fonts : 64u;
+            for (U i = 0; i < limit && 12 + (i + 1) * 4 <= size; ++i)
+            {
+                char entry[260];
+                snprintf(entry, sizeof entry, "%s#%u", name, i);
+                if (strlen(Leaf(entry)) >= 16)
+                    continue;
+                if (GdiFonts::InstallTrueType(entry))
+                {
+                    any = true;
+                    const U count = GdiFonts::Count();
+                    if (count)
+                        if (const auto *f = GdiFonts::At(count - 1))
+                            RegisterLocalizedAliases(data, size, be32(12 + i * 4), f->name);
+                }
+            }
+        }
+        free(data);
+        return any;
+    }
+    if (ttf)
+    {
+        if (!GdiTrueType::Available() && !GdiTrueType::Start(ReadGuestFile, QueryRegistry))
+            return false;
+        if (!GdiFonts::InstallTrueType(name))
+            return false;
+        const U count = GdiFonts::Count();
+        if (count && Win98CjkFont::page.Multibyte())
+            if (const auto *f = GdiFonts::At(count - 1))
+            {
+                unsigned char *data = nullptr;
+                U size = 0;
+                if (OpenFontPath(name, data, size))
+                {
+                    RegisterLocalizedAliases(data, size, 0, f->name);
+                    free(data);
+                }
+            }
+        return true;
+    }
+    unsigned char *data = nullptr;
+    U size = 0;
+    if (!OpenFontPath(name, data, size))
+        return false;
+    const U added = GdiFonts::InstallFontFile(leaf, data, size);
+    free(data);
+    return added != 0;
 }
 } // namespace
 
@@ -156,15 +290,21 @@ bool Install(const char *name)
 unsigned Application::AddFontResourceFile(const char *path)
 {
     const char *leaf = Leaf(path);
+    const U leaf_len = U(strlen(leaf));
     auto faces_of = [&] {
         unsigned n = 0;
         for (unsigned i = 0; i < GdiFonts::Count(); ++i)
-            if (const auto *f = GdiFonts::At(i); f && strlen(f->file) == strlen(leaf) && Same(f->file, leaf, U(strlen(leaf))))
-                ++n;
+            if (const auto *f = GdiFonts::At(i); f)
+            {
+                const U flen = U(strlen(f->file));
+                if ((flen == leaf_len && Same(f->file, leaf, leaf_len)) ||
+                    (flen > leaf_len + 1 && f->file[leaf_len] == '#' && Same(f->file, leaf, leaf_len)))
+                    ++n;
+            }
         return n;
     };
-    if (GdiFonts::Installed(leaf))
-        return faces_of();
+    if (const unsigned existing = faces_of())
+        return existing;
     return Install(path) ? faces_of() : 0;
 }
 
