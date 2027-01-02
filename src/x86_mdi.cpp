@@ -14,13 +14,15 @@ constexpr unsigned StyleClipSiblings = 0x04000000, StyleSysMenu = 0x00080000;
 constexpr unsigned StyleCaption = 0x00C00000, StyleThickFrame = 0x00040000;
 constexpr unsigned StyleMinimizeBox = 0x00020000, StyleMaximizeBox = 0x00010000;
 constexpr unsigned StyleDisabled = 0x08000000;
+constexpr unsigned StyleHScroll = 0x00100000, StyleVScroll = 0x00200000;
 // Ordinary MDI children retain caller bits except WS_POPUP and gain the frame.
 constexpr unsigned ChildStyles = StyleChild | StyleVisible | StyleClipSiblings | StyleCaption |
                                  StyleSysMenu | StyleThickFrame | StyleMinimizeBox | StyleMaximizeBox;
 // The messages segment 17 answers.
-constexpr unsigned WmSize = 0x0005, WmSetFocus = 0x0007, WmSetText = 0x000C;
+constexpr unsigned WmMove = 0x0003, WmSize = 0x0005, WmSetFocus = 0x0007, WmSetText = 0x000C;
 constexpr unsigned WmClose = 0x0010, WmChildActivate = 0x0022, WmNcActivate = 0x0086;
-constexpr unsigned WmGetMinMaxInfo = 0x0024;
+constexpr unsigned WmGetMinMaxInfo = 0x0024, WmMdiCalcChildScroll = 0x003F;
+constexpr unsigned WmHScroll = 0x0114, WmVScroll = 0x0115;
 constexpr unsigned WmCommand = 0x0111, WmSysCommand = 0x0112, WmMenuChar = 0x0120;
 constexpr unsigned WmMdiCreate = 0x0220, WmMdiDestroy = 0x0221, WmMdiActivate = 0x0222;
 constexpr unsigned WmMdiRestore = 0x0223, WmMdiNext = 0x0224, WmMdiMaximize = 0x0225;
@@ -34,6 +36,8 @@ constexpr unsigned ScClose = 0xF060;
 constexpr unsigned MenuChildLimit = 9;
 // Virtual keys TranslateMDISysAccel reads.
 constexpr unsigned VkTab = 0x09, VkF4 = 0x73, VkF6 = 0x75;
+// The scroll bars of the client: points in a step of the range, steps in a line.
+constexpr int ScrollUnit = 8, ScrollLine = 3;
 constexpr unsigned VkShift = 0x10, VkControl = 0x11, VkMenu = 0x12;
 } // namespace
 
@@ -321,6 +325,141 @@ void Application::MdiActivate(MdiClient &record, unsigned child)
     MdiComposeTitle(record);
 }
 
+// The scroll bars of a client created with WS_HSCROLL or WS_VSCROLL, as
+// measured in Windows 98 SE (tools/mdi_scroll_fixture.c). Both styles go when
+// the client is created, and either one is enough for both bars. The client
+// posts itself WM_MDICALCCHILDSCROLL whenever it or a child moves or changes
+// its size, and shows the bar of a direction in which a visible child reaches
+// past its area.
+void Application::MdiScrollPost(unsigned client)
+{
+    MdiClient *record = MdiRecord(client, false);
+    if (!record || record->scroll_posted || record->scroll_busy) return;
+    if (User::PostMessage(client, WmMdiCalcChildScroll, 0, 0)) record->scroll_posted = true;
+}
+
+// The children that the client moves itself ask for no new range.
+void Application::MdiScrollBusy(unsigned client, bool busy)
+{
+    if (MdiClient *record = MdiRecord(client, false)) record->scroll_busy = busy;
+}
+
+void Application::MdiScrollUpdate(unsigned client, bool without_icons)
+{
+    MdiClient *record = MdiRecord(client, false);
+    if (!record) return;
+    record->scroll_posted = false;
+    if (!record->scrolls) return;
+    // The area without bars is what the children are measured against.
+    Gdi::RECT area = {};
+    if (!User::GetWholeClientRect(client, &area)) return;
+    const int bar_width = int(SystemMetric(2)), bar_height = int(SystemMetric(3));
+    int width = area.right - area.left, height = area.bottom - area.top;
+    // What the children cover. Hidden ones do not count, and with a maximized
+    // one there is nothing to scroll.
+    Gdi::RECT all = {};
+    unsigned children[User::WindowCapacity];
+    const unsigned count = MdiChildren(client, children, User::WindowCapacity);
+    bool any = false;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const unsigned style = User::Style(children[i]);
+        if (!(style & StyleVisible) || (without_icons && (style & StyleMinimize))) continue;
+        if (style & StyleMaximize && !(style & StyleMinimize)) { any = false; break; }
+        Gdi::RECT r = {};
+        if (!User::GetWindowRect(children[i], &r)) continue;
+        Gdi::POINT from = {r.left, r.top}, to = {r.right, r.bottom};
+        User::ScreenToClient(client, &from);
+        User::ScreenToClient(client, &to);
+        if (!any) all = {from.x, from.y, to.x, to.y};
+        else
+        {
+            if (from.x < all.left) all.left = from.x;
+            if (from.y < all.top) all.top = from.y;
+            if (to.x > all.right) all.right = to.x;
+            if (to.y > all.bottom) all.bottom = to.y;
+        }
+        any = true;
+    }
+    // One bar takes room from the other direction.
+    bool need[2] = {any && (all.left < 0 || all.right > width), any && (all.top < 0 || all.bottom > height)};
+    if (need[0])
+    {
+        height -= bar_height;
+        if (all.bottom > height) need[1] = true;
+    }
+    if (need[1])
+    {
+        width -= bar_width;
+        if (!need[0] && all.right > width) { need[0] = true; height -= bar_height; }
+    }
+    const unsigned before = User::Style(client);
+    const bool same = need[0] == ((before & StyleHScroll) != 0) && need[1] == ((before & StyleVScroll) != 0);
+    bool layout = false;
+    for (unsigned bar = 0; bar < 2; ++bar)
+    {
+        // The range counts in steps of eight points from the client's own
+        // corner, which is always at 0. Without bars there is no range.
+        const int room = bar ? height : width, low = bar ? all.top : all.left, high = bar ? all.bottom : all.right;
+        Win98Scroll::Info info{28, 7, 0, 0, 0, 0, 0};
+        if (need[0] || need[1])
+        {
+            info.page = room > 0 ? unsigned((room + ScrollUnit - 1) / ScrollUnit) : 1u;
+            info.maximum = info.page - 1;
+            if (need[bar] && low < 0) info.minimum = unsigned(-((ScrollUnit - 1 - low) / ScrollUnit));
+            if (need[bar] && high > room) info.maximum = unsigned((high + ScrollUnit - 1) / ScrollUnit);
+        }
+        bool changed = false;
+        User::ScrollState(client, 1, bar, &info, same ? 1 : 0, &changed);
+        layout |= changed;
+        // A bar that WM_MDITILE hid keeps its range, and the same range again
+        // does not show it.
+        if (need[bar] != ((User::Style(client) & (bar ? StyleVScroll : StyleHScroll)) != 0))
+        {
+            User::ScrollState(client, 2, bar, nullptr, need[bar] ? 1 : 0, &changed);
+            layout |= changed;
+        }
+    }
+    if (!layout) return;
+    unsigned position[1][7] = {{client, 0, 0, 0, 0, 0, 0x37}};
+    PositionWindows(1, position);
+}
+
+// WM_HSCROLL and WM_VSCROLL move the children: a line by 24 points, a page by
+// the area less eight. Only the end of scrolling measures the range anew;
+// dragging the thumb does nothing before it is let go.
+void Application::MdiScroll(unsigned client, unsigned bar, unsigned wp)
+{
+    Win98Scroll::Info info{28, 7, 0, 0, 0, 0, 0};
+    if (!User::ScrollState(client, 0, bar, &info, 0)) return;
+    const int page = info.page ? int(info.page) : 1, low = int(info.minimum), at = int(info.position);
+    const int high = int(info.maximum) - page + 1;
+    int to = at;
+    switch (wp & 65535)
+    {
+    case 0: to -= ScrollLine; break;             // SB_LINEUP
+    case 1: to += ScrollLine; break;             // SB_LINEDOWN
+    case 2: to -= page > 1 ? page - 1 : 1; break; // SB_PAGEUP
+    case 3: to += page > 1 ? page - 1 : 1; break; // SB_PAGEDOWN
+    case 4: to = short(wp >> 16); break;         // SB_THUMBPOSITION
+    case 6: to = low; break;                     // SB_TOP
+    case 7: to = high; break;                    // SB_BOTTOM
+    case 8: MdiScrollUpdate(client, false); return; // SB_ENDSCROLL
+    default: return;
+    }
+    if (to > high) to = high;
+    if (to < low) to = low;
+    if (to == at) return;
+    info.mask = 4;
+    info.position = unsigned(to);
+    User::ScrollState(client, 1, bar, &info, 1);
+    const unsigned way = unsigned((at - to) * ScrollUnit);
+    const unsigned scroll[] = {client, bar ? 0 : way, bar ? way : 0, 0, 0};
+    MdiScrollBusy(client, true);
+    Api("ScrollWindow", scroll);
+    MdiScrollBusy(client, false);
+}
+
 // The MDICLIENT window procedure of segment 17.
 unsigned Application::MdiClientMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
 {
@@ -340,6 +479,9 @@ unsigned Application::MdiClientMessage(unsigned hwnd, unsigned message, unsigned
         }
         const unsigned frame = User::Parent(hwnd);
         if (frame) User::GetWindowText(frame, record->frame_title, sizeof record->frame_title);
+        const unsigned style = User::Style(hwnd);
+        record->scrolls = (style & (StyleHScroll | StyleVScroll)) != 0;
+        if (record->scrolls) User::SetStyleWords(hwnd, style & ~(StyleHScroll | StyleVScroll), false);
         return 0;
     }
     case 0x0002: // WM_DESTROY
@@ -372,6 +514,15 @@ unsigned Application::MdiClientMessage(unsigned hwnd, unsigned message, unsigned
                                     unsigned(area.right - area.left), unsigned(area.bottom - area.top), 0x14};
             Api("SetWindowPos", size);
         }
+        MdiScrollPost(hwnd);
+        return 0;
+    case WmMdiCalcChildScroll:
+        MdiScrollUpdate(hwnd, wp != 0);
+        return 0;
+    case WmHScroll:
+    case WmVScroll:
+        if (!record->scrolls) break;
+        MdiScroll(hwnd, message == WmVScroll ? 1 : 0, wp);
         return 0;
     case WmMdiCreate:
     {
@@ -458,6 +609,7 @@ unsigned Application::MdiClientMessage(unsigned hwnd, unsigned message, unsigned
         if (record->active == wp) record->active = 0;
         MdiRefreshMenu(*record);
         MdiActivate(*record, next);
+        MdiScrollPost(hwnd);
         return 0;
     }
     case WmMdiActivate:
@@ -511,17 +663,33 @@ unsigned Application::MdiClientMessage(unsigned hwnd, unsigned message, unsigned
         MdiComposeTitle(*record);
         return 0;
     case WmMdiTile:
-    {
-        const unsigned arguments[] = {hwnd, wp, 0, 0, 0};
-        return ArrangeApi("TileWindows", arguments);
-    }
     case WmMdiCascade:
     {
+        // The children get the whole area; the bars keep their range.
+        if (record->scrolls)
+        {
+            MdiScrollBusy(hwnd, true);
+            const unsigned hide[] = {hwnd, 3, 0};
+            Api("ShowScrollBar", hide);
+        }
         const unsigned arguments[] = {hwnd, wp, 0, 0, 0};
-        return ArrangeApi("CascadeWindows", arguments);
+        const unsigned result = message == WmMdiTile ? ArrangeApi("TileWindows", arguments)
+                                                     : ArrangeApi("CascadeWindows", arguments);
+        MdiScrollBusy(hwnd, false);
+        return result;
     }
     case WmMdiIconArrange:
-        return ArrangeIcons(hwnd);
+    {
+        if (!record->scrolls) return ArrangeIcons(hwnd);
+        // The bars that the other children need come first, then the icons
+        // find their places between them.
+        Send(hwnd, WmMdiCalcChildScroll, 1, 0);
+        MdiScrollBusy(hwnd, true);
+        const unsigned result = ArrangeIcons(hwnd);
+        MdiScrollBusy(hwnd, false);
+        Send(hwnd, WmMdiCalcChildScroll, 0, 0);
+        return result;
+    }
     case WmMdiSetMenu:
     {
         const unsigned frame = User::Parent(hwnd);
@@ -697,11 +865,15 @@ unsigned Application::DefMdiChildMessage(unsigned child, unsigned message, unsig
             return 0;
         }
         break;
+    case WmMove:
+        if (record && record->scrolls) MdiScrollPost(client);
+        break;
     case WmSize:
         // the maximized state of a child is the state of the frame
         // caption, so every size change rebuilds the title.
         if (record)
         {
+            if (record->scrolls) MdiScrollPost(client);
             const unsigned previous_maximized = record->maximized;
             if (wp == 2)
             {

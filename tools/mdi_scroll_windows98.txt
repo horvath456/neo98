@@ -1,0 +1,919 @@
+step no child
+client size 492 373
+client 492 373
+across none
+down none
+top none active none
+step one
+new move 24 53
+client 492 373
+across none
+down none
+one 20 30 220 180
+top one active one
+step two
+new move 104 103
+client 492 373
+across none
+down none
+one 20 30 220 180
+two 100 80 300 230
+top two active two
+step past the right edge
+two move 404 103
+client size 492 357
+client 492 357 across
+across 0 75 62 0
+down 0 44 45 0
+one 20 30 220 180
+two 400 80 600 230
+top two active two
+step further
+two move 604 103
+client 492 357 across
+across 0 100 62 0
+down 0 44 45 0
+one 20 30 220 180
+two 600 80 800 230
+top two active two
+step a line to the right
+client hscroll 0001
+two move 580 103
+one move 0 53
+client hscroll 0008
+client 492 357 across
+across -1 97 62 0
+down 0 44 45 0
+one -4 30 196 180
+two 576 80 776 230
+top two active two
+step a page to the right
+client hscroll 0003
+two move 292 103
+one move -288 53
+client hscroll 0008
+client 492 357 across
+across -37 61 62 0
+down 0 44 45 0
+one -292 30 -92 180
+two 288 80 488 230
+top two active two
+step a page to the left
+client hscroll 0002
+two move 588 103
+one move 8 53
+client hscroll 0008
+client 492 357 across
+across 0 98 62 0
+down 0 44 45 0
+one 4 30 204 180
+two 584 80 784 230
+top two active two
+step a line to the left
+client hscroll 0000
+client hscroll 0008
+client 492 357 across
+across 0 98 62 0
+down 0 44 45 0
+one 4 30 204 180
+two 584 80 784 230
+top two active two
+step the thumb at 100
+client hscroll 0004
+two move 292 103
+one move -288 53
+client hscroll 0008
+client 492 357 across
+across -37 61 62 0
+down 0 44 45 0
+one -292 30 -92 180
+two 288 80 488 230
+top two active two
+step the thumb dragged to 50
+client hscroll 0005
+client hscroll 0008
+client 492 357 across
+across -37 61 62 0
+down 0 44 45 0
+one -292 30 -92 180
+two 288 80 488 230
+top two active two
+step to the end
+client hscroll 0007
+client hscroll 0008
+client 492 357 across
+across -37 61 62 0
+down 0 44 45 0
+one -292 30 -92 180
+two 288 80 488 230
+top two active two
+step to the start
+client hscroll 0006
+two move 588 103
+one move 8 53
+client hscroll 0008
+client 492 357 across
+across 0 98 62 0
+down 0 44 45 0
+one 4 30 204 180
+two 584 80 784 230
+top two active two
+step back inside
+two move 104 103
+client size 492 373
+client 492 373
+across none
+down none
+one 4 30 204 180
+two 100 80 300 230
+top two active two
+step past the left edge
+one move -46 53
+client size 492 357
+client 492 357 across
+across -7 61 62 0
+down 0 44 45 0
+one -50 30 150 180
+two 100 80 300 230
+top two active two
+step a line to the left there
+client hscroll 0000
+two move 128 103
+one move -22 53
+client hscroll 0008
+client 492 357 across
+across -4 61 62 0
+down 0 44 45 0
+one -26 30 174 180
+two 124 80 324 230
+top two active two
+step to the start there
+client hscroll 0006
+two move 160 103
+one move 10 53
+client hscroll 0008
+client size 492 373
+client 492 373
+across none
+down none
+one 6 30 206 180
+two 156 80 356 230
+top two active two
+step past the lower edge
+one move 24 323
+client size 476 373
+client 476 373 down
+across 0 59 60 0
+down 0 57 45 0
+one 20 300 220 450
+two 156 80 356 230
+top two active two
+step a line down
+client vscroll 0001
+two move 160 79
+one move 24 299
+client vscroll 0008
+client 476 373 down
+across 0 59 60 0
+down 0 54 47 0
+one 20 276 220 426
+two 156 56 356 206
+top two active two
+step a page down
+client vscroll 0003
+two move 160 15
+one move 24 235
+client vscroll 0008
+client 476 373 down
+across 0 59 60 0
+down -1 46 47 0
+one 20 212 220 362
+two 156 -8 356 142
+top two active two
+step past both edges
+one move 404 323
+client size 476 357
+client 476 357 across down
+across 0 75 60 0
+down -1 57 45 0
+one 400 300 600 450
+two 156 -8 356 142
+top two active two
+step past all edges
+two move -26 3
+client 476 357 across down
+across -4 75 60 0
+down -3 57 45 0
+one 400 300 600 450
+two -30 -20 170 130
+top two active two
+step maximized
+one move 0 0
+client size 492 373
+client 492 373
+across none
+down none
+one -4 -23 496 377 maximized
+two -30 -20 170 130
+top one active one
+step restored
+one move 404 323
+client size 476 357
+client 476 357 across down
+across -4 75 60 0
+down -3 57 45 0
+one 400 300 600 450
+two -30 -20 170 130
+top one active one
+step minimized
+one move 0 349
+client 476 357 across down
+across -4 59 60 0
+down -3 47 45 0
+one 0 349 160 373 minimized
+two -30 -20 170 130
+top two active one
+step restored again
+one move 404 323
+client 476 357 across down
+across -4 75 60 0
+down -3 57 45 0
+one 400 300 600 450
+two -30 -20 170 130
+top one active one
+step hidden
+client 476 357 across down
+across -4 75 60 0
+down -3 57 45 0
+one 400 300 600 450
+two -30 -20 170 130
+top one active one
+step shown
+client 476 357 across down
+across -4 75 60 0
+down -3 57 45 0
+one 400 300 600 450
+two -30 -20 170 130
+top one active one
+step one inside
+one move 24 53
+client 476 357 across down
+across -4 59 60 0
+down -3 44 45 0
+one 20 30 220 180
+two -30 -20 170 130
+top one active one
+step two inside
+two move 104 103
+client size 492 373
+client 492 373
+across none
+down none
+one 20 30 220 180
+two 100 80 300 230
+top one active one
+step a small frame
+client size 242 173
+client size 226 157
+client 226 157 across down
+across 0 38 29 0
+down 0 29 20 0
+one 20 30 220 180
+two 100 80 300 230
+top one active one
+step a large frame
+client size 476 357
+client size 492 373
+client 492 373
+across none
+down none
+one 20 30 220 180
+two 100 80 300 230
+top one active one
+step just at the edge
+two move 296 103
+client 492 373
+across none
+down none
+one 20 30 220 180
+two 292 80 492 230
+top one active one
+step one pixel past it
+two move 297 103
+client size 492 357
+client 492 357 across
+across 0 62 62 0
+down 0 44 45 0
+one 20 30 220 180
+two 293 80 493 230
+top one active one
+step cascade
+client size 492 373
+two move 4 23
+one move 26 45
+client 492 373
+across 0 62 62 0
+down 0 44 45 0
+one 22 22 404 285
+two 0 0 382 263
+top one active one
+step past the right edge again
+two move 404 103
+client size 492 357
+client 492 357 across
+across 0 98 62 0
+down 0 44 45 0
+one 22 22 404 285
+two 400 80 782 343
+top one active one
+step two goes
+client size 492 373
+client 492 373
+across none
+down none
+one 22 22 404 285
+top one active one
+step one inside again
+one move 24 53
+client 492 373
+across none
+down none
+one 20 30 402 293
+top one active one
+step two again
+new move 1504 923
+client size 476 357
+client 476 357 across down
+across 0 213 60 0
+down 0 132 45 0
+one 20 30 402 293
+two 1500 900 1700 1050
+top two active two
+step far: a page to the right
+client hscroll 0003
+two move 1032 923
+one move -448 53
+client hscroll 0008
+client 476 357 across down
+across -57 154 60 0
+down 0 132 45 0
+one -452 30 -70 293
+two 1028 900 1228 1050
+top two active two
+step far: a second page to the right
+client hscroll 0003
+two move 560 923
+one move -920 53
+client hscroll 0008
+client 476 357 across down
+across -116 95 60 0
+down 0 132 45 0
+one -924 30 -542 293
+two 556 900 756 1050
+top two active two
+step far: a page to the left
+client hscroll 0002
+two move 1032 923
+one move -448 53
+client hscroll 0008
+client 476 357 across down
+across -57 154 60 0
+down 0 132 45 0
+one -452 30 -70 293
+two 1028 900 1228 1050
+top two active two
+step far: a line to the left
+client hscroll 0000
+two move 1056 923
+one move -424 53
+client hscroll 0008
+client 476 357 across down
+across -54 157 60 0
+down 0 132 45 0
+one -428 30 -46 293
+two 1052 900 1252 1050
+top two active two
+step far: the thumb at 20
+client hscroll 0004
+two move 896 923
+one move -584 53
+client hscroll 0008
+client 476 357 across down
+across -74 137 60 0
+down 0 132 45 0
+one -588 30 -206 293
+two 892 900 1092 1050
+top two active two
+step far: the thumb at 0
+client hscroll 0004
+client hscroll 0008
+client 476 357 across down
+across -74 137 60 0
+down 0 132 45 0
+one -588 30 -206 293
+two 892 900 1092 1050
+top two active two
+step far: the thumb dragged
+client hscroll 0005
+client hscroll 0008
+client 476 357 across down
+across -74 137 60 0
+down 0 132 45 0
+one -588 30 -206 293
+two 892 900 1092 1050
+top two active two
+step far: to the end
+client hscroll 0007
+two move 272 923
+one move -1208 53
+client hscroll 0008
+client 476 357 across down
+across -152 59 60 0
+down 0 132 45 0
+one -1212 30 -830 293
+two 268 900 468 1050
+top two active two
+step far: to the start
+client hscroll 0006
+two move 1488 923
+one move 8 53
+client hscroll 0008
+client 476 357 across down
+across 0 211 60 0
+down 0 132 45 0
+one 4 30 386 293
+two 1484 900 1684 1050
+top two active two
+step far: a page down
+client vscroll 0003
+two move 1488 571
+one move 8 -299
+client vscroll 0008
+client 476 357 across down
+across 0 211 60 0
+down -41 88 45 0
+one 4 -322 386 -59
+two 1484 548 1684 698
+top two active two
+step far: a second page down
+client vscroll 0003
+two move 1488 219
+one move 8 -651
+client vscroll 0008
+client 476 357 across down
+across 0 211 60 0
+down -85 44 45 0
+one 4 -674 386 -411
+two 1484 196 1684 346
+top two active two
+step far: a page up
+client vscroll 0002
+two move 1488 571
+one move 8 -299
+client vscroll 0008
+client 476 357 across down
+across 0 211 60 0
+down -41 88 45 0
+one 4 -322 386 -59
+two 1484 548 1684 698
+top two active two
+step far: a line up
+client vscroll 0000
+two move 1488 595
+one move 8 -275
+client vscroll 0008
+client 476 357 across down
+across 0 211 60 0
+down -38 91 45 0
+one 4 -298 386 -35
+two 1484 572 1684 722
+top two active two
+step far: the thumb at 9
+client vscroll 0004
+two move 1488 523
+one move 8 -347
+client vscroll 0008
+client 476 357 across down
+across 0 211 60 0
+down -47 82 45 0
+one 4 -370 386 -107
+two 1484 500 1684 650
+top two active two
+step without the end: a line to the right
+client hscroll 0001
+two move 1464 523
+one move -16 -347
+client 476 357 across down
+across 0 211 60 3
+down -47 82 45 0
+one -20 -370 362 -107
+two 1460 500 1660 650
+top two active two
+step without the end: another
+client hscroll 0001
+two move 1440 523
+one move -40 -347
+client 476 357 across down
+across 0 211 60 6
+down -47 82 45 0
+one -44 -370 338 -107
+two 1436 500 1636 650
+top two active two
+step without the end: a page to the right
+client hscroll 0003
+two move 968 523
+one move -512 -347
+client 476 357 across down
+across 0 211 60 65
+down -47 82 45 0
+one -516 -370 -134 -107
+two 964 500 1164 650
+top two active two
+step without the end: a line to the left
+client hscroll 0000
+two move 992 523
+one move -488 -347
+client 476 357 across down
+across 0 211 60 62
+down -47 82 45 0
+one -492 -370 -110 -107
+two 988 500 1188 650
+top two active two
+step the end
+client hscroll 0008
+client 476 357 across down
+across -62 149 60 0
+down -47 82 45 0
+one -492 -370 -110 -107
+two 988 500 1188 650
+top two active two
+step far: hidden
+client 476 357 across down
+across -62 149 60 0
+down -47 82 45 0
+one -492 -370 -110 -107
+two 988 500 1188 650
+top two active two
+step far: one moves
+one move 34 63
+client size 492 373
+client 492 373
+across none
+down none
+one 30 40 412 303
+two 988 500 1188 650
+top two active two
+step far: shown
+client 492 373
+across none
+down none
+one 30 40 412 303
+two 988 500 1188 650
+top two active two
+step far: one moves again
+one move 24 53
+client size 476 357
+client 476 357 across down
+across 0 149 60 0
+down 0 82 45 0
+one 20 30 402 293
+two 988 500 1188 650
+top two active two
+step tile
+client size 492 373
+two move 4 23
+one move 250 23
+client 492 373
+across 0 149 60 0
+down 0 82 45 0
+one 246 0 492 373
+two 0 0 246 373
+top two active two
+step out again
+two move 704 103
+client size 476 357
+client 476 357 across down
+across 0 119 60 0
+down 0 57 45 0
+one 246 0 492 373
+two 700 80 946 453
+top two active two
+step arrange the icons
+client 476 357 across down
+across 0 119 60 0
+down 0 57 45 0
+one 246 0 492 373
+two 700 80 946 453
+top two active two
+step out: one minimized
+one move 0 349
+client 476 357 across down
+across 0 119 60 0
+down 0 57 45 0
+one 0 349 160 373 minimized
+two 700 80 946 453
+top two active two
+step out: a page to the right
+client hscroll 0003
+two move 232 103
+one move -472 349
+client hscroll 0008
+client 476 357 across down
+across -59 59 60 0
+down 0 57 45 0
+one -472 349 -312 373 minimized
+two 228 80 474 453
+top two active two
+step out: arrange the icons
+client size 476 373
+one move 0 349
+client 476 373 down
+across 0 59 60 0
+down 0 57 45 0
+one 0 349 160 373 minimized
+two 228 80 474 453
+top two active two
+step out: the next
+client 476 373 down
+across 0 59 60 0
+down 0 57 45 0
+one 0 349 160 373 minimized
+two 228 80 474 453
+top one active one
+step one bar only
+client size 492 373
+client 492 373
+across none
+down none
+top none active none
+step one
+new move 404 323
+client size 476 357
+client 476 357 across down
+across 0 75 60 0
+down 0 57 47 0
+one 400 300 600 450
+top one active one
+step one bar only: past the right edge
+one move 404 53
+client size 492 357
+client 492 357 across
+across 0 75 62 0
+down 0 44 45 0
+one 400 30 600 180
+top one active one
+step one bar only: past the lower edge
+one move 24 323
+client size 476 373
+client 476 373 down
+across 0 59 60 0
+down 0 57 45 0
+one 20 300 220 450
+top one active one
+step one bar only: inside
+one move 24 53
+client size 492 373
+client 492 373
+across none
+down none
+one 20 30 220 180
+top one active one
+step the other bar only
+client size 492 373
+client 492 373
+across none
+down none
+top none active none
+step one
+new move 24 323
+client size 476 373
+client 476 373 down
+across 0 61 62 0
+down 0 57 47 0
+one 20 300 220 450
+top one active one
+step the other bar only: past the right edge
+one move 404 53
+client size 492 357
+client 492 357 across
+across 0 75 60 0
+down 0 44 45 0
+one 400 30 600 180
+top one active one
+step no bars
+client size 492 373
+client 492 373
+across none
+down none
+top none active none
+step one
+new move 404 323
+client 492 373
+across none
+down none
+one 400 300 600 450
+top one active one
+step many
+client size 492 373
+client 492 373
+across none
+down none
+top none active none
+step many: one
+new move 4 23
+client 492 373
+across none
+down none
+one 0 0 200 150
+top one active one
+step many: two
+new move 24 43
+client 492 373
+across none
+down none
+one 0 0 200 150
+two 20 20 220 170
+top two active two
+step many: three
+new move 44 63
+client 492 373
+across none
+down none
+one 0 0 200 150
+two 20 20 220 170
+three 40 40 240 190
+top three active three
+step three: side by side
+three move 4 23
+two move 168 23
+one move 332 23
+client 492 373
+across none
+down none
+one 328 0 492 373
+two 164 0 328 373
+three 0 0 164 373
+top three active three
+step three: one above the other
+two move 4 147
+one move 4 271
+client 492 373
+across none
+down none
+one 0 248 492 372
+two 0 124 492 248
+three 0 0 492 124
+top three active three
+step many: four
+new move 64 83
+client 492 373
+across none
+down none
+one 0 248 492 372
+two 0 124 492 248
+three 0 0 492 124
+four 60 60 260 210
+top four active four
+step many: five
+new move 604 103
+client size 476 357
+client 476 357 across down
+across 0 100 60 0
+down 0 47 45 0
+one 0 248 492 372
+two 0 124 492 248
+three 0 0 492 124
+four 60 60 260 210
+five 600 80 800 230
+top five active five
+step five: cascade
+client size 492 373
+one move 4 23
+two move 26 45
+three move 48 67
+four move 70 89
+five move 92 111
+client 492 373
+across 0 100 60 0
+down 0 47 45 0
+one 0 0 382 263
+two 22 22 404 285
+three 44 44 426 307
+four 66 66 448 329
+five 88 88 470 351
+top five active five
+step five: side by side
+five move 4 23
+four move 4 209
+three move 250 23
+two move 250 147
+one move 250 271
+client 492 373
+across 0 100 60 0
+down 0 47 45 0
+one 246 248 492 372
+two 246 124 492 248
+three 246 0 492 124
+four 0 186 246 372
+five 0 0 246 186
+top five active five
+step five: one above the other
+client 492 373
+across 0 100 60 0
+down 0 47 45 0
+one 246 248 492 372
+two 246 124 492 248
+three 246 0 492 124
+four 0 186 246 372
+five 0 0 246 186
+top five active five
+step five: one goes out
+one move 904 723
+client size 476 357
+client 476 357 across down
+across 0 144 60 0
+down 0 103 45 0
+one 900 700 1146 824
+two 246 124 492 248
+three 246 0 492 124
+four 0 186 246 372
+five 0 0 246 186
+top five active five
+step five: two minimized
+two move 0 349
+client 476 357 across down
+across 0 144 60 0
+down 0 103 45 0
+one 900 700 1146 824
+two 0 349 160 373 minimized
+three 246 0 492 124
+four 0 186 246 372
+five 0 0 246 186
+top five active five
+step five: three minimized
+three move 160 349
+client 476 357 across down
+across 0 144 60 0
+down 0 103 45 0
+one 900 700 1146 824
+two 0 349 160 373 minimized
+three 160 349 320 373 minimized
+four 0 186 246 372
+five 0 0 246 186
+top five active five
+step five: four minimized
+four move 320 349
+client 476 357 across down
+across 0 144 60 0
+down 0 103 45 0
+one 900 700 1146 824
+two 0 349 160 373 minimized
+three 160 349 320 373 minimized
+four 320 349 480 373 minimized
+five 0 0 246 186
+top five active five
+step five: five minimized
+five move 0 325
+client 476 357 across down
+across 0 144 60 0
+down 0 103 45 0
+one 900 700 1146 824
+two 0 349 160 373 minimized
+three 160 349 320 373 minimized
+four 320 349 480 373 minimized
+five 0 325 160 349 minimized
+top one active one
+step five: the icons
+client 476 357 across down
+across 0 144 60 0
+down 0 103 45 0
+one 900 700 1146 824
+two 0 349 160 373 minimized
+three 160 349 320 373 minimized
+four 320 349 480 373 minimized
+five 0 325 160 349 minimized
+top one active one
+step five: one comes back
+one move 14 33
+client size 492 373
+client 492 373
+across none
+down none
+one 10 10 256 134
+two 0 349 160 373 minimized
+three 160 349 320 373 minimized
+four 320 349 480 373 minimized
+five 0 325 160 349 minimized
+top one active one
+step five: the function with a list
+one move 4 23
+client 492 373
+across none
+down none
+one 0 0 492 349
+two 0 349 160 373 minimized
+three 160 349 320 373 minimized
+four 320 349 480 373 minimized
+five 0 325 160 349 minimized
+top one active one
+done

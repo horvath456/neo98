@@ -293,6 +293,7 @@ bool ShowWindow(HWND, int command, bool defer_geometry = false);
 bool MoveWindow(HWND, int x, int y, int width, int height, bool defer_geometry = false);
 void FinishWindowPositions();
 bool GetClientRect(HWND, Gdi::RECT *);
+bool GetWholeClientRect(HWND, Gdi::RECT *); // without the window's scroll bars
 bool AdjustWindowRect(Gdi::RECT *, unsigned style, unsigned menu, unsigned extended);
 bool GetWindowRect(HWND, Gdi::RECT *);
 // Whether a minimized window comes back to its place the next time it is

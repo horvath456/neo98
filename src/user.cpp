@@ -3894,6 +3894,22 @@ HWND MinimizeInsertAfter(HWND h)
     }
     return after;
 }
+// The client area as it would be without the scroll bars of the window: that
+// is where its minimized children stand (tools/mdi_scroll_fixture.c).
+static Gdi::RECT WholeClient(const Window &w)
+{
+    auto area = Client(w);
+    if (w.nonclient_flags & 2) area.right += settings.Word(0x2e2);
+    if (w.nonclient_flags & 4) area.bottom += settings.Word(0x2e4);
+    return area;
+}
+bool GetWholeClientRect(HWND h, Gdi::RECT *out)
+{
+    const auto *w = Find(h);
+    if (!w || !out) return false;
+    *out = WholeClient(*w);
+    return true;
+}
 bool SetShowState(HWND h, int command, Gdi::RECT &target)
 {
     auto *w = Find(h);
@@ -3921,7 +3937,7 @@ bool SetShowState(HWND h, int command, Gdi::RECT &target)
                 if ((w->style & 0xc0000000u) == 0x40000000u)
                     if (const auto *parent = Find(w->parent))
                     {
-                        const auto area = Client(*parent);
+                        const auto area = WholeClient(*parent);
                         const int dx = settings.Word(0x33c), dy = settings.Word(0x33e);
                         int x = 0, y = area.bottom - cy;
                         for (unsigned attempts = 0; attempts < MaxWindows && dx > 0 && dy > 0; ++attempts)

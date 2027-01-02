@@ -47,7 +47,7 @@ unsigned Application::ArrangeIcons(unsigned parent)
     unsigned windows[User::WindowCapacity], count = 0;
     if (!User::WindowSnapshot(parent, windows, User::WindowCapacity, count)) { last_error = 8; return 0; }
     Gdi::RECT area = {};
-    User::GetClientRect(parent, &area);
+    User::GetWholeClientRect(parent, &area);
     const int dx = int(SystemMetric(MetricCxMinSpacing)), dy = int(SystemMetric(MetricCyMinSpacing));
     const int cx = int(SystemMetric(MetricCxMinimized)), cy = int(SystemMetric(MetricCyMinimized));
     if (dx <= 0 || dy <= 0) { last_error = 87; return 0; }
@@ -150,12 +150,16 @@ unsigned Application::ArrangeWindows(bool cascade, const unsigned *a)
         last_error = 8;
         return 0;
     }
-    // and Windows 98 walk the list backwards, so the window at the top of
-    // the Z-order is placed last and keeps the top.
+    // A cascade walks the list backwards, so the window at the top of the
+    // Z-order is placed last and lies in front of the others. Tiles begin with
+    // the top window, in the left upper corner (tools/mdi_scroll_fixture.c).
     unsigned taking[User::WindowCapacity], flags[User::WindowCapacity], n = 0;
-    for (unsigned i = count; i--;)
+    for (unsigned k = 0; k < count; ++k)
     {
+        const unsigned i = cascade ? count - 1 - k : k;
         unsigned position = 0;
+        // The snapshot has the windows inside the children too.
+        if (!(children && list) && parent != User::GetDesktopWindow() && User::Parent(windows[i]) != parent) continue;
         if (!ArrangeCandidate(windows[i], how, position)) continue;
         taking[n] = windows[i];
         flags[n] = position;

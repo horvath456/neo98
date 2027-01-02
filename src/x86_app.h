@@ -1579,6 +1579,9 @@ private:
         unsigned decorated_menu = 0, decorated_child = 0, decorated_system = 0;
         unsigned removing_child = 0;
         bool separator = false, composing = false, composing_menu = false;
+        // Created with WS_HSCROLL or WS_VSCROLL; a WM_MDICALCCHILDSCROLL is
+        // in the queue; the client moves its children itself.
+        bool scrolls = false, scroll_posted = false, scroll_busy = false;
         char frame_title[128] = {};
     };
     MdiClient mdi_clients[MdiClientCapacity] = {};
@@ -1590,6 +1593,10 @@ private:
     void MdiComposeMenu(MdiClient &);
     void MdiActivate(MdiClient &, unsigned child);
     void MdiChildGeometry(unsigned hwnd, unsigned *create);
+    void MdiScrollPost(unsigned client);
+    void MdiScrollUpdate(unsigned client, bool without_icons);
+    void MdiScroll(unsigned client, unsigned bar, unsigned wp);
+    void MdiScrollBusy(unsigned client, bool busy);
     unsigned MdiClientMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp);
     unsigned DefFrameMessage(unsigned frame, unsigned client, unsigned message, unsigned wp, unsigned lp);
     unsigned DefMdiChildMessage(unsigned child, unsigned message, unsigned wp, unsigned lp);

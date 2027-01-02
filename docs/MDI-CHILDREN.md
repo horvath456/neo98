@@ -1,4 +1,4 @@
-# Child windows that are minimized, and whose turn it is
+# Child windows: minimized ones, whose turn it is, and the bars that scroll them
 
 Measured with `tools/minimized_child_fixture.c` in Windows 98 SE under QEMU
 (`tools/minimized_child_windows98.txt`, `tools/test_minimized_child_host.py`).
@@ -36,6 +36,40 @@ The windows inside a program's window, MDI children and others, are in
   that was active goes to the bottom; the way back takes the one at the bottom
   and leaves it at the top.
 - `WM_MDIACTIVATE` for the child that is active already does nothing.
+
+## The scroll bars of the client
+
+Measured with `tools/mdi_scroll_fixture.c` (`tools/mdi_scroll_windows98.txt`,
+`tools/test_mdi_scroll_host.py`).
+
+- An MDI client created with `WS_HSCROLL` or `WS_VSCROLL`, either one is
+  enough, loses both styles when it is created and shows both bars by need.
+  Without these styles it never has one.
+- It shows the bar of a direction in which a visible child reaches past its
+  area, by one point or more. A bar takes room from the other direction, which
+  may need its bar then. With a maximized child there is none.
+- A move or a new size of a child or of the client posts
+  `WM_MDICALCCHILDSCROLL` (3Fh) to the client, one at a time; the bars change
+  when it is handled. Hiding or showing a child posts none.
+- The range counts in steps of eight points, from the left edge of the first
+  child (or 0) to the right edge of the last one (or the page less one). The
+  page is the area. After a measurement the position is 0.
+- A line is 24 points, a page the area less eight, the thumb counts when it is
+  let go. The children move with `ScrollWindow`; the range is measured anew at
+  `SB_ENDSCROLL`, so a bar that is no longer needed goes then.
+- Minimized children stand in the area without the bars, and may be under one.
+- `WM_MDITILE` and `WM_MDICASCADE` hide the bars first. `WM_MDIICONARRANGE`
+  measures without the minimized children (`wParam` 1), arranges them and
+  measures again.
+
+Right after a change of the bars Windows 98 often has the page of the area
+before it, until the next scrolling. Neo98 has that of the area now.
+
+## Tiles and cascades
+
+`TileWindows` and `WM_MDITILE` begin with the window on top, in the left upper
+corner, and go down the columns. `CascadeWindows` and `WM_MDICASCADE` begin
+with the one at the bottom, so that the one on top lies in front.
 
 ## The system menu
 
