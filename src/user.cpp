@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win98_draw_text_gdi.h"
+#include "win98_cjk_font.h"
 #include "user.h"
 #include "user_modal_paint.h"
 #include "win98_mouse_acceleration.h"
@@ -6314,6 +6315,7 @@ bool ReplaceEditSelection(HWND h,const char *text,unsigned length,bool undo)
         if(i<e.SelectionStart()||i>=e.SelectionEnd())kept+=e.Data()[i]=='\n'?2:1;
     unsigned available=w->edit_limit>kept?w->edit_limit-kept:0, count=0;
     while(count<length){const unsigned bytes=text[count]=='\n'?2:1;if(bytes>available)break;available-=bytes;++count;}
+    if(count<length)count=Win98CjkFont::SnapDbcsCut(text,count,length);
     count=e.FitInsertion(text,count,(w->style&4u)!=0,(w->style&0x80u)||(w->style&0x100000u),(w->style&0x40u)||(w->style&0x200000u));
     const bool truncated=count<length;
     char *folded=(w->style&0x18u)&&count?new char[count]:nullptr;
@@ -6384,7 +6386,7 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
     // and in byte +38h of the edit record. Every path that changes text tests
     // it first and does nothing when set. Copying and selecting stay allowed.
     const bool readonly=(w->style&0x800u)!=0;
-    auto input=[&](const char*text,unsigned count){if(readonly)return false;unsigned kept=e.Length()-(e.SelectionEnd()-e.SelectionStart());unsigned available=w->edit_limit>kept?w->edit_limit-kept:0;if(count>available)count=available;return e.Insert(text,count);};
+    auto input=[&](const char*text,unsigned count){if(readonly)return false;unsigned kept=e.Length()-(e.SelectionEnd()-e.SelectionStart());unsigned available=w->edit_limit>kept?w->edit_limit-kept:0;if(count>available)count=Win98CjkFont::SnapDbcsCut(text,available,count);return e.Insert(text,count);};
     switch(msg) {
     // EM_SETREADONLY. hands the style helper the code 508h
     // with wParam, mirrors the same bit into byte +38h of the edit record,

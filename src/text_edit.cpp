@@ -52,7 +52,8 @@ void TextEdit::Reset(const char *source)
     length = 0;
     unsigned wanted = 0;
     while (source[wanted] && wanted < limit) ++wanted;
-    if (!Reserve(wanted)) { if (!Reserve(0)) return; wanted = capacity - 1; }
+    if (source[wanted]) wanted = Win98CjkFont::SnapDbcsCut(source, wanted, wanted + 1);
+    if (!Reserve(wanted)) { if (!Reserve(0)) return; wanted = Win98CjkFont::SnapDbcsCut(source, capacity - 1, wanted); }
     while (length < wanted) { text[length] = source[length]; ++length; }
     text[length] = 0; cursor = anchor = 0; first_line = horizontal = 0; preferred_x = -1; can_undo = trailing_affinity = false;
     Layout();
@@ -149,7 +150,8 @@ unsigned TextEdit::FitInsertion(const char *input, unsigned count, bool multilin
 {
     if ((!multiline && horizontal_scroll) || (multiline && vertical_scroll)) return count;
     const unsigned first=SelectionStart(), last=SelectionEnd(), kept=length-(last-first);
-    if(count>Capacity-1-kept)count=Capacity-1-kept;
+    const unsigned orig=count;
+    if(count>Capacity-1-kept)count=Win98CjkFont::SnapDbcsCut(input,Capacity-1-kept,orig);
     if(!multiline){
         auto fits=[&](unsigned n){
             int pixels=0;
@@ -160,7 +162,7 @@ unsigned TextEdit::FitInsertion(const char *input, unsigned count, bool multilin
         };
         unsigned lo=0,hi=count;
         while(lo<hi){const unsigned mid=lo+(hi-lo+1)/2;if(fits(mid))lo=mid;else hi=mid-1;}
-        return lo;
+        return lo<count?Win98CjkFont::SnapDbcsCut(input,lo,orig):lo;
     }
     auto *combined=new char[kept+count+1];
     if(!combined)return 0;

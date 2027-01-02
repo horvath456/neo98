@@ -2,6 +2,7 @@
 #include "win98_draw_text.h"
 #include "win98_draw_text_gdi.h"
 #include "win98_draw_caption.h"
+#include "win98_cjk_font.h"
 namespace X86 {
 unsigned Application::DrawTextApi(ApiName name,const unsigned *a)
 {
@@ -36,10 +37,16 @@ unsigned Application::DrawTextApi(ApiName name,const unsigned *a)
     if(count==65535){const char*s=ReadString(a[1]);length=strlen(s);if(length>=sizeof text){last_error=50;return 0;}memcpy(text,s,length);}
     else if(count){if(count>=sizeof text){last_error=50;return 0;}if(!Read(a[1],text,count))return 0;if(virtual_memory.Access(a[1]+count,1,false))Read(a[1]+count,text+count,1);}
     Win98DrawTextGdi::Environment e{last_error,a[0]};
-    Gdi::TEXTMETRICA check={};if(count&&Gdi::GetTextMetricsA(a[0],&check)&&
-        (check.tmCharSet==128||check.tmCharSet==129||check.tmCharSet==130||check.tmCharSet==134||check.tmCharSet==136)){last_error=50;return 0;}
     int saved=Gdi::SaveDC(a[0]);if(!saved)return 0;
     if(!(flags&0x100))Gdi::IntersectClipRect(a[0],r.left,r.top,r.right,r.bottom);
+    auto end_ellipsis=[&](char *buf,unsigned &len,unsigned cap,int width,int overhang){
+        unsigned kept=len;
+        if(!Win98Caption::EllipsisFit(e,buf,kept,width,overhang))return true;
+        kept=Win98CjkFont::SnapDbcsCut(buf,kept,len);
+        if(!kept)kept=(len>=2&&Win98CjkFont::Pair(static_cast<unsigned char>(buf[0]),static_cast<unsigned char>(buf[1])))?2u:1u;
+        if(kept+4>cap)return false;
+        buf[kept]='.';buf[kept+1]='.';buf[kept+2]='.';buf[kept+3]=0;len=kept+3;return true;
+    };
     // USER fit and1224:132F/1395 end-ellipsis assembly, which serves the end
     // and the word ellipsis alike. This bounded adapter supports NOPREFIX;
     // path ellipsis remains absent. A single line takes the ellipsis here;
@@ -57,7 +64,7 @@ unsigned Application::DrawTextApi(ApiName name,const unsigned *a)
         Gdi::TEXTMETRICA font{};Gdi::GetTextMetricsA(a[0],&font);
         const int width=W(r.right-r.left-(p?p->left+p->right:0));
         char fitted[sizeof text]={};memcpy(fitted,shown,shown_length);unsigned fitted_length=shown_length;
-        if(!Win98Caption::EndEllipsis(e,fitted,fitted_length,sizeof fitted,width,font.tmOverhang)){
+        if(!end_ellipsis(fitted,fitted_length,sizeof fitted,width,font.tmOverhang)){
             Gdi::RestoreDC(a[0],saved);last_error=50;return 0;
         }
         if(fitted_length==shown_length&&!memcmp(fitted,shown,shown_length))flags&=~0x48000u;
@@ -66,7 +73,7 @@ unsigned Application::DrawTextApi(ApiName name,const unsigned *a)
     if((flags&0x48000)&&(flags&0x20)){
         Gdi::TEXTMETRICA font{};Gdi::GetTextMetricsA(a[0],&font);
         int width=W(r.right-r.left-(p?p->left+p->right:0));
-        if(!Win98Caption::EndEllipsis(e,text,length,sizeof text,width,font.tmOverhang)){
+        if(!end_ellipsis(text,length,sizeof text,width,font.tmOverhang)){
             Gdi::RestoreDC(a[0],saved);last_error=50;return 0;
         }
     }

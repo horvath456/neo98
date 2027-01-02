@@ -22,6 +22,23 @@ inline bool Pair(unsigned char lead, unsigned char trail) {
     return page.Multibyte() && page.Lead(lead) && trail != 0;
 }
 
+// Snap a truncation length down by 1 byte if cutting at count would split a
+// DBCS (lead, trail) pair present in text[0..total).
+inline U SnapDbcsCut(const char *text, U count, U total) {
+    if (!text || !count || count >= total || !page.Multibyte()) return count;
+    U i = 0;
+    while (i < count) {
+        if (Pair(static_cast<unsigned char>(text[i]),
+                 static_cast<unsigned char>(text[i + 1]))) {
+            if (i + 2 > count) return i;
+            i += 2;
+        } else {
+            ++i;
+        }
+    }
+    return count;
+}
+
 // Convert one UTF-16 code unit into the guest ANSI code page, emitting two
 // bytes for DBCS characters when a CJK NLS table is active.
 inline bool AppendAnsi(char *out, U &written, U capacity, U code) {
