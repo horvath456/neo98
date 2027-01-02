@@ -34,8 +34,33 @@ unsigned Application::LcMapStringApi(const unsigned *a)
         return 0;
     struct Guest : CharacterTypeEnvironment
     {
+        unsigned page = 1252;
         explicit Guest(Application &a) : CharacterTypeEnvironment(a) {}
-        unsigned LocaleNumber(unsigned) { return app.nls_system->locale.number; }
+        unsigned LookupLocale(unsigned lcid)
+        {
+            if (lcid == SystemLocale())
+                return CharacterTypeEnvironment::LookupLocale(lcid);
+            const char *id = Win98Locale::SystemInfo(lcid, 1), *cp = Win98Locale::SystemInfo(lcid, 0x1004);
+            if (!id || !cp || Win98SystemLocale::ParseHex(id) != lcid)
+                return 0;
+            page = Win98SystemLocale::ParseDecimal(cp);
+            return tables.CodePage(page) ? (0xfff00000u | lcid) : 0;
+        }
+        const Win98Nls::Table *Table(unsigned descriptor)
+        {
+            return (descriptor & 0xfff00000u) == 0xfff00000u ? tables.CodePage(page)
+                                                             : CharacterTypeEnvironment::Table(descriptor);
+        }
+        bool Multibyte(unsigned descriptor)
+        {
+            const auto *t = Table(descriptor);
+            return t && t->Multibyte();
+        }
+        unsigned LocaleNumber(unsigned descriptor)
+        {
+            return (descriptor & 0xfff00000u) == 0xfff00000u ? (descriptor & 0xfffffu)
+                                                             : app.nls_system->locale.number;
+        }
         unsigned CaseByte(unsigned descriptor, bool lower, unsigned c)
         {
             const auto *t = Table(descriptor);
@@ -47,7 +72,11 @@ unsigned Application::LcMapStringApi(const unsigned *a)
             const auto *t = Table(descriptor);
             return t ? t->Half(t->Offset(lower ? 7 : 6) + index * 2) : 0;
         }
-        bool Lead(unsigned descriptor, unsigned c) { return LocaleLead(descriptor, c); }
+        bool Lead(unsigned descriptor, unsigned c)
+        {
+            const auto *t = Table(descriptor);
+            return t && t->Lead(c);
+        }
         // A page of the destination that is not there raises an access
         // violation in the program, as the store of Windows' KERNEL32 does
         // (GateAccessViolation); the call writes nothing more then.
@@ -99,6 +128,7 @@ unsigned Application::LcMapStringApi(const unsigned *a)
             bool Backward(unsigned) {return order.backwards;}
             void Unsupported(const char *what) {app.Fail(what);}
         } sort(*this);
+        sort.page = e.page;
         const auto *table=sort.Table(descriptor);
         if(!table || !sort.order.Load(table,resolved)) {
             Fail("LCMapStringA sort/removal locale provider is not installed");return 0;
@@ -124,7 +154,10 @@ unsigned Application::LcMapStringApi(const unsigned *a)
             return t ? t->Half(t->Offset(index) + entry * 2) : 0;
         }
         bool Multibyte(unsigned descriptor) { return e.Multibyte(descriptor); }
-        unsigned CodePage(unsigned) { return app.nls_system->locale.page; }
+        unsigned CodePage(unsigned descriptor)
+        {
+            return (descriptor & 0xfff00000u) == 0xfff00000u ? e.page : app.nls_system->locale.page;
+        }
         unsigned Read8(unsigned address) { return e.Read8(address); }
         void Write8(unsigned address, unsigned value) { e.Write8(address, value); }
         void Error(unsigned value) { app.last_error = value; }

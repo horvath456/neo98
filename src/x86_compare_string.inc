@@ -17,7 +17,7 @@ unsigned Application::CompareStringApi(const unsigned*a,bool *fault) {
   const Win98SortOrder::Order *order=nullptr;
   E(Application&a,bool *f):CharacterTypeEnvironment(a),fault(f){}
   unsigned LookupLocale(unsigned lcid) {
-   if(lcid==0x409)return CharacterTypeEnvironment::LookupLocale(lcid);
+   if(lcid==SystemLocale())return CharacterTypeEnvironment::LookupLocale(lcid);
    const char *id=Win98Locale::SystemInfo(lcid,1),*cp=Win98Locale::SystemInfo(lcid,0x1004);
    if(!id||!cp||Win98SystemLocale::ParseHex(id)!=lcid)return 0;
    // The weights of the locale's ANSI code page, out of that page's file
@@ -39,6 +39,8 @@ unsigned Application::CompareStringApi(const unsigned*a,bool *fault) {
    return (descriptor&0xfff00000u)==0xfff00000u?tables.CodePage(page):CharacterTypeEnvironment::Table(descriptor);
   }
   static bool Own(unsigned descriptor){return (descriptor&0xfff00000u)==0xfff00000u;}
+  bool Multibyte(unsigned descriptor){const auto *t=Table(descriptor);return t&&t->Multibyte();}
+  bool LocaleLead(unsigned descriptor,unsigned byte){const auto *t=Table(descriptor);return t&&t->Lead(byte);}
   bool Backward(unsigned descriptor){return Own(descriptor)&&order->backwards;}
   bool Compressions(unsigned descriptor){return Own(descriptor)&&order->compressing;}
   bool Doubled(unsigned descriptor){return Compressions(descriptor)&&order->doubling;}
