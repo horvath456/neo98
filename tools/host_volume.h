@@ -1000,9 +1000,38 @@ class Drive final : public Volume::Backend
     static std::string Leaf(const char *absolute)
     {
         std::string text = absolute ? absolute : "";
-        while (!text.empty() && (text.back() == '\\' || text.back() == '/'))
-            text.pop_back();
-        const auto slash = text.find_last_of("\\/");
+        auto trim_slash = [&]() {
+            while (!text.empty())
+            {
+                size_t last = std::string::npos;
+                for (size_t i = 0; i < text.size(); ++i)
+                {
+                    if (i + 1 < text.size() && Win98CjkFont::Pair((unsigned char)text[i], (unsigned char)text[i + 1]))
+                    {
+                        ++i;
+                        continue;
+                    }
+                    if (text[i] == '\\' || text[i] == '/')
+                        last = i;
+                }
+                if (last == text.size() - 1)
+                    text.pop_back();
+                else
+                    break;
+            }
+        };
+        trim_slash();
+        size_t slash = std::string::npos;
+        for (size_t i = 0; i < text.size(); ++i)
+        {
+            if (i + 1 < text.size() && Win98CjkFont::Pair((unsigned char)text[i], (unsigned char)text[i + 1]))
+            {
+                ++i;
+                continue;
+            }
+            if (text[i] == '\\' || text[i] == '/')
+                slash = i;
+        }
         return slash == std::string::npos ? text : text.substr(slash + 1);
     }
     int Handle(const std::string &path, bool write)
@@ -1150,7 +1179,12 @@ class Drive final : public Volume::Backend
     {
         std::string host = root, inside, part;
         for (size_t at = 0; at <= relative.size(); ++at)
-            if (at == relative.size() || relative[at] == '\\')
+            if (at + 1 < relative.size() && Win98CjkFont::Pair((unsigned char)relative[at], (unsigned char)relative[at + 1]))
+            {
+                part += relative[at];
+                part += relative[++at];
+            }
+            else if (at == relative.size() || relative[at] == '\\')
             {
                 if (!part.empty())
                 {
@@ -1622,7 +1656,15 @@ class Drive final : public Volume::Backend
                 ++p;
             std::string part;
             while (*p && *p != '\\' && *p != '/')
+            {
+                if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+                {
+                    part += *p++;
+                    part += *p++;
+                    continue;
+                }
                 part += *p++;
+            }
             if (part.empty())
                 break;
             const char *rest = p;
@@ -1697,7 +1739,15 @@ class Drive final : public Volume::Backend
                 break;
             std::string part;
             while (*p && *p != '\\' && *p != '/')
+            {
+                if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+                {
+                    part += *p++;
+                    part += *p++;
+                    continue;
+                }
                 part += *p++;
+            }
             if (!folder)
                 return false;
             place.parent = relative;
@@ -2476,7 +2526,12 @@ class Layered final : public Volume::Backend
     {
         std::string host = root, part;
         for (size_t at = 0; at <= relative.size(); ++at)
-            if (at == relative.size() || relative[at] == '\\')
+            if (at + 1 < relative.size() && Win98CjkFont::Pair((unsigned char)relative[at], (unsigned char)relative[at + 1]))
+            {
+                part += relative[at];
+                part += relative[++at];
+            }
+            else if (at == relative.size() || relative[at] == '\\')
             {
                 if (!part.empty())
                     host += "/" + ToHost(part);
@@ -2500,7 +2555,15 @@ class Layered final : public Volume::Backend
                 ++p;
             std::string part;
             while (*p && *p != '\\' && *p != '/')
+            {
+                if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+                {
+                    part += *p++;
+                    part += *p++;
+                    continue;
+                }
                 part += *p++;
+            }
             if (!part.empty())
                 parts.push_back(part);
         }

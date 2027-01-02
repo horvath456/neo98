@@ -12,6 +12,7 @@
 // directories actually carry.
 #pragma once
 #include "win98_code_pages.h"
+#include "win98_cjk_font.h"
 namespace Win98ShortAlias
 {
 using U = unsigned;
@@ -46,6 +47,15 @@ inline bool Short(const char *name)
     bool after = false;
     for (const char *p = name; *p; ++p)
     {
+        if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+        {
+            if (after)
+                extension += 2;
+            else
+                base += 2;
+            ++p;
+            continue;
+        }
         const U c = (unsigned char)*p;
         if (c == '.')
         {
@@ -71,11 +81,28 @@ inline void Basis(const char *name, char (&base)[9], char (&extension)[4])
         ++name;
     const char *last = nullptr;
     for (const char *p = name; *p; ++p)
+    {
+        if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+        {
+            ++p;
+            continue;
+        }
         if (*p == '.')
             last = p;
+    }
     U n = 0;
     for (const char *p = name; *p && (!last || p < last); ++p)
     {
+        if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+        {
+            if (n + 2 <= 8)
+            {
+                base[n++] = p[0];
+                base[n++] = p[1];
+            }
+            ++p;
+            continue;
+        }
         const U c = NameFold((unsigned char)*p);
         if (c == ' ' || c == '.')
             continue;
@@ -87,6 +114,16 @@ inline void Basis(const char *name, char (&base)[9], char (&extension)[4])
     if (last)
         for (const char *p = last + 1; *p && n < 3; ++p)
         {
+            if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+            {
+                if (n + 2 <= 3)
+                {
+                    extension[n++] = p[0];
+                    extension[n++] = p[1];
+                }
+                ++p;
+                continue;
+            }
             const U c = NameFold((unsigned char)*p);
             if (c == ' ' || c == '.')
                 continue;

@@ -3,6 +3,7 @@
 #include "system_tree.h"
 #include "volume.h"
 #include "win98_cache_pool.h"
+#include "win98_cjk_font.h"
 #include "win98_short_alias.h"
 #include "win98_vmm_bitmap.h"
 #include <new>
@@ -771,6 +772,14 @@ U Store::Lookup(const char *path, U &node) const
         U n = 0;
         while (*p && *p != '\\')
         {
+            if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+            {
+                if (n + 2 > 255)
+                    return 206;
+                part[n++] = *p++;
+                part[n++] = *p++;
+                continue;
+            }
             if (n == 255)
                 return 206;
             part[n++] = *p++;
@@ -798,7 +807,17 @@ U Store::Parent(const char *path, U &parent, const char *&name) const
 {
     if (!path || strlen(path) >= 260)
         return 206;
-    const char *slash = strrchr(path, '\\');
+    const char *slash = nullptr;
+    for (const char *p = path; *p; ++p)
+    {
+        if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+        {
+            ++p;
+            continue;
+        }
+        if (*p == '\\')
+            slash = p;
+    }
     if (!slash || !slash[1])
         return 5;
     char folder[260];
@@ -1350,13 +1369,29 @@ U Session::FullPath(const char *path, char (&out)[260]) const
         if (!Volume::FindShare || p[2] == '.' || p[2] == '?')
             return 120;
         for (U i = 0; i <= length; ++i)
+        {
+            if (i + 1 < length && Win98CjkFont::Pair((unsigned char)path[i], (unsigned char)path[i + 1]))
+            {
+                input[i] = path[i];
+                input[i + 1] = path[i + 1];
+                ++i;
+                continue;
+            }
             input[i] = path[i] == '/' ? '\\' : path[i];
+        }
         const U share = Volume::ShareLength(input);
         if (!share)
             return 53; // ERROR_BAD_NETPATH: a server alone is no folder
         for (U i = 2; i < share; ++i)
+        {
+            if (i + 1 < share && Win98CjkFont::Pair((unsigned char)input[i], (unsigned char)input[i + 1]))
+            {
+                ++i;
+                continue;
+            }
             if ((unsigned char)input[i] < 32 || strchr(":\"*?<>|", input[i]))
                 return 123;
+        }
         memcpy(top, input, share);
         top[share] = 0;
         p += share;
@@ -1411,6 +1446,14 @@ U Session::FullPath(const char *path, char (&out)[260]) const
         U size = 0;
         while (*p && *p != '\\' && *p != '/')
         {
+            if (p[1] && Win98CjkFont::Pair((unsigned char)p[0], (unsigned char)p[1]))
+            {
+                if (size + 2 > 255)
+                    return 206;
+                part[size++] = *p++;
+                part[size++] = *p++;
+                continue;
+            }
             unsigned char c = *p++;
             if (c < 32 || c == ':' || c == '"' || c == '*' || c == '?' || c == '<' || c == '>' || c == '|')
                 return 123;
@@ -1423,9 +1466,18 @@ U Session::FullPath(const char *path, char (&out)[260]) const
             continue;
         if (!strcmp(part, ".."))
         {
-            while (end > root && out[--end] != '\\')
+            U last = root;
+            for (U i = root; i < end; ++i)
             {
+                if (i + 1 < end && Win98CjkFont::Pair((unsigned char)out[i], (unsigned char)out[i + 1]))
+                {
+                    ++i;
+                    continue;
+                }
+                if (out[i] == '\\')
+                    last = i;
             }
+            end = last;
             out[end] = 0;
             continue;
         }
