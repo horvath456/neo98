@@ -267,7 +267,6 @@ Gdi::HDC published_dc = 0;
 void ResetPointerOverlay();
 void DropScreenLease(void *context, unsigned pid);
 void *frame_icon_context = nullptr; FrameIcon frame_icon = nullptr;
-void *default_icon_context = nullptr; DefaultIconQuery default_icon_query = nullptr;
 void *icon_size_context = nullptr; IconSizeQuery icon_size_query = nullptr;
 void *drag_icon_context = nullptr; DragIcon drag_icon = nullptr;
 void *scroll_brush_context = nullptr; ScrollBrush scroll_brush = nullptr;
@@ -2463,7 +2462,6 @@ void Changed(HWND h, Window &w, bool modified = true)
 void SetCaretProvider(void*p,CaretDraw draw,CaretDestroy destroy){caret_context=p;caret_draw=draw;caret_destroy=destroy;}
 void SetCaretBracket(void*p,CaretBracket bracket){caret_bracket_context=p;caret_bracket=bracket;}
 void SetFrameIcon(void*p,FrameIcon draw){frame_icon_context=p;frame_icon=draw;}
-void SetDefaultIconQuery(void*p,DefaultIconQuery query){default_icon_context=p;default_icon_query=query;}
 void SetIconSizeQuery(void*p,IconSizeQuery query){icon_size_context=p;icon_size_query=query;}
 void SetDragIconProvider(void*p,DragIcon query){drag_icon_context=p;drag_icon=query;}
 void SetScrollBrush(void*p,ScrollBrush query){scroll_brush_context=p;scroll_brush=query;}
@@ -8443,7 +8441,7 @@ namespace {
 void HandFallbacksOn(void *gone, void *heir)
 {
     if (!gone) return;
-    void **fallbacks[] = {&metadata_context, &default_icon_context, &icon_size_context, &scroll_brush_context,
+    void **fallbacks[] = {&metadata_context, &icon_size_context, &scroll_brush_context,
                           &edit_notify_context, &edit_word_context, &edit_case_context, &property_context,
                           &control_context,
                           &guest_paint_context, &guest_frame_context, &common_context, &caret_context, &caret_bracket_context,

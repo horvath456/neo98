@@ -119,7 +119,6 @@ var Gdi::(anonymous namespace)::display_palette_context auto     # the process t
 var User::(anonymous namespace)::caret_context auto              # a process
 var User::(anonymous namespace)::caret_bracket_context auto      # a process
 var User::(anonymous namespace)::frame_icon_context auto         # a process
-var User::(anonymous namespace)::default_icon_context auto       # a process
 var User::(anonymous namespace)::icon_size_context auto          # a process
 var User::(anonymous namespace)::drag_icon_context auto          # a process
 var User::(anonymous namespace)::scroll_brush_context auto       # a process

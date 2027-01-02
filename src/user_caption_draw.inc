@@ -15,24 +15,18 @@ const unsigned DefaultApplicationIcon = 0xfffe0064u;
 
 // USER, asked by DrawCaption and by the caption hit test
 // before either reserves the icon cell. A WS_EX_TOOLWINDOW never has
-// one. A child window or a window with WS_EX_DLGMODALFRAME, which every dialog
-// with DS_MODALFRAME and so every property sheet is, has one only when it was
-// given one: the small (atom [38Ah]) or large (atom [38Ch])
-// icon of WM_SETICON, or a class icon; USER's default icon
-// ([230h], and [0B4Ch] for the large one) does not count. A dialog of the
-// class #32770 from a module before Windows 4.0 never has one.
-// Every other window has one.
-bool DefaultIcon(HWND h, unsigned icon)
-{
-    if (icon == DefaultApplicationIcon)
-        return true;
-    return default_icon_query && default_icon_query(CallbackContext(default_icon_context, h), icon);
-}
+// one. A window with WS_EX_DLGMODALFRAME, which every dialog with
+// DS_MODALFRAME and so every property sheet is, has one only when it was
+// given one: the small (atom [38Ah]) or large (atom [38Ch]) icon of
+// WM_SETICON, or a class icon, also when that is IDI_APPLICATION or
+// IDI_WINLOGO. A dialog of the class #32770 from a module before Windows 4.0
+// never has one. Every other window has one, child windows too
+// (tools/child_icon_fixture.c).
 bool CaptionIconEligible(HWND h, const Window &w)
 {
     if (w.extended & 0x80)
         return false;
-    if ((w.style & 0xc0000000u) != 0x40000000u && !(w.extended & 1))
+    if (!(w.extended & 1))
         return true;
     if (!ModernWindow(h))
     {
@@ -40,12 +34,7 @@ bool CaptionIconEligible(HWND h, const Window &w)
         if (GetClassName(h, name, sizeof name) && !strcmp(name, "#32770"))
             return false;
     }
-    if (w.icon_small)
-        return !DefaultIcon(h, w.icon_small);
-    if (w.icon_large && !DefaultIcon(h, w.icon_large))
-        return true;
-    const unsigned icon = ClassAccess(h, -14, 0, 2);   // GCL_HICON, class word +16h
-    return icon && !DefaultIcon(h, icon);
+    return w.icon_small || w.icon_large || ClassAccess(h, -14, 0, 2);   // GCL_HICON, class word +16h
 }
 
 struct CaptionEnvironment

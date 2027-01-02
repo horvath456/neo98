@@ -3754,9 +3754,6 @@ void Application::BindUserProviders()
         height = (int)record->data->height;
         return true;
     });
-    User::SetDefaultIconQuery(this, [](void *p, unsigned icon) {
-        return icon && icon == static_cast<Application *>(p)->default_application_icon;
-    });
     User::SetDragIconProvider(this, [](void *p, unsigned hwnd) {
         return static_cast<Application *>(p)->QueryDragIcon(hwnd);
     });

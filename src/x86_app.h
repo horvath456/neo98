@@ -4982,7 +4982,6 @@ private:
     // The sixteen OEM cursors USER loads at startup, in the order of its own
     // table at segment 21: resource 100+index. See win98_cursor.h.
     unsigned system_cursors[16] = {};
-    unsigned default_application_icon = 0; // IDI_APPLICATION, USER entry 0
     unsigned SystemCursor(unsigned identifier);
     bool DrawCursorShape(Gdi::HDC, int x, int y, unsigned cursor);
     // The pointer scheme (src/x86_cursor.cpp): the cursors SPI_SETCURSORS

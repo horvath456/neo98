@@ -1,0 +1,34 @@
+frame without hit 3 icon yes extended 0 small no large no
+mdi with hit 3 icon yes extended 40 small no large no
+mdi without hit 3 icon yes extended 40 small no large no
+mdi without, minimized hit 3 icon yes extended 40 small no large no
+mdi without, given one hit 3 icon yes extended 40 small yes large no
+mdi without, taken away hit 3 icon yes extended 40 small no large no
+mdi the program icon hit 3 icon yes extended 40 small no large no
+mdi without, dialog frame hit 2 icon no extended 41 small no large no
+mdi without, tool window hit 2 icon no extended c0 small no large no
+child with hit 3 icon yes extended 0 small no large no
+child without hit 3 icon yes extended 0 small no large no
+child without, minimized hit 3 icon yes extended 0 small no large no
+child the program icon hit 3 icon yes extended 0 small no large no
+child with, dialog frame hit 3 icon yes extended 1 small no large no
+child without, dialog frame hit 2 icon no extended 1 small no large no
+child the program icon, dialog frame hit 3 icon yes extended 1 small no large no
+child the logo hit 3 icon yes extended 0 small no large no
+child the logo, dialog frame hit 3 icon yes extended 1 small no large no
+child the logo, dialog frame, given a large one hit 3 icon yes extended 1 small no large yes
+child the logo, dialog frame, given the large logo hit 3 icon yes extended 1 small no large yes
+child the logo, dialog frame, given the small logo hit 3 icon yes extended 1 small yes large yes
+child with, dialog frame, given the small logo hit 3 icon yes extended 1 small yes large no
+child without, dialog frame, given the small program icon hit 3 icon yes extended 1 small yes large no
+child without, dialog frame, given the large program icon hit 3 icon yes extended 1 small no large yes
+child without, no sizing border hit 3 icon yes extended 0 small no large no
+child without, minimize box hit 3 icon yes extended 0 small no large no
+dialog inside hit 3 icon yes extended 0 small no large no
+dialog inside, modal frame hit 2 icon no extended 1 small no large no
+popup without, no sizing border hit 3 icon yes extended 0 small no large no
+popup without, dialog frame hit 2 icon no extended 1 small no large no
+popup with, dialog frame hit 3 icon yes extended 1 small no large no
+dialog hit 3 icon yes extended 0 small no large no
+dialog, modal frame hit 2 icon no extended 1 small no large no
+done

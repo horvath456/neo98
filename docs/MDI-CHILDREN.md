@@ -18,6 +18,10 @@ The windows inside a program's window, MDI children and others, are in
 - `ArrangeIconicWindows` and `WM_MDIICONARRANGE` keep the order of the bars: by
   the row each is nearest to, counted from the bottom, and in a row from the
   left. Kept places are forgotten.
+- A child window has an icon in its caption like any other window: its own, that
+  of its class or the Windows logo. Only the frame of a dialog box
+  (`WS_EX_DLGMODALFRAME`) leaves the logo out, and a tool window has none
+  (`tools/child_icon_fixture.c`, `tools/test_child_icon_host.py`).
 - A click on the bar that is no drag opens the system menu
   (`SC_KEYMENU` with the minus). A second press within the double-click time
   takes the default item, Restore. So does a double click on the icon, which

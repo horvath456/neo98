@@ -46,7 +46,6 @@ var User::(anonymous namespace)::frame_loop host # compiled provider installed b
 var User::(anonymous namespace)::frame_commit host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::frame_icon host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::icon_size_query host # compiled provider installed before loading saved contexts
-var User::(anonymous namespace)::default_icon_query host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::drag_icon host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::shell_event host # compiled provider installed before loading saved contexts
 var User::(anonymous namespace)::common_draw host # compiled provider installed before loading saved contexts

@@ -98,7 +98,7 @@ Basic and MFC, 16-bit programs of Windows 3.1). 3: no caller found.
 | Pointer trails in the seamless view of macOS: written (`tools/host_seamless.mm`), not yet built or seen on a Mac; the X11 and the Wayland host show them | CONTROL-PANEL.md | draws them | 2 |
 | Paint's sizing handles around the picture are black, Windows 98 draws them navy (000080h) at 256 colours | GDI-COMPARE.md | navy handles | 3 |
 | The `WM_NCPAINT` of a window uncovered by a window that goes (`ShowWindow(SW_HIDE)`, `DestroyWindow`) passes the part of the window that came into view | FRAME-PAINT.md | the whole box of the window that went, also beyond the window uncovered (`tools/frame_region_fixture.c`, `pos.uncover`) | 3 |
-| An MDI child of a class without an icon has no icon in its caption and its bar | MDI-CHILDREN.md | the Windows icon | 1 |
+| `WM_GETICON` with `ICON_SMALL` for a window that was given only a large icon of the system answers the small copy the caption draws | MDI-CHILDREN.md | answers none (`tools/child_icon_fixture.c`) | 1 |
 | The Appearance preview: the client edge in the four extra-large High Contrast schemes at 96 dpi (`DrawMenuBarTemp` already draws as Windows there) | CONTROL-PANEL.md | as measured | 3 |
 | The formatting rectangle of an edit is two points narrower; `EM_SETRECT` from another process | CONTROLS.md | insets the rectangle, cuts it to whole lines, answers 1 | 3 |
 | The table of loaded locales has no limit | LOCALES.md | about 64 locales per process, then `GetLocaleInfoA` answers nothing for a new one | 3 |

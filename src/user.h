@@ -275,10 +275,6 @@ void SetFrameIcon(void *, FrameIcon);
 // BUTTON reads it from CURSORICONINFO for BS_ICON.
 using IconSizeQuery = bool (*)(void *, unsigned icon, int &width, int &height);
 void SetIconSizeQuery(void *, IconSizeQuery);
-// Answers whether an icon handle of the window's process is USER's shared
-// IDI_APPLICATION, the value [230h] USER compares against.
-using DefaultIconQuery = bool (*)(void *, unsigned icon);
-void SetDefaultIconQuery(void *, DefaultIconQuery);
 using DragIcon = unsigned (*)(void *, HWND);
 void SetDragIconProvider(void *, DragIcon);
 // WM_CTLCOLORSCROLLBAR. USER sends it to the bar's owner and fills the

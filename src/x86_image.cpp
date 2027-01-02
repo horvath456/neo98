@@ -456,7 +456,7 @@ struct Application::ImageResources final:IR::Environment {
  // USER keeps the loaded OEM cursors in its own table; the index is the one
  // InitializeSystemImages walks, so entry i is resource 100+i.
  void PublishSystemImage(bool icon,unsigned index,unsigned h)override{
-  if(icon){if(!index)app.default_application_icon=h;return;}
+  if(icon)return;
   if(index<16)app.system_cursors[index]=h;
   if(!index&&!app.cursor){app.cursor=h;User::SetPointerShape(h);}
  }
